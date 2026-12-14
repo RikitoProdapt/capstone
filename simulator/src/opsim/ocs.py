@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import contextlib
+import csv
 import hashlib
 import json
 import os
@@ -141,10 +142,14 @@ class Store:
         seed = json.loads(seed_path.read_text(encoding="utf-8"))
         with self.lock, self.conn() as c:
             c.execute("BEGIN IMMEDIATE")
-            c.executemany(
-                "INSERT OR REPLACE INTO subscriber VALUES (?,?,?,?)",
-                [(m, to_paise(v["balance"]), v["tariff_id"], seed["as_of"]) for m, v in seed["subscribers"].items()],
-            )
+            # 加入者の残高は、隣の CSV(msisdn,balance,tariff_id)。本番の人数でも読めるように1行ずつ
+            with open(seed_path.parent / seed["subscribers_file"], newline="", encoding="utf-8") as f:
+                rows = csv.reader(f)
+                next(rows)
+                c.executemany(
+                    "INSERT OR REPLACE INTO subscriber VALUES (?,?,?,?)",
+                    ((m, to_paise(bal), tid, seed["as_of"]) for m, bal, tid in rows),
+                )
             latest: dict[str, int] = {}
             for r in seed["tariff_config"]:
                 rates = {rg: [v["unit_size"], to_paise(v["price_per_unit"])] for rg, v in r["rates"].items()}

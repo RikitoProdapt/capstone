@@ -17,8 +17,9 @@ from opsim import formats as fmt
 from opsim import inject
 from opsim.common import resolve, to_epoch, to_paise
 from opsim.landing import ListInbox
-from opsim.live import Operator, load_world
+from opsim.live import Operator, load_arrays, load_world
 from opsim.ocs import create_app
+from opsim.population import Population
 
 T0 = to_epoch("2026-12-14T00:00:00Z")  # データセットの終わり。送り手はここから続ける
 
@@ -58,15 +59,19 @@ class Run:
         self.inbox = ListInbox()
         self.clock = Clock(T0)
         self.state = tmp_path / "state" if state else None
-        self.continues = state
+        self.continues = kw.pop("continues", state)
         self.ocs = ocs
         self.kw = {"peak_rate": 20.0, "seed": 1, **kw}
         self.op = self.make()
 
     def make(self):
-        return Operator(self.world, self.pattern, self.sink, self.inbox, world_seed=self.manifest["seed"],
-                        state=self.live_state if self.continues else None, state_dir=self.state, ocs=self.ocs,
-                        book=self.ocs_seed["tariff_config"], **self.kw)
+        m = self.manifest
+        kw = dict(self.kw)
+        pop = Population(self.world, kw.pop("subscribers", m["subscribers_total"]), kw.pop("replicas", m["replicas"]), m["seed"])
+        return Operator(self.world, self.pattern, self.sink, self.inbox, world_seed=m["seed"], pop=pop,
+                        state=self.live_state if self.continues else None,
+                        arrays=load_arrays(self.small.out) if self.continues else None, state_dir=self.state,
+                        ocs=self.ocs, book=self.ocs_seed["tariff_config"], **kw)
 
     def advance(self, seconds, step=5):
         end = self.clock.t + seconds
@@ -176,9 +181,10 @@ def test_balance_continues_from_the_ocs_seed(run, small):
                 events[msisdn10(r["msisdn"])].append((to_epoch(r["start_time"]), 1, to_paise(r["rated_amount"])))
     for c in run.recharges():
         events[c["msisdn"]].append((to_epoch(c["timestamp"]), 0, c))
+    seed_bal = {m: to_paise(b) for m, b, _ in ocs_rows(small)}
     checked = 0
     for m, evs in events.items():
-        bal = to_paise(run.ocs_seed["subscribers"][m]["balance"])
+        bal = seed_bal[m]
         for _, kind, v in sorted(evs, key=lambda e: (e[0], e[1])):
             if kind == 1:
                 bal -= v
@@ -217,10 +223,10 @@ def test_restart_continues_numbering_and_balances(small, tmp_path):
     a.op.drain()
     a.op.save_state()
     seq = dict(a.op.seq)
-    bal = dict(a.op.balance)
+    bal = a.op.bal.tobytes()
     b = Run(small, tmp_path)
     b.clock.t = a.clock.t
-    assert b.op.seq == seq and b.op.balance == bal
+    assert b.op.seq == seq and b.op.bal.tobytes() == bal
     b.advance(1800)
     first = {}
     for f in b.files():
@@ -460,25 +466,69 @@ def test_detection_report_matches_records_and_files():
     assert rows["INJ-0003"]["minutes_to_detect"] is None and "程度側" in rows["INJ-0003"]["note"]
 
 
-# ---------------------------------------------------------------- 測定用
+# ---------------------------------------------------------------- 本番の量の持ち方
 
 
-def test_max_batch_with_population_and_suffix(small, tmp_path):
-    r = Run(small, tmp_path, state=False, population=20000, suffix="b1", file_records=500)
-    for _ in range(10):
-        r.clock.t += 1
-        r.op.step(r.clock.t, batch=2000)
-    r.op.drain()
-    files = r.files()
-    assert sum(len(f["records"]) for f in files) == r.op.records
-    assert r.op.records + r.op.skipped == 20000 and r.op.skipped < 2000
-    hosts = {f["header"]["ne_host"] for f in files}
-    assert all("-b1." in h for h in hosts)
+def test_population_replicas_and_processes(small, tmp_path):
+    """加入者を型から広げ、装置を写しに分け、2つのプロセスで作る。記録は重ならず、障害はプロセス 0 が選んで
+    ほかのプロセスも当て、精算はプロセス 0 が全員分を足して置く。"""
+    B = len(small_world(small).subscribers)
+    # 過去の続きではなく、まっさらから(この写しの数の過去は作っていないので)
+    runs = [Run(small, tmp_path, continues=False, subscribers=3 * B + 5, replicas=2, shard=s, shards=2, peak_rate=3.0)
+            for s in (0, 1)]
+
+    def advance(seconds):
+        end = runs[0].clock.t + seconds
+        while runs[0].clock.t < end:
+            for r in runs:
+                r.clock.t = min(end, r.clock.t + 30)
+                r.op.step(r.clock.t)
+
+    advance(60)
+    iid = inject.start(runs[0].state, "partner-gap", {}, None, now=int(runs[0].clock.t))["id"]
+    advance(5)
+    assert all(r.op.injections[iid].status == "active" for r in runs)
+    pid = runs[0].op.injections[iid].targets["partner_id"]
+    assert runs[1].op.injections[iid].targets == runs[0].op.injections[iid].targets
+    advance(28 * 3600)
+    for r in runs:
+        r.op.drain()
+    files = [f for r in runs for f in r.files()]
     ids = [x["record_id"] for f in files for x in f["records"]]
-    assert len(ids) == len(set(ids)) and all(len(i) <= 20 for i in ids)
-    assert all(f["header"]["seq"] >= 1 for f in files)
-    known = set(r.ocs_seed["subscribers"])
-    assert any(msisdn10(x["msisdn"]) not in known for f in files for x in f["records"])  # 増やした加入者
+    assert len(ids) == len(set(ids))                                              # 記録の ID は重ならない
+    hosts = [{f["header"]["ne_host"].split(".")[0] for f in r.files()} for r in runs]
+    assert all("-r1" not in h for h in hosts[0]) and all(h.endswith("-r1") for h in hosts[1])
+    base = {s.msisdn for s in small_world(small).subscribers}
+    seen = {msisdn10(x["msisdn"]) for f in files for x in f["records"]}
+    assert len(seen - base) > len(seen & base)                                    # 写しの加入者が大半
+    unrated = [x for f in runs[1].files() for x in f["records"] if x["gt_incident_id"] == iid]
+    assert unrated                                                                # プロセス 1 にも当たった
+    assert not runs[1].settlement() and runs[0].settlement()                      # 精算はプロセス 0 だけが置く
+    roam = defaultdict(int)
+    for f in files:
+        for x in f["records"]:
+            if x["partner_id"] == pid:
+                roam[x["start_time"][:10]] += 1
+    day = min(roam)
+    got = [it for it in runs[0].settlement() if pid in it["name"] and day.replace("-", "") in it["name"]]
+    assert got
+    lines = got[0]["lines"][1:-1]
+    assert sum(int(line.split(",")[4]) for line in lines) >= roam[day]            # 両方のプロセスの分(届かない分も)
+    assert [x for x in runs[0].labels() if x.get("event") == "start"] and not [
+        x for x in runs[1].labels() if x.get("event") == "start"]                 # 始めたラベルは1回だけ
+
+
+def small_world(small):
+    return load_world(small.out, resolve("data/raw"), resolve("data/derived"))[0]
+
+
+def ocs_rows(small):
+    import csv
+
+    with open(small.out / "ocs_subscribers.csv", newline="", encoding="utf-8") as f:
+        rows = csv.reader(f)
+        next(rows)
+        return list(rows)
 
 
 def test_cli_stop_places_open_files_and_saves_state(small, tmp_path, capsys):
@@ -487,7 +537,7 @@ def test_cli_stop_places_open_files_and_saves_state(small, tmp_path, capsys):
 
     inbox, state = tmp_path / "inbox", tmp_path / "state"
     main(["--data", str(small.out), "--dry-run", str(tmp_path / "m.jsonl"), "--inbox", str(inbox), "--state", str(state),
-          "--peak-rate", "400", "--file-records", "100000", "--duration", "3", "--report-every", "100"])
+          "--peak-rate", "400", "--duration", "3", "--report-every", "100"])
     res = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     placed = [p for p in inbox.rglob("USG_*") if p.is_file()]
     assert res["records"] > 0 and placed                                      # 区切りの途中でも置いた
