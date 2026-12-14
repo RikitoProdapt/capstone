@@ -85,10 +85,12 @@ uv run python -m opsim.live --dry-run out.jsonl --duration 60                   
 uv run python -m opsim.inject start fraud                                         # 起こす(種類か、場面の名前)
 uv run python -m opsim.inject stop all
 uv run python -m opsim.inject report --bootstrap localhost:9092                   # 何分で見つかったか
-uv run python -m opsim.live --flat-rate 20000 --workers 4 --population 1000000 --suffix a --duration 600 --no-state  # 本番の山の量
+uv run python -m opsim.live --workers 4 --inbox sftp://opsim@10.0.0.4:2222/inbox --inbox-key ~/.ssh/sender ...   # 別の VM から SFTP で置く
 ```
 
-中身、届け方(利用記録と精算はファイルで inbox に置く)、障害の種類、`eval.label` に書くものは `docs/live-operator.md`。
+中身、届け方(利用記録と精算はファイルで inbox に置く)、障害の種類、`eval.label` に書くもの、別の VM で送る手順、
+本番の量(加入者 5,000 万人、装置の写し、複数のプロセス)は `docs/live-operator.md`。
+過去14日を本番の量で作るときは `opsim.generate --subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000`。
 悪い料金リリースの訓練(以前の `opsim.drill`)は `opsim.inject start tariff` に置き換えた。
 
 ## 何ができるか

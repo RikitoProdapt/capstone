@@ -9,6 +9,7 @@
 | `deploy/azure/run.sh [スクリプト]` | VM(`example-rg` / `example-vm`)の上でシェルスクリプトを root で実行し、出力を返す(Managed Run Command。ほかのスレッドと同時に実行できる。`AS_USER=vmuser` でその利用者として実行) |
 | `deploy/azure/deploy.sh [コミット] [コンポーネント …]` | push 済みのコミットを VM にデプロイして作り直す(VM の上でロックを取り、再デプロイは同時に1つずつ) |
 | `deploy/azure/vm-rebuild-data.sh`(VM の上で流す) | VM の中身(volume、data/runtime)を空にして、過去の14日を作り直して流し直す。**データを消すので、本人の許可を得てから** |
+| `sender-vm.sh` | 送り手(通信会社の代わり)を別の VM(capstone-sender)で動かす。作る・つなぐ・量を変える・障害・消す(`docs/live-operator.md`) |
 
 ## 画面の公開
 

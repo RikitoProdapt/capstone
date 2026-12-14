@@ -1,8 +1,8 @@
 """ずっと動き続ける通信会社の代わり。
 
-    python -m opsim.live --bootstrap kafka:9092 --ocs http://ocs:8090 --peak-rate 100        # デモ
-    python -m opsim.live --bootstrap 10.0.0.4:29092 --max --workers 4 --population 1000000 \
-        --suffix a --duration 600 --no-state                                                  # 測定
+    python -m opsim.live --bootstrap kafka:9092 --ocs http://ocs:8090 --inbox /inbox          # 受ける側の VM の上
+    python -m opsim.live --bootstrap 10.0.0.4:29092 --ocs http://10.0.0.4:8090 --workers 4 \
+        --inbox sftp://opsim@10.0.0.4:2222/inbox --inbox-key ~/.ssh/sender                    # 別の VM(sender-vm.sh)
 
 `opsim.generate` が作った世界(加入者、装置、料金表、相手先)の続きを、壁時計の「いま」の時刻で作り続ける。
 世界は manifest の種と倍率から `build_world` で作り直すので、データセットと同じもの。
@@ -1456,6 +1456,7 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
                 "at": ts(int(now)), "shard": shard, "records_per_s": round((op.records - last_records) / dt, 1),
                 "messages_per_s": round((msgs - last_msgs) / dt, 1), "level": round(op.mixer.level(now), 3),
                 "skipped": op.skipped,
+                "behind_s": round(now - (op.gen_until or now), 1),  # いまより何秒遅れて作っているか(追いつけているか)
                 "sent": op.stats, "errors": sink.errors,
                 "active": [i.id for i in op.injections.values() if i.status == "active"],
             }), flush=True)

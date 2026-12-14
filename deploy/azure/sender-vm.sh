@@ -4,6 +4,7 @@
 #   deploy/azure/sender-vm.sh create      # 送り手の VM を作る(10分ほど)
 #   deploy/azure/sender-vm.sh connect     # 受ける側の SFTP と鍵を整え、いまの送り手の状態ごと、送り手を移して起こす
 #   deploy/azure/sender-vm.sh start | stop | logs
+#   deploy/azure/sender-vm.sh rate <毎秒の件数 | default>   # 山の量を変えて起こし直す(受ける側を測るとき。docs/live-operator.md)
 #   deploy/azure/sender-vm.sh inject <opsim.inject の引数…>   # 障害を起こす・止める・一覧・報告(送り手の VM の上で)
 #   deploy/azure/sender-vm.sh delete      # 消す(VM、ディスク、NIC、つなぎ、VNet、NSG。費用を出し続けない)
 #   deploy/azure/sender-vm.sh status
@@ -153,9 +154,12 @@ W=${WORKERS:-$(python3 -c 'import json; print(json.load(open("sender/data/genera
 cat > ~/sender/run.sh <<EOF
 #!/usr/bin/env bash
 cd ~/sender/simulator
+# 山の量: 既定は過去14日と同じ(manifest)。~/sender-peak-rate があればその値(sender-vm.sh rate)
+PR=\$(cat ~/sender-peak-rate 2>/dev/null || true)
 exec .venv/bin/python -m opsim.live --bootstrap $RIP:29092 --ocs http://$RIP:8090 \\
   --data ../data/generated --raw ../data/raw --derived ../data/derived --state ../state \\
-  --inbox sftp://opsim@$RIP:2222/inbox --inbox-key ~/.ssh/sender --workers $W --report-every 60
+  --inbox sftp://opsim@$RIP:2222/inbox --inbox-key ~/.ssh/sender --workers $W --report-every 60 \\
+  \${PR:+--peak-rate \$PR}
 EOF
 chmod +x ~/sender/run.sh
 sudo tee /etc/systemd/system/opsim-live.service >/dev/null <<EOF
@@ -185,6 +189,13 @@ start|stop)
   ;;
 logs)
   echo "tail -20 ~/sender/live.log" | on_sender vmuser
+  ;;
+rate)
+  [ -n "${2:-}" ] || { echo "使い方: $0 rate <毎秒の件数 | default>" >&2; exit 2; }
+  { printf 'R=%q\n' "$2"; cat <<'SH'; } | on_sender vmuser
+if [ "$R" = default ]; then rm -f ~/sender-peak-rate; else echo "$R" > ~/sender-peak-rate; fi
+sudo systemctl restart opsim-live && sleep 90 && tail -2 ~/sender/live.log
+SH
   ;;
 inject)
   shift

@@ -46,6 +46,7 @@ docker compose -f deploy/compose.yaml logs -f live
 ```
 
 - 一度起こすと、再デプロイ(`deploy/azure/vm-deploy.sh`)でも起こし直す(`data/runtime/live/state.json` があるかで決める)。
+  送り手を別の VM に移した後は起こさない(下の「別の VM で送る」)。
 - 過去14日を流し終える前に起こしてはいけない。いまの続きの連番が先に届き、過去の連番が後から届くため。
 - 量を変えるなら、データセットを同じ `--peak-rate` で作り直す(送り手だけ変えると、過去と量が合わない)。
 
@@ -132,22 +133,65 @@ $I report                            # 起こしてから何分で見つかっ�
 この時は、利用記録をまだ Kafka に直接入れていた。ファイルで届く形に替えた後は、ファイルが inbox に置かれ、
 collector が拾って取り込みに渡すところまで確かめた(障害の検知の時間は、まだ測り直していない)。
 
-## 本番相当の量を送る
+## 別の VM で送る(`deploy/azure/sender-vm.sh`)
 
-送り手は、設定で本番の山(毎秒 2 万件)まで送れる。受け取る側が1台でどこまで受け切れるかの測定は `docs/plan.md` 15.5。
+本番の量では、送り手が受ける側(example-vm)の CPU を奪わないよう、送り手を別の VM(capstone-sender、south India、
+4 コア)に置く。届け方は本物と同じで、どれも VNet の中だけ(送り手の VM は公開 IP を持たない):
+
+| 届けるもの | 経路 |
+|---|---|
+| 利用記録と精算のファイル | 受ける側の SFTP の受け口(compose の `sftp`、プライベート IP の 2222)の `inbox/` に置く。隠した名前で書き、ファイルの時刻を届いた時刻にしてから付け替える。collector が拾う |
+| チャージとログ、`eval.label` | 受ける側の Kafka の VNET の口(プライベート IP の 29092) |
+| 料金の版(読む・料金の誤りを起こす) | 受ける側の OCS の代役(プライベート IP の 8090) |
 
 ```bash
-python -m opsim.live --flat-rate 20000 --workers 4 --population 1000000 --suffix a --duration 600 --no-state
-python -m opsim.live --max --workers 4 --population 1000000 --suffix a --duration 600 --no-state   # 作れるだけ
+deploy/azure/sender-vm.sh create     # VM を作る(10分ほど)。SFTP の鍵は VM の上で作り、秘密鍵は出さない
+deploy/azure/sender-vm.sh connect    # 受ける側の送り手を止め、その状態ごと送り手の VM に移して起こす
+deploy/azure/sender-vm.sh logs       # 様子(60秒ごとに1行)
+deploy/azure/sender-vm.sh inject start GT5      # 障害(opsim.inject の引数そのまま)。report も同じ
+deploy/azure/sender-vm.sh stop | start
+deploy/azure/sender-vm.sh delete     # 費用を止める(VM、ディスク、NIC、つなぎ、VNet、NSG)
 ```
 
-- `--flat-rate`: 1日の波を使わず、毎秒この件数で一定に作る。`--max`: 待たずに作れるだけ作る(時刻はすべて「いま」)。
-- `--population`: 加入者を増やす(元の誰かと同じ暮らし方で、番号だけ新しい)。7,043 人のままだと、同じ人の利用を
-  5 秒あける決まりに当たって作れない分が増える。
-- `--workers`: 送り手を何プロセスに分けるか。装置は送り手ごとに別にする(`med-gw-01-a0` のように印を付け、連番と
-  record_id が重ならないようにする)。`--suffix` は前の回と重ならないための印。
-- 手元(このセッションの機械)で、1 プロセスあたり毎秒約 2.4 万件作れた(計測の負荷込み。Kafka にもファイルにも書かない
-  形で測った)。毎秒 2 万件のとき、inbox に置くファイルは 1 秒に約 100 個(200 件ずつ)。
+- `connect` は、受ける側に SFTP の公開鍵(`data/runtime/sftp/authorized_keys`)を置く。鍵がある間、受ける側の
+  `vm-deploy.sh` は送り手(`live`)を起こさず、SFTP の受け口を起こす(2か所で送ると、同じ記録が2回届く)。
+- 受ける側を作り直す(`vm-rebuild-data.sh`)ときは、先に送り手を `stop` し、作り直した後に `connect` し直す
+  (作り直しは SFTP の鍵も消す)。
+- 送り手のプロセスの数は、装置の台数(manifest の `replicas`)。
+
+## 量を変えて、受ける側を測る
+
+受ける側(collector → Kafka → 取り込み → 検査 → ClickHouse)がどの量まで受け切れるかを測るのは、受ける側の担当
+(ClickHouse のスレッド)。送り手は、言われた量を出す側。
+
+```bash
+deploy/azure/sender-vm.sh rate 2000      # 山で毎秒 2,000 件にして起こし直す(1日の波はそのまま。いまの量 = 山 × level)
+deploy/azure/sender-vm.sh logs           # records_per_s、behind_s を見る
+deploy/azure/sender-vm.sh rate default   # 過去14日と同じ量(manifest の peak_rate)に戻す
+```
+
+- 送り手の様子の1行: `records_per_s`(作った利用記録)、`messages_per_s`(Kafka に送ったチャージとログ)、
+  `level`(いまの量の、山に対する割合)、`behind_s`(いまより何秒遅れて作っているか)、`errors`(Kafka に送れなかった数)。
+  `behind_s` が数秒のまま増えなければ、送り手は言われた量を出せている。増え続けるなら、詰まっているのは送り手の側。
+  そのときは、装置の台数(`REPLICAS`)を増やして過去14日を作り直し、送り手のプロセスを増やす。
+- 連番と残高は続きのまま(量だけ変わる)。測った量が過去14日の量と違う間は、程度側の比べる相手と量の桁が合わない。
+  デモの量が決まったら、その量で過去14日を作り直す(下)。
+- 試しに量を上げた間の記録も、受ける側には本物の記録として残る。
+
+### 本番の量で作り直す
+
+```bash
+# 受ける側の VM の上で(vmuser)。置き場・Kafka・PostgreSQL を消すので、本人の許可を得てから
+PEAK_RATE=20000 SUBSCRIBERS=50000000 REPLICAS=4 FILE_RECORDS=5000 \
+  setsid nohup bash deploy/azure/vm-rebuild-data.sh > ~/rebuild.log 2>&1 < /dev/null &
+```
+
+- 加入者は、公開データから作った 7,043 人を型にして、番号から計算で広げる(`simulator/src/opsim/population.py`)。
+  1 人ずつのオブジェクトは持たない。台帳と OCS の残高は CSV に1行ずつ書く。
+- 中継の装置は `REPLICAS` 台ずつ(写し r は `med-gw-01-r1` のような名前)。送り手のプロセス s は、写しの番号
+  `k % S == s` の加入者と、`r % S == s` の装置を受け持つ。障害の始め・止め、OCS への書き込み、相手先との同期、
+  精算の取りまとめはプロセス 0。ほかのプロセスはプロセス 0 の状態のファイルから障害を写す。
+- 過去14日の大きさは量に比例する(山で毎秒 50 件で約 3,500 万件・5.9GB、作るのに 1 プロセスで約 15 分)。
 
 ## 決めたことと、残っていること
 
