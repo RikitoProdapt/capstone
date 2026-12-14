@@ -20,7 +20,8 @@ say() { echo "$(date -u +%H:%M:%S) $*"; }
 
 say "1. 止めて、空にする"
 $C --profile live --profile jobs down -v --remove-orphans
-rm -rf data/runtime
+# data/runtime の中はコンテナ(root)が書いたものがあり、vmuser では消せない。コンテナの中で消す
+$C --profile jobs run --rm --no-deps -v "$PWD/data:/data" emit sh -c 'rm -rf /data/runtime/*'
 mkdir -p data/runtime/live data/runtime/inbox data/runtime/collected
 
 say "2. 過去の14日を作る(山で毎秒 $PEAK_RATE 件)"
