@@ -100,7 +100,7 @@ h(domain, value) = BASE32( HMAC_SHA256(key, domain + 0x1F + value) ) の先頭12
   場所は `usage/<装置>/USG_….csv|.dat` と `settlement/STL_<相手先>_<利用日>.csv`。
 - **受け取る側の collector**(`racopilot.collector`、平文のゾーン)が、完成したファイルを届いた順(ファイルの時刻、名前)に
   拾い、1行ずつ `op.usage.csv` `op.usage.fw` `op.settlement` に入れる。Kafka の記録の時刻はファイルの時刻。送り終えた
-  ファイルは控え(`data/runtime/collected/<届いた日>/`、3日で消す)に移す。名前の分からないファイルは控えの `rejected/`。
+  ファイルは消す(中身は Kafka にある)。名前の分からないファイルは送らず、`data/runtime/rejected/` に移して残す。
 - **チャージとログは1件ずつ流れてくる。** チャージの仕組みと各装置が、`op.recharge` `op.log` に直接流す。
 - 事業者側の代役は2つ: 過去の14日を再生する `opsim.emit` と、その続きを「いま」で作り続ける `opsim.live`
   (`docs/live-operator.md`)。どちらも上の届き方で届ける。

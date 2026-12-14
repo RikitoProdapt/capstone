@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from typing import Any, Sequence
 from urllib.parse import urlparse
@@ -55,7 +56,13 @@ class ClickHouseStore(SqlAnalyticsStore):
         return tables.tables(self._client, **kwargs)
 
     def ensure_schema(self) -> None:
-        text = (SCHEMA_DIR / "clickhouse.sql").read_text(encoding="utf-8")
+        """表の作り(clickhouse.sql)を流す。ANALYTICS_RETENTION=on なら、続けて古い記録を消す決まり(retention.sql)も。"""
+        self._run_script("clickhouse.sql")
+        if os.environ.get("ANALYTICS_RETENTION", "off") == "on":
+            self._run_script("retention.sql")
+
+    def _run_script(self, name: str) -> None:
+        text = (SCHEMA_DIR / name).read_text(encoding="utf-8")
         lines = [line for line in text.splitlines() if not line.strip().startswith("--")]
         for statement in "\n".join(lines).split(";"):
             if statement.strip():

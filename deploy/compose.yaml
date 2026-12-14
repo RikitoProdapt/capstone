@@ -82,7 +82,8 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-      KAFKA_LOG_RETENTION_HOURS: 336
+      # 時間では消さない。量の上限はトピックごとに kafka-topics が付ける(合計 約50GB。仮、docs/to-confirm.md)
+      KAFKA_LOG_RETENTION_MS: -1
       KAFKA_LOG_DIRS: /var/lib/kafka/data
     ports: ["${VNET_IP:-127.0.0.1}:29092:29092"]
     volumes: [kafka:/var/lib/kafka/data]
@@ -92,7 +93,14 @@ services:
       timeout: 10s
       retries: 12
 
-  kafka-topics:   # 読む側が先に起きても落ちないよう、先に作る
+  # 読む側が先に起きても落ちないよう、先に作る。量の上限(1区画あたりの retention.bytes)もここで付け、既にある
+  # トピックにも付け直す。Kafka は区画ごとに、古い区切り(segment)から丸ごと消すので、1区画の最大は上限 + 区切り1つ。
+  # 4区画 × (上限 + 区切り) の合計が 約50GB(本番相当の量で、利用記録が数時間分たまる)。
+  # - 利用記録(op.usage.*, ra.usage): 1区画 3GB + 256MB → 3トピックで 約39GB
+  # - チャージ・ログ・はじいた記録: 1区画 384MB + 64MB → 5トピックで 約9GB
+  # - ファイル・精算・検知・アラーム・評価の的: 1区画 64MB + 16MB → 6トピックで 約2GB
+  # - ra.tariff は消さない(検査は起きるたびに先頭から読み、料金表を作る。消えると全部が料金表なしになる)
+  kafka-topics:
     image: apache/kafka:4.4.0
     networks: [clear]
     depends_on: { kafka: { condition: service_healthy } }
@@ -100,11 +108,18 @@ services:
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
-        for t in op.usage.csv op.usage.fw op.recharge op.log op.settlement \
-                 ra.usage ra.recharge ra.file ra.log ra.settlement ra.reject ra.tariff ra.finding ra.alarm eval.label; do
-          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
-            --topic "$$t" --partitions 4 --replication-factor 1 || exit 1
-        done
+        K=/opt/kafka/bin
+        topic() {   # 名前 1区画の上限 区切りの大きさ
+          $$K/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+            --topic "$$1" --partitions 4 --replication-factor 1 || exit 1
+          $$K/kafka-configs.sh --bootstrap-server kafka:9092 --alter --entity-type topics --entity-name "$$1" \
+            --add-config "retention.ms=-1,retention.bytes=$$2,segment.bytes=$$3" || exit 1
+        }
+        G=1073741824; M=1048576
+        for t in op.usage.csv op.usage.fw ra.usage; do topic $$t $$((3*G)) $$((256*M)); done
+        for t in op.recharge ra.recharge op.log ra.log ra.reject; do topic $$t $$((384*M)) $$((64*M)); done
+        for t in op.settlement ra.settlement ra.file ra.finding ra.alarm eval.label; do topic $$t $$((64*M)) $$((16*M)); done
+        topic ra.tariff -1 $$((16*M))
 
   # ---------- 取り込み(clear)と検査(masked)。ジョブごとに JobManager と TaskManager を1台ずつ ----------
   intake-jobmanager:
@@ -246,7 +261,7 @@ services:
     volumes: [../data/landing:/landing:ro]
 
   collector:   # collector。通信会社が inbox(data/runtime/inbox。SFTP の inbox に当たる場所)に置いた利用記録と精算の
-               # ファイルを、届いた順に拾って op.* に入れる。拾ったものは data/runtime/collected に移す
+               # ファイルを、届いた順に拾って op.* に入れる。Kafka に入れたものは消す。名前の分からないものは data/runtime/rejected に残す
     <<: *services
     networks: [clear]
     depends_on: { kafka-topics: { condition: service_completed_successfully } }
@@ -255,9 +270,8 @@ services:
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       COLLECTOR_INBOX: /inbox
-      COLLECTOR_ARCHIVE: /archive
-      COLLECTOR_KEEP_DAYS: "3"
-    volumes: [../data/runtime/inbox:/inbox, ../data/runtime/collected:/archive]
+      COLLECTOR_REJECTED: /rejected
+    volumes: [../data/runtime/inbox:/inbox, ../data/runtime/rejected:/rejected]
 
   sftp:   # 受け口(inbox)の SFTP。別の VM の送り手が、利用記録と精算のファイルを置く。VM のプライベート IP にだけ開き、
           # 入れるのは鍵(data/runtime/sftp/authorized_keys)を置いた送り手だけ。置いたものは collector が拾う
@@ -300,6 +314,7 @@ services:
       PG_HOST: postgres
       PG_PASSWORD_FILE: /run/secrets/pg_password
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
+      ANALYTICS_RETENTION: "on"   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる
 
   degree-refresh:   # 程度側のキャッシュのリフレッシュ。取り込みとは別に、新しく入った行の区切りを作り直す
     <<: *services
@@ -309,6 +324,7 @@ services:
     command: python -m racopilot.degree.refresh
     environment:
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
+      ANALYTICS_RETENTION: "on"   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる
       DEGREE_REFRESH_SECONDS: "60"
 
   api:
@@ -324,6 +340,7 @@ services:
       PG_HOST: postgres
       PG_PASSWORD_FILE: /run/secrets/pg_password
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
+      ANALYTICS_RETENTION: "on"   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる
       QDRANT_URL: http://qdrant:6333
       JWT_KEY_FILE: /run/secrets/jwt_key
       VAULT_URL: http://vault:8091

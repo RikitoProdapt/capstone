@@ -32,7 +32,7 @@ P=$($C config --format json | python3 -c 'import json,sys; print(json.load(sys.s
 for v in $DATA_VOLUMES; do docker volume rm -f "${P}_$v" >/dev/null; done
 # data/runtime の中はコンテナ(root)が書いたものがあり、vmuser では消せない。コンテナの中で消す
 $C --profile jobs run --rm --no-deps -v "$PWD/data:/data" emit sh -c 'rm -rf /data/runtime/*'
-mkdir -p data/runtime/live data/runtime/inbox data/runtime/collected
+mkdir -p data/runtime/live data/runtime/inbox data/runtime/rejected
 
 say "2. 過去の14日を作る(山で毎秒 $PEAK_RATE 件)"
 $C --profile jobs build emit

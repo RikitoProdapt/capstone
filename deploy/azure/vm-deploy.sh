@@ -59,7 +59,7 @@ C="docker compose -f deploy/compose.yaml"
 # Kafka の VNET の口と SFTP は、この VM のプライベート IP にだけ開く(deploy/compose.yaml)
 echo "VNET_IP=$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)" > deploy/.env
 # コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次にデプロイする時に移せない)
-mkdir -p data/runtime/live data/runtime/inbox data/runtime/collected
+mkdir -p data/runtime/live data/runtime/inbox data/runtime/rejected
 # 作るのは、1回流すコンポーネント(profile jobs: seed、docintake、emit)と通信会社の代わり(profile live)のイメージも含めて全部。
 # 含めないと、それらだけ古いコードのまま残る。
 # 起こすのは、ふだんのコンポーネントと、live は一度起こしたもの(状態 data/runtime/live が残っているもの)だけ。まだなら起こさない

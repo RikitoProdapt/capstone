@@ -1,10 +1,12 @@
-<!-- ClickHouse が自分のために取る記録(system の表)を、7日で消す。消さないと、業務のデータより速く増える
-     (ライブの量で 1日 約2.4GB。多くは細かい段階の text_log)。調べ物に使うのは数日分なので 7日で足りる。
+<!-- ClickHouse が自分のために取る記録(system の表)を消す決まり(仮。本人の承認待ち、docs/to-confirm.md)。
+     消さないと、業務のデータより速く増える(ライブの量で 1日 約2.4GB。多くは細かい段階の text_log)。
+     動きの記録は、遅い・落ちたの調べ物に使うのは数日分なので 7日。
+     問い合わせの履歴(query_log)は 180日: いつどんな問い合わせが来たかを、後からさかのぼって調べる。
      text_log は information 以上だけを残す。表の作りが変わると ClickHouse は古い表を名前を変えて残すので、
      載せ直した後に残った古い表(名前の末尾が _0 など)は消してよい。 -->
 <clickhouse>
     <logger><level>information</level></logger>
-    <query_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_log>
+    <query_log><ttl>event_date + INTERVAL 180 DAY DELETE</ttl></query_log>
     <text_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl><level>information</level></text_log>
     <processors_profile_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></processors_profile_log>
     <trace_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></trace_log>

@@ -111,14 +111,7 @@ CREATE TABLE IF NOT EXISTS log_event (
 -- 程度側のキャッシュのリフレッシュが、前回より後に入った行だけを読むための索引。
 ALTER TABLE usage ADD INDEX IF NOT EXISTS ix_loaded_at loaded_at TYPE minmax GRANULARITY 1;
 
--- 生の記録は 1 年で消す(起きた時刻から。仮。本人の承認待ち、docs/to-confirm.md)。調べ物には、漏れが気づかれずに
--- 続いた期間と、苦情・精算の争いが後から来る期間をさかのぼれる長さが要る。消さずに持ち続けるとディスクが先に尽きる。
--- 消えた後も残るもの: finding、精算の行、程度側のキャッシュ(usage_bucket。作り直しは生の記録がある区切りだけを
--- 置き換えるので、それより古い区切りは消えない)。
-ALTER TABLE usage MODIFY TTL toDateTime(start_time) + INTERVAL 365 DAY;
-ALTER TABLE recharge MODIFY TTL toDateTime(ts) + INTERVAL 365 DAY;
-ALTER TABLE log_event MODIFY TTL toDateTime(ts) + INTERVAL 365 DAY;
-ALTER TABLE file_event MODIFY TTL toDateTime(arrived_at) + INTERVAL 365 DAY;
+-- 古い記録を消す決まり(TTL)は、ここでなく retention.sql にある(動かす場所が有効にしたときだけ当てる)。
 
 -- 程度側のキャッシュ: 利用記録を (起きた時刻の区切り, 届いた時刻の区切り, 軸, 軸の値) ごとに数えたもの。
 -- racopilot.degree.cache が、区切りごとに生の記録から数え直して置き換える(足し込みはしない)。

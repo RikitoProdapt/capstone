@@ -111,3 +111,21 @@ def test_findings_are_latest_wins_and_resolved_ones_do_not_count(analytics):
         assert analytics.insert("finding", [seq[i] for i in order]) == 1
     assert analytics.findings_for_subscriber("S3", *hour) == []
     assert analytics.impact([scope])["amount_under"] == 3.0
+
+
+def _ttl(store, table: str) -> str:
+    q = f"SELECT create_table_query FROM system.tables WHERE database = currentDatabase() AND name = '{table}'"
+    text = store._client.query(q).result_rows[0][0]
+    return text.split(" TTL ", 1)[1].split(" SETTINGS ", 1)[0] if " TTL " in text else ""
+
+
+def test_retention_is_applied_only_where_the_deployment_turns_it_on(analytics, monkeypatch):
+    # 既定では消さない(日付の決まった記録を入れても消えない)
+    assert all(_ttl(analytics, t) == "" for t in ("usage", "finding", "usage_bucket"))
+    monkeypatch.setenv("ANALYTICS_RETENTION", "on")
+    analytics.ensure_schema()
+    assert "toIntervalDay(14)" in _ttl(analytics, "usage")
+    assert "toIntervalDay(14)" in _ttl(analytics, "file_event")
+    assert "toIntervalDay(365)" in _ttl(analytics, "finding")
+    assert "toIntervalDay(365)" in _ttl(analytics, "settlement_line")
+    assert "toIntervalDay(56)" in _ttl(analytics, "usage_bucket")

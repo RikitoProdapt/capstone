@@ -7,14 +7,13 @@ collector は、付け替えの済んだ(完成した)ファイルだけを、�
 - `USG_*.csv` → `op.usage.csv`、`USG_*.dat` → `op.usage.fw`(キーはファイル名)、`STL_*.csv` → `op.settlement`
   (キーは見出しの行の相手先)。1行が1メッセージ。ヘッダ `line_no`(1始まり)。
 - Kafka の記録の時刻は、ファイルの時刻(inbox に届いた時刻)。取り込みはこれを「届いた時刻」にする。
-- 送り終えた(ブローカーが受け取った)ファイルは、アーカイブの場所の `<届いた日>/` に移す。送れなかったら移さず、
-  次の回にもう一度送る。送った後・移す前に落ちると、同じファイルをもう一度送る(取り込みと検査は、同じ record_id を
-  再送として扱う)。
-- 名前の分からないファイルは、アーカイブの場所の `rejected/` に移す(中身は送らない)。
-- アーカイブは `COLLECTOR_KEEP_DAYS` 日で消す。
+- 送り終えた(ブローカーが受け取った)ファイルは消す。中身は Kafka にあり、そこから取り込み・ストアへ進むので、
+  inbox に写しを残す理由がない。送れなかったら消さず、次の回にもう一度送る。送った後・消す前に落ちると、同じ
+  ファイルをもう一度送る(取り込みと検査は、同じ record_id を再送として扱う)。
+- 名前の分からないファイル・UTF-8 でないファイルは送らず、はじいた置き場(`COLLECTOR_REJECTED`)に移して残す。
+  中身はどこにも入っていないので、人が見て消す。
 
-環境変数: KAFKA_BOOTSTRAP, COLLECTOR_INBOX(inbox), COLLECTOR_ARCHIVE(アーカイブ), COLLECTOR_POLL_SECONDS(1),
-COLLECTOR_KEEP_DAYS(3)。
+環境変数: KAFKA_BOOTSTRAP, COLLECTOR_INBOX(inbox), COLLECTOR_REJECTED(はじいた置き場), COLLECTOR_POLL_SECONDS(1)。
 """
 from __future__ import annotations
 
@@ -100,7 +99,7 @@ class KafkaOut:
 def _move(path: Path, dest_dir: Path) -> None:
     dest_dir.mkdir(parents=True, exist_ok=True)
     target = dest_dir / path.name
-    if target.exists():  # 同じ名前がまた届いた(送り直し)。前のアーカイブを残し、番号を付けて置く
+    if target.exists():  # 同じ名前がまた届いた。前のものを残し、番号を付けて置く
         i = 1
         while (dest_dir / f"{path.name}.{i}").exists():
             i += 1
@@ -108,64 +107,46 @@ def _move(path: Path, dest_dir: Path) -> None:
     shutil.move(str(path), target)
 
 
-def collect_once(inbox: Path, archive: Path, out, limit: int = 1000) -> dict:
+def collect_once(inbox: Path, rejected: Path, out, limit: int = 1000) -> dict:
     """1回のポーリング。→ {files, lines, rejected, failed}"""
     res = {"files": 0, "lines": 0, "rejected": 0, "failed": 0}
     for f in landed(inbox)[:limit]:
         try:
             text = f.path.read_bytes().decode("utf-8")
         except UnicodeDecodeError:
-            _move(f.path, archive / "rejected")
+            _move(f.path, rejected)
             res["rejected"] += 1
-            log.warning("collector: %s は UTF-8 でない。控えの rejected に移した", f.name)
+            log.warning("collector: %s は UTF-8 でない。はじいた置き場に移した", f.name)
             continue
         except FileNotFoundError:
             continue
         lines = text.splitlines()
         r = route(f.name, lines)
         if r is None or not lines:
-            _move(f.path, archive / "rejected")
+            _move(f.path, rejected)
             res["rejected"] += 1
-            log.warning("collector: %s は知らない名前か空。控えの rejected に移した", f.name)
+            log.warning("collector: %s は知らない名前か空。はじいた置き場に移した", f.name)
             continue
         topic, key = r
         if not out.send_file(topic, key, lines, int(f.mtime * 1000)):
             res["failed"] += 1
             log.error("collector: %s を送れなかった。次の回にもう一度送る", f.name)
             break  # 届いた順を守るため、後のファイルは次の回に回す
-        _move(f.path, archive / time.strftime("%Y%m%d", time.gmtime(f.mtime)))
+        f.path.unlink(missing_ok=True)
         res["files"] += 1
         res["lines"] += len(lines)
     return res
 
 
-def prune(archive: Path, keep_days: int, now: float | None = None) -> int:
-    """アーカイブの日ごとの場所のうち、keep_days より古いものを消す。"""
-    cutoff = time.strftime("%Y%m%d", time.gmtime((now or time.time()) - keep_days * 86400))
-    n = 0
-    if not archive.exists():
-        return 0
-    for d in archive.iterdir():
-        if d.is_dir() and d.name.isdigit() and len(d.name) == 8 and d.name < cutoff:
-            shutil.rmtree(d)
-            n += 1
-    return n
-
-
-def run(inbox: Path, archive: Path, out, poll: float = 1.0, keep_days: int = 3,
-        stop: threading.Event | None = None) -> None:
+def run(inbox: Path, rejected: Path, out, poll: float = 1.0, stop: threading.Event | None = None) -> None:
     stop = stop or threading.Event()
-    last_prune = 0.0
     total = {"files": 0, "lines": 0}
     last_report = time.time()
     while not stop.is_set():
-        res = collect_once(inbox, archive, out)
+        res = collect_once(inbox, rejected, out)
         total["files"] += res["files"]
         total["lines"] += res["lines"]
         now = time.time()
-        if now - last_prune > 3600:
-            prune(archive, keep_days, now)
-            last_prune = now
         if now - last_report >= 60:
             log.info("collector: この1分で %d ファイル、%d 行を渡した", total["files"], total["lines"])
             total = {"files": 0, "lines": 0}
@@ -177,7 +158,7 @@ def run(inbox: Path, archive: Path, out, poll: float = 1.0, keep_days: int = 3,
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     inbox = Path(os.environ.get("COLLECTOR_INBOX", "/inbox"))
-    archive = Path(os.environ.get("COLLECTOR_ARCHIVE", "/archive"))
+    rejected = Path(os.environ.get("COLLECTOR_REJECTED", "/rejected"))
     inbox.mkdir(parents=True, exist_ok=True)
-    run(inbox, archive, KafkaOut(os.environ.get("KAFKA_BOOTSTRAP", "localhost:9092")),
-        float(os.environ.get("COLLECTOR_POLL_SECONDS", "1")), int(os.environ.get("COLLECTOR_KEEP_DAYS", "3")))
+    run(inbox, rejected, KafkaOut(os.environ.get("KAFKA_BOOTSTRAP", "localhost:9092")),
+        float(os.environ.get("COLLECTOR_POLL_SECONDS", "1")))
