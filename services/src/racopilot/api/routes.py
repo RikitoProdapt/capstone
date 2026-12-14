@@ -15,13 +15,13 @@ from racopilot.adjust import service as adjust
 from racopilot.adjust.scopes import incident_scopes
 from racopilot.analytics.base import MEASURES, SLICE_COLUMNS
 from racopilot.api import metrics
-from racopilot.api.core import ApiError, Deps, current_principal, idempotent
+from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_principal, idempotent, log
 from racopilot.api.ports import search_for
 from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, ConfirmIn,
                                    CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
                                    RoleIn, UnmaskIn)
 from racopilot.auth import service as auth_service
-from racopilot.auth.policy import (CIRCLE_BOUND_ROLES, ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
+from racopilot.auth.policy import (ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
                                    enforce_subscriber)
 from racopilot.copilot import tools as T
 from racopilot.vault.client import VaultUnavailable
@@ -30,8 +30,22 @@ SubToken = Annotated[str, Path(pattern=SUB_TOKEN_PATTERN)]
 IncidentId = Annotated[str, Path(pattern=ID_PATTERN)]
 Uuid = Annotated[str, Path(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
 UserId = Annotated[str, Path(pattern=USER_PATTERN)]
-INCIDENT_STATUSES = Literal["open", "confirmed", "mitigated", "closed", "merged"]
-ADJ_STATUSES = Literal["proposed", "approved", "rejected", "executed", "reconciled", "reversed"]
+INCIDENT_STATUSES = Literal["open", "confirmed", "mitigated", "closed", "merged", "cleared", "all"]
+ADJ_STATUSES = Literal["proposed", "approved", "rejected", "executed", "reconciled", "reversed", "failed"]
+
+
+# インシデントの影響の額。detector が書く `impact.measured`(検査結果から数えた分)があればそれ、無ければ、
+# 見積もりでないインシデントの上の階層の値。見積もりの分は `impact.estimate.amount_under`。
+_IMPACT_MEASURED = """COALESCE(
+    (impact #>> '{measured,amount_under}')::numeric + (impact #>> '{measured,amount_over}')::numeric,
+    CASE WHEN COALESCE((impact ->> 'estimated')::boolean, false) THEN 0
+         ELSE COALESCE((impact ->> 'amount_under')::numeric, 0) + COALESCE((impact ->> 'amount_over')::numeric, 0) END,
+    0)"""
+_IMPACT_ESTIMATED = """COALESCE((impact #>> '{estimate,amount_under}')::numeric
+                                + COALESCE((impact #>> '{estimate,amount_over}')::numeric, 0),
+    CASE WHEN COALESCE((impact ->> 'estimated')::boolean, false)
+         THEN COALESCE((impact ->> 'amount_under')::numeric, 0) + COALESCE((impact ->> 'amount_over')::numeric, 0)
+         ELSE 0 END, 0)"""
 
 
 def build_router(deps: Deps) -> APIRouter:
@@ -45,13 +59,12 @@ def build_router(deps: Deps) -> APIRouter:
     # ------------------------------------------------------------------ 認証
 
     @r.post("/auth/login")
-    def login(body: LoginIn) -> dict[str, Any]:
+    def login(request: Request, body: LoginIn) -> dict[str, Any]:
         try:
             with deps.pool.connection() as conn:
                 token, expires, principal = auth_service.login(conn, deps.jwt_key, body.user_id, body.password)
         except auth_service.AuthError as exc:
-            audit.write_now(deps.pool, actor=body.user_id, event="login", outcome="denied",
-                            detail={"reason": exc.reason})
+            audit_unauthenticated(deps, request, actor=body.user_id, event="login", detail={"reason": exc.reason})
             raise ApiError(401, "invalid_credentials", "利用者 ID かパスワードが違う") from None
         return {"access_token": token, "token_type": "Bearer", "expires_at": expires,
                 "user": auth_service.user_view(principal)}
@@ -83,13 +96,21 @@ def build_router(deps: Deps) -> APIRouter:
     def incidents(p: P, status: INCIDENT_STATUSES | None = None, limit: int = Query(50, ge=1, le=200),
                   offset: int = Query(0, ge=0, le=100000)) -> dict[str, Any]:
         enforce(p, "incident.read")
-        where, args = ("status = %s", [status]) if status else ("status <> 'merged'", [])
+        # 既定は、手を付けるもの(merged と cleared を除く)。cleared は、アラームが上流で全部消えたもの
+        if status == "all":
+            where, args = "true", []
+        elif status:
+            where, args = "status = %s", [status]
+        else:
+            where, args = "status NOT IN ('merged','cleared')", []
         with deps.pool.connection() as conn:
-            # 不正調査のメモ(restricted_notes)は一覧では読まない
+            # 不正調査のメモ(restricted_notes)は一覧では読まない。
+            # 並びは影響の大きい順: まず数えた額(取り漏れ+取りすぎ)、次に見積もりの額、同じなら新しい順
             rows = conn.execute(
                 f"""SELECT incident_id, status, merged_into, signature, title, opened_at, first_alarm_at, updated_at,
                            alarm_count, causes, impact, confirmed_cause FROM incident WHERE {where}
-                    ORDER BY first_alarm_at DESC, incident_id LIMIT %s OFFSET %s""",   # noqa: S608 条件の語は固定
+                    ORDER BY {_IMPACT_MEASURED} DESC, {_IMPACT_ESTIMATED} DESC, first_alarm_at DESC, incident_id
+                    LIMIT %s OFFSET %s""",   # noqa: S608 条件と並びの語は固定
                 (*args, limit, offset)).fetchall()
             total = conn.execute(f"SELECT count(*) AS n FROM incident WHERE {where}", args).fetchone()["n"]  # noqa: S608
         return {"items": [_incident_summary(x) for x in rows], "total": total, "limit": limit, "offset": offset}
@@ -271,15 +292,19 @@ def build_router(deps: Deps) -> APIRouter:
     # ------------------------------------------------------------------ 是正
 
     def _after_workflow(background: BackgroundTasks, adj: dict[str, Any]) -> None:
-        """承認がそろったら(または取り消しを頼まれたら)、executor に渡す。応答は待たせない。"""
-        if deps.executor is not None and (adj["status"] == "approved" or adj["reversal_requested"]):
+        """executor が進められる状態になったら渡す(承認がそろった、取り消しの承認がそろった、やり直し)。応答は待たせない。"""
+        reversal = adj.get("reversal") or {}
+        forward = not adj["needs_attention"] and (
+            adj["status"] == "approved" or (adj["status"] == "executed" and adj["item_states"]["pending"] > 0))
+        if deps.executor is not None and (forward or reversal.get("state") == "approved"):
             background.add_task(_run_executor, adj["adjustment_id"])
 
     def _run_executor(adjustment_id: str) -> None:
         try:
             deps.executor.run(adjustment_id)
-        except Exception:  # noqa: BLE001, S110  # nosec B110 状態は置き場にあり、executor が続きから進める。監査記録は executor が書く
-            pass
+        except Exception as exc:  # noqa: BLE001 状態は置き場にあり、続きから進められる。監査記録は executor が書いている
+            log.warning("是正の実行が止まった(監査記録 adjustment_execution_failed を見る): %s %s",
+                        adjustment_id, type(exc).__name__)
 
     def _workflow(fn) -> tuple[int, Any]:
         try:
@@ -332,20 +357,46 @@ def build_router(deps: Deps) -> APIRouter:
         return idempotent(deps, request, p, body.model_dump(), lambda: _workflow(
             lambda conn: (200, adjust.reject(conn, p, adjustment_id, body.comment))))
 
-    @r.post("/adjustments/{adjustment_id}/reverse")
-    def reverse(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
-                body: ReverseIn) -> JSONResponse:
-        enforce(p, "adjustment.reverse", object_type="adjustment", object_id=adjustment_id)
-
+    def _workflow_action(request: Request, background: BackgroundTasks, p: Principal, body: Any, status: int,
+                         fn) -> JSONResponse:
         def run() -> tuple[int, Any]:
-            status, adj = _workflow(
-                lambda conn: (202, adjust.request_reversal(conn, p, adjustment_id, body.reason)))
+            code, adj = _workflow(lambda conn: (status, fn(conn)))
             _after_workflow(background, adj)
-            return status, adj
+            return code, adj
 
         response = idempotent(deps, request, p, body.model_dump(), run)
         response.background = background
         return response
+
+    @r.post("/adjustments/{adjustment_id}/reverse")
+    def reverse(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
+                body: ReverseIn) -> JSONResponse:
+        """取り消しの依頼。これだけでは何も動かない(承認は /reverse/approve)。"""
+        enforce(p, "adjustment.reverse", object_type="adjustment", object_id=adjustment_id)
+        return _workflow_action(request, background, p, body, 202,
+                                lambda conn: adjust.request_reversal(conn, p, adjustment_id, body.reason))
+
+    @r.post("/adjustments/{adjustment_id}/reverse/approve")
+    def reverse_approve(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
+                        body: DecisionIn) -> JSONResponse:
+        enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
+        return _workflow_action(request, background, p, body, 200,
+                                lambda conn: adjust.approve_reversal(conn, p, adjustment_id, body.comment))
+
+    @r.post("/adjustments/{adjustment_id}/reverse/reject")
+    def reverse_reject(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
+                       body: DecisionIn) -> JSONResponse:
+        enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
+        return _workflow_action(request, background, p, body, 200,
+                                lambda conn: adjust.reject_reversal(conn, p, adjustment_id, body.comment))
+
+    @r.post("/adjustments/{adjustment_id}/retry")
+    def retry(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
+              body: DecisionIn) -> JSONResponse:
+        """失敗した対象を、もう一度 executor に送らせる(承認の役割を持つ人だけ)。"""
+        enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
+        return _workflow_action(request, background, p, body, 202,
+                                lambda conn: adjust.retry(conn, p, adjustment_id, body.comment))
 
     # ------------------------------------------------------------------ マスクの解除
 
@@ -356,11 +407,14 @@ def build_router(deps: Deps) -> APIRouter:
         if not p.has("unmask"):
             raise Denied("unmask", "entitlement_missing", "token", body.token, deny)
         if SUB_TOKEN_RE.match(body.token):
+            # 解除できるのは、請求を読める相手だけ(partner / retail は、unmask を持っていても加入者を解除できない)
+            if not p.has("subscriber.bill"):
+                raise Denied("unmask", "outside_role_scope", "token", body.token, deny)
             try:
                 enforce_subscriber(p, "unmask", body.token, deps.analytics.subscriber_circle(body.token))
             except Denied as exc:
                 raise Denied("unmask", exc.reason, "token", body.token, deny) from None
-        elif p.roles & CIRCLE_BOUND_ROLES and not p.has("incident.read"):
+        elif not p.has("incident.read"):       # 加入者でないトークン(装置、セル、IMSI など)は、インシデントを読める役割だけ
             raise Denied("unmask", "token_kind_not_allowed", "token", body.token, deny)
         if deps.vault is None:
             raise ApiError(503, "vault_unavailable", "保管庫につながっていない")
@@ -441,13 +495,25 @@ def build_router(deps: Deps) -> APIRouter:
                 f"""SELECT seq, at, actor, actor_roles, event, outcome, object_type, object_id, detail, trace_id,
                            row_hash FROM audit_log WHERE {' AND '.join(where)} ORDER BY seq DESC LIMIT %s""",  # noqa: S608
                 (*args, limit)).fetchall()
+        audit.write_now(deps.pool, actor=p.user_id, roles=p.roles, event="audit_viewed", outcome="allowed",
+                        object_type="audit_log", detail={"filters": {k: v for k, v in (
+                            ("event", event), ("actor", actor), ("outcome", outcome), ("object_id", object_id),
+                            ("trace_id", trace_id), ("before_seq", before_seq)) if v is not None}, "rows": len(rows)})
         return {"items": rows, "next_before_seq": rows[-1]["seq"] if len(rows) == limit else None}
 
     @r.get("/audit/verify")
-    def audit_verify(p: P) -> dict[str, Any]:
+    def audit_verify(p: P, anchor_seq: int | None = Query(None, ge=1),
+                     anchor_hash: str | None = Query(None, pattern=r"^[0-9a-f]{64}$")) -> dict[str, Any]:
+        """鎖を先頭から確かめる。`anchor_seq` と `anchor_hash`(ログに出ていた控え)を渡すと、その行が残っているかも見る。"""
         enforce(p, "audit.read")
+        if (anchor_seq is None) != (anchor_hash is None):
+            raise ApiError(422, "validation_error", "anchor_seq と anchor_hash は両方渡す")
         with deps.pool.connection() as conn:
-            return audit.verify_chain(conn)
+            out = audit.verify_chain(conn, anchor_seq, anchor_hash)
+        audit.write_now(deps.pool, actor=p.user_id, roles=p.roles, event="audit_viewed", outcome="allowed",
+                        object_type="audit_log", detail={"action": "verify", "ok": out["ok"],
+                                                         "head_seq": out["head_seq"], "anchor_ok": out["anchor_ok"]})
+        return out
 
     @r.post("/admin/users/{user_id}/roles")
     def grant_role(request: Request, p: P, user_id: UserId, body: RoleIn) -> JSONResponse:
@@ -497,9 +563,11 @@ def build_router(deps: Deps) -> APIRouter:
             spans = conn.execute(
                 """SELECT span_id, parent, name, started_at, ended_at, attrs FROM trace_span
                    WHERE trace_id = %s ORDER BY started_at, span_id LIMIT 2000""", (trace_id,)).fetchall()
+            # trace id は呼ぶ側が決められる値。監査記録の行は、監査記録を読める人(audit.read)にだけ返す
+            may_see_audit = p.has("audit.read")
             events = conn.execute(
                 """SELECT seq, at, actor, event, outcome, object_type, object_id FROM audit_log
-                   WHERE trace_id = %s ORDER BY seq LIMIT 500""", (trace_id,)).fetchall()
+                   WHERE trace_id = %s ORDER BY seq LIMIT 500""", (trace_id,)).fetchall() if may_see_audit else []
             calls = conn.execute(
                 """SELECT call_id, at, purpose, model, input_tokens, output_tokens, cost_usd, latency_ms, outcome
                    FROM llm_call WHERE trace_id = %s ORDER BY call_id LIMIT 500""", (trace_id,)).fetchall()
@@ -515,7 +583,10 @@ def build_router(deps: Deps) -> APIRouter:
             out_spans.append({"span_id": own_id, "parent": x["parent"], "name": x["name"],
                               "started_at": x["started_at"], "ended_at": x["ended_at"], "duration_ms": duration,
                               "attrs": attrs})
-        return {"trace_id": trace_id, "spans": out_spans, "audit": events,
+        audit.write_now(deps.pool, actor=p.user_id, roles=p.roles, event="audit_viewed", outcome="allowed",
+                        object_type="trace", object_id=trace_id,
+                        detail={"spans": len(spans), "audit_rows": len(events) if may_see_audit else None})
+        return {"trace_id": trace_id, "spans": out_spans, "audit": events if may_see_audit else None,
                 "llm_calls": [{**c, "cost_usd": float(c["cost_usd"]) if c["cost_usd"] is not None else None}
                               for c in calls]}
 

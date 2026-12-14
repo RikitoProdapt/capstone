@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -23,7 +25,14 @@ EVENTS = (
     "approval_rejected", "adjustment_executed", "adjustment_reconciled", "adjustment_reversed",
     "adjustment_execution_failed", "reversal_requested", "leakage_blocked", "injection_blocked",
     "role_granted", "role_revoked", "session_revoked", "incident_confirmed", "audit_viewed",
+    "adjustment_batch_executed", "adjustment_retry_requested", "reversal_approved", "reversal_rejected",
 )
+# 鎖の外に置く控え。この行数ごとに、先頭(いちばん新しい行)の seq とハッシュをアプリのログに出す。
+# 鎖だけでは、末尾の行をまとめて消されても気づけない。ログ(別の置き場に集める)に残った控えと
+# `verify_chain(anchor_seq, anchor_hash)` を突き合わせると分かる。控えの間隔より新しい分の末尾の削除は分からない。
+ANCHOR_EVERY = max(1, int(os.environ.get("AUDIT_ANCHOR_EVERY", "50")))
+anchor_log = logging.getLogger("racopilot.audit.anchor")
+anchor_log.setLevel(logging.INFO)      # LOG_LEVEL を上げても、控えは出す
 
 
 def _canonical(at: datetime, actor: str, roles: list[str], event: str, outcome: str,
@@ -68,7 +77,10 @@ def write(conn, *, actor: str, event: str, outcome: str, roles: Iterable[str] = 
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING seq""",
         (at, actor, role_list, event, outcome, object_type, object_id, Jsonb(clean), trace_id,
          prev_hash, row_hash)).fetchone()
-    return row["seq"] if isinstance(row, dict) else row[0]
+    seq = row["seq"] if isinstance(row, dict) else row[0]
+    if seq % ANCHOR_EVERY == 0:
+        anchor_log.info("audit anchor seq=%d row_hash=%s", seq, row_hash)
+    return seq
 
 
 def write_now(pool, **kwargs: Any) -> int:
@@ -77,10 +89,16 @@ def write_now(pool, **kwargs: Any) -> int:
         return write(conn, **kwargs)
 
 
-def verify_chain(conn) -> dict[str, Any]:
-    """先頭から順にハッシュを計算し直す。合わない最初の行の seq を返す。"""
+def verify_chain(conn, anchor_seq: int | None = None, anchor_hash: str | None = None) -> dict[str, Any]:
+    """先頭から順にハッシュを計算し直す。合わない最初の行の seq を返す。
+
+    `anchor_seq` と `anchor_hash`(前にログに出した控え)を渡すと、その行がいまも同じハッシュで残っているかも見る
+    (`anchor_ok`)。末尾の行を消された場合は、控えの行が無くなるので False になる。
+    """
     prev = GENESIS_HASH
     count = 0
+    last_seq = None
+    anchor_ok: bool | None = None if anchor_seq is None else False
     cur = conn.execute("""SELECT seq, at, actor, actor_roles, event, outcome, object_type, object_id, detail,
                                  trace_id, prev_hash, row_hash FROM audit_log ORDER BY seq""")
     for r in cur:
@@ -89,6 +107,10 @@ def verify_chain(conn) -> dict[str, Any]:
                                           r["outcome"], r["object_type"], r["object_id"], r["detail"],
                                           r["trace_id"]))
         if r["prev_hash"] != prev or r["row_hash"] != expected:
-            return {"ok": False, "rows": count, "broken_at_seq": r["seq"]}
-        prev = r["row_hash"]
-    return {"ok": True, "rows": count, "broken_at_seq": None, "head_hash": prev}
+            return {"ok": False, "rows": count, "broken_at_seq": r["seq"], "head_seq": None, "head_hash": None,
+                    "anchor_ok": False if anchor_seq is not None else None}
+        prev, last_seq = r["row_hash"], r["seq"]
+        if anchor_seq is not None and r["seq"] == anchor_seq:
+            anchor_ok = r["row_hash"] == anchor_hash
+    return {"ok": True, "rows": count, "broken_at_seq": None, "head_seq": last_seq, "head_hash": prev,
+            "anchor_ok": anchor_ok}

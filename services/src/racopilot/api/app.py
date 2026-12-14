@@ -24,7 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from racopilot import db, tracing
-from racopilot.api.core import FORBIDDEN_MESSAGE, ApiError, Deps, audit_denied, error_response
+from racopilot.api.core import BodyTooLarge, FORBIDDEN_MESSAGE, ApiError, Deps, audit_denied, error_response
 from racopilot.api.routes import build_router
 from racopilot.auth.policy import Denied
 from racopilot.config import Settings, read_key
@@ -53,8 +53,18 @@ class RequestContextMiddleware:
         tracing.set_trace(trace_id, span_id)
         started_at, t0 = datetime.now(timezone.utc), time.monotonic()
         status = {"code": 500}
+        over = {"hit": False, "answered": False}
 
         async def send_wrapper(message):
+            if over["hit"] and not over.get("ours"):
+                # 本文が上限を超えた。アプリの側の応答(本文を読めなかった、という 400)は捨て、413 を1回だけ返す
+                if not over["answered"]:
+                    over["answered"] = over["ours"] = True
+                    try:
+                        await error_response(413, "payload_too_large", "本文が大きすぎる")(scope, receive, send_wrapper)
+                    finally:
+                        over["ours"] = False
+                return
             if message["type"] == "http.response.start":
                 status["code"] = message["status"]
                 message.setdefault("headers", [])
@@ -72,7 +82,20 @@ class RequestContextMiddleware:
                 response = error_response(413, "payload_too_large", "本文が大きすぎる")
                 await response(scope, receive, send_wrapper)
             else:
-                await self.app(scope, receive, send_wrapper)
+                received = 0
+
+                async def limited_receive():
+                    # 読みながら数える。Content-Length の無い(chunked の)本文にも上限が効く
+                    nonlocal received
+                    message = await receive()
+                    if message["type"] == "http.request":
+                        received += len(message.get("body") or b"")
+                        if received > MAX_BODY_BYTES:
+                            over["hit"] = True
+                            raise BodyTooLarge()
+                    return message
+
+                await self.app(scope, limited_receive, send_wrapper)
         finally:
             route = scope.get("route")
             template = getattr(route, "path", None) or "(unmatched)"
@@ -188,6 +211,10 @@ def _install_error_handlers(app: FastAPI, deps: Deps) -> None:
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError):
         return error_response(exc.status, exc.code, exc.message, exc.fields)
+
+    @app.exception_handler(BodyTooLarge)
+    async def _too_large(_: Request, __: BodyTooLarge):
+        return error_response(413, "payload_too_large", "本文が大きすぎる")
 
     @app.exception_handler(Denied)
     async def _denied(request: Request, exc: Denied):

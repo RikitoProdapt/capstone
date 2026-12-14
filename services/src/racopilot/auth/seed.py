@@ -27,7 +27,9 @@ DEMO_USERS: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...], str | None, 
     ("fraud1", "Fraud investigator", ("fraud_investigator",), ("unmask",), None, None),
     ("ops1", "Approver (operations) 1", ("approver_ops",), (), None, None),
     ("ops2", "Approver (operations) 2", ("approver_ops",), (), None, None),
-    ("fin1", "Approver (finance)", ("approver_finance",), (), None, None),
+    ("fin1", "Approver (finance) 1", ("approver_finance",), (), None, None),
+    # 取り消しは「依頼した本人を除く」同じ役割の承認が要る。finance が依頼したときに承認できる2人目
+    ("fin2", "Approver (finance) 2", ("approver_finance",), (), None, None),
     ("secadmin", "Security admin", ("security_admin",), (), None, None),
 )
 

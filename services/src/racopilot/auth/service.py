@@ -10,7 +10,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
 from racopilot import audit
-from racopilot.auth.policy import ROLES, Principal
+from racopilot.auth.policy import Denied, ROLES, Principal
 
 SESSION_HOURS = 8
 _ALG = "HS256"
@@ -108,6 +108,8 @@ def logout(conn, principal: Principal) -> None:
 def grant_role(conn, actor: Principal, user_id: str, role: str) -> bool:
     if role not in ROLES:
         raise ValueError("unknown role")
+    if user_id == actor.user_id:       # 自分に役割を足すことはできない(別の security_admin が行う)
+        raise Denied("role.manage", "self_grant", "user", user_id, {"role": role})
     if not conn.execute("SELECT 1 FROM app_user WHERE user_id=%s", (user_id,)).fetchone():
         return False
     conn.execute("INSERT INTO user_role (user_id, role) VALUES (%s,%s) ON CONFLICT DO NOTHING", (user_id, role))

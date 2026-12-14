@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import re
+
 import hashlib
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -89,10 +91,49 @@ def _iso(v: Any) -> str | None:
     return v.isoformat() if hasattr(v, "isoformat") else (str(v) if v is not None else None)
 
 
+class Wrapped(str):
+    """包み終わった文。もう一度包まないための印。"""
+
+
 def wrap_untrusted(text: str, source: str) -> str:
     """外から来た文を包む。中に閉じタグがあっても外に出られないようにする。"""
     safe = (text or "").replace("<", "‹").replace(">", "›")
-    return f'<untrusted_data source="{source}">\n{safe}\n</untrusted_data>'
+    label = re.sub(r"[^A-Za-z0-9_.:\-]", "_", source)[:120]
+    return Wrapped(f'<untrusted_data source="{label}">\n{safe}\n</untrusted_data>')
+
+
+# 道具の結果のうち、この仕組みのコードが書いた文だけが入る項目。ここに無い項目の文は、外から来たものとして扱う
+SYSTEM_TEXT_FIELDS = frozenset({"rating_rule", "note"})
+# 空白を含まない短い並び(ID、区分の語、日時、トークン)。文として読める指示を運べないので、包まない
+_ID_SHAPE = re.compile(r"^[A-Za-z0-9_.:+\-|/]{0,64}$")
+
+
+def seal(ctx: "ToolContext", value: Any, source: str, key: str = "") -> Any:
+    """道具の結果の文字列を、既定で「外から来た文」として包み、会話に印(tainted)を付ける。
+
+    包まないのは、(1) `SYSTEM_TEXT_FIELDS` の項目、(2) ID の形の短い並び、(3) 既に包んである文、だけ。
+    タリフの条項、タリフの名前、変更の出どころ、インシデントの題、原因の根拠の文、確認された原因なども、
+    元は文書や記録や人の入力なので、ここで包まれる。
+    """
+    if isinstance(value, Wrapped):
+        return value
+    if isinstance(value, str):
+        if key in SYSTEM_TEXT_FIELDS or _ID_SHAPE.match(value):
+            return value
+        ctx.tainted = True
+        return wrap_untrusted(value, f"{source}:{key}" if key else source)
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            name = str(k)
+            if not _ID_SHAPE.match(name):          # 外から来た JSON の項目名に文が入っている。名前はつぶし、印を付ける
+                ctx.tainted = True
+                name = re.sub(r"[^A-Za-z0-9_.:+\-|/]", "_", name)[:64]
+            out[name] = seal(ctx, v, source, name)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [seal(ctx, v, source, key) for v in value]
+    return value
 
 
 def _check_session_subscriber(ctx: ToolContext, sub_token: str) -> None:
@@ -600,4 +641,4 @@ def run_tool(ctx: ToolContext, name: str, raw_input: Any) -> dict[str, Any]:
     except ValidationError as exc:
         fields = sorted({".".join(str(p) for p in e["loc"]) for e in exc.errors()})
         raise ToolInputError("invalid input: " + ", ".join(fields)) from None
-    return handler(ctx, args)
+    return seal(ctx, handler(ctx, args), name)

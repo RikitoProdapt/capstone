@@ -32,7 +32,8 @@ PERMISSIONS: dict[str, frozenset[str]] = {k: frozenset(v) for k, v in {
     "adjustment.read": _ANALYSTS | _APPROVERS | {"care_agent"},
     "adjustment.read_all": _ANALYSTS | _APPROVERS,
     "adjustment.approve": _APPROVERS,
-    "adjustment.reverse": _APPROVERS,
+    # 取り消しの「依頼」。依頼だけでは何も動かない。実行には adjustment.approve を持つ別の人の承認が要る
+    "adjustment.reverse": _ANALYSTS | _APPROVERS,
     "copilot.incident": _ANALYSTS,
     "copilot.subscriber": _ANALYSTS | {"care_agent", "partner_agent", "retail_agent"},
     "audit.read": {"security_admin"},

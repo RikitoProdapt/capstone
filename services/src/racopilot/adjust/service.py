@@ -2,17 +2,22 @@
 
     proposed → approved | rejected
     approved → executed → reconciled → reversed
+    approved → failed            (OCS が断り、何も実行されなかった。ここで終わり)
+    executed → reversed          (一部だけ実行できた補償を、実行できた分について取り消す)
 
 - 提案した本人は承認できない。
 - 一括の補償と料金の巻き戻しは、approver_ops と approver_finance の2人(別の人)が要る。
+- 取り消しも、元の是正と同じ承認が要る(同じ役割、別々の人、依頼した本人は承認できない、上限は取り消す額に効く)。
+  依頼(`request_reversal`)だけでは何も動かない。承認がそろって初めて executor が OCS に取り消しを送る。
 - 役割ごとの上限は approval_limit の表から読む。行が無い組み合わせはできない。
+  1加入者あたりの上限は、同じインシデントの、生きている(却下・取り消し・失敗でない)ほかの補償と合わせた額に効く。
 - すべての段階を監査記録に書く。拒否(Denied)は API の側が別の接続で監査記録に書く。
 """
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -24,12 +29,14 @@ from racopilot.auth.policy import SUB_TOKEN_RE, Denied, Principal, enforce, enfo
 
 TRANSITIONS: dict[str, frozenset[str]] = {
     "proposed": frozenset({"approved", "rejected"}),
-    "approved": frozenset({"executed"}),
+    "approved": frozenset({"executed", "failed"}),
     "rejected": frozenset(),
-    "executed": frozenset({"reconciled"}),
+    "executed": frozenset({"reconciled", "reversed"}),
     "reconciled": frozenset({"reversed"}),
     "reversed": frozenset(),
+    "failed": frozenset(),
 }
+DEAD_STATUSES = ("rejected", "reversed", "failed")       # 補償として生きていない状態
 APPROVER_ROLES = ("approver_ops", "approver_finance")
 BATCH_SIZE = 500
 MAX_BULK_SUBSCRIBERS = 200_000
@@ -100,9 +107,29 @@ def _check_limit(conn, principal: Principal, action: str, row_or_kind: Any, scop
     return ok
 
 
-def _max_item_amount(conn, adjustment_id: str) -> Decimal:
-    row = conn.execute("SELECT COALESCE(max(amount),0) AS m FROM adjustment_item WHERE adjustment_id=%s",
-                       (adjustment_id,)).fetchone()
+_LIVE_OTHERS = """
+    SELECT i2.sub_token, sum(i2.amount) AS s, array_agg(DISTINCT a2.adjustment_id::text) AS ids
+    FROM adjustment_item i2 JOIN adjustment a2 USING (adjustment_id)
+    WHERE a2.kind = 'credit' AND a2.status <> ALL(%(dead)s) AND i2.state NOT IN ('failed','reversed')
+      AND a2.incident_id IS NOT DISTINCT FROM %(incident)s AND a2.adjustment_id::text <> %(self)s
+"""
+
+
+def _live_credits(conn, incident_id: str | None, tokens: list[str]) -> dict[str, tuple[Decimal, list[str]]]:
+    """同じインシデント(インシデントなしどうしも同じ扱い)の、生きている補償。加入者 -> (合計, 是正の ID)。"""
+    rows = conn.execute(
+        _LIVE_OTHERS + " AND i2.sub_token = ANY(%(tokens)s) GROUP BY i2.sub_token",
+        {"dead": list(DEAD_STATUSES), "incident": incident_id, "self": "", "tokens": tokens}).fetchall()
+    return {r["sub_token"]: (Decimal(r["s"]), list(r["ids"])) for r in rows}
+
+
+def _max_item_amount(conn, adjustment_id: str, incident_id: str | None = None) -> Decimal:
+    """1加入者あたりの額の最大。同じインシデントの生きているほかの補償を足した額で見る(小分けで上限をくぐれない)。"""
+    row = conn.execute(
+        f"""SELECT COALESCE(max(i.amount + COALESCE(o.s, 0)), 0) AS m
+            FROM adjustment_item i LEFT JOIN ({_LIVE_OTHERS} GROUP BY i2.sub_token) o USING (sub_token)
+            WHERE i.adjustment_id::text = %(self)s""",   # noqa: S608 固定の文
+        {"dead": list(DEAD_STATUSES), "incident": incident_id, "self": str(adjustment_id)}).fetchone()
     return Decimal(row["m"])
 
 
@@ -151,6 +178,16 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
             raise WorkflowError("unknown_tariff", "このタリフの記録が無い", 404)
         if p.incident_id:
             _require_incident(conn, p.incident_id)
+        # 巻き戻し先は、記録にある設定の版だけ(実行のときに OCS に断られる提案を作らせない)
+        versions = {r["version"] for r in conn.execute(
+            "SELECT version FROM tariff_change WHERE tariff_id=%s AND kind IN ('config_release','rollback')",
+            (p.tariff_id,))}
+        # 記録は、ログに出た版の切り替えから作る。それより前の版は行が無いことがあるので、
+        # 番号が整数で、記録にあるいちばん新しい版より小さい番号も「あった版」とみなす
+        numbered = [int(v) for v in versions if v.isdigit()]
+        earlier = p.to_version.isdigit() and numbered and 1 <= int(p.to_version) < max(numbered)
+        if p.to_version not in versions and not earlier:
+            raise WorkflowError("unknown_tariff_version", "このタリフに、その設定の版の記録が無い", 422)
         params.update(tariff_id=p.tariff_id, to_version=p.to_version)
     elif p.kind == "settlement_hold" and p.scope == "single":
         if not p.partner_id or not p.usage_date:
@@ -163,6 +200,17 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
 
     total = sum((a for _, a in items), Decimal("0"))
     per_sub = max((a for _, a in items), default=Decimal("0"))
+    if p.kind == "credit":
+        # 同じインシデントの補償の提案は1本に並べる(同時に2つ出して、互いを見ずに通るのを防ぐ)
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("credit:" + (p.incident_id or "-"),))
+        live = _live_credits(conn, p.incident_id, [t for t, _ in items])
+        if live:
+            others = sorted({i for _, ids in live.values() for i in ids})
+            if p.scope == "bulk":
+                raise WorkflowError("overlapping_adjustment",
+                                    "同じインシデントの同じ加入者に、生きている補償が既にある: " + ", ".join(others[:5]), 409)
+            params["overlaps_with"] = others           # 単発は通すが、重なりを見せ、上限は合計で見る
+            per_sub = max(a + live.get(t, (Decimal("0"), []))[0] for t, a in items)
     _check_limit(conn, principal, "propose", p.kind, p.scope, per_sub, total)
 
     adjustment_id = str(uuid.uuid4())
@@ -225,7 +273,8 @@ def approve(conn, principal: Principal, adjustment_id: str, comment: str = "") -
     if any(d["approver"] == principal.user_id for d in decided):
         raise Denied("adjustment.approve", "already_approved_by_same_person", "adjustment", adjustment_id)
     within = _check_limit(conn, principal, "approve", row["kind"], row["scope"],
-                          _max_item_amount(conn, adjustment_id), Decimal(row["total_amount"]), adjustment_id)
+                          _max_item_amount(conn, adjustment_id, row["incident_id"]), Decimal(row["total_amount"]),
+                          adjustment_id)
     needed = required_roles(row["kind"], row["scope"])
     have = {d["role"] for d in decided}
     if needed:
@@ -260,7 +309,7 @@ def reject(conn, principal: Principal, adjustment_id: str, comment: str = "") ->
     if row["status"] != "proposed":
         raise WorkflowError("illegal_transition", f"{row['status']} の是正は却下できない", 409)
     within = _check_limit(conn, principal, "approve", row["kind"], row["scope"],
-                          _max_item_amount(conn, adjustment_id), Decimal(row["total_amount"]), adjustment_id)
+                          _max_item_amount(conn, adjustment_id, row["incident_id"]), Decimal(row["total_amount"]), adjustment_id)
     conn.execute(
         """INSERT INTO adjustment_approval (adjustment_id, approver, role, decision, comment)
            VALUES (%s,%s,%s,'rejected',%s)
@@ -273,21 +322,135 @@ def reject(conn, principal: Principal, adjustment_id: str, comment: str = "") ->
     return get(conn, adjustment_id)
 
 
+# --- 取り消し(依頼 → 承認 → executor が実行) ---
+
+def _reversible_amounts(conn, row: dict[str, Any]) -> tuple[Decimal, Decimal]:
+    """取り消す額の (1加入者あたりの最大, 合計)。補償は実行できた分だけ。補償でなければ 0。"""
+    if row["kind"] != "credit":
+        return Decimal("0"), Decimal("0")
+    r = conn.execute("SELECT COALESCE(max(amount),0) AS m, COALESCE(sum(amount),0) AS s FROM adjustment_item"
+                     " WHERE adjustment_id=%s AND state='done'", (row["adjustment_id"],)).fetchone()
+    return Decimal(r["m"]), Decimal(r["s"])
+
+
 def request_reversal(conn, principal: Principal, adjustment_id: str, reason: str) -> dict[str, Any]:
-    """取り消しを依頼する。実際に OCS へ取り消しを送るのは executor で、終わると reversed になる。"""
+    """取り消しを依頼する。これだけでは何も動かない。元の是正と同じ承認がそろうと、executor が OCS に送る。"""
     enforce(principal, "adjustment.reverse", object_type="adjustment", object_id=adjustment_id)
     row = _lock(conn, adjustment_id)
     if "reversed" not in TRANSITIONS[row["status"]]:
         raise WorkflowError("illegal_transition", f"{row['status']} の是正は取り消せない", 409)
+    if row["status"] == "executed":
+        # 突き合わせが済んでいないもの。取り消せるのは、一部だけ実行できた補償(実行できた分)に限る
+        _, done_total = _reversible_amounts(conn, row)
+        if row["kind"] != "credit" or done_total <= 0:
+            raise WorkflowError("illegal_transition", "executed の是正で取り消せるのは、実行できた分のある補償だけ", 409)
     params = dict(row["params"] or {})
     if params.get("_reversal"):
         raise WorkflowError("reversal_in_progress", "取り消しは既に依頼されている", 409)
-    params["_reversal"] = {"requested_by": principal.user_id, "reason": reason,
-                           "trace_id": tracing.current_trace_id()}
+    params["_reversal"] = {"state": "requested", "requested_by": principal.user_id, "reason": reason,
+                           "trace_id": tracing.current_trace_id(), "approvals": []}
+    params.pop("_reversal_failed", None)
     conn.execute("UPDATE adjustment SET params=%s, updated_at=now() WHERE adjustment_id=%s",
                  (Jsonb(params), adjustment_id))
     audit.write(conn, actor=principal.user_id, roles=principal.roles, event="reversal_requested",
                 outcome="allowed", object_type="adjustment", object_id=adjustment_id, detail={"reason": reason})
+    return get(conn, adjustment_id)
+
+
+def _pending_reversal(row: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    params = dict(row["params"] or {})
+    reversal = params.get("_reversal")
+    if not reversal or reversal.get("state") != "requested":
+        raise WorkflowError("illegal_transition", "承認を待っている取り消しの依頼が無い", 409)
+    return params, dict(reversal)
+
+
+def approve_reversal(conn, principal: Principal, adjustment_id: str, comment: str = "") -> dict[str, Any]:
+    enforce(principal, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
+    row = _lock(conn, adjustment_id)
+    params, reversal = _pending_reversal(row)
+    if reversal.get("requested_by") == principal.user_id:
+        raise Denied("adjustment.approve", "self_approval", "adjustment", adjustment_id, {"what": "reversal"})
+    approvals = list(reversal.get("approvals") or [])
+    if any(a["approver"] == principal.user_id for a in approvals):
+        raise Denied("adjustment.approve", "already_approved_by_same_person", "adjustment", adjustment_id,
+                     {"what": "reversal"})
+    per_sub, total = _reversible_amounts(conn, row)
+    within = _check_limit(conn, principal, "approve", row["kind"], row["scope"], per_sub, total, adjustment_id)
+    needed = required_roles(row["kind"], row["scope"])
+    have = {a["role"] for a in approvals}
+    if needed:
+        usable = [r for r in needed if r in within and r not in have]
+        if not usable:
+            raise Denied("adjustment.approve", "role_already_covered", "adjustment", adjustment_id,
+                         {"what": "reversal", "missing": [r for r in needed if r not in have]})
+        role = usable[0]
+    else:
+        role = within[0]
+    approvals.append({"approver": principal.user_id, "role": role, "comment": comment,
+                      "decided_at": datetime.now(timezone.utc).isoformat()})
+    have.add(role)
+    missing = [r for r in needed if r not in have]
+    reversal["approvals"] = approvals
+    if not missing:
+        reversal["state"] = "approved"
+        reversal["trace_id"] = tracing.current_trace_id() or reversal.get("trace_id")
+    params["_reversal"] = reversal
+    conn.execute("UPDATE adjustment SET params=%s, updated_at=now() WHERE adjustment_id=%s",
+                 (Jsonb(params), adjustment_id))
+    audit.write(conn, actor=principal.user_id, roles=principal.roles, event="reversal_approved",
+                outcome="allowed", object_type="adjustment", object_id=adjustment_id,
+                detail={"as_role": role, "still_missing": missing, "amount": str(total)})
+    if not missing:
+        conn.execute("SELECT pg_notify(%s, %s)", (NOTIFY_CHANNEL, adjustment_id))
+    return get(conn, adjustment_id)
+
+
+def reject_reversal(conn, principal: Principal, adjustment_id: str, comment: str = "") -> dict[str, Any]:
+    """取り消しの依頼を却下する。是正は元の状態のまま残る。"""
+    enforce(principal, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
+    row = _lock(conn, adjustment_id)
+    params, reversal = _pending_reversal(row)
+    per_sub, total = _reversible_amounts(conn, row)
+    within = _check_limit(conn, principal, "approve", row["kind"], row["scope"], per_sub, total, adjustment_id)
+    params.pop("_reversal", None)
+    conn.execute("UPDATE adjustment SET params=%s, updated_at=now() WHERE adjustment_id=%s",
+                 (Jsonb(params), adjustment_id))
+    audit.write(conn, actor=principal.user_id, roles=principal.roles, event="reversal_rejected",
+                outcome="allowed", object_type="adjustment", object_id=adjustment_id,
+                detail={"as_role": within[0], "requested_by": reversal.get("requested_by"), "comment": comment})
+    return get(conn, adjustment_id)
+
+
+# --- やり直し(失敗した分を、もう一度送る) ---
+
+def retry(conn, principal: Principal, adjustment_id: str, comment: str = "") -> dict[str, Any]:
+    """失敗した補償の対象を、もう一度 executor に送らせる。承認の役割を持つ人が、明示して行う。
+
+    OCS のキーは是正と加入者で決まるので、前に実は届いていた分が2回足されることは無い。
+    実行が止まって人の確認を待っている是正(`needs_attention`)の再開にも使う。
+    """
+    enforce(principal, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
+    row = _lock(conn, adjustment_id)
+    params = dict(row["params"] or {})
+    failed = conn.execute("SELECT count(*) AS n FROM adjustment_item WHERE adjustment_id=%s AND state='failed'",
+                          (adjustment_id,)).fetchone()["n"]
+    if row["status"] not in ("approved", "executed") or not (failed or params.get("_attention")):
+        raise WorkflowError("illegal_transition", "やり直す対象が無い", 409)
+    if params.get("_reversal"):
+        raise WorkflowError("reversal_in_progress", "取り消しの依頼がある間は、やり直せない", 409)
+    _check_limit(conn, principal, "approve", row["kind"], row["scope"],
+                 _max_item_amount(conn, adjustment_id, row["incident_id"]), Decimal(row["total_amount"]), adjustment_id)
+    conn.execute("UPDATE adjustment_item SET state='pending' WHERE adjustment_id=%s AND state='failed'",
+                 (adjustment_id,))
+    for key in ("_attention", "_attempts"):
+        params.pop(key, None)
+    params["_trace_id"] = tracing.current_trace_id() or params.get("_trace_id")
+    conn.execute("UPDATE adjustment SET params=%s, updated_at=now() WHERE adjustment_id=%s",
+                 (Jsonb(params), adjustment_id))
+    audit.write(conn, actor=principal.user_id, roles=principal.roles, event="adjustment_retry_requested",
+                outcome="allowed", object_type="adjustment", object_id=adjustment_id,
+                detail={"failed_items": failed, "comment": comment})
     conn.execute("SELECT pg_notify(%s, %s)", (NOTIFY_CHANNEL, adjustment_id))
     return get(conn, adjustment_id)
 
@@ -304,7 +467,17 @@ def _view(conn, row: dict[str, Any], with_items: int = 0) -> dict[str, Any]:
     needed = required_roles(row["kind"], row["scope"])
     have = {a["role"] for a in approvals if a["decision"] == "approved"}
     params = {k: v for k, v in (row["params"] or {}).items() if not k.startswith("_")}
-    reversal = (row["params"] or {}).get("_reversal")
+    raw = row["params"] or {}
+    reversal = raw.get("_reversal")
+    reversal_view = None
+    if reversal:
+        got = {a["role"] for a in reversal.get("approvals") or []}
+        reversal_view = {
+            "state": reversal.get("state", "requested"), "requested_by": reversal.get("requested_by"),
+            "reason": reversal.get("reason"), "approvals": reversal.get("approvals") or [],
+            "required_approvals": list(needed) if needed else ["approver_ops|approver_finance"],
+            "missing_approvals": [] if reversal.get("state") == "approved" else (
+                [r for r in needed if r not in got] if needed else ["approver_ops|approver_finance"])}
     out = {
         "adjustment_id": aid, "kind": row["kind"], "scope": row["scope"],
         "subscriber_count": row["subscriber_count"], "total_amount": float(row["total_amount"]),
@@ -320,6 +493,9 @@ def _view(conn, row: dict[str, Any], with_items: int = 0) -> dict[str, Any]:
         if row["status"] == "proposed" else [],
         "item_states": {s: states.get(s, 0) for s in ("pending", "done", "failed", "reversed")},
         "reversal_requested": bool(reversal),
+        "reversal": reversal_view,
+        "needs_attention": bool(raw.get("_attention")),      # 実行が止まり、人の確認(やり直しか取り消し)を待っている
+        "failure": raw.get("_failure"),                      # status=failed のときの理由(操作と HTTP の状態だけ)
     }
     if with_items:
         out["items"] = [

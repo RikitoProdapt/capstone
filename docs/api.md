@@ -18,7 +18,9 @@
   例外は `POST /auth/login` と `POST /auth/logout`(付けなくてよい)。
 - 同じキー・同じ利用者・同じ経路・同じ本文 → 前の応答をそのまま返す。応答ヘッダに `Idempotency-Replayed: true` が付く。
 - 同じキーで本文が違う → `409 idempotency_key_reused`。
-- 同じキーの処理がまだ終わっていない → `409 idempotency_in_progress`。
+- 同じキーの処理がまだ終わっていない → `409 idempotency_in_progress`。少し待って、同じキーで送り直す。
+  処理中とみなすのは 15 分まで(いちばん長いリクエストである copilot の1回の発言より十分に長い)。その間、同じキーの再送は
+  もう一度処理を走らせない。
 - 失敗した処理(4xx / 5xx)は覚えない。同じキーでやり直せる。
 - 権限の判定は、前の応答を返す前に行う。役割を外された利用者には、覚えてある応答も返さない。
 - `POST /unmask` だけは応答を覚えない(平文を置き場に残さないため)。同じキーでも毎回処理し、毎回監査記録に残る。
@@ -41,9 +43,9 @@
 | 401 | `unauthenticated` `invalid_credentials` | ログインしていない / ログインの失敗 |
 | 403 | `forbidden` | 権限が無い(役割、担当の circle、上限、本人の承認など。理由は監査記録だけに書く) |
 | 404 | `not_found` | 対象が無い、経路が無い |
-| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` | |
-| 413 | `payload_too_large` | 本文が 64 KiB を超える |
-| 422 | `validation_error` `clear_identifier_in_query` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある |
+| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` | |
+| 413 | `payload_too_large` | 本文が 64 KiB を超える(読みながら数える。`Content-Length` の無い chunked の本文にも効く) |
+| 422 | `validation_error` `clear_identifier_in_query` `unknown_tariff_version` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある / 巻き戻し先の版の記録が無い |
 | 500 | `internal_error` | 中身は返さない |
 | 503 | `vault_unavailable` | 保管庫につながっていない |
 
@@ -60,9 +62,11 @@
 | `fraud_investigator` | `ra_analyst` と同じ + 不正調査のメモ(`restricted_notes`、`fraud_note` の文書) |
 | `care_agent` | 担当の circle の加入者の請求と copilot、単発の補償の提案(上限つき)、検索(タリフの条項と、担当の circle の苦情) |
 | `partner_agent` `retail_agent` | 自分の経路のチャージの状況だけ(`/subscribers/{t}/recharges`、加入者の copilot)。利用の履歴と位置は返らない |
-| `approver_ops` `approver_finance` | 是正の承認・却下・取り消し、インシデントと影響の閲覧 |
-| `security_admin` | 監査記録、役割の付け外し、セッションの切断 |
-| 個別の権限 `unmask` | `POST /unmask`(役割とは別に、利用者ごとに付ける) |
+| `approver_ops` `approver_finance` | 是正の承認・却下、取り消しの依頼と承認、失敗した分のやり直し、インシデントと影響の閲覧 |
+| `security_admin` | 監査記録、役割の付け外し(自分自身には付けられない)、セッションの切断 |
+| 個別の権限 `unmask` | `POST /unmask`(役割とは別に、利用者ごとに付ける。解除できる範囲は、その人が請求を読める範囲と同じ) |
+
+取り消しの依頼(`POST /adjustments/{id}/reverse`)は `ra_analyst` `fraud_investigator` も出せる。依頼だけでは何も動かない。
 
 ### `GET /health`(`/api/v1` の外。認証なし)
 200 `{"status": "ok"}`。プロセスが生きているかだけを返す(起動スクリプトとコンテナの確認用)。
@@ -90,7 +94,11 @@
 ## 3. インシデント
 
 ### `GET /incidents?status=&limit=50&offset=0`
-`status`: `open|confirmed|mitigated|closed|merged`。省くと `merged` 以外。`limit` 1〜200。
+`status`: `open|confirmed|mitigated|closed|merged|cleared|all`。`limit` 1〜200。
+- 省くと、手を付けるものだけ(`merged` と `cleared` を除く)。`cleared` は、アラームが上流で全部消えたもの(`alarm_count` 0)。
+  見るときは `status=cleared`。全部は `status=all`。
+- 並びは影響の大きい順: 数えた額(`impact.measured` の `amount_under + amount_over`)の大きい順、次に見積もりの額
+  (`impact.estimate`)の大きい順、同じなら `first_alarm_at` の新しい順。数えた額のあるものが、見積もりだけのものより先に来る。
 ```json
 {"items": [{"incident_id": "INC-0001", "status": "open", "merged_into": null,
             "title": "Data over-charge on PP199",
@@ -257,6 +265,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
   (検索で得た文書は、その文書の `kind`)。
   `id`、`type`、`label` は必ずあり、そのほかの項目(`source_ref`、`doc_id`、`ref_id` など)は種類による。
 - `abstained: true`: 根拠が足りない、または役割では答えられないので、答えを控えた(`answer` に理由)。
+  引用の無い「控えた」答えは、理由だけの短い文(400 文字まで、金額・量・割合なし)に限る。それを超えるものは捨てる。
 - `degraded: true`: LLM を使わずに、記録から決まった形で作った答え。`answer` は「【縮退モード】」で始まる。
   `degraded_reason`: `no_api_key`、`citation_validation_failed`、`too_many_rounds`、`too_many_tool_calls`、`max_tokens`、`deadline`、
   または LLM の失敗の種類(`timeout`、`connection`、`http_529` など)。
@@ -264,8 +273,12 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
   (監査記録に `leakage_blocked`)。`answer` は決まった文。
 - `tool_calls[].status`: `ok|denied|invalid_input|error`。道具の権限は、利用者の役割でサーバが判定する。
 - `proposals`: copilot が出した是正の提案(6章の是正の形。必ず `status: "proposed"`)。copilot は承認も実行もできない。
-- `proposal_drafts`: 会話に外から来た文(苦情、過去のインシデントの文、調査メモ)が入ったあとは、copilot は提案を作らず、
-  下書きだけを返す。人が内容を見て `POST /adjustments` で出す。形は `POST /adjustments` の本文と同じ。
+- `proposal_drafts`: 会話に外から来た文が入ったあとは、copilot は提案を作らず、下書きだけを返す。
+  人が内容を見て `POST /adjustments` で出す。形は `POST /adjustments` の本文と同じ。
+  「外から来た文」は、道具の結果の文字列のうち、この仕組みのコードが書いたもの以外の全部: 苦情・過去のインシデント・調査メモの
+  本文、タリフの条項と名前、変更の出どころと詳細、インシデントの題、原因の根拠の文、確認された原因など。
+  ID・区分の語・日時・数字(空白を含まない 64 文字までの並び)だけの結果(利用の集計、チャージ、検査結果)は当たらない。
+  つまり、インシデントやタリフを調べた会話からの是正は、必ず下書きになる。
 
 ### `GET /copilot/sessions/{session_id}`(契約への追加)
 ```json
@@ -278,7 +291,14 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 
 ## 6. 是正
 
-状態は `proposed → approved | rejected`、`approved → executed → reconciled → reversed` だけ。ほかの移り方は `409 illegal_transition`。
+状態は次のものだけ。ほかの移り方は `409 illegal_transition`。
+
+    proposed → approved | rejected
+    approved → executed → reconciled → reversed
+    approved → failed        OCS が断り(4xx)、何も実行されなかった。ここで終わり(`failure` に操作と HTTP の状態)
+    executed → reversed      一部だけ実行できた補償を、実行できた分について取り消す
+
+`status`: `proposed|approved|rejected|executed|reconciled|reversed|failed`。
 
 ### `POST /adjustments`
 共通の項目: `kind`、`scope`、`reason`(10〜1000 文字)、`rollback_plan`(10〜1000 文字)、`evidence`(1〜20 件。`{"type","ref","note"}`)。
@@ -305,12 +325,25 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
  "approvals": [{"approver": "ops1", "role": "approver_ops", "decision": "approved", "comment": "", "decided_at": "…"}],
  "required_approvals": ["approver_ops", "approver_finance"], "missing_approvals": ["approver_ops", "approver_finance"],
  "item_states": {"pending": 13, "done": 0, "failed": 0, "reversed": 0},
- "reversal_requested": false}
+ "reversal_requested": false, "reversal": null, "needs_attention": false, "failure": null}
 ```
+- `reversal`: 取り消しの依頼があるとき
+  `{"state": "requested|approved|done", "requested_by": "…", "reason": "…",
+    "approvals": [{"approver": "…", "role": "…", "comment": "", "decided_at": "…"}],
+    "required_approvals": […], "missing_approvals": […]}`。無ければ `null`。
+- `needs_attention: true`: 実行が止まり、人の確認を待っている(補償の一部が失敗した、突き合わせが合わない、想定外の失敗が続いた)。
+  executor は自動では触らない。`/retry` か、実行できた分の取り消しで進める。
+- `failure`: `status: "failed"` のとき `{"operation": "rollback_tariff", "http_status": 404}`。
+- `params.overlaps_with`: 同じインシデント・同じ加入者に、生きているほかの補償があるとき、その是正の ID(単発だけ)。
 - 一括の補償の対象は、インシデントの確定側のアラームが指す検査結果から、分析用の置き場で決める(加入者の一覧は受け取らない)。
 - 単発の補償の `required_approvals` は `["approver_ops|approver_finance"]`(どちらか1人)。
 - 上限は `approval_limit` の表(役割 × 提案/承認 × 種類 × 単発/一括。1人あたりと合計)。行が無い組み合わせはできない。
   上限を超える・行が無い → 403。
+- 1加入者あたりの上限は、同じインシデント(インシデントなしどうしも同じ扱い)の、生きている(`rejected` `reversed` `failed` でなく、
+  対象が失敗・取り消し済みでない)ほかの補償と合わせた額に効く。提案のときも、承認のときも同じ。小分けにして上限をくぐれない。
+- 一括の補償は、同じインシデントの同じ加入者に生きている補償が既にあると `409 overlapping_adjustment`。
+- 料金の巻き戻しの `to_version` は、`tariff_change` に記録のある設定の版(`config_release` / `rollback`)か、番号が整数なら
+  記録にあるいちばん新しい版より小さい番号だけ。それ以外は `422 unknown_tariff_version`。
 - `reconciliation`(突き合わせの結果)は実行のあとに入る。どの種類にも `kind`、`checked_at`、`clean`(食い違いが無い)がある。
   - 補償: `items_total`、`items_done`、`items_failed`、`amount_requested`、`amount_credited`(金額は文字列)、`mismatched`、
     `mismatched_sample`、`failed_sample`(トークン。20 件まで)。OCS の記録と1件ずつ比べた結果。
@@ -337,12 +370,36 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 - 承認がそろうと `approved` になり、executor が実行する(応答を返したあと)。進み具合は `GET /adjustments/{id}` の `status` と `item_states` で見る。
 - 却下は `proposed` のものだけ。
 
-### `POST /adjustments/{id}/reverse`
-```json
-{"reason": "credit issued for the wrong incident"}
-```
-202: 是正の形(`reversal_requested: true`)。`reconciled` のものだけ。executor が OCS で取り消し、`reversed` になる。
-精算の保留(`settlement_hold`)は、OCS に保留を解く口が無いので取り消せない(失敗として監査記録に残り、`reconciled` のまま)。
+### 取り消し: `POST /adjustments/{id}/reverse` → `POST /adjustments/{id}/reverse/approve`
+取り消しは、元の是正と同じ承認が要る。依頼だけでは何も動かない。
+
+1. `POST /adjustments/{id}/reverse`(`ra_analyst` `fraud_investigator` `approver_ops` `approver_finance`)
+   ```json
+   {"reason": "credit issued for the wrong incident"}
+   ```
+   202: 是正の形(`reversal.state: "requested"`、`reversal_requested: true`)。`status` は変わらない。
+   - `reconciled` のものと、`executed` のまま止まっている補償(実行できた分がある)だけ。ほかは `409 illegal_transition`。
+   - 既に依頼がある → `409 reversal_in_progress`。
+2. `POST /adjustments/{id}/reverse/approve`(`approver_ops` `approver_finance`)本文 `{"comment": ""}`
+   200: 是正の形。
+   - 依頼した本人は承認できない(403)。同じ人の2回目、同じ役割の2人目も 403。
+   - 要る役割は元の是正と同じ(一括の補償と料金の巻き戻しは ops と finance の別々の2人、単発はどちらか1人)。
+   - 役割ごとの上限は、取り消す額(実行できた分の、1人あたりと合計)に効く。
+   - そろうと `reversal.state: "approved"` になり、executor が OCS で取り消して `reversed` になる(応答を返したあと)。
+     終わると `reversal.state: "done"`。
+   - 依頼が無い → `409 illegal_transition`。
+3. `POST /adjustments/{id}/reverse/reject`(`approver_ops` `approver_finance`)本文 `{"comment": ""}`
+   200: 是正の形(`reversal: null`)。是正は元の状態のまま残る。
+
+OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、監査記録に `adjustment_reversed` / `error` が残る。直してから、
+依頼と承認をやり直す。精算の保留(`settlement_hold`)は、OCS に保留を解く口が無いので取り消せない(この形で失敗する)。
+
+### `POST /adjustments/{id}/retry`(`approver_ops` `approver_finance`)
+本文 `{"comment": "vault entry restored"}`。202: 是正の形。
+- 失敗した対象(`item_states.failed`)を `pending` に戻し、`needs_attention` を消して、executor にもう一度送らせる。
+  OCS のキーは是正と加入者で決まるので、前に実は届いていた分が2回足されることは無い。
+- `approved` / `executed` で、失敗した対象があるか `needs_attention` のものだけ。ほかは `409 illegal_transition`。
+  取り消しの依頼がある間は `409 reversal_in_progress`。`failed` の是正はやり直せない(新しく提案する)。
 
 ## 7. マスクの解除
 
@@ -354,7 +411,10 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ```json
 {"token": "98XX-CIRCLE07-SUB_I4LO4P5GFFQE", "kind": "msisdn", "value": "…"}
 ```
-- 個別の権限 `unmask` と、理由(10〜500 文字)が要る。`care_agent` は担当の circle の加入者のトークンだけ。
+- 個別の権限 `unmask` と、理由(10〜500 文字)が要る。解除できる範囲は、請求を読める範囲と同じ:
+  - 加入者のトークン: 請求を読める役割(`ra_analyst` `fraud_investigator` `care_agent`)だけ。`care_agent` は担当の circle だけ。
+    `partner_agent` `retail_agent` は、`unmask` を持っていても解除できない(403)。
+  - 加入者でないトークン(IMSI、端末、セルなど): インシデントを読める役割だけ。
 - 成功も失敗も、毎回、監査記録に残る(`event: unmask`)。値は監査記録にも、ほかのどの置き場にも残さない。
 - 保管庫に無いトークンは 404。保管庫に届かない(止まっている、時間切れ、サービス用の資格情報が違う)ときは `503 vault_unavailable`。この試みも監査記録に残る(`outcome: error`)。
 
@@ -371,17 +431,35 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ```
 新しい順。続きは `before_seq=<next_before_seq>`。
 `event`: `login` `access_denied` `unmask` `leakage_blocked` `injection_blocked` `incident_confirmed` `adjustment_proposed`
-`approval_granted` `approval_rejected` `adjustment_executed` `adjustment_execution_failed` `adjustment_reconciled`
-`reversal_requested` `adjustment_reversed` `role_granted` `role_revoked` `session_revoked` `logout` など。
+`approval_granted` `approval_rejected` `adjustment_batch_executed` `adjustment_executed` `adjustment_execution_failed`
+`adjustment_retry_requested` `adjustment_reconciled` `reversal_requested` `reversal_approved` `reversal_rejected`
+`adjustment_reversed` `role_granted` `role_revoked` `session_revoked` `logout` `audit_viewed` など。
+- `adjustment_batch_executed`: 補償の1バッチ。OCS に送った結果の確定と同じトランザクションで書く
+  (`detail`: `batch_no`、`items`、`done`、`failed`)。
+- `audit_viewed`: この一覧、`/audit/verify`、`/ops/traces/{id}` を読んだこと(`detail` に絞り込みの条件と件数)。
+- 認証前の失敗(ログインの失敗、壊れた・無いトークン)は、送り元と種類ごとに 60 秒の窓で最初の 5 件だけを1件ずつ書く。
+  それを超えた分は数だけ数え、次の窓の最初の行の `detail.suppressed_before` に入れる。`detail.source` は送り元のアドレスの
+  ハッシュの頭(アドレスそのものは書かない)。認証の済んだ利用者の拒否は、絞らずに1件ずつ書く。
+  限界: 数えた分はプロセスの中にあり、API が落ちると端数は失われる。API を複数並べると、枠はプロセスごとになる。
 
-### `GET /audit/verify`(契約への追加、`security_admin`)
+### `GET /audit/verify?anchor_seq=&anchor_hash=`(契約への追加、`security_admin`)
 ハッシュの鎖を先頭から計算し直す。
 ```json
-{"ok": true, "rows": 1204, "broken_at_seq": null, "head_hash": "…"}
+{"ok": true, "rows": 1204, "broken_at_seq": null, "head_seq": 1204, "head_hash": "…", "anchor_ok": null}
 ```
+- `head_seq` `head_hash`: いちばん新しい行の番号とハッシュ(鎖が切れているときは `null`)。
+- `anchor_seq` と `anchor_hash`(両方、または両方なし)を渡すと、その行がいまも同じハッシュで残っているかを `anchor_ok` で返す。
+- 表の外の控え: 監査記録を書くたび、`AUDIT_ANCHOR_EVERY`(既定 50)行ごとに、先頭の `seq` と `row_hash` をアプリのログ
+  (logger `racopilot.audit.anchor`、`audit anchor seq=… row_hash=…`)に出す。このログを別の置き場に集めておき、
+  ときどき `anchor_seq` / `anchor_hash` に渡して確かめる。
+- 歯止めと限界: `UPDATE` `DELETE` `TRUNCATE` はトリガーで止める。鎖は、途中の書き換えと削除を見つける。
+  末尾の行をまとめて消されても鎖は通るが、控えの行まで消されていれば `anchor_ok: false` になる。
+  最後の控えより新しい行だけを消された場合(最大 `AUDIT_ANCHOR_EVERY − 1` 行)は見つけられない。
+  データベースの持ち主の権限でトリガーを外し、鎖を全部計算し直された場合も、控えと合わなくなる点でだけ分かる。
 
 ### 役割の管理(契約への追加、`security_admin`)
 - `POST /admin/users/{user_id}/roles` 本文 `{"role": "approver_ops"}` → `{"user_id": "…", "role": "…", "granted": true}`
+  自分自身には付けられない(403。監査記録の理由は `self_grant`)。別の `security_admin` が行う。
 - `DELETE /admin/users/{user_id}/roles/{role}` → `{"user_id": "…", "role": "…", "revoked": true}`
 - `POST /admin/users/{user_id}/revoke-sessions` → `{"user_id": "…", "revoked_sessions": 2}`
 
@@ -407,9 +485,11 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
  "security_24h": {"access_denied:denied": 4, "login": 12, "unmask": 1, "leakage_blocked:denied": 0}}
 ```
 - `lag_seconds`: 出来事の時刻から、届くまで。`idle_seconds`: その部品が最後に進んでから、いままで。
-- `revenue_at_risk`: 開いている(`open` `confirmed`)インシデントの、取り漏れと取りすぎの合計。
+- `revenue_at_risk` `incidents_open`: 開いている(`open` `confirmed`)インシデントだけ。`cleared` と `merged` は入らない。
+  `revenue_at_risk` は、その取り漏れと取りすぎの合計。
 - `leakage_recovered`: 手当ての済んだ(`mitigated` `closed`)インシデントの取り漏れと、突き合わせまで済んだ補償の額。
-- `time_to_detect_seconds`: アラームの最初の出来事の時刻から、インシデントを開くまで。
+- `time_to_detect_seconds`: アラームの最初の出来事の時刻から、インシデントを開くまで。`cleared` と `merged` のインシデントは
+  母集団に入れない。
 - `all_time` は `last_24h` と同じ形。`security_24h` のキーは `event`(許可)または `event:outcome`。
 
 ### `GET /ops/traces/{trace_id}`(契約への追加、`ra_analyst` / `security_admin`)
@@ -431,6 +511,9 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 - `spans` は始まった順。`name`: `http.request`、`copilot.turn`、`copilot.tool`、`llm.call`、executor の処理など。
   `parent` は親の `span_id`(リクエストの `traceparent` から来た親は、この一覧に無いことがある)。
 - `attrs` に入るのは、経路のひな型・状態・時間・件数など。リクエストの本文や平文の値は入らない。
+- `audit` は、監査記録を読める人(`security_admin`)にだけ返す。`ra_analyst` には `null`
+  (trace id は呼ぶ側が `traceparent` で決められるので、足跡の口から他人の監査記録を引けないようにする)。
+- 読んだことは監査記録に残る(`audit_viewed`、`object_type: trace`)。
 - その trace id の記録が何も無ければ 404。
 
 ## 9. 環境変数
@@ -448,6 +531,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 | `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | なし | 保管庫のサービス(`python -m racopilot.vault`)の URL と、サービス用の資格情報のファイル。`VAULT_URL` があると、API は保管庫を直接開かず(`VAULT_PG_DSN` と `VAULT_KEY_FILE` は要らない)、是正の実行も `EXECUTOR_MODE` に関係なく別プロセスの executor に任せる |
 | `VAULT_HOST` `VAULT_PORT` | `127.0.0.1` `8091` | 保管庫のサービスの待ち受け(コンテナでは `VAULT_HOST=0.0.0.0`) |
 | `LOCAL_LOADER` | `1` | `racopilot.local` で、`0` にすると loader を動かさない |
+| `AUDIT_ANCHOR_EVERY` | `50` | 監査記録の何行ごとに、先頭の `seq` とハッシュをログ(`racopilot.audit.anchor`)に出すか |
 | `DEMO_USERS_FILE` | `.secrets/demo-users.json` | `python -m racopilot.auth.seed` がデモ用の利用者のパスワードを書く先(コミットしない、表示しない) |
 
 `ANTHROPIC_API_KEY` が無いとき、copilot は縮退モードで動く(ほかの API は変わらない)。

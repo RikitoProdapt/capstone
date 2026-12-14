@@ -61,7 +61,17 @@ class OutboundGuard:
         return hits
 
     def scan_obj(self, obj: Any) -> list[GuardHit]:
-        return self.scan(to_text(obj))
+        """入れ子の値の、文字列1つ1つ(値もキーも)を検査する。
+
+        JSON にまとめた1本の文字列を検査してはいけない。改行が `\\n` の2文字になり、その `n` が直前の
+        「語の文字」に見えて、行の頭にある番号を見逃す。文字列の中身が JSON(道具の結果)なら、開いて中も見る。
+        バックスラッシュの書き方(`\\n`、`\\u0039` など)が文字のまま残っている文字列は、戻した形でも見る。
+        """
+        totals: dict[str, int] = {}
+        for text in strings_of(obj):
+            for hit in self.scan(text):
+                totals[hit.kind] = totals.get(hit.kind, 0) + hit.count
+        return [GuardHit(k, n) for k, n in totals.items()]
 
     def redact(self, text: str) -> str:
         """当たった箇所を [REMOVED] に置き換える。監査記録と会話の保存に使う。"""
@@ -85,8 +95,46 @@ class OutboundGuard:
         return obj
 
 
+_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|([nrtbf/\\\"]))")
+_ESCAPED_CHAR = {"n": "\n", "r": "\r", "t": "\t", "b": " ", "f": " ", "/": "/", "\\": "\\", '"': '"'}
+_MAX_DEPTH = 6
+
+
+def _unescape(text: str) -> str:
+    return _ESCAPE.sub(lambda m: chr(int(m.group(1), 16)) if m.group(1) else _ESCAPED_CHAR[m.group(2)], text)
+
+
+def strings_of(obj: Any, _depth: int = 0) -> Iterable[str]:
+    """検査する文字列を1つずつ返す。値、キー、JSON の文字列の中身、書き方を戻した形。"""
+    plain = to_plain(obj) if _depth == 0 else obj
+    if isinstance(plain, str):
+        yield plain
+        if _depth < _MAX_DEPTH:
+            stripped = plain.strip()
+            if stripped[:1] in ("{", "[", '"'):
+                try:
+                    inner = json.loads(stripped)
+                except ValueError:
+                    inner = None
+                if inner is not None and inner != plain:
+                    yield from strings_of(inner, _depth + 1)
+            if "\\" in plain:
+                plainer = _unescape(plain)
+                if plainer != plain:
+                    yield from strings_of(plainer, _depth + 1)
+    elif isinstance(plain, dict):
+        for k, v in plain.items():
+            yield from strings_of(str(k), _depth + 1)
+            yield from strings_of(v, _depth + 1)
+    elif isinstance(plain, (list, tuple)):
+        for v in plain:
+            yield from strings_of(v, _depth + 1)
+    elif plain is not None and not isinstance(plain, bool):
+        yield str(plain)                     # 数値。10桁以上の整数は番号かもしれない
+
+
 def to_text(obj: Any) -> str:
-    """検査のために、入れ子の値(SDK のブロックも含む)を1本の文字列にする。"""
+    """入れ子の値を1本の JSON にする(記録や表示用)。検査には使わない。検査は `scan_obj`。"""
     return json.dumps(to_plain(obj), ensure_ascii=False, default=str)
 
 

@@ -5,7 +5,9 @@ import hashlib
 import json
 import logging
 import re
-from dataclasses import dataclass
+import threading
+import time
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from fastapi import Request
@@ -21,7 +23,66 @@ from racopilot.copilot.guard import OutboundGuard
 
 log = logging.getLogger("racopilot.api")
 _KEY_RE = re.compile(IDEMPOTENCY_KEY_PATTERN)
-STALE_RESERVATION_S = 120
+# 処理中の予約を「古い」とみなすまでの時間。いちばん長いリクエスト(copilot の1回の発言: 締め切り 90 秒 +
+# LLM の1回の呼び出しの時間切れと再試行 + 道具)より十分に長くする。短いと、処理中の同じキーの再送が、
+# 前の処理が終わる前にもう一度走ってしまう(提案が2つできる)。それまでの再送は 409 で待たせる。
+STALE_RESERVATION_S = 900
+UNAUTH_AUDIT_PER_WINDOW = 5
+UNAUTH_AUDIT_WINDOW_S = 60.0
+
+
+class BodyTooLarge(Exception):
+    """本文が上限を超えた(読みながら数える。Content-Length が無い・うそでも効く)。"""
+
+
+class DenialLimiter:
+    """認証前の失敗(ログインの失敗、壊れたトークン)の監査記録を、送り元ごとに絞る。
+
+    監査記録の書き込みは1本に並ぶので、認証なしで無制限に書かせると、記録をあふれさせ、ほかの書き込みを待たせられる。
+    送り元ごとに、窓(60 秒)の中の最初の数件は1件ずつ書き、それを超えた分は数だけ数える。
+    数えた分は、窓が変わって次に書く行の `suppressed_before` に入れる(消えるのは、プロセスが落ちたときの端数だけ)。
+    """
+
+    def __init__(self, per_window: int = UNAUTH_AUDIT_PER_WINDOW, window_s: float = UNAUTH_AUDIT_WINDOW_S,
+                 max_keys: int = 10000):
+        self._per, self._window, self._max = per_window, window_s, max_keys
+        self._state: dict[str, list[float]] = {}      # 送り元 -> [窓の始まり, 窓の中の件数, 書かなかった件数]
+        self._lock = threading.Lock()
+
+    def admit(self, source: str) -> tuple[bool, int]:
+        """(書いてよいか, 一緒に報告する「書かなかった件数」)"""
+        now = time.monotonic()
+        with self._lock:
+            st = self._state.get(source)
+            if st is None:
+                if len(self._state) >= self._max:          # 覚える送り元の数にも上限を置く
+                    self._state.pop(next(iter(self._state)))
+                st = self._state[source] = [now, 0, 0]
+            if now - st[0] >= self._window:
+                st[0], st[1] = now, 0
+            st[1] += 1
+            if st[1] > self._per:
+                st[2] += 1
+                return False, 0
+            suppressed, st[2] = int(st[2]), 0
+            return True, suppressed
+
+
+def request_source(request: Request) -> str:
+    """送り元の印。アドレスそのものは記録に書かない(ハッシュの頭だけ)。"""
+    host = request.client.host if request.client else "unknown"
+    return "src_" + hashlib.sha256(host.encode()).hexdigest()[:12]
+
+
+def audit_unauthenticated(deps: "Deps", request: Request, *, actor: str, event: str, detail: dict[str, Any]) -> None:
+    source = request_source(request)
+    # 種類(出来事と理由)ごとに別の枠。壊れたトークンを大量に送っても、ログインの失敗の記録は押し出されない
+    write, suppressed = deps.denials.admit(f"{source}|{event}|{detail.get('reason')}")
+    if not write:
+        return
+    if suppressed:
+        detail = {**detail, "suppressed_before": suppressed}
+    audit.write_now(deps.pool, actor=actor, event=event, outcome="denied", detail={**detail, "source": source})
 
 
 @dataclass
@@ -37,6 +98,7 @@ class Deps:
     tracer: tracing.Tracer
     engine: Any
     executor: Any | None
+    denials: DenialLimiter = field(default_factory=lambda: DenialLimiter())
 
 
 class ApiError(Exception):
@@ -87,9 +149,9 @@ def current_principal(deps: Deps, request: Request) -> Principal:
             principal = auth_service.authenticate(conn, deps.jwt_key, token.strip())
     except auth_service.AuthError as exc:
         route = request.scope.get("route")
-        audit.write_now(deps.pool, actor=exc.user_id or "anonymous", event="access_denied", outcome="denied",
-                        detail={"reason": exc.reason, "method": request.method,
-                                "route": getattr(route, "path", None)})
+        audit_unauthenticated(deps, request, actor=exc.user_id or "anonymous", event="access_denied",
+                              detail={"reason": exc.reason, "method": request.method,
+                                      "route": getattr(route, "path", None)})
         raise ApiError(401, "unauthenticated", "ログインが必要") from None
     request.state.principal = principal
     return principal

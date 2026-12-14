@@ -5,6 +5,12 @@
 - 1バッチ分の結果をまとめて確定する。落ちたら、確定していない分は次の起動で同じキーで送り直す。
 - 全部終わったら executed にし、OCS の結果と1件ずつ突き合わせて reconciled にする。インシデントも更新する。
 - 平文(MSISDN)は保管庫から受け取って OCS に渡すだけで、置き場、監査記録、ログ、例外の文には書かない。
+- OCS が断った(4xx)とき:
+  - 補償の1件 → その対象だけ failed。ほかは進める。失敗が残ると突き合わせは通らず、executed のまま
+    `_attention`(人の確認待ち)になる。そこからは、やり直し(`adjust.retry`)か、実行できた分の取り消し。
+  - 料金の巻き戻し・精算の保留(まだ何も実行していない)→ 是正を failed にして終わる。
+- 人の確認待ち(`_attention`)の是正は、再起動しても自動では触らない(同じ突き合わせを繰り返して監査記録を増やさない)。
+- 1つの是正の失敗で、輪(`listen_forever`、`resume_all`)を止めない。
 """
 from __future__ import annotations
 
@@ -24,6 +30,7 @@ from racopilot.executor.ocs import OcsError, OcsUnavailable, credit_id_of, versi
 
 log = logging.getLogger("racopilot.executor")
 ACTOR = "system:executor"
+MAX_UNEXPECTED_ATTEMPTS = 3
 
 
 class TokenResolver(Protocol):
@@ -60,6 +67,11 @@ class Executor:
                 return self._status(adjustment_id)
             try:
                 return self._run_locked(adjustment_id)
+            except ExecutorError:
+                raise
+            except Exception as exc:  # noqa: BLE001 想定していない失敗。種類だけを残す(文には中身が入りうる)
+                self._unexpected(adjustment_id, type(exc).__name__)
+                raise ExecutorError("是正の実行が想定外の理由で止まった") from None
             finally:
                 lock_conn.execute("SELECT pg_advisory_unlock(hashtext(%s))", ("adjustment:" + adjustment_id,))
 
@@ -68,13 +80,15 @@ class Executor:
         with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
             ids = [str(r["adjustment_id"]) for r in conn.execute(
                 """SELECT adjustment_id FROM adjustment
-                   WHERE status IN ('approved','executed')
-                      OR (status = 'reconciled' AND params ? '_reversal') ORDER BY created_at""")]
+                   WHERE (status IN ('approved','executed') AND NOT params ? '_attention')
+                      OR (status IN ('executed','reconciled') AND params #>> '{_reversal,state}' = 'approved')
+                   ORDER BY created_at""")]
         out = []
         for aid in ids:
             try:
                 out.append((aid, self.run(aid)))
-            except ExecutorError:
+            except Exception as exc:  # noqa: BLE001 1つの是正の失敗で、ほかを止めない
+                log.warning("是正を進められなかった(次の通知か再起動で続きから): %s %s", aid, type(exc).__name__)
                 out.append((aid, self._status(aid)))
         return out
 
@@ -87,8 +101,9 @@ class Executor:
                 for note in conn.notifies(timeout=5.0, stop_after=1):
                     try:
                         self.run(note.payload)
-                    except ExecutorError:
-                        log.warning("是正の実行を中断した。次の通知か再起動で続きから進む: %s", note.payload)
+                    except Exception as exc:  # noqa: BLE001 輪は止めない
+                        log.warning("是正の実行を中断した。次の通知か再起動で続きから進む: %s %s",
+                                    note.payload, type(exc).__name__)
 
     # --- 中身 ---
 
@@ -110,26 +125,88 @@ class Executor:
             return nullcontext({})
         return self._tracer.span(name, **attrs)
 
+    def _unexpected(self, adjustment_id: str, error_type: str) -> None:
+        """想定していない失敗を記録する。続けて3回失敗したら、人の確認待ちにして自動のやり直しを止める。"""
+        try:
+            with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
+                row = conn.execute("SELECT params FROM adjustment WHERE adjustment_id=%s FOR UPDATE",
+                                   (adjustment_id,)).fetchone()
+                if not row:
+                    return
+                params = dict(row["params"] or {})
+                params["_attempts"] = int(params.get("_attempts") or 0) + 1
+                parked = params["_attempts"] >= MAX_UNEXPECTED_ATTEMPTS
+                if parked:
+                    params["_attention"] = True
+                conn.execute("UPDATE adjustment SET params=%s, updated_at=now() WHERE adjustment_id=%s",
+                             (Jsonb(params), adjustment_id))
+                audit.write(conn, actor=ACTOR, event="adjustment_execution_failed", outcome="error",
+                            object_type="adjustment", object_id=adjustment_id,
+                            detail={"operation": "unexpected", "error_type": error_type,
+                                    "attempt": params["_attempts"], "resumable": not parked,
+                                    "needs_attention": parked}, trace_id=params.get("_trace_id"))
+        except Exception as exc:  # noqa: BLE001
+            log.error("是正の失敗を記録できなかった: %s %s", adjustment_id, type(exc).__name__)
+
+    def _park(self, adjustment_id: str, detail: dict[str, Any], trace_id: str | None) -> None:
+        """人の確認待ちにする(自動では、もう触らない)。"""
+        with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
+            adj = self._load(conn, adjustment_id)
+            params = dict(adj["params"] or {})
+            params["_attention"] = True
+            conn.execute("UPDATE adjustment SET params=%s, updated_at=now() WHERE adjustment_id=%s",
+                         (Jsonb(params), adjustment_id))
+            audit.write(conn, actor=ACTOR, event="adjustment_execution_failed", outcome="error",
+                        object_type="adjustment", object_id=adjustment_id,
+                        detail={**detail, "resumable": False, "needs_attention": True}, trace_id=trace_id)
+
+    def _fail(self, adjustment_id: str, exc: OcsError, trace_id: str | None) -> str:
+        """OCS が断り、何も実行されなかった。是正を failed にして終わる。"""
+        failure = {"operation": exc.operation, "http_status": exc.status}
+        with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
+            adj = self._load(conn, adjustment_id)
+            if adj["status"] != "approved":
+                return adj["status"]
+            params = dict(adj["params"] or {})
+            params["_failure"] = failure
+            adjust.transition(conn, adj, "failed", params=Jsonb(params))
+            audit.write(conn, actor=ACTOR, event="adjustment_execution_failed", outcome="error",
+                        object_type="adjustment", object_id=adjustment_id,
+                        detail={**failure, "kind": adj["kind"], "resumable": False, "status": "failed"},
+                        trace_id=trace_id)
+        return "failed"
+
     def _run_locked(self, adjustment_id: str) -> str:
         with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
-            row = conn.execute("SELECT status, params FROM adjustment WHERE adjustment_id=%s",
+            row = conn.execute("SELECT status, kind, params FROM adjustment WHERE adjustment_id=%s",
                                (adjustment_id,)).fetchone()
-        if not row:
-            raise ExecutorError("unknown adjustment")
+            if not row:
+                raise ExecutorError("unknown adjustment")
+            pending = conn.execute("SELECT count(*) AS n FROM adjustment_item WHERE adjustment_id=%s"
+                                   " AND state='pending'", (adjustment_id,)).fetchone()["n"]
         params = row["params"] or {}
-        trace_id = (params.get("_reversal") or {}).get("trace_id") or params.get("_trace_id")
+        reversal = params.get("_reversal") or {}
+        reversing = reversal.get("state") == "approved"       # 依頼だけ(承認がそろっていない)では動かさない
+        trace_id = (reversal.get("trace_id") if reversing else None) or params.get("_trace_id")
         if trace_id:
             tracing.set_trace(trace_id)
-        status = row["status"]
+        status, attention, stage = row["status"], bool(params.get("_attention")), "execute"
         try:
-            if status == "approved":
+            if status == "approved" and not attention:
                 with self._span("adjustment.execute", adjustment_id=adjustment_id):
                     self._execute(adjustment_id)
                 status = "executed"
-            if status == "executed":
-                with self._span("adjustment.reconcile", adjustment_id=adjustment_id):
-                    status = self._reconcile(adjustment_id)
-            if status == "reconciled" and params.get("_reversal"):
+            if status == "executed" and not reversing:
+                stage = "reconcile"
+                if row["status"] == "executed" and row["kind"] == "credit" and pending and not attention:
+                    # やり直し(adjust.retry)で pending に戻された分を送る
+                    with self._span("adjustment.execute", adjustment_id=adjustment_id, retry=True):
+                        self._execute_credits(adjustment_id)
+                if not attention:
+                    with self._span("adjustment.reconcile", adjustment_id=adjustment_id):
+                        status = self._reconcile(adjustment_id)
+            if status in ("executed", "reconciled") and reversing:
+                stage = "reverse"
                 with self._span("adjustment.reverse", adjustment_id=adjustment_id):
                     status = self._reverse(adjustment_id)
         except OcsUnavailable as exc:
@@ -138,6 +215,13 @@ class Executor:
                             object_type="adjustment", object_id=adjustment_id,
                             detail={"operation": exc.operation, "resumable": True}, trace_id=trace_id)
             raise ExecutorError("OCS に届かない。状態は保ってあるので、続きからやり直せる") from None
+        except OcsError as exc:
+            # OCS が断った(4xx)。やり直しても変わらない。補償の1件ごとの拒否はここには来ない(対象ごとに failed)
+            if stage == "execute":
+                return self._fail(adjustment_id, exc, trace_id)
+            self._park(adjustment_id, {"operation": exc.operation, "http_status": exc.status, "stage": stage},
+                       trace_id)
+            return self._status(adjustment_id)
         return status
 
     # 実行
@@ -147,9 +231,9 @@ class Executor:
             adj = self._load(conn, adjustment_id)
             if adj["status"] != "approved":
                 return
-            kind, params, reason = adj["kind"], dict(adj["params"] or {}), adj["reason"]
+            kind, params = adj["kind"], dict(adj["params"] or {})
         if kind == "credit":
-            self._execute_credits(adjustment_id, reason)
+            self._execute_credits(adjustment_id)
         elif kind == "tariff_rollback":
             if "_previous_version" not in params:      # やり直しのときに、巻き戻し後の版で上書きしない
                 before = version_of(self._ocs.tariff_config(params["tariff_id"]))
@@ -172,7 +256,7 @@ class Executor:
                         object_type="adjustment", object_id=adjustment_id,
                         detail={"kind": kind, "items": states})
 
-    def _execute_credits(self, adjustment_id: str, reason: str) -> None:
+    def _execute_credits(self, adjustment_id: str) -> None:
         while True:
             with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
                 batch = conn.execute(
@@ -207,6 +291,11 @@ class Executor:
                             [(s, ref, adjustment_id, tok) for s, ref, tok in results])
                     span["done"] = sum(1 for s, _, _ in results if s == "done")
                     span["failed"] = sum(1 for s, _, _ in results if s == "failed")
+                    # バッチの確定と同じトランザクションで、監査記録に残す(どこまで実行したかが、いつでも分かる)
+                    audit.write(conn, actor=ACTOR, event="adjustment_batch_executed", outcome="allowed",
+                                object_type="adjustment", object_id=adjustment_id,
+                                detail={"batch_no": batch[0]["batch_no"], "items": len(batch),
+                                        "done": span["done"], "failed": span["failed"]})
 
     @staticmethod
     def _item_states(conn, adjustment_id: str) -> dict[str, int]:
@@ -265,9 +354,14 @@ class Executor:
             conn.execute("UPDATE adjustment SET reconciliation=%s, updated_at=now() WHERE adjustment_id=%s",
                          (Jsonb(report), adjustment_id))
             if not clean:
+                # 人が見る。reconciled にはしない。確認待ちの印を付け、再起動のたびに同じ突き合わせを繰り返さない
+                marked = dict(adj["params"] or {})
+                marked["_attention"] = True
+                conn.execute("UPDATE adjustment SET params=%s WHERE adjustment_id=%s", (Jsonb(marked), adjustment_id))
                 audit.write(conn, actor=ACTOR, event="adjustment_reconciled", outcome="error",
-                            object_type="adjustment", object_id=adjustment_id, detail=report)
-                return "executed"        # 人が見る。reconciled にはしない
+                            object_type="adjustment", object_id=adjustment_id,
+                            detail={**report, "needs_attention": True})
+                return "executed"
             adjust.transition(conn, adj, "reconciled")
             if kind == "tariff_rollback":
                 conn.execute(
@@ -287,9 +381,10 @@ class Executor:
     def _reverse(self, adjustment_id: str) -> str:
         with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
             adj = self._load(conn, adjustment_id)
-            if adj["status"] != "reconciled":
-                return adj["status"]
             kind, params = adj["kind"], dict(adj["params"] or {})
+            if adj["status"] not in ("reconciled", "executed") or (params.get("_reversal") or {}).get("state") != "approved":
+                return adj["status"]
+            origin = adj["status"]
         failed = 0
         if kind == "credit":
             while True:
@@ -329,12 +424,17 @@ class Executor:
                 audit.write(conn, actor=ACTOR, event="adjustment_reversed", outcome="error",
                             object_type="adjustment", object_id=adjustment_id,
                             detail={"kind": kind, "failed": failed, "requested_by": reversal.get("requested_by")})
-                params.pop("_reversal", None)       # 依頼を消す。直してから、もう一度依頼する
+                params = dict(adj["params"] or {})
+                params.pop("_reversal", None)       # 依頼を消す。直してから、もう一度依頼する(承認も取り直す)
                 params["_reversal_failed"] = True
                 conn.execute("UPDATE adjustment SET params=%s, updated_at=now() WHERE adjustment_id=%s",
                              (Jsonb(params), adjustment_id))
-                return "reconciled"
-            adjust.transition(conn, adj, "reversed")
+                return origin
+            done_params = dict(adj["params"] or {})
+            done_params["_reversal"] = {**reversal, "state": "done"}
+            for key in ("_attention", "_attempts"):
+                done_params.pop(key, None)
+            adjust.transition(conn, adj, "reversed", params=Jsonb(done_params))
             if kind == "tariff_rollback":
                 conn.execute(
                     """INSERT INTO tariff_change (tariff_id, kind, version, changed_at, source, detail)
@@ -349,5 +449,7 @@ class Executor:
             audit.write(conn, actor=ACTOR, event="adjustment_reversed", outcome="allowed",
                         object_type="adjustment", object_id=adjustment_id,
                         detail={"kind": kind, "items": self._item_states(conn, adjustment_id),
-                                "requested_by": reversal.get("requested_by"), "reason": reversal.get("reason")})
+                                "requested_by": reversal.get("requested_by"), "reason": reversal.get("reason"),
+                                "approved_by": [a.get("approver") for a in reversal.get("approvals") or []],
+                                "from_status": origin})
         return "reversed"

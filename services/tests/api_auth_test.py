@@ -264,9 +264,18 @@ def test_api_ops_trace_returns_spans_audit_and_is_role_gated(env):
     assert first["parent"] == "cd" * 8 and len(first["span_id"]) == 16 and first["duration_ms"] >= 0
     assert first["attrs"] == {"method": "GET", "route": "/api/v1/subscribers/{sub_token}/bill", "status": 403,
                               "duration_ms": first["duration_ms"]}
-    assert [(a["event"], a["outcome"], a["actor"]) for a in body["audit"]] == [("access_denied", "denied", "partner1")]
-    assert body["llm_calls"] == [] and S7A not in out.text.replace(S7A, "", 1)
-    assert env.get("secadmin", f"/ops/traces/{trace}").status_code == 200
+    # trace id は呼ぶ側が決められる。監査記録の行は、監査記録を読める人(security_admin)にだけ返す
+    assert body["audit"] is None and "partner1" not in out.text
+    assert body["llm_calls"] == []
+    admin = env.get("secadmin", f"/ops/traces/{trace}")
+    assert admin.status_code == 200
+    assert [(a["event"], a["outcome"], a["actor"]) for a in admin.json()["audit"]] == [
+        ("access_denied", "denied", "partner1")]
+    # 足跡を見たことも、監査記録に残る
+    viewed = env.audit("audit_viewed", "allowed")
+    assert [(v["actor"], v["object_type"], v["object_id"]) for v in viewed] == [
+        ("analyst1", "trace", trace), ("secadmin", "trace", trace)]
+    assert viewed[0]["detail"]["audit_rows"] is None and viewed[1]["detail"]["audit_rows"] == 1
     for user in ("care07", "partner1", "ops1", "fraud1"):
         assert env.get(user, f"/ops/traces/{trace}").status_code == 403
     assert env.get("analyst1", f"/ops/traces/{'0' * 32}").status_code == 404
@@ -322,10 +331,14 @@ def test_api_audit_chain_verifies_and_is_append_only(env):
     assert {r["event"] for r in listing} >= {"access_denied", "unmask"}
     verify = env.get("secadmin", "/audit/verify").json()
     assert verify["ok"] is True and verify["rows"] >= 5
+    # 監査記録を読んだこと自体も、記録に残る
+    viewed = env.audit("audit_viewed", "allowed", "secadmin")
+    assert [v["detail"].get("action", "list") for v in viewed] == ["list", "verify"]
+    assert viewed[0]["detail"]["filters"] == {"outcome": "denied"} and viewed[0]["detail"]["rows"] == len(listing)
 
     with psycopg.connect(env.pg_dsn) as conn:
         for statement in ("UPDATE audit_log SET actor = 'someone-else' WHERE seq = 1",
-                          "DELETE FROM audit_log WHERE seq = 1"):
+                          "DELETE FROM audit_log WHERE seq = 1", "TRUNCATE audit_log"):
             with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
                 conn.execute(statement)
             conn.rollback()
@@ -415,3 +428,149 @@ def test_api_ops_metrics(env):
     assert m["revenue"]["time_to_detect_seconds"]["median"] == 600.0
     assert m["security_24h"]["access_denied:denied"] >= 1
     assert env.get("care07", "/ops/metrics").status_code == 403
+
+
+# --- 独立レビューで見つかった穴 ---
+
+def test_api_audit_head_is_anchored_outside_the_table(env, monkeypatch, caplog):
+    """鎖だけでは、末尾の行を消されても分からない。ログに出した控え(seq とハッシュ)と突き合わせると分かる。"""
+    monkeypatch.setattr(audit, "ANCHOR_EVERY", 3)
+    with caplog.at_level("INFO", logger="racopilot.audit.anchor"):
+        for _ in range(7):
+            env.get("partner1", f"/subscribers/{S7A}/bill")            # 拒否のたびに1行
+    anchors = [r.getMessage() for r in caplog.records if r.name == "racopilot.audit.anchor"]
+    assert len(anchors) >= 2
+    seq, row_hash = anchors[0].split("seq=")[1].split(" row_hash=")
+    assert env.sql("SELECT row_hash FROM audit_log WHERE seq = %s", (int(seq),))[0]["row_hash"] == row_hash
+
+    out = env.get("secadmin", "/audit/verify", anchor_seq=int(seq), anchor_hash=row_hash).json()
+    assert out["ok"] is True and out["anchor_ok"] is True and out["head_seq"] >= int(seq) and len(out["head_hash"]) == 64
+    assert env.get("secadmin", "/audit/verify").json()["anchor_ok"] is None
+    assert env.get("secadmin", "/audit/verify", anchor_seq=int(seq)).status_code == 422
+    # 歯止めを外して、控えの行から後ろを全部消す。鎖は通るが、控えとは合わない
+    with psycopg.connect(env.pg_dsn) as conn:
+        conn.execute("ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_update")
+        conn.execute("DELETE FROM audit_log WHERE seq >= %s", (int(seq),))
+    with psycopg.connect(env.pg_dsn, row_factory=psycopg.rows.dict_row) as conn:
+        cut = audit.verify_chain(conn, int(seq), row_hash)
+    assert cut["ok"] is True and cut["anchor_ok"] is False
+
+
+def test_api_unauthenticated_failures_cannot_flood_the_audit_log(env):
+    for _ in range(40):
+        assert env.client.get(f"{V1}/incidents", headers={"Authorization": "Bearer not.a.jwt"}).status_code == 401
+    for _ in range(40):
+        r = env.client.post(f"{V1}/auth/login", json={"user_id": "ops1", "password": "wrong-password-0000"})
+        assert r.status_code == 401
+    bad_token = [r for r in env.audit("access_denied", "denied", "anonymous") if r["detail"]["reason"] == "invalid_token"]
+    bad_login = env.audit("login", "denied", "ops1")
+    assert len(bad_token) == 5 and len(bad_login) == 5                # 送り元と種類ごとに、窓の中は最初の5件だけ
+    assert all(r["detail"]["source"].startswith("src_") for r in bad_token + bad_login)
+    # 窓が変わると、書かなかった件数を次の行に入れる(数は失わない)
+    for state in env.app.state.deps.denials._state.values():
+        state[0] -= 61
+    env.client.post(f"{V1}/auth/login", json={"user_id": "ops1", "password": "wrong-password-0000"})
+    assert env.audit("login", "denied", "ops1")[-1]["detail"]["suppressed_before"] == 35
+    # 認証の済んだ利用者の拒否は、絞らない(1件ずつ残す)
+    for _ in range(8):
+        env.get("partner1", f"/subscribers/{S7A}/bill")
+    assert len(_denied(env, "partner1")) == 8
+
+
+def test_api_body_limit_applies_to_chunked_bodies(env):
+    def chunks():
+        yield b'{"user_id": "ops1", "password": "'
+        for _ in range(80):
+            yield b"a" * 1024
+        yield b'"}'
+
+    r = env.client.post(f"{V1}/auth/login", content=chunks(), headers={"Content-Type": "application/json"})
+    assert "content-length" not in {k.lower() for k in r.request.headers}
+    assert r.status_code == 413 and r.json()["error"]["code"] == "payload_too_large"
+    assert env.client.post(f"{V1}/auth/login", content=iter([b'{"user_id": "ops1", ', b'"password": "nope-nope-nope"}']),
+                           headers={"Content-Type": "application/json"}).status_code == 401
+
+
+def test_api_security_admin_cannot_grant_roles_to_themselves(env):
+    r = env.post("secadmin", "/admin/users/secadmin/roles", {"role": "approver_finance"})
+    assert r.status_code == 403
+    assert _denied(env, "secadmin", reason="self_grant")
+    assert env.get("secadmin", "/me").json()["roles"] == ["security_admin"]
+    assert env.post("secadmin", "/admin/users/ops2/roles", {"role": "approver_finance"}).status_code == 200
+
+
+def test_api_negative_unmask_scope_follows_bill_read(env):
+    """unmask を持っていても、請求を読めない役割(partner / retail)は加入者を解除できない。"""
+    from racopilot.auth import service as auth_service
+    with psycopg.connect(env.pg_dsn, row_factory=psycopg.rows.dict_row) as conn:
+        for user, role, channel in (("partner9", "partner_agent", "partner"), ("retail9", "retail_agent", "retail")):
+            env.passwords[user] = f"{user}-pw-0123456789"
+            auth_service.create_user(conn, user, user, env.passwords[user], [role], ["unmask"], None, channel)
+    for user in ("partner9", "retail9"):
+        r = env.post(user, "/unmask", {"token": S7A, "reason": "customer callback request"})
+        assert r.status_code == 403 and MSISDN_7A not in r.text
+        assert env.audit("unmask", "denied", user)[-1]["detail"]["reason"] == "outside_role_scope"
+    # 加入者でないトークン(装置など)は、インシデントを読める役割だけ
+    device = MASKER.imsi("404200123456789")
+    r = env.post("care07u", "/unmask", {"token": device, "reason": "customer callback request"})
+    assert r.status_code == 403
+    assert env.audit("unmask", "denied", "care07u")[-1]["detail"]["reason"] == "token_kind_not_allowed"
+    assert not env.audit("unmask", "allowed")
+
+
+def test_api_idempotency_reservation_outlives_the_longest_request(env):
+    from racopilot.api import core
+    from racopilot.copilot import engine
+    assert core.STALE_RESERVATION_S > engine.TURN_DEADLINE_S + 2 * 60 + 120      # 発言の締め切り + LLM の待ち + 余裕
+    body = {"kind": "credit", "scope": "single", "sub_token": S7A, "amount": 20, "reason": "over-charge refund F-7A-1",
+            "rollback_plan": "reverse the credit in OCS", "evidence": [{"type": "finding", "ref": "F-7A-1"}]}
+    assert env.post("analyst1", "/adjustments", body, key="key-slow-0001").status_code == 201
+    # 5分前に始まって、まだ終わっていない処理(応答が置かれていない)と同じ形にする
+    env.sql("UPDATE idempotency_key SET status_code = NULL, response = NULL, created_at = now() - interval '300 seconds'"
+            " WHERE key = 'key-slow-0001'")
+    again = env.post("analyst1", "/adjustments", body, key="key-slow-0001")
+    assert again.status_code == 409 and again.json()["error"]["code"] == "idempotency_in_progress"
+    assert env.sql("SELECT count(*) AS n FROM adjustment")[0]["n"] == 1
+
+
+def test_api_incident_list_shows_open_work_by_impact(env):
+    def add(incident_id, status, impact, minutes):
+        env.sql("""INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at,
+                                         alarm_count, causes, impact)
+                   VALUES (%s, %s, '[]', %s, now(), now() - make_interval(mins => %s), now(), %s, '[]', %s)""",
+                (incident_id, status, f"incident {incident_id}", minutes, 0 if status == "cleared" else 1,
+                 json.dumps(impact)))
+
+    measured = lambda under, over: {"amount_under": under, "amount_over": over, "estimated": False,   # noqa: E731
+                                    "measured": {"amount_under": under, "amount_over": over}, "estimate": None}
+    add("INC-BIG", "confirmed", measured(900.0, 100.0), 5)
+    add("INC-SMALL", "open", measured(10.0, 0.0), 1)
+    add("INC-EST", "open", {"amount_under": 50000.0, "amount_over": 0.0, "estimated": True,
+                            "measured": {"amount_under": 0.0, "amount_over": 0.0},
+                            "estimate": {"amount_under": 50000.0, "amount_over": 0.0}}, 3)
+    add("INC-OLDFMT", "mitigated", {"amount_under": 300.0, "amount_over": 0.0}, 2)
+    add("INC-CLEARED", "cleared", measured(99999.0, 0.0), 4)
+    add("INC-MERGED", "merged", measured(88888.0, 0.0), 6)
+
+    listing = env.get("analyst1", "/incidents").json()
+    # 既定は手を付けるものだけ。数えた額の大きい順、次に見積もりの額。cleared と merged は出ない
+    assert [i["incident_id"] for i in listing["items"]] == ["INC-BIG", "INC-OLDFMT", INCIDENT, "INC-SMALL", "INC-EST"]
+    assert listing["total"] == 5
+    assert [i["incident_id"] for i in env.get("analyst1", "/incidents", status="cleared").json()["items"]] == ["INC-CLEARED"]
+    everything = env.get("analyst1", "/incidents", status="all").json()
+    assert everything["total"] == 7 and everything["items"][0]["incident_id"] == "INC-CLEARED"
+    assert env.get("analyst1", "/incidents", status="bogus").status_code == 422
+
+    m = env.get("ops1", "/ops/metrics").json()["revenue"]
+    assert m["incidents_open"] == 4                                    # open と confirmed。cleared と merged は数えない
+    assert m["revenue_at_risk"]["incidents"] == 4 and m["revenue_at_risk"]["undercharged"] == 900.0 + 10.0 + 50000.0
+    assert m["incidents_by_status"]["cleared"] == 1
+    # 検知までの時間も、cleared と merged を母集団に入れない
+    env.sql("""INSERT INTO alarm (alarm_id, side, control, dims, bucket_start, count, amount_over, amount_under,
+                                  subscribers, first_event_time, last_event_time, first_detected_at, updated_at,
+                                  status, incident_id)
+               SELECT 'AL-C', side, control, dims, bucket_start, count, amount_over, amount_under, subscribers,
+                      now() - interval '9 days', last_event_time, first_detected_at, updated_at, status, 'INC-CLEARED'
+               FROM alarm WHERE alarm_id = 'AL-1'""")
+    detect = env.get("ops1", "/ops/metrics").json()["revenue"]["time_to_detect_seconds"]
+    assert detect["incidents"] == 1 and detect["median"] == 600.0

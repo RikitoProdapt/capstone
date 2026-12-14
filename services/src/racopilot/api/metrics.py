@@ -81,7 +81,7 @@ def collect(conn) -> dict[str, Any]:
         """WITH d AS (
                SELECT EXTRACT(EPOCH FROM (i.opened_at - min(a.first_event_time))) AS s
                FROM incident i JOIN alarm a ON a.incident_id = i.incident_id
-               WHERE a.first_event_time IS NOT NULL AND i.status <> 'merged' GROUP BY i.incident_id, i.opened_at)
+               WHERE a.first_event_time IS NOT NULL AND i.status NOT IN ('merged','cleared') GROUP BY i.incident_id, i.opened_at)
            SELECT count(*) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY s) AS median,
                   percentile_cont(0.95) WITHIN GROUP (ORDER BY s) AS p95 FROM d""").fetchone()
     adj = {r["status"]: r["n"] for r in conn.execute("SELECT status, count(*) AS n FROM adjustment GROUP BY status")}

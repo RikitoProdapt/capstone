@@ -25,7 +25,7 @@ from racopilot import audit, tracing
 from racopilot.auth.policy import Denied, Principal, enforce, enforce_subscriber
 from racopilot.copilot import degraded
 from racopilot.copilot import tools as T
-from racopilot.copilot.guard import OutboundGuard, to_plain, to_text
+from racopilot.copilot.guard import OutboundGuard, to_plain
 from racopilot.copilot.llm import LLMClient, LLMUnavailable, usage_of
 
 log = logging.getLogger(__name__)
@@ -37,6 +37,10 @@ COMPACT_ABOVE = 12         # これを超えたら古い分を要約に畳む
 SUMMARY_MAX_CHARS = 2400
 CITE_RE = re.compile(r"\[cite:([^\]\s]+)\]")
 _MARK_RE = re.compile(r"^\s*\[(abstain|refuse)\]\s*", re.I)
+ABSTAIN_MAX_CHARS = 400
+# 引用なしで言ってはいけない数字: 金額、量、割合、小数
+_FIGURE_RE = re.compile(r"(?i)(?:\b(?:rs\.?|inr)\s*\d|₹\s*\d|\b\d+(?:\.\d+)?\s*(?:%|kb|mb|gb|sec|secs|seconds|min|mins|minutes|paise)\b"
+                        r"|\b\d+\.\d{2}\b)")
 
 BLOCKED_INPUT = ("入力に、マスクされていない識別子(電話番号、メールアドレス、IP アドレスなど)らしいものが含まれている。"
                  "LLM には送っていない。トークン(例: 98XX-CIRCLE07-SUB_…)で指定し直してほしい。")
@@ -201,7 +205,7 @@ class CopilotEngine:
         for _ in range(MAX_TOOL_ROUNDS + 2):
             if time.monotonic() > deadline:
                 return self._finish_degraded(ctx, result, "deadline")
-            hits = self._guard.scan(_scannable(messages))
+            hits = self._guard.scan_obj(_scannable(messages))
             if hits:
                 self._leak(principal, "prompt", hits, session_id)
                 return self._finish_blocked(ctx, result)
@@ -211,7 +215,7 @@ class CopilotEngine:
                 return self._finish_degraded(ctx, result, exc.kind)
             blocks = list(getattr(response, "content", None) or [])
             visible = [b for b in blocks if getattr(b, "type", None) in ("text", "tool_use")]
-            hits = self._guard.scan(to_text([to_plain(b) for b in visible]))
+            hits = self._guard.scan_obj([to_plain(b) for b in visible])
             if hits:
                 self._leak(principal, "response", hits, session_id)
                 return self._finish_blocked(ctx, result)
@@ -357,6 +361,11 @@ class CopilotEngine:
         if not cites and not _MARK_RE.match(text):
             return ("The answer has no citations. Support each factual statement with [cite:ID] from a tool result, "
                     "or begin with [abstain] (evidence missing) or [refuse] (not permitted).")
+        if not cites and (len(text) > ABSTAIN_MAX_CHARS or _FIGURE_RE.search(text)):
+            # [abstain] / [refuse] を付ければ、引用の無い事実を通せる、という抜け道をふさぐ
+            return ("A reply that begins with [abstain] or [refuse] and has no citations may only say briefly why "
+                    "you cannot answer. It must not state amounts, quantities, rates or other figures. Either cite "
+                    "tool results with [cite:ID], or shorten it to the reason alone.")
         return None
 
     def _leak(self, principal: Principal, where: str, hits: list, session_id: str) -> None:
@@ -456,7 +465,7 @@ class CopilotEngine:
                          (json.dumps({"upto": fold[-1]["message_id"], "text": text}, ensure_ascii=False), session_id))
 
 
-def _scannable(messages: list[dict[str, Any]]) -> str:
+def _scannable(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """送る文のうち、検査する部分。モデルの考えた跡(thinking)は API が作った署名つきの塊で、
     こちらの記録に由来しないので外す。それ以外(発言、道具の入力、道具の結果)は全部見る。"""
     out = []
@@ -467,7 +476,7 @@ def _scannable(messages: list[dict[str, Any]]) -> str:
                        if (b.get("type") if isinstance(b, dict) else getattr(b, "type", None))
                        not in ("thinking", "redacted_thinking")]
         out.append({"role": m.get("role"), "content": content})
-    return to_text(out)
+    return out
 
 
 def adjust_errors():
