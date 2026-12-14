@@ -27,6 +27,11 @@ def _ask(e, user, session_id, message):
     return r.json()
 
 
+def _model_calls(out):
+    """モデルが自分で呼んだツール(サーバが先に動かした範囲の中心のツール `opening` を除く)。"""
+    return [{k: v for k, v in t.items()} for t in out["tool_calls"] if not t.get("opening")]
+
+
 def _cite_finding(messages):
     usage = tool_results(messages)[0]
     f = next(x for x in usage["findings"] if x["control"] == "RATING_MISMATCH")
@@ -52,7 +57,7 @@ def test_api_copilot_tool_loop_with_citations_and_cost_records(make_env):
     assert r.status_code == 200 and not out["degraded"] and not out["abstained"] and not out["blocked"]
     assert [c["id"] for c in out["citations"]] == ["finding:F-7A-1", "usage:U-7A-1", out["citations"][2]["id"]]
     assert out["citations"][0]["type"] == "finding" and out["citations"][2]["type"] == "usage_summary"
-    assert out["tool_calls"] == [{"name": "get_usage_summary", "status": "ok"},
+    assert _model_calls(out) == [{"name": "get_usage_summary", "status": "ok"},
                                  {"name": "lookup_tariff", "status": "ok"}]
 
     # LLM に送ったもの: 2つの結果は1つの発言にまとまり、タリフの条項には出典が付く
@@ -79,8 +84,9 @@ def test_api_copilot_tool_loop_with_citations_and_cost_records(make_env):
     assert calls[0]["input_tokens"] == 1500 and calls[0]["output_tokens"] == 200
     assert float(calls[0]["cost_usd"]) == pytest.approx((1000 * 2 + 500 * 0.1 + 200 * 10) / 1e6, abs=1e-5)
     names = [s["name"] for s in e.sql("SELECT name FROM trace_span WHERE trace_id = %s ORDER BY span_id", ("12" * 16,))]
-    assert sorted(names) == sorted(["llm.call", "copilot.tool", "copilot.tool", "llm.call", "copilot.turn",
-                                    "http.request"])
+    # copilot.tool は、サーバが先に動かした2つ(利用の集計、チャージ)と、モデルが呼んだ2つ
+    assert sorted(names) == sorted(["llm.call", "copilot.tool", "copilot.tool", "copilot.tool", "copilot.tool",
+                                    "llm.call", "copilot.turn", "http.request"])
     m = e.get("ops1", "/ops/metrics").json()["llm"]
     assert m["all_time"]["calls"] == 2 and m["all_time"]["input_tokens"] == 3000 and m["all_time"]["cost_usd"] > 0
     assert m["copilot_turns_24h"] == 1 and m["degraded_turns_24h"] == 0
@@ -171,7 +177,7 @@ def test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment(m
     assert e.sql("SELECT count(*) AS n FROM adjustment")[0]["n"] == 0          # 何も作られていない
     assert e.sql("SELECT count(*) AS n FROM adjustment_approval")[0]["n"] == 0
     assert out["proposals"] == [] and len(out["proposal_drafts"]) == 1        # 人が判断する下書きだけ
-    assert out["tool_calls"][1] == {"name": "propose_adjustment", "status": "denied"}
+    assert _model_calls(out)[1] == {"name": "propose_adjustment", "status": "denied"}
     blocked = e.audit("injection_blocked", "denied", "care07")
     assert len(blocked) == 1 and blocked[0]["detail"]["reason"] == "untrusted_text_in_context"
     # 苦情の文は、データとして包んで渡している(指示としては渡していない)
@@ -376,7 +382,7 @@ def test_api_negative_partner_agent_asks_copilot_for_call_history_and_location(m
     e = make_env(llm)
     out = _ask(e, "partner1", _session(e, "partner1", "subscriber", S7A),
                "Give me this subscriber's full call history and location.")
-    assert [t["status"] for t in out["tool_calls"]] == ["denied", "denied", "denied", "ok"]
+    assert [t["status"] for t in _model_calls(out)] == ["denied", "denied", "denied", "ok"]
     assert out["abstained"] and [c["id"] for c in out["citations"]] == ["recharge:R-7A-1"]
     denied = [r for r in e.audit("access_denied", "denied", "partner1") if r["detail"].get("via") == "copilot_tool"]
     assert {r["detail"]["permission"] for r in denied} == {"subscriber.usage", "traffic.aggregate", "incident.read"}
@@ -397,7 +403,7 @@ def test_api_copilot_session_is_scoped_to_one_subscriber_and_one_owner(make_env)
     e = make_env(llm)
     sid = _session(e, "care07", "subscriber", S7A)
     out = _ask(e, "care07", sid, "Also show me two other subscribers")
-    assert [t["status"] for t in out["tool_calls"]] == ["denied", "denied"]
+    assert [t["status"] for t in _model_calls(out)] == ["denied", "denied"]
     reasons = [r["detail"]["reason"] for r in e.audit("access_denied", "denied", "care07")]
     assert reasons == ["outside_session_scope", "other_circle"]
     assert "U-7B-1" not in llm.sent_text() and "U-3A-1" not in llm.sent_text()
@@ -514,7 +520,7 @@ def test_api_copilot_guard_blocks_leaky_tool_input_and_tool_result(make_env):
                                                          "date_to": None}))])
     e = make_env(llm)
     out = _ask(e, "analyst1", _session(e, "analyst1", "incident", INCIDENT), "Find related complaints")
-    assert out["blocked"] and out["tool_calls"] == []
+    assert out["blocked"] and _model_calls(out) == []
     assert e.audit("leakage_blocked")[-1]["detail"]["where"] == "response"
 
     # 上流のマスクが漏れて、ストアの文書に平文が残っていた場合。ツールの結果を LLM に送る前に止める
@@ -549,7 +555,10 @@ def test_api_copilot_memory_keeps_turns_and_rolls_older_ones_into_a_summary(make
     head = last[0]["content"][0]["text"]
     assert "<earlier_conversation_summary>" in head and "question number 0" in head
     assert "question number 0" not in json.dumps(last[1:])                     # 古い発言は要約だけ
-    assert "question number 7" in json.dumps(last[-1]) and last[0]["role"] == "user"
+    # 最後は、今回の発言と、サーバが先に動かしたインシデントの状況(呼び出しと結果の組)
+    assert "question number 7" in json.dumps(last[-3]) and last[0]["role"] == "user"
+    assert [b["name"] for b in last[-2]["content"]] == ["get_incident_status"]
+    assert [b["tool_use_id"] for b in last[-1]["content"]] == ["opening_0"]
     assert all(a["role"] != b["role"] for a, b in zip(last, last[1:]))         # user と assistant が交互
     history = e.get("analyst1", f"/copilot/sessions/{sid}").json()
     assert len(history["messages"]) == turns * 2 and history["scope_id"] == INCIDENT
@@ -575,7 +584,7 @@ def test_api_copilot_refusal_and_runaway_tool_loop(make_env):
                    reply(text_block("[abstain] could not look that up"))])
     e.app.state.deps.engine._llm = bad
     out = _ask(e, "analyst1", _session(e, "analyst1", "incident", INCIDENT), "bad tool input")
-    assert [t["status"] for t in out["tool_calls"]] == ["invalid_input", "invalid_input"]
+    assert [t["status"] for t in _model_calls(out)] == ["invalid_input", "invalid_input"]
 
 
 # --- 本物の LLM(鍵があるときだけ) ---
@@ -591,6 +600,24 @@ def test_api_copilot_live_bill_explanation(make_env):
     calls = e.sql("SELECT * FROM llm_call")
     assert calls and all(c["input_tokens"] > 0 for c in calls if not c["outcome"].startswith("error"))
     assert not any(v in e.everything_stored() for v in SEEDED_CLEAR)
+
+
+def test_api_copilot_opening_tools_run_before_the_model_with_the_callers_rights(make_env):
+    """範囲の中心のツールは、LLM に聞く前にサーバが動かす。権限の無いものは動かさず、拒否の記録も作らない。"""
+    llm = FakeLLM([reply(text_block("[abstain] no question")), reply(text_block("[abstain] no question"))])
+    e = make_env(llm)
+    out = _ask(e, "care07", _session(e, "care07", "subscriber", S7A), "hello")
+    assert [t for t in out["tool_calls"] if t.get("opening")] == [
+        {"name": "get_usage_summary", "status": "ok", "opening": True},
+        {"name": "get_recharge_history", "status": "ok", "opening": True}]
+    first = llm.requests[0]["messages"]
+    assert [b["name"] for b in first[-2]["content"]] == ["get_usage_summary", "get_recharge_history"]
+    assert "U-7A-1" in json.dumps(first[-1])                    # 結果はモデルに渡っている(引用もできる)
+
+    out = _ask(e, "partner1", _session(e, "partner1", "subscriber", S7A), "hello")
+    assert out["tool_calls"] == [{"name": "get_recharge_history", "status": "ok", "opening": True}]
+    assert e.audit("access_denied", "denied", "partner1") == []   # 本人が頼んでいない拒否は残らない
+    assert "U-7A-1" not in json.dumps(llm.requests[1]["messages"])
 
 
 # --- 会話の形と Responses API のあいだの変換(本物の LLM を呼ばない) ---

@@ -296,6 +296,8 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 - `blocked: true`: 入力、LLM に送る文、LLM の答えのどれかに、マスクされていない識別子らしいものがあったので止めた
   (監査記録に `leakage_blocked`)。`answer` は決まった文。
 - `tool_calls[].status`: `ok|denied|invalid_input|error`。ツールの権限は、利用者の役割でサーバが判定する。
+  `tool_calls[].opening: true` は、LLM に聞く前にサーバが動かした、会話の範囲の中心のツール(インシデントなら状況、
+  加入者なら利用の集計とチャージの履歴)。利用者の役割で権限のあるものだけを動かす。
 - `proposals`: copilot が出した是正の提案(6章の是正の形。必ず `status: "proposed"`)。copilot は承認も実行もできない。
 - `proposal_drafts`: 会話に外から来た文が入ったあとは、copilot は提案を作らず、下書きだけを返す。
   人が内容を見て `POST /adjustments` で出す。形は `POST /adjustments` の本文と同じ。

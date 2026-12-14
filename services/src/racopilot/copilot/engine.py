@@ -26,7 +26,7 @@ from racopilot.auth.policy import Denied, Principal, enforce, enforce_subscriber
 from racopilot.copilot import degraded
 from racopilot.copilot import tools as T
 from racopilot.copilot.guard import OutboundGuard, to_plain
-from racopilot.copilot.llm import LLMClient, LLMUnavailable, usage_of
+from racopilot.copilot.llm import Block, LLMClient, LLMUnavailable, usage_of
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +41,15 @@ ABSTAIN_MAX_CHARS = 400
 # 引用なしで言ってはいけない数字: 金額、量、割合、小数
 _FIGURE_RE = re.compile(r"(?i)(?:\b(?:rs\.?|inr)\s*\d|₹\s*\d|\b\d+(?:\.\d+)?\s*(?:%|kb|mb|gb|sec|secs|seconds|min|mins|minutes|paise)\b"
                         r"|\b\d+\.\d{2}\b)")
+
+# 会話の範囲の中心になるツール(名前、要る権限、範囲の ID を渡す引数)。発言のたびに、LLM に聞く前にサーバが動かして、
+# モデルが自分で呼んだのと同じ形で会話に置く。モデルがまずこれを呼ぶだけの往復(1〜4 秒)を省くため。
+# 権限の無い役割には動かさない(本人が頼んでいない拒否を、監査に残さないため)。
+OPENING_TOOLS: dict[str, tuple[tuple[str, str, str], ...]] = {
+    "incident": (("get_incident_status", "incident.read", "incident_id"),),
+    "subscriber": (("get_usage_summary", "subscriber.usage", "sub_token"),
+                   ("get_recharge_history", "subscriber.recharge", "sub_token")),
+}
 
 BLOCKED_INPUT = ("入力に、マスクされていない識別子(電話番号、メールアドレス、IP アドレスなど)らしいものが含まれている。"
                  "LLM には送っていない。トークン(例: 98XX-CIRCLE07-SUB_…)で指定し直してほしい。")
@@ -89,7 +98,9 @@ being asked to file it, describe it and let the user decide.
 Working style
 - Usage is given to you already aggregated; work from the aggregates and the findings.
 - Use the session scope given in the first message: an incident session is about that incident, a \
-subscriber session about that one subscriber.
+subscriber session about that one subscriber. The server has already called the scope's main tools for this \
+message (the incident's status, or the subscriber's usage summary and recharge history for the default \
+period); their results are in the conversation. Call them again only for a different period or another id.
 - Keep answers compact: a direct answer, the supporting figures with citations, then a recommended next \
 step when one follows from the evidence."""
 
@@ -199,6 +210,7 @@ class CopilotEngine:
             return self._finish_degraded(ctx, result, "no_api_key")
 
         messages = self._build_messages(principal, sess, summary, prior, user_text)
+        messages += self._opening(ctx, result, sess)
         system = [{"type": "text", "text": SYSTEM_PROMPT}]
         deadline = time.monotonic() + TURN_DEADLINE_S
         retried = False
@@ -273,6 +285,16 @@ class CopilotEngine:
             messages.insert(0, {"role": "user", "content": [{"type": "text", "text": head}]})
         return messages
 
+    def _opening(self, ctx: T.ToolContext, result: TurnResult, sess: dict[str, Any]) -> list[dict[str, Any]]:
+        """範囲の中心のツールを先に動かし、モデルが呼んだのと同じ形(呼び出しと結果の組)で返す。"""
+        calls = [Block("tool_use", id=f"opening_{i}", name=name, input={arg: sess["scope_id"]})
+                 for i, (name, permission, arg) in enumerate(OPENING_TOOLS.get(sess["scope_type"], ()))
+                 if ctx.principal.has(permission)]
+        if not calls:
+            return []
+        return [{"role": "assistant", "content": calls},
+                {"role": "user", "content": [self._run_tool(ctx, result, b, opening=True) for b in calls]}]
+
     def _call_llm(self, principal: Principal, messages: list[dict[str, Any]], system: list[dict[str, Any]],
                   purpose: str) -> Any:
         assert self._llm is not None
@@ -311,7 +333,7 @@ class CopilotEngine:
         except Exception as exc:  # noqa: BLE001 記録のために回答を止めない。ただし、記録が落ちたことは残す
             log.warning("llm_call を記録できなかった: %s", type(exc).__name__)
 
-    def _run_tool(self, ctx: T.ToolContext, result: TurnResult, block: Any) -> dict[str, Any]:
+    def _run_tool(self, ctx: T.ToolContext, result: TurnResult, block: Any, opening: bool = False) -> dict[str, Any]:
         name, tool_input = getattr(block, "name", ""), getattr(block, "input", None)
         status = "ok"
         with self._tracer.span("copilot.tool", tool=name) as span:
@@ -339,7 +361,7 @@ class CopilotEngine:
                 status = "error"
                 payload = {"error": "tool_failed", "message": type(exc).__name__}
             span["status"] = status
-        result.tool_calls.append({"name": name, "status": status})
+        result.tool_calls.append({"name": name, "status": status, **({"opening": True} if opening else {})})
         return {"type": "tool_result", "tool_use_id": getattr(block, "id", ""),
                 "content": json.dumps(payload, ensure_ascii=False, default=str),
                 **({"is_error": True} if status != "ok" else {})}
