@@ -178,6 +178,20 @@ class SubscriberChecksTest {
         assertEquals(List.of(), fresh());
     }
 
+    @Test
+    void duplicateIsTheRecordFromTheLaterFileEvenWhenItArrivesFirst() throws Exception {
+        tariff(Fixtures.t100());
+        // やり直しで作られたファイル(連番 200)の記録が、元のファイル(連番 123)の記録より先に届く
+        String copy = Fixtures.usageJson(Fixtures.SUB, "R-copy", "voice", "local", "2026-12-11T10:00:00Z", "125", "1.50",
+                "T100", null).replace("\"file_seq\":123", "\"file_seq\":200");
+        in(ev(Records.usage(copy)));
+        in(ev(voice("R-orig", "2026-12-11T10:00:00Z", "125", "1.50")));
+        List<FindingUpdate> out = fresh();
+        assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(out));
+        assertEquals("R-copy", out.get(0).finding.refId);
+        assertEquals("R-orig", out.get(0).finding.detail.get("first_record_id"));
+    }
+
     // --- チャージ ---
 
     @Test
@@ -277,25 +291,81 @@ class SubscriberChecksTest {
 
     // --- 状態の保持と再開 ---
 
+    static final long DAY = 86_400_000L;
+
+    /** 届いた時刻 arrivedMs を付けて流す(Kafka の記録の時刻にあたる)。 */
+    void in(SubEvent e, long arrivedMs) throws Exception {
+        h.processElement(e, arrivedMs);
+    }
+
+    /** 全パーティションが、届いた時刻でここまで進んだ。 */
+    void progress(long arrivedMs) throws Exception {
+        h.processWatermark(arrivedMs);
+        h.processBroadcastWatermark(arrivedMs);
+    }
+
     @Test
-    void stateIsPrunedByEventTimeAndBalanceSurvivesFolding() throws Exception {
+    void stateIsPrunedByArrivalProgressAndBalanceSurvivesFolding() throws Exception {
         tariff(Fixtures.t100());
-        in(recharge("RC1", "2026-12-01T09:00:00Z", "100.00", "0.00", "100.00"));
-        in(ev(voice("R1", "2026-12-01T10:00:00Z", "125", "1.50")));
-        // 8日後の記録(保持は7日)。古い確認用の記録は消えるが、課金の合計はチャージに畳まれて残る
+        progress(0);
+        in(recharge("RC1", "2026-12-01T09:00:00Z", "100.00", "0.00", "100.00"), 0);
+        in(ev(voice("R1", "2026-12-01T10:00:00Z", "125", "1.50")), 0);
+        // 8日後に届く記録(保持は7日)。古い確認用の記録は消えるが、課金の合計はチャージに畳まれて残る
+        progress(8 * DAY);
         for (int i = 0; i < 20; i++) {
-            in(ev(voice("N" + i, "2026-12-09T10:" + String.format("%02d", i) + ":00Z", "60", "0.50")));
+            in(ev(voice("N" + i, "2026-12-09T10:" + String.format("%02d", i) + ":00Z", "60", "0.50")), 8 * DAY);
         }
         assertEquals(List.of(), fresh());
-        in(ev(voice("N-last", "2026-12-10T12:00:00Z", "60", "0.50")));
+        progress(9 * DAY);
+        in(ev(voice("N-last", "2026-12-10T12:00:00Z", "60", "0.50")), 9 * DAY);
         // 1.50 + 20 * 0.50 + 0.50 = 12.00
-        in(recharge("RC2", "2026-12-10T13:00:00Z", "50.00", "88.00", "138.00"));
+        in(recharge("RC2", "2026-12-10T13:00:00Z", "50.00", "88.00", "138.00"), 9 * DAY);
         assertEquals(List.of(), fresh(), "畳んだあとも残高はつながる");
-        in(recharge("RC3", "2026-12-10T14:00:00Z", "50.00", "130.00", "180.00"));
+        in(recharge("RC3", "2026-12-10T14:00:00Z", "50.00", "130.00", "180.00"), 9 * DAY);
         assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()));
-        // 保持期間より古い record_id は忘れている(同じ ID がもう一度届くと、新しい記録として検査される)
-        in(ev(voice("R1", "2026-12-01T10:00:00Z", "125", "9.00")));
+        // 保持期間より前に届いた record_id は忘れている(同じ ID がもう一度届くと、新しい記録として検査される)
+        in(ev(voice("R1", "2026-12-01T10:00:00Z", "125", "9.00")), 9 * DAY);
         assertEquals(true, controls(fresh()).contains("RATING_MISMATCH:open"));
+    }
+
+    @Test
+    void backlogReadOutOfOrderDoesNotLoseTheOtherSide() throws Exception {
+        // 止まっていたあとのまとめ読み。チャージのトピックが 14日分先に読まれ、利用は後から届く。
+        // 記録の時刻は 14日に広がっているが、届いた時刻はどれもほぼ同じなので、状態は消えない。
+        tariff(Fixtures.t100());
+        progress(0);
+        in(recharge("RC1", "2026-11-30T09:00:00Z", "100.00", "0.00", "100.00"), 1);
+        in(recharge("RC2", "2026-12-02T09:00:00Z", "50.00", "98.50", "148.50"), 2);
+        in(recharge("RC3", "2026-12-06T09:00:00Z", "50.00", "148.00", "198.00"), 3);
+        in(recharge("RC4", "2026-12-13T09:00:00Z", "50.00", "197.50", "247.50"), 4);
+        assertEquals(List.of("BALANCE_CONTINUITY:open", "BALANCE_CONTINUITY:open", "BALANCE_CONTINUITY:open"),
+                controls(fresh()));
+        progress(5);
+        // 新しい日の利用が先に、古い日の利用が後に届く
+        in(ev(voice("U3", "2026-12-10T10:00:00Z", "60", "0.50")), 6);
+        in(ev(voice("U2", "2026-12-04T10:00:00Z", "60", "0.50")), 7);
+        in(ev(voice("U1", "2026-12-01T10:00:00Z", "125", "1.50")), 8);
+        assertEquals(List.of("BALANCE_CONTINUITY:resolved", "BALANCE_CONTINUITY:resolved", "BALANCE_CONTINUITY:resolved"),
+                controls(fresh()));
+    }
+
+    @Test
+    void findingStaysOpenWhenTheMissingUsageNeverArrivesWithinRetention() throws Exception {
+        tariff(Fixtures.t100());
+        progress(0);
+        in(recharge("RC1", "2026-12-01T09:00:00Z", "100.00", "0.00", "100.00"), 0);
+        in(recharge("RC2", "2026-12-02T09:00:00Z", "50.00", "98.50", "148.50"), DAY);
+        in(recharge("RC3", "2026-12-03T09:00:00Z", "50.00", "148.50", "198.50"), 2 * DAY);
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()));
+        // 10日たっても届かない。RC1 は畳まれ、RC2 の finding は開いたまま残る
+        progress(12 * DAY);
+        in(recharge("RC4", "2026-12-13T09:00:00Z", "50.00", "198.50", "248.50"), 12 * DAY);
+        progress(14 * DAY);
+        in(recharge("RC5", "2026-12-15T09:00:00Z", "50.00", "248.50", "298.50"), 14 * DAY);
+        assertEquals(List.of(), fresh());
+        // 保持期間を過ぎてから届いた課金では、判定をやり直さない(黙って解消しない)
+        in(ev(voice("U1", "2026-12-01T10:00:00Z", "125", "1.50")), 14 * DAY);
+        assertEquals(List.of(), fresh());
     }
 
     @Test

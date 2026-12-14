@@ -12,9 +12,12 @@ public class ChecksSettings extends JobSettings {
 
     /**
      * 加入者ごと・装置ごとの状態(重複の確認、残高の台帳など)を残す長さ。
-     * 実時間ではなく、そのキーに届いた記録の時刻(start_time など)で測る。
+     * 加入者ごとの状態は「届いた時刻」(Kafka が記録に付けた時刻)で測り、基準は全パーティションの進み具合
+     * (ウォーターマーク)。装置ごとの状態は、そのキーに届いた記録の時刻で測る。
      */
     public long retentionHours = 168;
+    /** この秒数のあいだ記録の無いパーティションは、進み具合の計算から外す(掃除を止めないため)。 */
+    public long sourceIdleSeconds = 60;
     /** 精算の突き合わせ(相手・日ごと)の状態を残す日数。最後に触ってからの実時間。 */
     public long settlementTtlDays = 45;
     /** アラームの足し込みの状態を残す日数。最後に触ってからの実時間。 */
@@ -42,6 +45,7 @@ public class ChecksSettings extends JobSettings {
         s.settlementTtlDays = num(env, "CHECKS_SETTLEMENT_TTL_DAYS", s.settlementTtlDays);
         s.alarmTtlDays = num(env, "CHECKS_ALARM_TTL_DAYS", s.alarmTtlDays);
         s.rejectTtlDays = num(env, "CHECKS_REJECT_TTL_DAYS", s.rejectTtlDays);
+        s.sourceIdleSeconds = num(env, "CHECKS_SOURCE_IDLE_SECONDS", s.sourceIdleSeconds);
         s.groupId = str(env, "CHECKS_GROUP_ID", s.groupId);
         s.transactionalIdPrefix = str(env, "CHECKS_TRANSACTIONAL_ID_PREFIX", s.transactionalIdPrefix);
         return s;

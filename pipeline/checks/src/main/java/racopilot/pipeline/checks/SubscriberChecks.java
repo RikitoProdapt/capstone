@@ -41,6 +41,12 @@ import racopilot.pipeline.common.Clock;
  * <p>残高のつながりは、チャージ R の直前のチャージを P として
  * 「P.balance_after − (P.ts, R.ts] の課金の合計 = R.balance_before」を確かめる。
  * 利用がチャージより後から届いた場合は、その利用が入る区間の判定をやり直し、訂正か解消を出す。
+ *
+ * <p>状態を残す長さ(保持期間)は、記録が書いている時刻ではなく「届いた時刻」で測る。
+ * 届いた時刻は Kafka が記録に付けた時刻、基準は Flink のウォーターマーク(読んでいる全パーティションの
+ * 届いた時刻のうち最も遅れているもの)で、記録が届いたときに読むだけ(タイマーは使わない)。
+ * こうすると、止まっていたあとに何日分もまとめて読むときも、トピックごとに読む速さが違っても、
+ * 突き合わせる相手がまだ読まれていないうちに状態を消すことがない。
  */
 public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubEvent, TariffVersion, FindingUpdate> {
     private static final long serialVersionUID = 1L;
@@ -67,15 +73,26 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public BigDecimal reportedDelta;
         /** 保持期間より遅れて届いた。前後の課金を分けられないので、つながりの判定はしない。 */
         public boolean tooLate;
+        /** 届いた時刻。 */
+        public long arrivedMs;
 
         public RechargePoint() {}
     }
 
-    /** 加入者ごとの時刻の管理。 */
+    /** 台帳の中の、同じ開始時刻の課金の合計。 */
+    public static class LedgerEntry {
+        public BigDecimal sum = BigDecimal.ZERO;
+        /** 最後に足した記録が届いた時刻。 */
+        public long arrivedMs;
+
+        public LedgerEntry() {}
+    }
+
+    /** 加入者ごとの掃除の管理。 */
     public static class SubMeta {
-        public long maxEventMs = Long.MIN_VALUE;
+        /** 前に掃除したときのウォーターマーク。 */
         public long lastPruneMs = Long.MIN_VALUE;
-        /** ここまでの台帳は畳んである。 */
+        /** ここまで(記録の時刻)の台帳は畳んである。 */
         public long frozenUntilMs = Long.MIN_VALUE;
 
         public SubMeta() {}
@@ -85,14 +102,15 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     private final Clock clock;
 
     private transient MapState<String, Long> seen;
-    private transient MapState<String, String> fingerprints;
+    private transient MapState<String, Usage> fingerprints;
     private transient MapState<String, Usage> pending;
     private transient MapState<Long, RechargePoint> recharges;
-    private transient MapState<Long, BigDecimal> ledger;
+    private transient MapState<Long, LedgerEntry> ledger;
     private transient ValueState<SubMeta> meta;
     private transient Counter resent;
     private transient Counter unverifiable;
     private transient Counter pendingExpired;
+    private transient Counter lateUsage;
     /** いま処理している加入者。finding の sub_token に使う。 */
     private transient String currentKey;
 
@@ -104,15 +122,16 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     @Override
     public void open(OpenContext openContext) {
         seen = getRuntimeContext().getMapState(new MapStateDescriptor<>("seen-ids", Types.STRING, Types.LONG));
-        fingerprints = getRuntimeContext().getMapState(new MapStateDescriptor<>("fingerprints", Types.STRING, Types.STRING));
+        fingerprints = getRuntimeContext().getMapState(new MapStateDescriptor<>("fingerprints", Types.STRING, TypeInformation.of(Usage.class)));
         pending = getRuntimeContext().getMapState(PENDING);
         recharges = getRuntimeContext().getMapState(
                 new MapStateDescriptor<>("recharges", Types.LONG, TypeInformation.of(RechargePoint.class)));
-        ledger = getRuntimeContext().getMapState(new MapStateDescriptor<>("usage-ledger", Types.LONG, Types.BIG_DEC));
+        ledger = getRuntimeContext().getMapState(new MapStateDescriptor<>("usage-ledger", Types.LONG, TypeInformation.of(LedgerEntry.class)));
         meta = getRuntimeContext().getState(new ValueStateDescriptor<>("meta", SubMeta.class));
         resent = getRuntimeContext().getMetricGroup().counter("resentDropped");
         unverifiable = getRuntimeContext().getMetricGroup().counter("balanceUnverifiable");
         pendingExpired = getRuntimeContext().getMetricGroup().counter("pendingTariffExpired");
+        lateUsage = getRuntimeContext().getMetricGroup().counter("balanceLateUsage");
     }
 
     @Override
@@ -121,8 +140,14 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         if (e.usage != null) {
             onUsage(e.usage, ctx, out);
         } else if (e.recharge != null) {
-            onRecharge(e.recharge, out);
+            onRecharge(e.recharge, ctx, out);
         }
+    }
+
+    /** この記録が届いた時刻。Kafka が付けた時刻。付いていない入力(テストの並び)では今の時刻。 */
+    private long arrivedMs(ReadOnlyContext ctx) {
+        Long ts = ctx.timestamp();
+        return ts != null ? ts : clock.nowMs();
     }
 
     // --- 利用 ---
@@ -133,21 +158,31 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             resent.inc();
             return;
         }
-        seen.put(id, u.startMs);
-        SubMeta m = touch(u.startMs);
+        long arrived = arrivedMs(ctx);
+        seen.put(id, arrived);
+        SubMeta m = meta();
         long now = clock.nowMs();
 
         // 重複課金
         String fp = u.service + "|" + u.startMs + "|" + u.quantity.stripTrailingZeros().toPlainString();
-        String first = fingerprints.get(fp);
+        Usage first = fingerprints.get(fp);
+        u.arrivedMs = arrived;
         if (first == null) {
-            fingerprints.put(fp, u.recordId);
-        } else if (!first.equals(u.recordId)) {
-            Finding f = Findings.forUsage(Findings.DUPLICATE_CHARGE, u, now);
+            fingerprints.put(fp, u);
+        } else if (!first.recordId.equals(u.recordId)) {
+            // どちらが元でどちらが重複かは、届いた順ではなくファイルの順で決める(まとめ読みでは届く順が入れ替わる)。
+            Usage original = first;
+            Usage copy = u;
+            if (producedBefore(u, first)) {
+                original = u;
+                copy = first;
+                fingerprints.put(fp, u);
+            }
+            Finding f = Findings.forUsage(Findings.DUPLICATE_CHARGE, copy, now);
             f.expected = BigDecimal.ZERO.setScale(2);
-            f.actual = Findings.money(u.ratedAmount);
-            f.delta = Findings.money(u.ratedAmount);
-            f.detail.put("first_record_id", first);
+            f.actual = Findings.money(copy.ratedAmount);
+            f.delta = Findings.money(copy.ratedAmount);
+            f.detail.put("first_record_id", original.recordId);
             out.collect(Findings.opened(f));
         }
 
@@ -157,11 +192,21 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
 
         // 残高の台帳
         if (u.ratedAmount != null && u.ratedAmount.signum() != 0) {
-            BigDecimal sum = ledger.get(u.startMs);
-            ledger.put(u.startMs, sum == null ? u.ratedAmount : sum.add(u.ratedAmount));
             Long next = ceilingRecharge(u.startMs);
-            if (next != null) {
-                evaluateBalance(next, now, out);
+            if (u.startMs <= m.frozenUntilMs && lowerRecharge(u.startMs) == null) {
+                // 保持期間より遅れて届いた課金で、入る区間はもう畳んである。判定には使えない。
+                lateUsage.inc();
+            } else {
+                LedgerEntry le = ledger.get(u.startMs);
+                if (le == null) {
+                    le = new LedgerEntry();
+                }
+                le.sum = le.sum.add(u.ratedAmount);
+                le.arrivedMs = Math.max(le.arrivedMs, arrived);
+                ledger.put(u.startMs, le);
+                if (next != null) {
+                    evaluateBalance(next, now, out);
+                }
             }
         }
 
@@ -173,7 +218,21 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         if (v.waitForTariff) {
             pending.put(u.recordId, u);
         }
-        prune(m);
+        prune(m, ctx.currentWatermark());
+    }
+
+    /**
+     * a が b より先に作られた記録か。同じ装置のファイルなら連番(同じファイルなら行番号)で分かる。
+     * 分からないとき(装置が違う、連番が無い)は false を返し、先に届いたほうを元とする。
+     */
+    static boolean producedBefore(Usage a, Usage b) {
+        if (a.neToken == null || !a.neToken.equals(b.neToken) || a.fileSeq == null || b.fileSeq == null) {
+            return false;
+        }
+        if (!a.fileSeq.equals(b.fileSeq)) {
+            return a.fileSeq < b.fileSeq;
+        }
+        return a.lineNo != null && b.lineNo != null && a.lineNo < b.lineNo;
     }
 
     private static Finding ratingFinding(Usage u, Verdict v, long now) {
@@ -237,14 +296,15 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
 
     // --- チャージ ---
 
-    private void onRecharge(Recharge r, Collector<FindingUpdate> out) throws Exception {
+    private void onRecharge(Recharge r, ReadOnlyContext ctx, Collector<FindingUpdate> out) throws Exception {
         String id = "R:" + r.rechargeId;
         if (seen.contains(id)) {
             resent.inc();
             return;
         }
-        seen.put(id, r.tsMs);
-        SubMeta m = touch(r.tsMs);
+        long arrived = arrivedMs(ctx);
+        seen.put(id, arrived);
+        SubMeta m = meta();
         long now = clock.nowMs();
 
         BigDecimal shouldBe = r.balanceBefore.add(r.amount);
@@ -271,6 +331,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         p.circle = r.circle;
         p.channel = r.channel;
         p.tooLate = r.tsMs <= m.frozenUntilMs;
+        p.arrivedMs = arrived;
         recharges.put(key, p);
         evaluateBalance(key, now, out);
         Long next = ceilingRecharge(key + 1);
@@ -278,7 +339,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             // 直前のチャージが変わったので、次のチャージも判定し直す
             evaluateBalance(next, now, out);
         }
-        prune(m);
+        prune(m, ctx.currentWatermark());
     }
 
     private Finding rechargeFinding(String control, String rechargeId, long tsMs, String circle, String channel, long now) {
@@ -300,14 +361,18 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         BigDecimal expected = null;
         BigDecimal usageSum = null;
         RechargePoint p = prevKey == null ? null : recharges.get(prevKey);
-        if (p != null) {
+        if (p == null) {
+            // 比べる相手がない(最初のチャージか、相手はもう畳んだ)。出してある finding はそのままにする。
+            return;
+        }
+        {
             if (s.tooLate || p.tooLate) {
                 unverifiable.inc();
             } else {
                 usageSum = p.carry;
-                for (Map.Entry<Long, BigDecimal> e : ledger.entries()) {
+                for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
                     if (e.getKey() > prevKey && e.getKey() <= key) {
-                        usageSum = usageSum.add(e.getValue());
+                        usageSum = usageSum.add(e.getValue().sum);
                     }
                 }
                 expected = p.after.subtract(usageSum);
@@ -323,9 +388,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         Finding f = rechargeFinding(Findings.BALANCE_CONTINUITY, s.rechargeId, s.tsMs, s.circle, s.channel, now);
         f.expected = Findings.money(expected);
         f.actual = Findings.money(s.before);
-        if (p != null) {
-            f.detail.put("previous_recharge_id", p.rechargeId);
-        }
+        f.detail.put("previous_recharge_id", p.rechargeId);
         if (usageSum != null) {
             f.detail.put("usage_sum", usageSum.toPlainString());
         }
@@ -366,34 +429,37 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         return best;
     }
 
-    // --- 時刻と掃除 ---
+    // --- 掃除 ---
 
-    private SubMeta touch(long eventMs) throws Exception {
+    private SubMeta meta() throws Exception {
         SubMeta m = meta.value();
-        if (m == null) {
-            m = new SubMeta();
-            m.lastPruneMs = eventMs;
-        }
-        if (eventMs > m.maxEventMs) {
-            m.maxEventMs = eventMs;
-        }
-        meta.update(m);
-        return m;
+        return m != null ? m : new SubMeta();
     }
 
     /**
-     * 古い状態を消す。基準は実時間ではなく、この加入者に届いた記録の最も新しい時刻。
-     * 記録が届いたときにだけ行う(タイマーは使わない)。
+     * 古い状態を消す。記録が届いたときにだけ行う(タイマーは使わない)。
+     *
+     * <p>「古い」は、届いた時刻がウォーターマーク − 保持期間 より前のもの。ウォーターマークは、読んでいる
+     * 全パーティションが「届いた時刻」でそこまで進んだことを表すので、まとめ読みの途中で進みすぎることがない。
+     * ウォーターマークがまだ無いとき(入力に時刻が付いていないとき)は何も消さない。
      */
-    private void prune(SubMeta m) throws Exception {
-        if (m.maxEventMs - m.lastPruneMs < retentionMs / 8) {
+    private void prune(SubMeta m, long watermark) throws Exception {
+        if (watermark == Long.MIN_VALUE || watermark == Long.MAX_VALUE) {
             return;
         }
-        long horizon = m.maxEventMs - retentionMs;
+        if (m.lastPruneMs == Long.MIN_VALUE) {
+            m.lastPruneMs = watermark;
+            meta.update(m);
+            return;
+        }
+        if (watermark - m.lastPruneMs < retentionMs / 8) {
+            return;
+        }
+        long old = watermark - retentionMs;
 
         List<String> oldIds = new ArrayList<>();
         for (Map.Entry<String, Long> e : seen.entries()) {
-            if (e.getValue() < horizon) {
+            if (e.getValue() < old) {
                 oldIds.add(e.getKey());
             }
         }
@@ -402,11 +468,9 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         }
 
         List<String> oldFps = new ArrayList<>();
-        for (String fp : fingerprints.keys()) {
-            int a = fp.indexOf('|');
-            int b = fp.indexOf('|', a + 1);
-            if (Long.parseLong(fp.substring(a + 1, b)) < horizon) {
-                oldFps.add(fp);
+        for (Map.Entry<String, Usage> e : fingerprints.entries()) {
+            if (e.getValue().arrivedMs < old) {
+                oldFps.add(e.getKey());
             }
         }
         for (String k : oldFps) {
@@ -415,7 +479,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
 
         List<String> oldPending = new ArrayList<>();
         for (Usage u : pending.values()) {
-            if (u.startMs < horizon) {
+            if (u.arrivedMs < old) {
                 oldPending.add(u.recordId);
             }
         }
@@ -424,39 +488,60 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             pendingExpired.inc();
         }
 
-        // 残高の台帳。horizon 以前で最も新しいチャージを基準に残し、それより前は捨てる。
-        // 基準より後で horizon 以前の課金は、基準の carry に畳む。
-        Long base = null;
+        // 残高の台帳。畳んでよいのは、記録の時刻の順で見て「古いものだけが並んでいる」先頭の部分。
+        // 最近届いた記録(チャージでも課金でも)より後の時刻のものは、まだ判定が変わりうるので残す。
+        long horizon = Long.MAX_VALUE;
+        long maxKey = Long.MIN_VALUE;
         List<Long> rechargeKeys = new ArrayList<>();
-        for (Long k : recharges.keys()) {
-            rechargeKeys.add(k);
-            if (k <= horizon && (base == null || k > base)) {
-                base = k;
+        for (Map.Entry<Long, RechargePoint> e : recharges.entries()) {
+            rechargeKeys.add(e.getKey());
+            maxKey = Math.max(maxKey, e.getKey());
+            if (e.getValue().arrivedMs >= old) {
+                horizon = Math.min(horizon, e.getKey() - 1);
             }
         }
-        RechargePoint basePoint = base == null ? null : recharges.get(base);
-        for (Long k : rechargeKeys) {
-            if (base != null && k < base) {
-                recharges.remove(k);
+        for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
+            maxKey = Math.max(maxKey, e.getKey());
+            if (e.getValue().arrivedMs >= old) {
+                horizon = Math.min(horizon, e.getKey() - 1);
             }
         }
-        List<Long> oldLedger = new ArrayList<>();
-        for (Map.Entry<Long, BigDecimal> e : ledger.entries()) {
-            if (e.getKey() <= horizon) {
-                oldLedger.add(e.getKey());
-                if (basePoint != null && e.getKey() > base) {
-                    basePoint.carry = basePoint.carry.add(e.getValue());
+        if (horizon == Long.MAX_VALUE) {
+            horizon = maxKey;
+        }
+        if (horizon > m.frozenUntilMs) {
+            // horizon 以前で最も新しいチャージを基準に残し、それより前は捨てる。
+            // 基準より後で horizon 以前の課金は、基準の carry に畳む。
+            Long base = null;
+            for (Long k : rechargeKeys) {
+                if (k <= horizon && (base == null || k > base)) {
+                    base = k;
                 }
             }
+            RechargePoint basePoint = base == null ? null : recharges.get(base);
+            for (Long k : rechargeKeys) {
+                if (base != null && k < base) {
+                    recharges.remove(k);
+                }
+            }
+            List<Long> oldLedger = new ArrayList<>();
+            for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
+                if (e.getKey() <= horizon) {
+                    oldLedger.add(e.getKey());
+                    if (basePoint != null && e.getKey() > base) {
+                        basePoint.carry = basePoint.carry.add(e.getValue().sum);
+                    }
+                }
+            }
+            for (Long k : oldLedger) {
+                ledger.remove(k);
+            }
+            if (basePoint != null) {
+                recharges.put(base, basePoint);
+            }
+            m.frozenUntilMs = horizon;
         }
-        for (Long k : oldLedger) {
-            ledger.remove(k);
-        }
-        if (basePoint != null) {
-            recharges.put(base, basePoint);
-        }
-        m.frozenUntilMs = horizon;
-        m.lastPruneMs = m.maxEventMs;
+        m.lastPruneMs = watermark;
         meta.update(m);
     }
 }

@@ -119,6 +119,7 @@ public final class Findings {
                 put(d, "tariff_id", f.tariffId);
                 put(d, "ne_token", f.neToken);
                 put(d, "circle", f.circle);
+                put(d, "cell_cluster", f.cellCluster);
                 put(d, "partner_id", f.partnerId);
         }
         return d;

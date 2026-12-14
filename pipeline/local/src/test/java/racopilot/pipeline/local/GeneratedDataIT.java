@@ -29,7 +29,16 @@ import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.test.junit5.MiniClusterExtension;
 import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.apache.flink.api.common.eventtime.WatermarkStrategy;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.connector.kafka.source.KafkaSource;
+import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
+import org.apache.flink.streaming.api.datastream.DataStream;
+import racopilot.pipeline.checks.ChecksJob;
+import racopilot.pipeline.common.KafkaIo;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import racopilot.pipeline.checks.ChecksSettings;
@@ -54,10 +63,11 @@ import racopilot.pipeline.masking.RefTables;
  * (b) 正解(ground_truth.json と eval.label)どおりに確定側の control が出ること、印の無い記録に出ていないこと。
  * 正解とラベルを読むのはこのテスト(評価)だけで、checks には渡さない。
  */
+@TestMethodOrder(MethodOrderer.MethodName.class)
 class GeneratedDataIT {
     @RegisterExtension
     static final MiniClusterExtension FLINK = new MiniClusterExtension(new MiniClusterResourceConfiguration.Builder()
-            .setNumberTaskManagers(1).setNumberSlotsPerTaskManager(2).build());
+            .setNumberTaskManagers(1).setNumberSlotsPerTaskManager(4).build());
 
     /** 送る単位。ファイル1つ、またはチャージ・ログの1行。 */
     static final class Batch {
@@ -162,28 +172,204 @@ class GeneratedDataIT {
         return env;
     }
 
-    @Test
-    void generatedDatasetThroughIntakeAndChecks(@TempDir Path dir) throws Exception {
+    static final String TEST_KEY = "test-key-not-for-production";
+    /** intake の出力(マスク済み)。テストの間で使い回す。 */
+    static List<OutRecord> maskedCache;
+
+    static Path dataDir() {
         Path root = repoRoot();
         Assumptions.assumeTrue(root != null && Files.isDirectory(root.resolve("data/generated/usage")),
                 "data/generated が無いので飛ばす。先に simulator で `uv run python -m opsim.generate --seed 7 --out data/generated` を実行すること");
-        Path data = root.resolve("data/generated");
-        Path ref = root.resolve("data/landing/ref");
-        JsonNode truth = Json.MAPPER.readTree(data.resolve("ground_truth.json").toFile());
+        return root.resolve("data/generated");
+    }
 
-        // ---------- intake ----------
-        IntakeSettings is = new IntakeSettings();
-        Files.writeString(dir.resolve("mask.key"), "test-key-not-for-production\n");
-        is.maskKeyFile = dir.resolve("mask.key").toString();
-        is.refDir = ref.toString();
-        List<KafkaMsg> op = operatorMessages(data);
-        List<OutRecord> masked = collect(IntakeTopology.build(env(is, dir, "gen-intake").fromData(op), is, Clock.SYSTEM));
+    static synchronized List<OutRecord> masked(Path dir) throws Exception {
+        if (maskedCache == null) {
+            Path data = dataDir();
+            IntakeSettings is = new IntakeSettings();
+            Files.writeString(dir.resolve("mask.key"), TEST_KEY + "\n");
+            is.maskKeyFile = dir.resolve("mask.key").toString();
+            is.refDir = data.getParent().resolve("landing/ref").toString();
+            List<KafkaMsg> op = operatorMessages(data);
+            maskedCache = collect(IntakeTopology.build(env(is, dir, "gen-intake").fromData(op), is, Clock.SYSTEM));
+            System.out.println("GeneratedDataIT 入力 " + op.size() + " 件");
+        }
+        return maskedCache;
+    }
+
+    static List<KafkaMsg> tariffMessages(Path data) throws IOException {
+        List<KafkaMsg> out = new ArrayList<>();
+        long offset = 0;
+        for (JsonNode t : Json.MAPPER.readTree(data.resolve("tariffs.json").toFile())) {
+            // 文書どおりの料金表を ra.tariff の形で渡す(項目は同じ。docintake が PDF から作るものの代わり)
+            out.add(new KafkaMsg(Topics.RA_TARIFF, t.get("tariff_id").asText(), Json.write(t), null).at(0, offset++));
+        }
+        return out;
+    }
+
+    static Map<String, String> labels(List<OutRecord> records) {
+        Map<String, String> labels = new HashMap<>();
+        for (OutRecord r : records) {
+            if (r.topic.equals(Topics.EVAL_LABEL)) {
+                JsonNode n = Json.parseOrNull(r.value);
+                labels.put(n.get("record_id").asText(), n.get("gt_incident_id").asText());
+            }
+        }
+        return labels;
+    }
+
+    /** checks の出力の最後の状態(同じ ID は後の値が勝つ)と、control ごとの件数。 */
+    static final class Outcome {
+        final List<JsonNode> open = new ArrayList<>();
+        /** control → [開いている finding, うち印あり, 印なし] */
+        final Map<String, long[]> perControl = new TreeMap<>();
+        final Map<String, Long> openAlarmCounts = new TreeMap<>();
+        final Map<String, List<JsonNode>> openAlarms = new TreeMap<>();
+        String report;
+
+        long count(String control) {
+            return perControl.getOrDefault(control, new long[3])[0];
+        }
+
+        List<JsonNode> of(String control) {
+            return open.stream().filter(f -> f.get("control").asText().equals(control)).collect(Collectors.toList());
+        }
+    }
+
+    static Outcome outcome(String title, List<OutRecord> results, Map<String, String> labels) throws IOException {
+        Map<String, JsonNode> findings = new LinkedHashMap<>();
+        Map<String, JsonNode> alarms = new LinkedHashMap<>();
+        for (OutRecord r : results) {
+            JsonNode n = Json.parseOrNull(r.value);
+            if (r.topic.equals(Topics.RA_FINDING)) {
+                findings.put(n.get("finding_id").asText(), n);
+            } else {
+                alarms.put(n.get("alarm_id").asText(), n);
+            }
+        }
+        Outcome o = new Outcome();
+        Map<String, Long> resolved = new TreeMap<>();
+        Map<String, Map<String, Long>> byIncident = new TreeMap<>();
+        for (JsonNode f : findings.values()) {
+            String control = f.get("control").asText();
+            if (f.get("detail").get("status").asText().equals("resolved")) {
+                resolved.merge(control, 1L, Long::sum);
+                continue;
+            }
+            o.open.add(f);
+            long[] c = o.perControl.computeIfAbsent(control, k -> new long[3]);
+            c[0]++;
+            // 利用の記録に付く control は、印(eval.label)の有無で分ける
+            if (f.get("ref_type").asText().equals("usage") && !control.equals("PARSE_REJECT")) {
+                String label = labels.get(f.get("ref_id").asText());
+                c[label != null ? 1 : 2]++;
+                byIncident.computeIfAbsent(control, k -> new TreeMap<>()).merge(String.valueOf(label), 1L, Long::sum);
+            }
+        }
+        Map<String, Long> cleared = new TreeMap<>();
+        for (JsonNode a : alarms.values()) {
+            String control = a.get("control").asText();
+            if (a.get("status").asText().equals("open")) {
+                o.openAlarmCounts.merge(control, a.get("count").asLong(), Long::sum);
+                o.openAlarms.computeIfAbsent(control, k -> new ArrayList<>()).add(a);
+            } else {
+                cleared.merge(control, 1L, Long::sum);
+            }
+        }
+        StringBuilder report = new StringBuilder(title
+                + " control ごとの件数(開いている finding / うち印あり / 印なし / 開いているアラーム)\n");
+        o.perControl.forEach((k, c) -> report.append(String.format("  %-22s %6d %6d %6d %6d  %s%n", k, c[0], c[1], c[2],
+                o.openAlarms.getOrDefault(k, List.of()).size(), byIncident.getOrDefault(k, Map.of()))));
+        report.append("  解消済みの finding ").append(resolved).append("\n  消えたアラーム ").append(cleared).append("\n");
+        o.report = report.toString();
+        System.out.print(o.report);
+        Files.writeString(Paths.get("target/generated-data-report.txt"), o.report,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        return o;
+    }
+
+    /** 正解(ground_truth.json)と同じ件数であること。印の無い記録・正解に無い場所には出ていないこと。 */
+    static void assertMatchesTruth(Outcome o, Map<String, String> labels, Path data, String droppedNeToken) throws IOException {
+        JsonNode truth = Json.MAPPER.readTree(data.resolve("ground_truth.json").toFile());
+        Map<String, JsonNode> incident = new HashMap<>();
+        truth.get("incidents").forEach(i -> incident.put(i.get("gt_incident_id").asText(), i));
+
+        // INC-GT-1: 名指しされたタリフの RATING_MISMATCH
+        String badTariff = incident.get("INC-GT-1").get("dims").get("tariff_id").asText();
+        List<JsonNode> mismatch = o.of("RATING_MISMATCH");
+        assertEquals(incident.get("INC-GT-1").get("expected_controls").get("RATING_MISMATCH").asLong(),
+                mismatch.stream().filter(f -> "INC-GT-1".equals(labels.get(f.get("ref_id").asText()))
+                        && f.get("dims").get("tariff_id").asText().equals(badTariff)).count());
+        double over = mismatch.stream().filter(f -> "INC-GT-1".equals(labels.get(f.get("ref_id").asText())))
+                .mapToDouble(f -> f.get("delta").asDouble()).sum();
+        assertEquals(incident.get("INC-GT-1").get("expected_over_amount").asDouble(), over, 0.005);
+
+        // INC-GT-3: DUPLICATE_CHARGE
+        assertEquals(incident.get("INC-GT-3").get("expected_controls").get("DUPLICATE_CHARGE").asLong(),
+                o.of("DUPLICATE_CHARGE").stream()
+                        .filter(f -> "INC-GT-3".equals(labels.get(f.get("ref_id").asText()))).count());
+
+        // INC-GT-4: 相手先の UNRATED_USAGE と、精算の不一致
+        String partner = incident.get("INC-GT-4").get("dims").get("partner_id").asText();
+        assertEquals(incident.get("INC-GT-4").get("expected_controls").get("UNRATED_USAGE").asLong(),
+                o.of("UNRATED_USAGE").stream().filter(f -> "INC-GT-4".equals(labels.get(f.get("ref_id").asText()))
+                        && partner.equals(f.get("dims").get("partner_id").asText())).count());
+        assertEquals(incident.get("INC-GT-4").get("expected_controls").get("SETTLEMENT_MISMATCH").asLong(),
+                o.of("SETTLEMENT_MISMATCH").stream()
+                        .filter(f -> partner.equals(f.get("dims").get("partner_id").asText())).count());
+
+        // INC-GT-5: C-118 の INVALID_ZERO_RATING。アラームも cell_cluster を持つ。
+        assertEquals(incident.get("INC-GT-5").get("expected_controls").get("INVALID_ZERO_RATING").asLong(),
+                o.of("INVALID_ZERO_RATING").stream()
+                        .filter(f -> "INC-GT-5".equals(labels.get(f.get("ref_id").asText()))
+                                && f.get("dims").get("cell_cluster").asText().equals("C-118")).count());
+        for (JsonNode a : o.openAlarms.get("INVALID_ZERO_RATING")) {
+            assertEquals("C-118", a.get("dims").path("cell_cluster").asText(), "アラームの cell_cluster");
+        }
+
+        // INC-GT-2: 落とした装置のファイル系の control
+        JsonNode expected2 = incident.get("INC-GT-2").get("expected_controls");
+        for (String control : List.of("FILE_COUNT_MISMATCH", "MEDIATION_IN_OUT_DIFF", "FILE_SEQUENCE_GAP")) {
+            assertEquals(expected2.get(control).asLong(), o.count(control), control);
+            if (droppedNeToken != null) {
+                assertEquals(expected2.get(control).asLong(), o.of(control).stream()
+                        .filter(f -> droppedNeToken.equals(f.get("dims").get("ne_token").asText())).count(), control);
+            }
+        }
+
+        o.perControl.forEach((k, c) -> assertEquals(0, c[2], k + " が印の無い記録に出ている"));
+        assertEquals(incident.get("INC-GT-4").get("expected_controls").get("SETTLEMENT_MISMATCH").asLong(),
+                o.count("SETTLEMENT_MISMATCH"));
+        for (String control : List.of("RECHARGE_ARITHMETIC", "BALANCE_CONTINUITY", "PARSE_REJECT")) {
+            assertEquals(0, o.count(control), control + " は正解に無い");
+        }
+        // 開いているアラームの件数の合計は、開いている finding の数と同じ(消えたものが残っていない)
+        o.perControl.forEach((k, c) -> assertEquals(c[0], o.openAlarmCounts.getOrDefault(k, 0L), k + " のアラームの件数"));
+        assertEquals(o.perControl.keySet(), o.openAlarmCounts.keySet());
+    }
+
+    static String droppedNeToken(Path data) throws IOException {
+        JsonNode truth = Json.MAPPER.readTree(data.resolve("ground_truth.json").toFile());
+        Masker masker = new Masker(TEST_KEY.getBytes(StandardCharsets.UTF_8), RefTables.empty());
+        for (JsonNode i : truth.get("incidents")) {
+            if (i.get("gt_incident_id").asText().equals("INC-GT-2")) {
+                return masker.host(i.get("dims").get("ne_host").asText());
+            }
+        }
+        throw new IllegalStateException("INC-GT-2 が無い");
+    }
+
+    @Test
+    void t1_generatedDatasetThroughIntakeAndChecks(@TempDir Path dir) throws Exception {
+        Path data = dataDir();
+        Files.deleteIfExists(Paths.get("target/generated-data-report.txt"));
+        List<OutRecord> masked = masked(dir);
 
         Map<String, Long> perTopic = masked.stream().collect(Collectors.groupingBy(r -> r.topic, TreeMap::new, Collectors.counting()));
         Map<String, Long> rejectReasons = masked.stream().filter(r -> r.topic.equals(Topics.RA_REJECT))
                 .collect(Collectors.groupingBy(r -> Json.parseOrNull(r.value).get("source").asText() + "/"
                         + Json.parseOrNull(r.value).get("reason").asText(), TreeMap::new, Collectors.counting()));
-        System.out.println("GeneratedDataIT 入力 " + op.size() + " 件 → 出力 " + perTopic + " 退けた行 " + rejectReasons);
+        System.out.println("GeneratedDataIT 出力 " + perTopic + " 退けた行 " + rejectReasons);
         assertEquals(Map.of(), rejectReasons, "書式どおりのファイルから退けた行が出た");
 
         // (a) 平文が出力に無いこと
@@ -236,116 +422,105 @@ class GeneratedDataIT {
         assertEquals(100, cellLogs);
         assertEquals(102, balanceLogs);
 
-        // ---------- checks ----------
-        List<KafkaMsg> ra = new ArrayList<>();
-        long offset = 0;
-        for (JsonNode t : Json.MAPPER.readTree(data.resolve("tariffs.json").toFile())) {
-            // 文書どおりの料金表を ra.tariff の形で渡す(項目は同じ。docintake が PDF から作るものの代わり)
-            ra.add(new KafkaMsg(Topics.RA_TARIFF, t.get("tariff_id").asText(), Json.write(t), null).at(0, offset++));
-        }
-        Map<String, String> labels = new HashMap<>();
+        // (b) checks。料金表を先に、あとは intake が出した順に渡す。
+        List<KafkaMsg> ra = new ArrayList<>(tariffMessages(data));
+        long offset = ra.size();
         for (OutRecord r : masked) {
-            if (r.topic.equals(Topics.EVAL_LABEL)) {
-                JsonNode n = Json.parseOrNull(r.value);
-                labels.put(n.get("record_id").asText(), n.get("gt_incident_id").asText());
-            } else {
+            if (!r.topic.equals(Topics.EVAL_LABEL)) {
                 ra.add(new KafkaMsg(r.topic, r.key, r.value, null).at(0, offset++));
             }
         }
         ChecksSettings cs = new ChecksSettings();
         List<OutRecord> results = collect(ChecksTopology.build(env(cs, dir, "gen-checks").fromData(ra), cs, Clock.SYSTEM));
+        Map<String, String> labels = labels(masked);
+        assertMatchesTruth(outcome("GeneratedDataIT 順に届く", results, labels), labels, data, droppedNeToken(data));
+    }
 
-        Map<String, JsonNode> findings = new LinkedHashMap<>();
-        Map<String, JsonNode> alarms = new LinkedHashMap<>();
-        for (OutRecord r : results) {
-            JsonNode n = Json.parseOrNull(r.value);
-            if (r.topic.equals(Topics.RA_FINDING)) {
-                findings.put(n.get("finding_id").asText(), n);
-            } else {
-                alarms.put(n.get("alarm_id").asText(), n);
+    /** 記録が書いている時刻(無ければ -1)。届いた時刻のまねに使う。 */
+    static long eventMs(OutRecord r) {
+        JsonNode n = Json.parseOrNull(r.value);
+        String field = r.topic.equals(Topics.RA_USAGE) ? "start_time"
+                : r.topic.equals(Topics.RA_RECHARGE) || r.topic.equals(Topics.RA_LOG) ? "ts" : null;
+        return field == null || n == null || !n.hasNonNull(field) ? -1 : Instant.parse(n.get(field).asText()).toEpochMilli();
+    }
+
+    /**
+     * 止まっていたあとのまとめ読み。ra.* は14日かけて届いていた(届いた時刻が14日に広がる)が、checks は
+     * それを一度に読む。トピックごと・パーティションごとに別々の入力にして、読む速さがそろわないようにする
+     * (どれかが何日分も先に進む)。順に届いたときと同じ結果になること、BALANCE_CONTINUITY が残らないこと。
+     * 保持期間(7日)は14日より短いので、状態の掃除も実際に動く。
+     */
+    @Test
+    void t2_backlogReadWithTopicsDaysApartGivesTheSameFindings(@TempDir Path dir) throws Exception {
+        Path data = dataDir();
+        List<OutRecord> masked = masked(dir);
+        int partitions = 4;
+        // トピック・パーティションごとの並び。届いた時刻は、intake が出した順に進む時計(それまでの記録の時刻の最大)。
+        Map<String, List<KafkaMsg>> splits = new TreeMap<>();
+        long arrival = 0;
+        long offset = 0;
+        for (OutRecord r : masked) {
+            if (r.topic.equals(Topics.EVAL_LABEL)) {
+                continue;
             }
+            arrival = Math.max(arrival, eventMs(r));
+            int partition = r.key == null ? 0 : (r.key.hashCode() & 0x7fffffff) % partitions;
+            KafkaMsg m = new KafkaMsg(r.topic, r.key, r.value, arrival).at(partition, offset++);
+            splits.computeIfAbsent(r.topic + "-" + partition, k -> new ArrayList<>()).add(m);
         }
-        List<JsonNode> open = findings.values().stream()
-                .filter(n -> !n.get("detail").get("status").asText().equals("resolved")).collect(Collectors.toList());
-
-        // control ごとの件数。利用の記録に付く control は、印(eval.label)の有無で分ける。
-        Map<String, long[]> perControl = new TreeMap<>();
-        Map<String, Map<String, Long>> byIncident = new TreeMap<>();
-        for (JsonNode f : open) {
-            String control = f.get("control").asText();
-            long[] c = perControl.computeIfAbsent(control, k -> new long[3]);
-            c[0]++;
-            if (f.get("ref_type").asText().equals("usage") && !control.equals("PARSE_REJECT")) {
-                String label = labels.get(f.get("ref_id").asText());
-                c[label != null ? 1 : 2]++;
-                byIncident.computeIfAbsent(control, k -> new TreeMap<>()).merge(String.valueOf(label), 1L, Long::sum);
-            }
+        ChecksSettings cs = new ChecksSettings();
+        StreamExecutionEnvironment env = env(cs, dir, "gen-checks-backlog");
+        // lineNo の欄を、届いた時刻を運ぶのに借りている(ra.* には行番号のヘッダが無い)
+        WatermarkStrategy<KafkaMsg> progress = WatermarkStrategy.<KafkaMsg>forMonotonousTimestamps()
+                .withTimestampAssigner((m, ts) -> m.lineNo == null ? 0L : m.lineNo);
+        DataStream<KafkaMsg> in = env.fromData(tariffMessages(data)).assignTimestampsAndWatermarks(progress);
+        // チャージ、ログ、ファイル、精算を先に、利用を最後につなぐ(並びの順は読む速さを決めないが、偏らせておく)
+        List<String> order = new ArrayList<>(splits.keySet());
+        order.sort(Comparator.comparing((String k) -> k.startsWith(Topics.RA_USAGE)).thenComparing(k -> k));
+        for (String k : order) {
+            in = in.union(env.fromData(splits.get(k)).assignTimestampsAndWatermarks(progress));
         }
-        StringBuilder report = new StringBuilder("GeneratedDataIT control ごとの件数(開いている finding / うち印あり / 印なし)\n");
-        perControl.forEach((k, c) -> report.append(String.format("  %-22s %6d %6d %6d  %s%n", k, c[0], c[1], c[2],
-                byIncident.getOrDefault(k, Map.of()))));
-        Map<String, Long> resolved = findings.values().stream()
-                .filter(n -> n.get("detail").get("status").asText().equals("resolved"))
-                .collect(Collectors.groupingBy(n -> n.get("control").asText(), TreeMap::new, Collectors.counting()));
-        report.append("  解消済みの finding ").append(resolved).append("、アラーム ")
-                .append(alarms.values().stream().filter(a -> a.get("count").asLong() > 0).count()).append(" 件(open) / ")
-                .append(alarms.size()).append(" 件(全部)\n");
-        System.out.print(report);
-        Files.writeString(Paths.get("target/generated-data-report.txt"), report.toString());
+        List<OutRecord> results = collect(ChecksTopology.build(in, cs, Clock.SYSTEM));
+        Map<String, String> labels = labels(masked);
+        assertMatchesTruth(outcome("GeneratedDataIT まとめ読み(トピックごとに別々)", results, labels), labels, data,
+                droppedNeToken(data));
+    }
 
-        // (b) 正解どおりに出ていること
-        Map<String, JsonNode> incident = new HashMap<>();
-        truth.get("incidents").forEach(i -> incident.put(i.get("gt_incident_id").asText(), i));
-        Masker masker = new Masker("test-key-not-for-production".getBytes(StandardCharsets.UTF_8), RefTables.empty());
+    /**
+     * 実物の Kafka に入っている ra.*(パーティション4つ)を、本番と同じ入力の定義で読む。
+     * 動かし方: Kafka を起動し、-Dra.replay.bootstrap=localhost:9092 を付ける。付いていなければ飛ばす。
+     * 読むだけで、何も書かない(コンシューマグループも使い捨て)。
+     */
+    @Test
+    void t3_replayFromKafkaTopics(@TempDir Path dir) throws Exception {
+        String bootstrap = System.getProperty("ra.replay.bootstrap");
+        Assumptions.assumeTrue(bootstrap != null && !bootstrap.isEmpty(),
+                "-Dra.replay.bootstrap が無いので飛ばす(実物の Kafka に入っている ra.* を読むテスト)");
+        Path data = dataDir();
+        ChecksSettings cs = new ChecksSettings();
+        cs.kafkaBootstrap = bootstrap;
+        String group = "ra-replay-it-" + System.currentTimeMillis();
+        StreamExecutionEnvironment env = env(cs, dir, "gen-checks-kafka");
+        KafkaSource<KafkaMsg> source = KafkaSource.<KafkaMsg>builder()
+                .setBootstrapServers(bootstrap).setGroupId(group).setTopics(ChecksJob.INPUT_TOPICS)
+                .setStartingOffsets(OffsetsInitializer.earliest()).setBounded(OffsetsInitializer.latest())
+                .setProperty("isolation.level", "read_committed")
+                .setDeserializer(new KafkaIo.MsgDeserializer()).build();
+        List<OutRecord> results = collect(ChecksTopology.build(
+                env.fromSource(source, ChecksJob.arrivalProgress(cs), "ra-topics"), cs, Clock.SYSTEM));
 
-        // INC-GT-1: 名指しされたタリフの RATING_MISMATCH
-        String badTariff = incident.get("INC-GT-1").get("dims").get("tariff_id").asText();
-        List<JsonNode> mismatch = byControl(open, "RATING_MISMATCH");
-        assertEquals(incident.get("INC-GT-1").get("expected_controls").get("RATING_MISMATCH").asLong(),
-                mismatch.stream().filter(f -> "INC-GT-1".equals(labels.get(f.get("ref_id").asText()))
-                        && f.get("dims").get("tariff_id").asText().equals(badTariff)).count());
-        double over = mismatch.stream().filter(f -> "INC-GT-1".equals(labels.get(f.get("ref_id").asText())))
-                .mapToDouble(f -> f.get("delta").asDouble()).sum();
-        assertEquals(incident.get("INC-GT-1").get("expected_over_amount").asDouble(), over, 0.005);
-
-        // INC-GT-3: DUPLICATE_CHARGE
-        assertEquals(incident.get("INC-GT-3").get("expected_controls").get("DUPLICATE_CHARGE").asLong(),
-                byControl(open, "DUPLICATE_CHARGE").stream()
-                        .filter(f -> "INC-GT-3".equals(labels.get(f.get("ref_id").asText()))).count());
-
-        // INC-GT-4: 相手先の UNRATED_USAGE と、精算の不一致
-        String partner = incident.get("INC-GT-4").get("dims").get("partner_id").asText();
-        assertEquals(incident.get("INC-GT-4").get("expected_controls").get("UNRATED_USAGE").asLong(),
-                byControl(open, "UNRATED_USAGE").stream().filter(f -> "INC-GT-4".equals(labels.get(f.get("ref_id").asText()))
-                        && partner.equals(f.get("dims").get("partner_id").asText())).count());
-        assertEquals(incident.get("INC-GT-4").get("expected_controls").get("SETTLEMENT_MISMATCH").asLong(),
-                byControl(open, "SETTLEMENT_MISMATCH").stream()
-                        .filter(f -> partner.equals(f.get("dims").get("partner_id").asText())).count());
-
-        // INC-GT-5: C-118 の INVALID_ZERO_RATING
-        assertEquals(incident.get("INC-GT-5").get("expected_controls").get("INVALID_ZERO_RATING").asLong(),
-                byControl(open, "INVALID_ZERO_RATING").stream()
-                        .filter(f -> "INC-GT-5".equals(labels.get(f.get("ref_id").asText()))
-                                && f.get("dims").get("cell_cluster").asText().equals("C-118")).count());
-
-        // INC-GT-2: 落とした装置のファイル系の control
-        String droppedNe = masker.host(incident.get("INC-GT-2").get("dims").get("ne_host").asText());
-        JsonNode expected2 = incident.get("INC-GT-2").get("expected_controls");
-        for (String control : List.of("FILE_COUNT_MISMATCH", "MEDIATION_IN_OUT_DIFF", "FILE_SEQUENCE_GAP")) {
-            assertEquals(expected2.get(control).asLong(), byControl(open, control).stream()
-                    .filter(f -> droppedNe.equals(f.get("dims").get("ne_token").asText())).count(), control);
-        }
-
-        // 印の無い記録・正解に無い場所には出ていないこと
-        perControl.forEach((k, c) -> assertEquals(0, c[2], k + " が印の無い記録に出ている"));
-        for (String control : List.of("FILE_COUNT_MISMATCH", "MEDIATION_IN_OUT_DIFF", "FILE_SEQUENCE_GAP")) {
-            assertEquals(expected2.get(control).asLong(), perControl.getOrDefault(control, new long[3])[0], control);
-        }
-        assertEquals(incident.get("INC-GT-4").get("expected_controls").get("SETTLEMENT_MISMATCH").asLong(),
-                perControl.getOrDefault("SETTLEMENT_MISMATCH", new long[3])[0]);
-        for (String control : List.of("RECHARGE_ARITHMETIC", "BALANCE_CONTINUITY", "PARSE_REJECT")) {
-            assertEquals(0, perControl.getOrDefault(control, new long[3])[0], control + " は正解に無い");
-        }
+        StreamExecutionEnvironment labelEnv = env(cs, dir, "gen-labels-kafka");
+        KafkaSource<KafkaMsg> labelSource = KafkaSource.<KafkaMsg>builder()
+                .setBootstrapServers(bootstrap).setGroupId(group).setTopics(Topics.EVAL_LABEL)
+                .setStartingOffsets(OffsetsInitializer.earliest()).setBounded(OffsetsInitializer.latest())
+                .setProperty("isolation.level", "read_committed")
+                .setDeserializer(new KafkaIo.MsgDeserializer()).build();
+        List<OutRecord> labelRecords = collect(labelEnv.fromSource(labelSource, WatermarkStrategy.noWatermarks(), "labels")
+                .map(m -> new OutRecord(m.topic, m.key, m.value)).returns(TypeInformation.of(OutRecord.class)));
+        Map<String, String> labels = labels(labelRecords);
+        System.out.println("GeneratedDataIT Kafka から読んだ印 " + labels.size() + " 件");
+        // マスクの鍵はその環境のものなので、装置のトークンは比べない(件数だけ)
+        assertMatchesTruth(outcome("GeneratedDataIT Kafka の ra.* を読む", results, labels), labels, data, null);
     }
 
     static List<JsonNode> byControl(List<JsonNode> open, String control) {

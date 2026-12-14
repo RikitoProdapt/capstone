@@ -30,6 +30,12 @@ public final class Model {
         public String partnerId;
         public String neToken;
         public String sourceFile;
+        /** null 可。 */
+        public Long fileSeq;
+        /** null 可。 */
+        public Long lineNo;
+        /** 届いた時刻。状態に置くときにだけ入れる。 */
+        public long arrivedMs;
 
         public Usage() {}
     }

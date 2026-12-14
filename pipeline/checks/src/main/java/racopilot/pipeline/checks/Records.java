@@ -41,6 +41,8 @@ public final class Records {
         u.partnerId = Json.text(n, "partner_id");
         u.neToken = Json.text(n, "ne_token");
         u.sourceFile = Json.text(n, "source_file");
+        u.fileSeq = Json.integer(n, "file_seq");
+        u.lineNo = Json.integer(n, "line_no");
         if (u.recordId == null || u.subToken == null || u.service == null || u.ratingGroup == null || start == null
                 || u.quantity == null || u.tariffId == null) {
             return null;

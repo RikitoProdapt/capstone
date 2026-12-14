@@ -23,7 +23,8 @@ import racopilot.pipeline.common.Clock;
  *
  * <ul>
  * <li>FILE_SEQUENCE_GAP: HEADER が届いたとき、同じ装置・同じ流れの連番が飛んでいれば出す。
- *     抜けていたファイルが後から届いたら、同じ finding を訂正し、全部そろえば解消する(アラームは cleared になる)。
+ *     抜けていたファイルが後から届いたら、finding を訂正し、全部そろえば解消する(アラームは cleared になる)。
+ *     finding は「届いていない番号の続き」ごとに1件で、届く順が違っても最後に残るものは同じ。
  * <li>FILE_COUNT_MISMATCH: TRAILER が届いたとき、宣言した件数と届いた件数が違えば出す。
  * </ul>
  *
@@ -37,7 +38,6 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
     public static class Gap {
         public long from;
         public long to;
-        public List<Long> filled = new ArrayList<>();
         /** 抜けを明らかにしたファイル(finding の対象)。 */
         public String sourceFile;
         public long eventMs;
@@ -68,6 +68,8 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
     private final long retentionMs;
     private final Clock clock;
     private transient ValueState<Long> lastSeq;
+    /** これまでに届いた最も小さい連番のファイル(to に番号)。 */
+    private transient ValueState<Gap> lowest;
     private transient MapState<Long, Gap> gaps;
     private transient MapState<String, FileSeen> files;
     private transient ValueState<Meta> meta;
@@ -80,6 +82,7 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
     @Override
     public void open(OpenContext openContext) {
         lastSeq = getRuntimeContext().getState(new ValueStateDescriptor<>("last-seq", Types.LONG));
+        lowest = getRuntimeContext().getState(new ValueStateDescriptor<>("lowest-seq", Gap.class));
         gaps = getRuntimeContext().getMapState(new MapStateDescriptor<>("gaps", Types.LONG, TypeInformation.of(Gap.class)));
         files = getRuntimeContext().getMapState(
                 new MapStateDescriptor<>("files", Types.STRING, TypeInformation.of(FileSeen.class)));
@@ -115,45 +118,83 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
     private void onSequence(FileEvent e, long now, Collector<FindingUpdate> out) throws Exception {
         long seq = e.fileSeq;
         Long last = lastSeq.value();
+        Gap low = lowest.value();
         if (last == null) {
             lastSeq.update(seq);
+            lowest.update(marker(e, seq));
             return;
         }
         if (seq > last) {
             if (seq > last + 1) {
-                Gap g = new Gap();
-                g.from = last + 1;
-                g.to = seq - 1;
-                g.sourceFile = e.sourceFile;
-                g.eventMs = e.arrivedMs;
-                g.neToken = e.neToken;
-                g.partnerId = e.partnerId;
-                g.stream = e.stream;
-                gaps.put(g.from, g);
-                out.collect(Findings.opened(gapFinding(g, now)));
+                openGap(last + 1, seq - 1, e, now, out);
             }
             lastSeq.update(seq);
             return;
         }
+        if (low != null && seq < low.to) {
+            // これまでで最も小さい番号より前。間が空いていれば、それも抜け(明らかにしたのは、前の「最も小さい」ファイル)。
+            if (seq + 1 <= low.to - 1) {
+                Gap g = new Gap();
+                g.from = seq + 1;
+                g.to = low.to - 1;
+                g.sourceFile = low.sourceFile;
+                g.eventMs = low.eventMs;
+                g.neToken = low.neToken;
+                g.partnerId = low.partnerId;
+                g.stream = low.stream;
+                gaps.put(g.from, g);
+                out.collect(Findings.opened(gapFinding(g, now)));
+            }
+            lowest.update(marker(e, seq));
+            return;
+        }
         // 既に通り過ぎた番号。抜けていたファイルが遅れて届いたのかを見る。
+        // 抜けは「届いていない番号の続き」1つにつき finding 1件で、対象はその続きのすぐ後ろのファイル。
+        // こうしておくと、ファイルがどの順で届いても、最後に残る finding は同じになる。
         for (Gap g : gaps.values()) {
             if (seq >= g.from && seq <= g.to) {
-                if (g.filled.contains(seq)) {
-                    return;
-                }
-                g.filled.add(seq);
-                Finding f = gapFinding(g, now);
-                f.detail.put("late_file", String.valueOf(e.sourceFile));
-                if (g.filled.size() == g.to - g.from + 1) {
-                    gaps.remove(g.from);
-                    out.collect(Findings.resolved(f, null));
-                } else {
+                long from = g.from;
+                gaps.remove(from);
+                Finding f;
+                if (seq < g.to) {
+                    // 後ろ側は同じ finding のまま、範囲を縮める
+                    g.from = seq + 1;
                     gaps.put(g.from, g);
+                    f = gapFinding(g, now);
+                    f.detail.put("late_file", String.valueOf(e.sourceFile));
                     out.collect(Findings.revised(f, null));
+                } else {
+                    g.from = seq + 1; // 残りは無い
+                    f = gapFinding(g, now);
+                    f.detail.put("late_file", String.valueOf(e.sourceFile));
+                    out.collect(Findings.resolved(f, null));
+                }
+                if (from <= seq - 1) {
+                    // 前側は、いま届いたファイルが明らかにした抜けになる
+                    openGap(from, seq - 1, e, now, out);
                 }
                 return;
             }
         }
+    }
+
+    private void openGap(long from, long to, FileEvent e, long now, Collector<FindingUpdate> out) throws Exception {
+        Gap g = marker(e, to);
+        g.from = from;
+        gaps.put(g.from, g);
+        out.collect(Findings.opened(gapFinding(g, now)));
+    }
+
+    /** ファイル e の情報を持つ Gap。to に番号を入れる。 */
+    private static Gap marker(FileEvent e, long to) {
+        Gap g = new Gap();
+        g.to = to;
+        g.sourceFile = e.sourceFile;
+        g.eventMs = e.arrivedMs;
+        g.neToken = e.neToken;
+        g.partnerId = e.partnerId;
+        g.stream = e.stream;
+        return g;
     }
 
     private static Finding gapFinding(Gap g, long now) {
@@ -167,7 +208,7 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
         f.detail.put("stream", String.valueOf(g.stream));
         f.detail.put("missing_from", Long.toString(g.from));
         f.detail.put("missing_to", Long.toString(g.to));
-        f.detail.put("missing_count", Long.toString(g.to - g.from + 1 - g.filled.size()));
+        f.detail.put("missing_count", Long.toString(g.to - g.from + 1));
         return f;
     }
 

@@ -70,13 +70,14 @@ class OtherChecksTest {
         h.processElement(header("f5.csv", 5, "2026-12-11T10:21:00Z"), 0);
         assertEquals(1, h.extractOutputValues().size());
 
-        // 抜けていた 4 が届く: 訂正。3 も届く: 解消。
-        h.processElement(header("f4.csv", 4, "2026-12-11T10:30:00Z"), 0);
-        h.processElement(header("f3.csv", 3, "2026-12-11T10:31:00Z"), 0);
+        // 抜けていた 3 が届く: 訂正(残りは 4)。4 も届く: 解消。
+        h.processElement(header("f3.csv", 3, "2026-12-11T10:30:00Z"), 0);
+        h.processElement(header("f4.csv", 4, "2026-12-11T10:31:00Z"), 0);
         out = h.extractOutputValues();
         assertEquals(List.of("FILE_SEQUENCE_GAP:open", "FILE_SEQUENCE_GAP:revised", "FILE_SEQUENCE_GAP:resolved"),
                 controls(out));
         assertEquals("1", out.get(1).finding.detail.get("missing_count"));
+        assertEquals("4", out.get(1).finding.detail.get("missing_from"));
         assertEquals(-1, out.get(2).countDelta);
         assertEquals(out.get(0).alarmId, out.get(2).alarmId, "最初と同じアラームを消す");
         assertEquals(out.get(0).finding.findingId, out.get(2).finding.findingId);
@@ -85,6 +86,45 @@ class OtherChecksTest {
         h.processElement(header("f6.csv", 6, "2026-12-11T10:40:00Z"), 0);
         assertEquals(3, h.extractOutputValues().size());
         h.close();
+    }
+
+    /** 最後に開いている FILE_SEQUENCE_GAP を「対象のファイル: 抜けの範囲」で返す。 */
+    static List<String> openGaps(List<FindingUpdate> out) {
+        java.util.Map<String, String> last = new java.util.TreeMap<>();
+        for (FindingUpdate u : out) {
+            Finding f = u.finding;
+            if ("resolved".equals(f.detail.get("status"))) {
+                last.remove(f.refId);
+            } else {
+                last.put(f.refId, f.detail.get("missing_from") + "-" + f.detail.get("missing_to"));
+            }
+        }
+        List<String> r = new ArrayList<>();
+        last.forEach((k, v) -> r.add(k + ":" + v));
+        return r;
+    }
+
+    @Test
+    void sequenceGapsEndTheSameWhateverOrderTheFilesArriveIn() throws Exception {
+        // 1〜12 のうち 4,5 と 9 が届かない。順に届けば、抜けは f6(4-5)と f10(9)の2件。
+        List<Integer> present = List.of(1, 2, 3, 6, 7, 8, 10, 11, 12);
+        List<List<Integer>> orders = new ArrayList<>();
+        orders.add(present);
+        List<Integer> reversed = new ArrayList<>(present);
+        java.util.Collections.reverse(reversed);
+        orders.add(reversed);
+        orders.add(List.of(7, 12, 1, 10, 3, 8, 2, 11, 6));
+        orders.add(List.of(11, 6, 2, 12, 8, 1, 7, 3, 10));
+        for (List<Integer> order : orders) {
+            var h = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
+            for (int seq : order) {
+                h.processElement(header("f" + seq + ".csv", seq, "2026-12-11T10:00:00Z"), 0);
+            }
+            List<FindingUpdate> out = h.extractOutputValues();
+            assertEquals(List.of("f10.csv:9-9", "f6.csv:4-5"), openGaps(out), "届いた順 " + order);
+            assertEquals(2, out.stream().mapToInt(u -> u.countDelta).sum(), "アラームに足した数の合計 " + order);
+            h.close();
+        }
     }
 
     @Test
@@ -272,7 +312,7 @@ class OtherChecksTest {
         assertEquals("2026-12-11T10:55:00Z", third.get("last_event_time").asText());
         assertEquals("open", third.get("status").asText());
         assertEquals("[\"R1\",\"R2\",\"R3\"]", third.get("sample_refs").toString());
-        assertEquals("{\"circle\":\"CIRCLE07\",\"ne_token\":\"" + Fixtures.NE
+        assertEquals("{\"cell_cluster\":\"C-118\",\"circle\":\"CIRCLE07\",\"ne_token\":\"" + Fixtures.NE
                 + "\",\"rating_group\":\"local\",\"service\":\"voice\",\"tariff_id\":\"T100\"}", third.get("dims").toString());
         assertEquals(1, Json.parseOrNull(out.get(3).value).get("count").asLong());
         h.close();
