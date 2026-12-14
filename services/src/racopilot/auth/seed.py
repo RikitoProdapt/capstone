@@ -31,6 +31,9 @@ DEMO_USERS: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...], str | None, 
     # 取り消しは「依頼した本人を除く」同じ役割の承認が要る。finance が依頼したときに承認できる2人目
     ("fin2", "Approver (finance) 2", ("approver_finance",), (), None, None),
     ("secadmin", "Security admin", ("security_admin",), (), None, None),
+    # デモで全部を見て回るための1人。読める範囲が最も広い役割(分析・不正の調査・監査)とマスクの解除を持つ。
+    # 承認の役割は持たせない(提案した本人が承認まで通せる人を作らない)
+    ("admin", "Admin (view all)", ("ra_analyst", "fraud_investigator", "security_admin"), ("unmask",), None, None),
 )
 
 # 役割ごとの上限の初期値。業務側が決める値で、ここは試作の仮置き。
