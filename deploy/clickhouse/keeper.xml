@@ -1,0 +1,7 @@
+<clickhouse>
+    <zookeeper>
+        <node><host>clickhouse-keeper</host><port>9181</port></node>
+    </zookeeper>
+    <macros><shard>01</shard><replica>ch1</replica></macros>
+    <listen_host>0.0.0.0</listen_host>
+</clickhouse>

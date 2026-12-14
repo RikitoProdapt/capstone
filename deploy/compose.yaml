@@ -1,0 +1,328 @@
+# 機能ごとに1台(複製と負荷分散はなし)。本番相当の構成を、台数だけ1にしたもの。
+# 【未検証】このリポジトリを作った PC には Docker が無く、このファイルで起動したことがない。
+#   確かめた範囲は deploy/local/up.sh(同じ部品をコンテナなしで動かす)まで。
+#
+# 使い方(リポジトリの直下で):
+#   deploy/secrets.sh                                  # 鍵を .secrets/ に作る(表示しない)
+#   docker compose -f deploy/compose.yaml up -d --build
+#   docker compose -f deploy/compose.yaml run --rm seed      # 利用者と上限の初期値
+#   docker compose -f deploy/compose.yaml run --rm docintake # 台帳・料金表・苦情の取り込み
+#   docker compose -f deploy/compose.yaml run --rm emit      # 事業者側の記録を流す
+#   画面: http://localhost:8080
+#
+# 区画:
+#   clear   平文を扱う。事業者側の代役、intake(マスクする)、文書の取り込み、保管庫、是正の実行
+#   masked  マスク済みだけを扱う。検査、置き場、検知、API、画面
+# Kafka は両方の区画から届く。平文の op.* とマスク済みの ra.* をトピックの権限で分けるのは、
+# この構成ではしていない(docs/limitations.md)。
+
+name: racopilot
+
+x-services: &services
+  build: { context: .., dockerfile: deploy/docker/services.Dockerfile }
+  restart: unless-stopped
+
+x-flink: &flink
+  restart: unless-stopped
+  environment: &flink-env
+    KAFKA_BOOTSTRAP: kafka:9092
+    STATE_BACKEND: rocksdb
+    CHECKPOINT_DIR: file:///checkpoints
+    PIPELINE_PARALLELISM: "2"
+
+secrets:
+  mask_key: { file: ../.secrets/mask.key }
+  vault_key: { file: ../.secrets/vault.key }
+  jwt_key: { file: ../.secrets/jwt.key }
+  vault_service_token: { file: ../.secrets/vault-service.token }
+  pg_password: { file: ../.secrets/pg.password }
+  vault_pg_password: { file: ../.secrets/vault-pg.password }
+  anthropic_api_key: { file: ../.secrets/anthropic.key }   # 空のファイルでもよい(LLM なしの縮退で動く)
+
+networks:
+  clear:
+  masked:
+
+volumes:
+  kafka: {}
+  pg: {}
+  vault_pg: {}
+  clickhouse: {}
+  keeper: {}
+  qdrant: {}
+  ckpt_intake: {}
+  ckpt_checks: {}
+  ocs: {}
+
+services:
+  # ---------- 運ぶ ----------
+  kafka:
+    image: apache/kafka:4.4.0
+    restart: unless-stopped
+    networks: [clear, masked]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 336
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes: [kafka:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  kafka-topics:   # 読む側が先に起きても落ちないよう、先に作る
+    image: apache/kafka:4.4.0
+    networks: [clear]
+    depends_on: { kafka: { condition: service_healthy } }
+    restart: "no"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        for t in op.usage.csv op.usage.fw op.recharge op.log op.settlement \
+                 ra.usage ra.recharge ra.file ra.log ra.settlement ra.reject ra.tariff ra.finding ra.alarm eval.label; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+            --topic "$$t" --partitions 4 --replication-factor 1 || exit 1
+        done
+
+  # ---------- 取り込み(clear)と検査(masked)。ジョブごとに JobManager と TaskManager を1台ずつ ----------
+  intake-jobmanager:
+    <<: *flink
+    build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: intake } }
+    networks: [clear]
+    depends_on: { kafka-topics: { condition: service_completed_successfully } }
+    command: standalone-job --job-classname racopilot.pipeline.intake.IntakeJob
+    secrets: [mask_key]
+    environment:
+      <<: *flink-env
+      MASK_KEY_FILE: /run/secrets/mask_key
+      REF_DIR: /ref
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: intake-jobmanager
+        execution.checkpointing.dir: file:///checkpoints
+    volumes: [ckpt_intake:/checkpoints, ../data/landing/ref:/ref:ro]
+  intake-taskmanager:
+    <<: *flink
+    build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: intake } }
+    networks: [clear]
+    depends_on: [intake-jobmanager]
+    command: taskmanager
+    secrets: [mask_key]
+    environment:
+      <<: *flink-env
+      MASK_KEY_FILE: /run/secrets/mask_key
+      REF_DIR: /ref
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: intake-jobmanager
+        taskmanager.numberOfTaskSlots: 2
+        taskmanager.memory.process.size: 1600m
+    volumes: [ckpt_intake:/checkpoints, ../data/landing/ref:/ref:ro]
+
+  checks-jobmanager:
+    <<: *flink
+    build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: checks } }
+    networks: [masked]
+    depends_on: { kafka-topics: { condition: service_completed_successfully } }
+    command: standalone-job --job-classname racopilot.pipeline.checks.ChecksJob
+    environment:
+      <<: *flink-env
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: checks-jobmanager
+        execution.checkpointing.dir: file:///checkpoints
+    volumes: [ckpt_checks:/checkpoints]
+  checks-taskmanager:
+    <<: *flink
+    build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: checks } }
+    networks: [masked]
+    depends_on: [checks-jobmanager]
+    command: taskmanager
+    environment:
+      <<: *flink-env
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: checks-jobmanager
+        taskmanager.numberOfTaskSlots: 2
+        taskmanager.memory.process.size: 2g
+    volumes: [ckpt_checks:/checkpoints]
+
+  # ---------- 置き場 ----------
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    networks: [masked, clear]   # clear からは、文書の取り込みと是正の実行だけが書く
+    secrets: [pg_password]
+    environment: { POSTGRES_DB: ra, POSTGRES_USER: ra, POSTGRES_PASSWORD_FILE: /run/secrets/pg_password }
+    volumes: [pg:/var/lib/postgresql/data, ../store/postgres/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U ra -d ra"], interval: 5s, timeout: 5s, retries: 20 }
+
+  vault-postgres:
+    image: postgres:17
+    restart: unless-stopped
+    networks: [clear]
+    secrets: [vault_pg_password]
+    environment: { POSTGRES_DB: vault, POSTGRES_USER: vault, POSTGRES_PASSWORD_FILE: /run/secrets/vault_pg_password }
+    volumes: [vault_pg:/var/lib/postgresql/data, ../store/postgres/vault.sql:/docker-entrypoint-initdb.d/10-vault.sql:ro]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U vault -d vault"], interval: 5s, timeout: 5s, retries: 20 }
+
+  clickhouse-keeper:
+    image: clickhouse/clickhouse-keeper:26.9.55
+    restart: unless-stopped
+    networks: [masked]
+    volumes: [keeper:/var/lib/clickhouse, ./clickhouse/keeper-server.xml:/etc/clickhouse-keeper/keeper_config.d/keeper.xml:ro]
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.9.55
+    restart: unless-stopped
+    networks: [masked]
+    depends_on: [clickhouse-keeper]
+    environment: { CLICKHOUSE_DB: ra, CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "0", CLICKHOUSE_SKIP_USER_SETUP: "1" }
+    ulimits: { nofile: { soft: 262144, hard: 262144 } }
+    volumes: [clickhouse:/var/lib/clickhouse, ./clickhouse/keeper.xml:/etc/clickhouse-server/config.d/keeper.xml:ro]
+    healthcheck: { test: ["CMD-SHELL", "clickhouse-client -q 'select 1' >/dev/null 2>&1"], interval: 5s, timeout: 5s, retries: 30 }
+
+  qdrant:
+    image: qdrant/qdrant:v1.19.2
+    restart: unless-stopped
+    networks: [masked, clear]   # clear からは、文書の取り込みがマスク済みの本文を索引に入れる
+    volumes: [qdrant:/qdrant/storage]
+
+  # ---------- 平文の区画の部品 ----------
+  vault:
+    <<: *services
+    networks: [clear, masked]   # masked からは API だけが呼ぶ(サービス用のトークンが要る)
+    depends_on: { vault-postgres: { condition: service_healthy } }
+    command: python -m racopilot.vault
+    secrets: [vault_key, vault_pg_password, vault_service_token]
+    environment:
+      VAULT_PG_HOST: vault-postgres
+      VAULT_PG_PASSWORD_FILE: /run/secrets/vault_pg_password
+      VAULT_KEY_FILE: /run/secrets/vault_key
+      VAULT_SERVICE_TOKEN_FILE: /run/secrets/vault_service_token
+      VAULT_HOST: 0.0.0.0
+
+  docintake:   # 1回流して終わる。何度流しても同じ結果になる
+    <<: *services
+    profiles: [jobs]
+    restart: "no"
+    networks: [clear]
+    depends_on:
+      postgres: { condition: service_healthy }
+      vault-postgres: { condition: service_healthy }
+      kafka-topics: { condition: service_completed_successfully }
+    command: python -m racopilot.docintake
+    secrets: [mask_key, vault_key, pg_password, vault_pg_password]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      PG_HOST: postgres
+      PG_PASSWORD_FILE: /run/secrets/pg_password
+      VAULT_PG_HOST: vault-postgres
+      VAULT_PG_PASSWORD_FILE: /run/secrets/vault_pg_password
+      MASK_KEY_FILE: /run/secrets/mask_key
+      VAULT_KEY_FILE: /run/secrets/vault_key
+      QDRANT_URL: http://qdrant:6333
+      LANDING_DIR: /landing
+      REF_DIR: /landing/ref
+    volumes: [../data/landing:/landing:ro]
+
+  executor:   # 承認された是正だけを実行する。平文の電話番号を保管庫から引いて、課金システムを呼ぶ
+    <<: *services
+    networks: [clear]
+    depends_on: { postgres: { condition: service_healthy }, vault-postgres: { condition: service_healthy } }
+    command: python -m racopilot.executor
+    secrets: [vault_key, pg_password, vault_pg_password]
+    environment:
+      PG_HOST: postgres
+      PG_PASSWORD_FILE: /run/secrets/pg_password
+      VAULT_PG_HOST: vault-postgres
+      VAULT_PG_PASSWORD_FILE: /run/secrets/vault_pg_password
+      VAULT_KEY_FILE: /run/secrets/vault_key
+      OCS_URL: http://ocs:8090
+
+  # ---------- マスク済みの区画の部品 ----------
+  loader:   # ra.* を置き場に入れ、入れ終わるたびに検知を呼ぶ(時計では動かない)
+    <<: *services
+    networks: [masked]
+    depends_on:
+      postgres: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+      kafka-topics: { condition: service_completed_successfully }
+    command: python -m racopilot.loader
+    secrets: [pg_password]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      PG_HOST: postgres
+      PG_PASSWORD_FILE: /run/secrets/pg_password
+      ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
+
+  api:
+    <<: *services
+    networks: [masked]
+    depends_on:
+      postgres: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+    command: python -m racopilot.api
+    secrets: [jwt_key, pg_password, vault_service_token, anthropic_api_key]
+    environment:
+      API_HOST: 0.0.0.0
+      PG_HOST: postgres
+      PG_PASSWORD_FILE: /run/secrets/pg_password
+      ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
+      QDRANT_URL: http://qdrant:6333
+      JWT_KEY_FILE: /run/secrets/jwt_key
+      VAULT_URL: http://vault:8091
+      VAULT_SERVICE_TOKEN_FILE: /run/secrets/vault_service_token
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+      EXECUTOR_MODE: external
+      CONSOLE_ORIGINS: http://localhost:8080
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  console:
+    build: { context: .., dockerfile: deploy/docker/console.Dockerfile }
+    restart: unless-stopped
+    networks: [masked]
+    depends_on: [api]
+    ports: ["127.0.0.1:8080:8080"]   # 外に出すのは画面だけ。ほかの部品はポートを公開しない
+
+  seed:   # 利用者と承認の上限の初期値。パスワードは .secrets/demo-users.json に書き、表示しない
+    <<: *services
+    profiles: [jobs]
+    restart: "no"
+    networks: [masked]
+    depends_on: { postgres: { condition: service_healthy } }
+    command: python -m racopilot.auth.seed
+    user: "0"
+    secrets: [pg_password]
+    environment: { PG_HOST: postgres, PG_PASSWORD_FILE: /run/secrets/pg_password, DEMO_USERS_FILE: /secrets-out/demo-users.json }
+    volumes: [../.secrets:/secrets-out]
+
+  # ---------- 事業者側の代役(本番には無い) ----------
+  ocs:
+    build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
+    restart: unless-stopped
+    networks: [clear]
+    command: uvicorn opsim.ocs:app --host 0.0.0.0 --port 8090 --log-level warning
+    environment: { OPSIM_DATA_DIR: /generated, OPSIM_OCS_DB: /state/ocs_state.sqlite }
+    volumes: [../data/generated:/generated:ro, ocs:/state]
+
+  emit:
+    build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
+    profiles: [jobs]
+    restart: "no"
+    networks: [clear]
+    depends_on: { kafka-topics: { condition: service_completed_successfully } }
+    command: python -m opsim.emit --bootstrap kafka:9092 --data /generated --speed 3600
+    volumes: [../data/generated:/generated:ro]
