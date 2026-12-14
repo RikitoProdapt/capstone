@@ -8,6 +8,7 @@
 | `deploy/azure/arm.sh <METHOD> <パス> [本文]` | Azure の管理 API(ARM)を呼ぶ。`arm.sh token` でトークンだけを出す |
 | `deploy/azure/run.sh [スクリプト]` | VM(`example-rg` / `example-vm`)の上でシェルスクリプトを root で実行し、出力を返す(Managed Run Command。ほかのスレッドと同時に実行できる。`AS_USER=vmuser` でその利用者として実行) |
 | `deploy/azure/deploy.sh [コミット] [コンポーネント …]` | push 済みのコミットを VM にデプロイして作り直す(VM の上でロックを取り、再デプロイは同時に1つずつ) |
+| `deploy/azure/vm-rebuild-data.sh`(VM の上で流す) | VM の中身(volume、data/runtime)を空にして、過去の14日を作り直して流し直す。**データを消すので、本人の許可を得てから** |
 
 ## 入り方
 
