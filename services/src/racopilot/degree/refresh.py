@@ -20,6 +20,8 @@ def main() -> None:
     interval = float(os.environ.get("DEGREE_REFRESH_SECONDS", "60"))
     store = open_store(Settings.from_env().analytics_url)
     store.ensure_schema()
+    if store.degree_ensure_current():      # キャッシュの作りが古ければ消した。作り直し、次の見回りで全部数え直す
+        store.ensure_schema()
     while True:
         started = time.monotonic()
         try:

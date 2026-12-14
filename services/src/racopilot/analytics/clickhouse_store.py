@@ -42,6 +42,12 @@ class ClickHouseStore(SqlAnalyticsStore):
 
         return cache.refresh(self._client)
 
+    def degree_ensure_current(self) -> bool:
+        """キャッシュの作りが今のコードと違えば消す(`racopilot.degree.cache.ensure_current`)。"""
+        from ..degree import cache
+
+        return cache.ensure_current(self._client)
+
     def degree_tables(self, **kwargs: Any) -> dict[str, Any]:
         """見るもの × 軸 ごとに、過去と比べて並べた表。引数は racopilot.degree.tables.tables と同じ。"""
         from ..degree import tables

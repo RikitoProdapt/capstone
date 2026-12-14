@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS usage_bucket (
     records         UInt64,
     quantity        Float64,
     lag_seconds     Float64,
-    subscribers     AggregateFunction(uniq, String),
+    subscribers     AggregateFunction(uniqHLL12, String),   -- 数え方は racopilot.degree.cache.SUBSCRIBERS
     version         UInt64,
     is_deleted      UInt8
 ) ENGINE = ReplacingMergeTree(version, is_deleted) ORDER BY (bucket, col, val, arrived_bucket);

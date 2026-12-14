@@ -153,10 +153,12 @@
 `live` と `top_subscribers` の中の項目は `AnalyticsStore.impact` / `affected_subscribers` の形のまま。
 
 ### `GET /degree/watches`(程度側。分析の役割)
-程度側で見るもの(見るもの、軸、物差し)と、比べ方の周期。
+程度側で見るもの(見るもの、軸、物差し)と、比べ方の周期。`measure_axes` にある見るものは、そこに書いた軸でだけ出す
+(利用記録の人数は、値の多い軸では持たない。`racopilot.degree.cache.COUNTED`)。
 ```json
 {"watches": [{"watch": "usage", "axes": ["all", "ne_token", "partner_id", "cell_cluster", "service", "circle"],
-              "measures": ["records", "quantity", "subscribers", "lag_seconds"]},
+              "measures": ["records", "quantity", "subscribers", "lag_seconds"],
+              "measure_axes": {"subscribers": ["all", "partner_id", "service", "circle"]}},
              {"watch": "files", "axes": ["all", "ne_token", "stream", "partner_id"], "measures": ["files", "declared_records"]},
              {"watch": "recharge", "axes": ["all", "channel", "circle"], "measures": ["recharges", "amount", "subscribers"]},
              {"watch": "log", "axes": ["all", "ne_token", "level", "ne_level", "event", "component"], "measures": ["events"]},

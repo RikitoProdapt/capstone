@@ -72,6 +72,18 @@ def test_weekday_and_previous_days_are_shown_side_by_side(traffic):
     assert ne0["day"]["median"] == 24 and ne0["day"]["ratio"] == 0.5 and ne0["day"]["z"] < 0
 
 
+def test_subscribers_are_counted_only_on_the_coarse_axes(traffic):
+    """人数は全体・相手先・サービス・地域だけで数える。装置ごとの表には人数を出さない(0 と読まれないように)。"""
+    end = LAST - timedelta(days=1) + timedelta(hours=9)
+    out = traffic.degree_tables(end=end, width=timedelta(hours=1), as_of=end + timedelta(hours=2), watch="usage",
+                                measure="subscribers")
+    axes = {t["axis"] for t in out["tables"]}
+    assert "all" in axes and "ne_token" not in axes and "cell_cluster" not in axes
+    assert _rows(out, "subscribers", "all")[0]["now"] > 0
+    records = traffic.degree_tables(end=end, width=timedelta(hours=1), watch="usage", measure="records")
+    assert "ne_token" in {t["axis"] for t in records["tables"]}
+
+
 def test_nothing_arriving_lowers_everything_now(traffic):
     """全部が止まったまま1週間たつと、全体の行の「いま」は 0 で、過去のどの週より少ない(D4)。"""
     end = LAST + timedelta(days=7, hours=10)
@@ -246,3 +258,26 @@ def test_d8_a_file_arriving_after_the_hour_was_judged_changes_that_hour(analytic
     again = analytics.degree_tables(end=end, width=timedelta(hours=1), as_of=later, watch="usage",
                                     measure="records", axis="all")
     assert _rows(again, "records", "all")[0]["now"] == 8
+
+
+def test_an_old_cache_layout_is_dropped_and_counted_again(analytics):
+    """人数の数え方が古いキャッシュは消し、見回りで生の記録から全部数え直す。"""
+    rng = random.Random(3)
+    client = analytics._client
+    t = LAST + timedelta(hours=9)
+    analytics.insert("usage", [_usage(rng, i, "NE0", "NE0_a", i, t, t + timedelta(minutes=5)) for i in range(1, 4)])
+    cache.refresh(client)                                  # 見回りの印が付く
+    client.command("DROP TABLE usage_bucket SYNC")         # 古い数え方の表(古い版のコードが作った)
+    client.command(f"CREATE TABLE usage_bucket (bucket DateTime('UTC'), arrived_bucket DateTime('UTC'), "
+                   f"col LowCardinality(String), val String, records UInt64, quantity Float64, lag_seconds Float64, "
+                   f"subscribers AggregateFunction(uniq, String), version UInt64, is_deleted UInt8) "
+                   f"ENGINE = ReplacingMergeTree(version, is_deleted) ORDER BY (bucket, col, val, arrived_bucket)")
+    assert analytics.degree_ensure_current() is True
+    analytics.ensure_schema()
+    assert analytics.degree_ensure_current() is False
+    cache.refresh(client)                                  # 印が消えたので、全部の区切りを数え直す
+    end = t + timedelta(hours=1)
+    assert cache.check_against_raw(client, t, end) == []
+    out = analytics.degree_tables(end=end, width=timedelta(hours=1), as_of=end, watch="usage", measure="records",
+                                  axis="all")
+    assert _rows(out, "records", "all")[0]["now"] == 3

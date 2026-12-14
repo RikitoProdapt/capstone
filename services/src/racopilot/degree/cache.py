@@ -40,6 +40,14 @@ CHUNK = 60                  # 1つの文で作り直す区切りの数の上限(
 # 軸: おかしい場所を言う単位。値の数が少なく、記録の発生元か利用のされ方を表すもの。
 # このほかに、全体('all')の行を必ず持つ(全部が止まった時に、全体が減ったと見えるように)。
 AXES = ("ne_token", "partner_id", "cell_cluster", "service", "circle")
+# 加入者の人数を持つ軸と、数え方。人数の状態は、値の多い軸(装置、セルの集まり)で持つとキャッシュの大半を占める。
+# 装置やセルの集まりの止まり・遅れ・急な増減は件数・量・遅れで見え、少数の加入者が使い込む不正も、量が跳ねた場所が
+# 上位に出る。その場所の人数は、調べる時に生の記録から数える。人数を持たない軸では、表に人数を出さない(0 と読まれ
+# ないように)。数え方は HyperLogLog(uniqHLL12): 1行の状態が数 KB で頭打ちになる。誤差は 2% ほどで、過去と比べる
+# 物差しには足りる。本番の密度(毎秒 2 万件)で測ると、人数の状態は 1日 約0.4GB(uniq のままだと 約6GB、
+# 全部の軸で uniq だと 約15GB)。数え方を変えたら、キャッシュを作り直す(`ensure_current`)。
+SUBSCRIBERS = "AggregateFunction(uniqHLL12, String)"
+COUNTED = ("all", "partner_id", "service", "circle")
 _MARK = "usage_bucket"
 
 
@@ -92,16 +100,29 @@ def rebuild(client: Any, buckets: Iterable[datetime], version: int | None = None
                                       version, is_deleted)
             SELECT {_bucket('start_time')} AS b, {_bucket('arrived_at')} AS ab, kv.1, kv.2, count(), sum(quantity),
                    sum(greatest(dateDiff('millisecond', start_time, arrived_at), 0)) / 1000.0,
-                   uniqState(ifNull(sub_token, '')), {version}, 0
+                   uniqHLL12StateIf(ifNull(sub_token, ''), kv.1 IN ({", ".join(f"'{a}'" for a in COUNTED)})), {version}, 0
             FROM (SELECT start_time, arrived_at, quantity, sub_token, {", ".join(AXES)} FROM usage FINAL WHERE {within})
             ARRAY JOIN [{pairs}] AS kv
             GROUP BY b, ab, kv.1, kv.2""")
         client.command(f"""
             INSERT INTO usage_bucket (bucket, arrived_bucket, col, val, records, quantity, lag_seconds, subscribers,
                                       version, is_deleted)
-            SELECT bucket, arrived_bucket, col, val, 0, 0, 0, arrayReduce('uniqState', emptyArrayString()), {version}, 1
+            SELECT bucket, arrived_bucket, col, val, 0, 0, 0, arrayReduce('uniqHLL12State', emptyArrayString()), {version}, 1
             FROM usage_bucket FINAL WHERE bucket IN ({listed}) AND version < {version}""")
     return len(todo)
+
+
+def ensure_current(client: Any) -> bool:
+    """キャッシュの表の作り(人数の数え方)が今のコードと違えば、表を消し、見回りの印も消す。消したら True。
+    呼んだ側は、表を作り直し(`ensure_schema`)、次の見回りで全部の区切りを生の記録から数え直す。"""
+    rows = client.query(f"SELECT type FROM system.columns WHERE database = currentDatabase() "
+                        f"AND table = '{_MARK}' AND name = 'subscribers'").result_rows
+    if not rows or rows[0][0] == SUBSCRIBERS:
+        return False
+    log.warning("程度側のキャッシュの作りが古い(%s)。消して、全部を数え直す", rows[0][0])
+    client.command(f"DROP TABLE {_MARK} SYNC")
+    client.command(f"DELETE FROM degree_mark WHERE name = '{_MARK}'")
+    return True
 
 
 def refresh(client: Any) -> dict[str, Any]:
@@ -123,16 +144,17 @@ def rebuild_all(client: Any) -> int:
 
 
 def check_against_raw(client: Any, start: datetime, end: datetime) -> list[tuple]:
-    """キャッシュを合わせた値と、生の記録から直接数えた値の違いを返す(空なら一致)。軸ごと・件数と量と人数。
+    """キャッシュを合わせた値と、生の記録から直接数えた値の違いを返す(空なら一致)。軸ごと・件数と量と人数
+    (人数は `COUNTED` の軸だけ)。
     範囲の端は区切りに合わせて渡す。"""
     pairs = "('all', ''), " + ", ".join(f"('{a}', ifNull({a}, ''))" for a in AXES)
     direct = f"""
         SELECT kv.1 AS col, kv.2 AS val, count() AS records, round(sum(quantity), 3) AS quantity,
-               uniqExact(ifNull(sub_token, '')) AS subs
+               if(col IN ({", ".join(f"'{a}'" for a in COUNTED)}), uniqExact(ifNull(sub_token, '')), 0) AS subs
         FROM (SELECT * FROM usage FINAL WHERE start_time >= {_lit(start)} AND start_time < {_lit(end)})
         ARRAY JOIN [{pairs}] AS kv GROUP BY col, val"""
     cached = f"""
-        SELECT col, val, sum(records) AS records, round(sum(quantity), 3) AS quantity, uniqMerge(subscribers) AS subs
+        SELECT col, val, sum(records) AS records, round(sum(quantity), 3) AS quantity, uniqHLL12Merge(subscribers) AS subs
         FROM usage_bucket FINAL WHERE bucket >= {_lit(start)} AND bucket < {_lit(end)} GROUP BY col, val"""
     d = {(r[0], r[1]): r[2:] for r in client.query(direct).result_rows}
     c = {(r[0], r[1]): r[2:] for r in client.query(cached).result_rows}

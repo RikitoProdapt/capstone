@@ -47,17 +47,25 @@ class Watch:
     measures: tuple[tuple[str, str], ...]   # (見るものの名前, 集計の式)
     where: str = "1"
     cached: bool = False                # キャッシュの表(軸と軸の値を行に持つ)か
+    limited: tuple[tuple[str, tuple[str, ...]], ...] = ()   # (見るもの, それを出す軸)。書いていない見るものは全部の軸
+
+    def shows(self, measure: str, axis: str) -> bool:
+        axes = dict(self.limited).get(measure)
+        return axes is None or axis in axes
 
     def describe(self) -> dict[str, Any]:
-        return {"watch": self.name, "axes": [a for a, _ in self.axes], "measures": [m for m, _ in self.measures]}
+        out = {"watch": self.name, "axes": [a for a, _ in self.axes], "measures": [m for m, _ in self.measures]}
+        if self.limited:
+            out["measure_axes"] = {m: list(a) for m, a in self.limited}
+        return out
 
 
 WATCHES: tuple[Watch, ...] = (
     Watch("usage", "usage_bucket", "bucket", "arrived_bucket",
           tuple((a, a) for a in ("all", *cache.AXES)),
-          (("records", "sum(records)"), ("quantity", "sum(quantity)"), ("subscribers", "uniqMerge(subscribers)"),
+          (("records", "sum(records)"), ("quantity", "sum(quantity)"), ("subscribers", "uniqHLL12Merge(subscribers)"),
            ("lag_seconds", "if(sum(records) = 0, NULL, sum(lag_seconds) / sum(records))")),
-          cached=True),
+          cached=True, limited=(("subscribers", cache.COUNTED),)),
     Watch("files", "file_event", "arrived_at", "arrived_at",
           (("all", "''"), ("ne_token", "ifNull(ne_token, '')"), ("stream", "ifNull(stream, '')"),
            ("partner_id", "ifNull(partner_id, '')")),
@@ -199,7 +207,7 @@ def tables(client: Any, *, end: datetime, width: timedelta, as_of: datetime | No
         keys = sorted(set().union(*[set(d) for d in data.values()]))
         grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for name, col, val in keys:
-            if (measure and name != measure) or (axis and col != axis):
+            if (measure and name != measure) or (axis and col != axis) or not w.shows(name, col):
                 continue
             zero = None if name in _AVERAGES else 0.0
             entry: dict[str, Any] = {"value": val}
