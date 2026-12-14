@@ -9,6 +9,10 @@ YAGNI の原則に従い、現在の目的に対して必要十分な仕事を�
 
 CLAUDE.md は、本人の承認なしに書き換えない。変える前に、変える文をそのまま見せて承認を得る。
 
+## 並行して作業するとき
+- 1つのスレッドは1つの枝で書く。`main` へは各自で取り込んで push してよい。
+- 取り込むときは、先に `origin/main` を自分の枝に merge する。衝突したら、相手の変更の意図を消さずに解く。`main` を force push しない。push 済みの枝を rebase しない。
+
 ## 資料
 - `references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`:課題文の英語原文。
 - `references/instructor-notes.md`:2026-12-11 の講師説明。生の字幕と照合済み。
