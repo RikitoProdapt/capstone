@@ -19,8 +19,9 @@
 マスク済みだけが流れる場所
   ├─ Kafka ra.*
   ├─ pipeline/checks(Flink) …… 到着時の検査 → ra.finding、ra.alarm
-  ├─ racopilot.loader …………… ra.* → 分析用の置き場
-  ├─ racopilot.detector ………… 順位表、場所の特定、アラームをまとめる、影響
+  ├─ racopilot.loader …………… ra.* → 分析用の置き場、程度側の部品の作り直し
+  ├─ racopilot.degree ………… 程度側の部品と表(問い合わせの時に作る)
+  ├─ racopilot.detector ………… アラームをまとめる、影響
   ├─ racopilot.api ……………… 画面と copilot の API
   └─ console/ ………………… 画面
 ```
@@ -206,6 +207,7 @@ count, amount_over, amount_under, subscribers(概数), first_event_time, last_ev
 first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで],
 degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,value}], direction("drop"|"rise"), observations, estimate{…}}(degree のときだけ)
 ```
+いま作られるのは `side = "definite"` だけ(程度側はアラームを自動では作らない。5.2)。
 確定側の `alarm_id` は `control + dims + bucket_start(1時間)` のハッシュ。同じ場所・同じ時間帯の finding は1つのアラームに足し込む。
 
 ### 5.1 確定側の検査(control)
@@ -228,18 +230,54 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 
 ### 5.2 程度側
 
-きっかけは利用記録の到着。`detector` が分析用の置き場に問い合わせる。
+程度側は、確定側(1件で白黒がつくもの)で拾えないものだけを見る。1件では言い切れず、量や届き方の変化としてしか
+現れないもの(「ある装置の data の記録が 9 割減った」など)。アラームは自動では作らない。表を、人か見張りの
+エージェントが問い合わせて見る(`GET /degree/tables`、copilot の道具 `get_degree_tables`。同じものを読む)。
 
-- **いま**: 届いた中で最も新しい `start_time` を T として、(T−1時間, T]。
-- **ふだん**: 過去の各日の同じ時刻帯。中央値、最小、最大。
-- **測るもの**: 件数、量、金額、遅れ(`arrived_at − start_time`)。
-- **切るカラム**: `service` `rating_group` `circle` `cell_cluster` `tariff_id` `ne_token` `partner_id` `format`。この一覧は設定で、増やせる。
-- **順位表**: カラムの値ごとに `差 = いま − ふだんの中央値`。差の絶対値の大きい順。線は引かない。`share` は、その値の差の絶対値が、同じカラムの値の差の絶対値の合計に占める割合(0〜1。同じカラムの中で足すと 1。増減が打ち消し合っても 100% を超えない。向きは差の符号で見る)。
-- **場所の特定**: 1カラムで切り、「その値を除くと残りがふだんの範囲に戻る」値に絞る。絞った中で別のカラムについて繰り返す。そういう値がなくなったら止める。
-- **アラーム**: 特定した場所が、その場所自身の過去の範囲(最小〜最大)の外にあり、かつ、その外れ方が偶然では説明がつかないとき `control = VOLUME_SHIFT` で出す。「偶然では説明がつかない」は、その場所の過去から見て同じかそれ以上の外れ方が偶然に起きる確率 P に、調べた場所の数 × 過去の期間に入る評価の回数を掛けた数が 1 に満たないこと(過去と同じ長さの期間、同じ数の場所を見続けても、偶然では1回も起きないはずの外れ方)。件数が少ない場所は P が小さくならないので出ない。件数の下限のような、人が合わせる数は置かない。遅れは、ふだんより遅いときだけ出す。
-- **アラームの単位**: 確定側と同じく、測るもの × 場所 × 1時間の区切りで1件(`bucket_start` が区切り)。同じ区切りを評価し直したら同じアラームを書き換え、特定されなくなったら `cleared` にする(遅れて届いた記録で埋まった)。`observations` は、同じ測るもの・同じ場所が何区切り続けて特定されているか。件数が減った場所は `degree.estimate{missing_records, missing_amount, subscribers}` に、その区切りの「ふだん − いま」を載せる。
-- **評価する時間帯**: いまの時間帯のほか、記録が届いた過去の区切りと、その区切りを過去として比べている後の日の同じ時刻の区切り、前回の評価から通り過ぎた区切り。記録がどんな順で届いても、届き終われば同じアラームになる。
-- **アラームの続き**: 隣の区切り(直前・直後)でアラームになっている場所は、その場所が自分の過去の範囲の外にある間、続きとしてアラームにする(場所を探し直すのではないので、探すときの掛け算は要らない)。ずれの始まりと終わりの区切りを拾うため。
+**持ち方(ClickHouse)**
+- 生の記録(`usage` など)を持つ。調査で、どの切り口・どの幅でも引ける。
+- 利用の記録は、計算のキャッシュとして部品 `usage_part` も持つ。鍵は (1分, 軸, 軸の値, ファイル)。1分は持ち方の
+  細かさで、比べる幅ではない。幅は問い合わせる側が決める。
+- 部品は、生の記録からファイルごとに作り直して置き換える(`racopilot.degree.parts`)。足し込みはしない。同じ記録
+  ID の行は、(届いた時刻, ファイル, 行番号) の最も大きい行の持ち主のファイルにだけ数える。版はファイルの記録から
+  決まり、新しい版が残る。持ち主が移って無くなった鍵は「消した」印で置き換える。読む側は `FINAL` で読む。
+- 冪等: 届け方は「少なくとも1回」でよい(事業者の再送、取り込みの係の再起動、Kafka の流し直し)。書き込みは鍵で
+  置き換えるだけ。部品はいつでも生の記録から作り直せる(`rebuild_all`。部品と生の記録の照合は `check_against_raw`)。
+  ClickHouse の書き込みで動く集計(Incremental Materialized View)は使わない(同じ記録が別のかたまりで2回入ると、
+  二重に足すため)。
+- 部品が持つ値: 件数、利用量、届くまでの時間の合計、届いた最も遅い時刻、加入者の数(`uniq` の概算)。課金額と
+  未課金の割合は持たない(確定側が1件ごとに見る)。
+- チャージ・ログ・ファイル・精算は部品を作らず、生の記録(`FINAL`)から直接数える。
+
+**表(`racopilot.degree.tables`)**
+- 問い合わせる側が決めるもの: 終わり `end`、幅 `width`、時点 `as_of`(既定は `end`)、比べ方 `bases`
+  (`day` = 前の日、`week` = 前の週の同じ曜日)、並べる基準 `rank_by`、絞り込み、件数。
+- いま: `[end − width, end)` に起きた分のうち、`as_of` までに届いていた分。
+- 過去: 同じ幅を比べ方の周期の k 倍だけ前にずらした分のうち、`as_of − k × 周期` までに届いていた分。「その時点で
+  分かっていたこと」どうしで比べる(ふだん遅れて届く装置を、いまだけ 0 として比べない)。過去の回数は、置き場に
+  ある一番古いデータまでの全部。幅が周期より長い比べ方は使わない。
+- 見るものと軸:
+
+| 見るもの | 読む表 | 軸 | 値 |
+|---|---|---|---|
+| `usage` | `usage_part` | all, ne_token, partner_id, cell_cluster, service, circle | 件数、利用量、加入者の数、届くまでの平均時間 |
+| `files` | `file_event`(HEADER) | all, ne_token, stream, partner_id | ファイル数、申告件数 |
+| `recharge` | `recharge` | all, channel, circle | 件数、金額、加入者の数 |
+| `log` | `log_event` | all, ne_token, level, ne_token×level, event, component | 件数 |
+| `settlement` | `settlement_line` | all, partner_id | 行数、記録件数、精算額 |
+
+- 物差し(線は引かず、並べて返す): 過去の `median` `min` `max`、`z`(中央からの離れ方 ÷ ばらつき。ばらつきは
+  中央からの絶対差の中央 × 1.4826、それが 0 なら平均の絶対差 × 1.2533)、`pct`(過去のうち、いまより小さい割合)、
+  `ratio`(いま ÷ 過去の中央)。過去が全部同じ値で、いまだけ違えば `beyond: true`。過去が2回未満の比べ方では
+  物差しを出さない。届くまでの時間は、届いた記録が無いと「値無し」(0 ではない)。
+- 並べる順: `rank_by` の比べ方の `|z|` の大きい順(`beyond` が先頭)。
+
+**決まっていないこと**(`docs/to-confirm.md`): 見張りのエージェントの間隔と権限、表を見ておかしいと判断した時に
+何を作るか(`ra.alarm` の `side = "degree"` の受け口は残っているが、いま作る係は無い)、部品を作り直す契機、苦情を
+見るものに入れる方法。
+
+### 5.3 インシデント(確定側のアラームのまとめ)
+
 - **インシデントの状態**: インシデントの件数、題、影響、原因の順位は、開いているアラームだけから作る。開いているアラームが無くなった `open` のインシデントは `cleared` にする(行とアラームの履歴は残る。一覧の「開いている」からは外れる)。そのとき題・影響・原因は「開いているアラームなし」を表す値に書き換え、消える前の姿は `last_open{title, alarm_count, impact, causes, cleared_at}` に残す。同じアラームがまた開けば `open` に戻る。
 - **影響を1回だけ数える**: 精算の行(相手先 × 日 × サービス × rating_group)の finding と、その行に入る記録1件ずつの finding は同じお金を指すので、記録1件ずつの finding をそのまま数え(`measured`)、行の差額からは同じ行の記録の finding の合計を引いた残りだけを足す。残りは届いていない記録の分で、数えられないので見積もり(`estimated: true`、`estimate.lines`)として出す。
 - **検知までの時間**: `incident.first_arrival_at`(finding が指す記録のうち最も早く届いたものの `arrived_at`)から `incident.opened_at`(最初のアラームを検知した時刻)まで。
@@ -249,13 +287,13 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 
 - 業務の置き場: `store/postgres/schema.sql`
 - 保管庫: `store/postgres/vault.sql`
-- 分析用の置き場: `store/analytics/clickhouse.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。
+- 分析用の置き場: `store/analytics/clickhouse.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。程度側の部品 `usage_part` もここに置く(5.2)。
 
 ## 7. 役割と権限
 
 | 役割 | できること |
 |---|---|
-| `ra_analyst` | インシデント、順位表、影響、検索、是正の提案 |
+| `ra_analyst` | インシデント、程度側の表、影響、検索、是正の提案 |
 | `care_agent` | 自分の circle の加入者の請求説明、単発の補償の提案 |
 | `partner_agent` `retail_agent` | 自分の経路のチャージ状況だけ。通話履歴と位置は不可 |
 | `fraud_investigator` | 上に加えて不正調査のメモ |
