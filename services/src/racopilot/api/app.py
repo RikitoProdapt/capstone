@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -124,29 +123,26 @@ def _default_search(settings: Settings, pool) -> Any:
 
 
 def _default_vault(settings: Settings) -> Any | None:
-    """保管庫への口。VAULT_URL があれば、保管庫のサービスを HTTP で呼ぶ(API は接続先も鍵も持たない)。
+    """保管庫への口。保管庫のサービス(VAULT_URL)を HTTP で呼ぶ。API は保管庫の接続先も鍵も持たない。
 
-    無いときだけ、VAULT_PG_DSN と VAULT_KEY_FILE で保管庫を直接開く(1台の PC で全部を動かす構成)。
+    VAULT_URL が無ければ保管庫なし(/unmask は 503)。
     """
-    if settings.vault_url:
-        from racopilot.vault.client import VaultClient, read_service_token
-        return VaultClient(settings.vault_url, read_service_token(settings.vault_service_token_file))
-    if not (settings.vault_pg_dsn and settings.vault_key_file):
+    if not settings.vault_url:
         return None
-    from racopilot.vault import Vault, load_vault_key
-    return Vault(settings.vault_pg_dsn, load_vault_key(settings.vault_key_file))
+    from racopilot.vault.client import VaultClient, read_service_token
+    return VaultClient(settings.vault_url, read_service_token(settings.vault_service_token_file))
 
 
 def create_app(settings: Settings, *, analytics: Any = None, search: Any = None, vault: Any = _AUTO,
-               llm: Any = _AUTO, executor: Any = _AUTO, guard: OutboundGuard | None = None,
+               llm: Any = _AUTO, guard: OutboundGuard | None = None,
                jwt_key: bytes | None = None, cors_origins: list[str] | None = None) -> FastAPI:
     """`settings` から部品を開く。引数で渡した部品は、それを使う(テストや、別の組み立て用)。
 
     - `llm`: 渡さなければ ANTHROPIC_API_KEY から作る。鍵が無ければ copilot は縮退モード。
-    - `vault`: 渡さなければ `_default_vault`(VAULT_URL があれば HTTP、無ければ直接)。
-    - `executor`: 渡さなければ、保管庫を直接開いていて OCS_URL があるときに、同じプロセスの中で動かす。
-      保管庫を HTTP で呼ぶ構成では、EXECUTOR_MODE に関係なく動かさない。None を渡すと、
-      承認の通知(NOTIFY)だけを出し、別プロセスの executor(`python -m racopilot.executor`)に任せる。
+    - `vault`: 渡さなければ `_default_vault`(VAULT_URL のサービスを HTTP で呼ぶ)。
+
+    是正の実行は API の中では動かさない。承認がそろうと置き場が通知(NOTIFY)を出し、
+    別プロセスの executor(`python -m racopilot.executor`)が実行する。
     """
     pool = db.open_pool(settings.pg_dsn, min_size=1, max_size=int(os.environ.get("API_PG_POOL", "16")))
     owned_analytics = analytics is None
@@ -159,23 +155,12 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
     search = search or _default_search(settings, pool)
     vault = _default_vault(settings) if vault is _AUTO else vault
     llm = from_settings(settings.anthropic_api_key) if llm is _AUTO else llm
-    if executor is _AUTO:
-        executor = None
-        if vault is not None and not hasattr(vault, "msisdns"):
-            # 保管庫を HTTP で呼ぶ構成。API は平文の番号を扱えないので、是正の実行はここでは動かさない
-            log.info("保管庫はサービス経由。是正の実行は別プロセスの executor に任せる(EXECUTOR_MODE=external と同じ)")
-        elif vault is not None and settings.ocs_url and os.environ.get("EXECUTOR_MODE", "inline") == "inline":
-            from racopilot.executor import Executor, OcsClient
-            executor = Executor(settings.pg_dsn, vault.msisdns, OcsClient(settings.ocs_url), tracer)
     engine = CopilotEngine(pool, analytics, search, llm, guard, tracer)
     deps = Deps(pool=pool, pg_dsn=settings.pg_dsn, jwt_key=jwt_key or read_key(settings.jwt_key_file, "JWT"),
-                analytics=analytics, search=search, vault=vault, guard=guard, tracer=tracer, engine=engine,
-                executor=executor)
+                analytics=analytics, search=search, vault=vault, guard=guard, tracer=tracer, engine=engine)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        if executor is not None:      # 前に落ちたときのやり残しを、続きから進める
-            threading.Thread(target=_resume, args=(executor,), daemon=True, name="executor-resume").start()
         try:
             yield
         finally:
@@ -200,13 +185,6 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "traceparent"],
         expose_headers=["traceparent", "X-Trace-Id", "Idempotency-Replayed"], max_age=600)
     return app
-
-
-def _resume(executor: Any) -> None:
-    try:
-        executor.resume_all()
-    except Exception as exc:  # noqa: BLE001
-        log.warning("是正のやり残しを進められなかった: %s", type(exc).__name__)
 
 
 def _install_error_handlers(app: FastAPI, deps: Deps) -> None:

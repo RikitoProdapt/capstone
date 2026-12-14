@@ -280,7 +280,6 @@ services:
       VAULT_URL: http://vault:8091
       VAULT_SERVICE_TOKEN_FILE: /run/secrets/vault_service_token
       ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
-      EXECUTOR_MODE: external
       CONSOLE_ORIGINS: http://localhost:8080
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]

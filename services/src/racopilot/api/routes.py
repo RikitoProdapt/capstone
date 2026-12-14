@@ -6,7 +6,7 @@
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse
 from psycopg.types.json import Jsonb
 
@@ -14,7 +14,7 @@ from racopilot import audit
 from racopilot.adjust import service as adjust
 from racopilot.adjust.scopes import incident_scopes
 from racopilot.api import metrics
-from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_principal, idempotent, log
+from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_principal, idempotent
 from racopilot.api.ports import search_for
 from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, ConfirmIn,
                                    CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
@@ -302,21 +302,6 @@ def build_router(deps: Deps) -> APIRouter:
 
     # ------------------------------------------------------------------ 是正
 
-    def _after_workflow(background: BackgroundTasks, adj: dict[str, Any]) -> None:
-        """executor が進められる状態になったら渡す(承認がそろった、取り消しの承認がそろった、やり直し)。応答は待たせない。"""
-        reversal = adj.get("reversal") or {}
-        forward = not adj["needs_attention"] and (
-            adj["status"] == "approved" or (adj["status"] == "executed" and adj["item_states"]["pending"] > 0))
-        if deps.executor is not None and (forward or reversal.get("state") == "approved"):
-            background.add_task(_run_executor, adj["adjustment_id"])
-
-    def _run_executor(adjustment_id: str) -> None:
-        try:
-            deps.executor.run(adjustment_id)
-        except Exception as exc:  # noqa: BLE001 状態は置き場にあり、続きから進められる。監査記録は executor が書いている
-            log.warning("是正の実行が止まった(監査記録 adjustment_execution_failed を見る): %s %s",
-                        adjustment_id, type(exc).__name__)
-
     def _workflow(fn) -> tuple[int, Any]:
         try:
             with deps.pool.connection() as conn:
@@ -349,18 +334,11 @@ def build_router(deps: Deps) -> APIRouter:
         return _workflow(lambda conn: (200, adjust.get_for(conn, p, adjustment_id, with_items=items)))[1]
 
     @r.post("/adjustments/{adjustment_id}/approve")
-    def approve(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
-                body: DecisionIn) -> JSONResponse:
+    def approve(request: Request, p: P, adjustment_id: Uuid, body: DecisionIn) -> JSONResponse:
+        """承認がそろうと `approved` になる。実行は、置き場の通知を受けた executor がする。"""
         enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
-
-        def run() -> tuple[int, Any]:
-            status, adj = _workflow(lambda conn: (200, adjust.approve(conn, p, adjustment_id, body.comment)))
-            _after_workflow(background, adj)
-            return status, adj
-
-        response = idempotent(deps, request, p, body.model_dump(), run)
-        response.background = background
-        return response
+        return idempotent(deps, request, p, body.model_dump(), lambda: _workflow(
+            lambda conn: (200, adjust.approve(conn, p, adjustment_id, body.comment))))
 
     @r.post("/adjustments/{adjustment_id}/reject")
     def reject(request: Request, p: P, adjustment_id: Uuid, body: DecisionIn) -> JSONResponse:
@@ -368,45 +346,37 @@ def build_router(deps: Deps) -> APIRouter:
         return idempotent(deps, request, p, body.model_dump(), lambda: _workflow(
             lambda conn: (200, adjust.reject(conn, p, adjustment_id, body.comment))))
 
-    def _workflow_action(request: Request, background: BackgroundTasks, p: Principal, body: Any, status: int,
-                         fn) -> JSONResponse:
-        def run() -> tuple[int, Any]:
-            code, adj = _workflow(lambda conn: (status, fn(conn)))
-            _after_workflow(background, adj)
-            return code, adj
-
-        response = idempotent(deps, request, p, body.model_dump(), run)
-        response.background = background
-        return response
+    def _workflow_action(request: Request, p: Principal, body: Any, status: int, fn) -> JSONResponse:
+        return idempotent(deps, request, p, body.model_dump(), lambda: _workflow(lambda conn: (status, fn(conn))))
 
     @r.post("/adjustments/{adjustment_id}/reverse")
-    def reverse(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
+    def reverse(request: Request, p: P, adjustment_id: Uuid,
                 body: ReverseIn) -> JSONResponse:
         """取り消しの依頼。これだけでは何も動かない(承認は /reverse/approve)。"""
         enforce(p, "adjustment.reverse", object_type="adjustment", object_id=adjustment_id)
-        return _workflow_action(request, background, p, body, 202,
+        return _workflow_action(request, p, body, 202,
                                 lambda conn: adjust.request_reversal(conn, p, adjustment_id, body.reason))
 
     @r.post("/adjustments/{adjustment_id}/reverse/approve")
-    def reverse_approve(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
+    def reverse_approve(request: Request, p: P, adjustment_id: Uuid,
                         body: DecisionIn) -> JSONResponse:
         enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
-        return _workflow_action(request, background, p, body, 200,
+        return _workflow_action(request, p, body, 200,
                                 lambda conn: adjust.approve_reversal(conn, p, adjustment_id, body.comment))
 
     @r.post("/adjustments/{adjustment_id}/reverse/reject")
-    def reverse_reject(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
+    def reverse_reject(request: Request, p: P, adjustment_id: Uuid,
                        body: DecisionIn) -> JSONResponse:
         enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
-        return _workflow_action(request, background, p, body, 200,
+        return _workflow_action(request, p, body, 200,
                                 lambda conn: adjust.reject_reversal(conn, p, adjustment_id, body.comment))
 
     @r.post("/adjustments/{adjustment_id}/retry")
-    def retry(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
+    def retry(request: Request, p: P, adjustment_id: Uuid,
               body: DecisionIn) -> JSONResponse:
         """失敗した対象を、もう一度 executor に送らせる(承認の役割を持つ人だけ)。"""
         enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
-        return _workflow_action(request, background, p, body, 202,
+        return _workflow_action(request, p, body, 202,
                                 lambda conn: adjust.retry(conn, p, adjustment_id, body.comment))
 
     # ------------------------------------------------------------------ マスクの解除

@@ -97,7 +97,6 @@ class Deps:
     guard: OutboundGuard
     tracer: tracing.Tracer
     engine: Any
-    executor: Any | None
     denials: DenialLimiter = field(default_factory=lambda: DenialLimiter())
 
 

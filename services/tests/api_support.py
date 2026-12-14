@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from racopilot import db
+from racopilot.adjust import service as adjust_service
 from racopilot.api.app import create_app
 from racopilot.auth import seed as auth_seed
 from racopilot.auth import service as auth_service
@@ -122,6 +123,7 @@ class Env:
     passwords: dict[str, str]
     llm: FakeLLM | None
     settings: Settings
+    listener: psycopg.Connection | None = None    # 別プロセスの executor の役(承認の通知を受けて実行する)
     _tokens: dict[str, str] = field(default_factory=dict)
 
     def auth(self, user: str) -> dict[str, str]:
@@ -138,7 +140,19 @@ class Env:
         return self.client.get(f"/api/v1{path}", headers=self.auth(user), params=params or None)
 
     def post(self, user: str, path: str, body: dict[str, Any] | None = None, key: str | None = None):
-        return self.client.post(f"/api/v1{path}", headers=self.write(user, key), json=body or {})
+        r = self.client.post(f"/api/v1{path}", headers=self.write(user, key), json=body or {})
+        self.deliver_notices()
+        return r
+
+    def deliver_notices(self) -> None:
+        """届いている承認の通知を、別プロセスの executor と同じように実行する(`listen_forever` の1周ぶん)。"""
+        if self.listener is None:
+            return
+        for note in self.listener.notifies(timeout=0, stop_after=None):
+            try:
+                self.executor.run(note.payload)
+            except Exception:  # noqa: BLE001, S110 本物と同じく、失敗は置き場と監査記録に残り、続きは次の通知か再起動
+                pass
 
     def sql(self, query: str, args: tuple = ()) -> list[dict[str, Any]]:
         with psycopg.connect(self.pg_dsn, row_factory=dict_row) as conn:
@@ -291,7 +305,7 @@ def make_env(pg_dsn, vault_dsn, analytics, tmp_path):
     """`make_env(llm=…)` で、1つのテスト用の環境を組む。"""
     made: list[Env] = []
 
-    def build(llm: FakeLLM | None = None, with_executor: bool = True) -> Env:
+    def build(llm: FakeLLM | None = None, auto_execute: bool = True) -> Env:
         key_file = tmp_path / "jwt.key"
         key_file.write_bytes(b"jwt-test-key-0123456789abcdef-not-for-production")
         with db.transaction(pg_dsn) as conn:
@@ -315,18 +329,22 @@ def make_env(pg_dsn, vault_dsn, analytics, tmp_path):
                             ocs_url="")
         search = open_search(pg_dsn, "local:///:memory:", HashingEmbedder())
         app = create_app(settings, analytics=analytics, search=search, vault=vault, llm=llm,
-                         executor=executor if with_executor else None,
                          guard=OutboundGuard(extra_values=SEEDED_CLEAR))
         client = TestClient(app)
         client.__enter__()
         env = Env(client=client, app=app, pg_dsn=pg_dsn, vault=vault, analytics=analytics, ocs=ocs,
                   executor=executor, passwords=passwords, llm=llm, settings=settings)
+        if auto_execute:      # API は通知を出すだけ。受けて実行するのは executor(テストではこの接続)
+            env.listener = psycopg.connect(pg_dsn, autocommit=True)
+            env.listener.execute(f"LISTEN {adjust_service.NOTIFY_CHANNEL}")
         made.append(env)
         return env
 
     yield build
     for env in made:
         env.client.__exit__(None, None, None)
+        if env.listener is not None:
+            env.listener.close()
 
 
 @pytest.fixture
