@@ -1,0 +1,4 @@
+# 静的解析の設定。除くのは、検査の対象でないものだけ。
+exclude_dirs: [".venv", "tests", "node_modules", "target"]
+skips:
+  - B101   # assert。テスト以外では使っていないが、型の絞り込みで残る箇所がある

@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import logging
+
 import json
 import re
 import time
@@ -25,6 +27,8 @@ from racopilot.copilot import degraded
 from racopilot.copilot import tools as T
 from racopilot.copilot.guard import OutboundGuard, to_plain, to_text
 from racopilot.copilot.llm import LLMClient, LLMUnavailable, usage_of
+
+log = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 8
 TURN_DEADLINE_S = 90.0
@@ -303,8 +307,8 @@ class CopilotEngine:
                     (tracing.current_trace_id(), principal.user_id, purpose, model,
                      usage.input_tokens if usage else 0, usage.output_tokens if usage else 0,
                      usage.cost_usd if usage else 0, latency, outcome[:60]))
-        except Exception:  # noqa: BLE001, S110 記録のために回答を止めない
-            pass
+        except Exception as exc:  # noqa: BLE001 記録のために回答を止めない。ただし、記録が落ちたことは残す
+            log.warning("llm_call を記録できなかった: %s", type(exc).__name__)
 
     def _run_tool(self, ctx: T.ToolContext, result: TurnResult, block: Any) -> dict[str, Any]:
         name, tool_input = getattr(block, "name", ""), getattr(block, "input", None)

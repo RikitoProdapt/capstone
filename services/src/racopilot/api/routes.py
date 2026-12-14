@@ -278,7 +278,7 @@ def build_router(deps: Deps) -> APIRouter:
     def _run_executor(adjustment_id: str) -> None:
         try:
             deps.executor.run(adjustment_id)
-        except Exception:  # noqa: BLE001, S110 状態は置き場にあり、executor が続きから進める。監査記録は executor が書く
+        except Exception:  # noqa: BLE001, S110  # nosec B110 状態は置き場にあり、executor が続きから進める。監査記録は executor が書く
             pass
 
     def _workflow(fn) -> tuple[int, Any]:
