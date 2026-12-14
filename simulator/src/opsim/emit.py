@@ -87,7 +87,7 @@ def ensure_topics(bootstrap: str, partitions: int, topics: Iterable[str] = TOPIC
 class KafkaSink:
     """冪等なプロデューサ。同じキーは同じパーティションに入るので、ファイルの中の順序が保たれる。"""
 
-    def __init__(self, bootstrap: str):
+    def __init__(self, bootstrap: str, extra: dict | None = None):
         from confluent_kafka import Producer
 
         self.errors = 0
@@ -99,6 +99,7 @@ class KafkaSink:
                 "acks": "all",
                 "linger.ms": 20,
                 "client.id": "opsim-emit",
+                **(extra or {}),
             }
         )
 

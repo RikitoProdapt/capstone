@@ -42,6 +42,9 @@ echo "$SHA" > capstone-v2/DEPLOYED_COMMIT
 cd capstone-v2
 bash deploy/secrets.sh     # 足りない鍵だけを作る(ある鍵は作り直さない)。要る鍵が増えた時のため、毎回流す
 C="docker compose -f deploy/compose.yaml"
+# 通信会社の代わり(live)は、一度起こしたら(状態が残っていたら)載せ直しでも起こし直す。まだなら起こさない
+# (過去の14日を emit で流し終える前に起こすと、連番が前後するため。deploy/compose.yaml の冒頭)。
+if [ -e data/runtime/live/state.json ]; then export COMPOSE_PROFILES=live; fi
 if ! { $C build "$@" && $C up -d "$@"; } > ~/deploy.log 2>&1; then
   tail -40 ~/deploy.log >&2
   exit 1

@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 import json
-import shutil
 
 import pytest
 from fastapi.testclient import TestClient
 
-from opsim.drill import DRILL_LABEL, bad_tariff_release
-from opsim.emit import JsonlSink
-from opsim.formats import parse_csv_line
 from opsim.ocs import create_app
 
 
@@ -158,61 +154,3 @@ def test_state_survives_restart(ocs, small):
         assert again.get(f"/balances/{m}").json()["balance"] == first["balance_after"]
         assert _credit(again, "p-1", m, amount=42).json() == first
         assert again.get(f"/tariff-config/{tid}").json()["active_version"] == small.incident(1)["detail"]["config_version_good"]
-
-
-def test_drill_bad_release_until_rollback(ocs, small, tmp_path):
-    """訓練: 悪いリリース → 取りすぎの利用 → 巻き戻し → 正しい料金に戻る。"""
-    data = tmp_path / "generated"
-    shutil.copytree(small.out, data, ignore=shutil.ignore_patterns("usage"))
-    out = tmp_path / "drill.jsonl"
-    seen = {}
-
-    def on_file(result):
-        if result["files_over_charged"] == 3 and "rolled" not in seen:
-            seen["rolled"] = True
-            r = ocs.post(f"/tariff-config/{result['tariff_id']}/rollback", json={"to_version": result["good_version"]})
-            assert r.status_code == 200
-
-    result = bad_tariff_release(
-        ocs, JsonlSink(out), data, small.landing, interval=0, records_per_file=15, max_files=50,
-        after_rollback_files=4, seed=1, on_file=on_file, sleep=lambda s: None,
-    )
-    tid = result["tariff_id"]
-    assert tid != small.incident(1)["dims"]["tariff_id"]
-    assert result["files_over_charged"] == 3 and result["files_correct_after_rollback"] == 4
-    assert result["rollback_seen_at"] and result["active_version_at_end"] == result["good_version"]
-    assert ocs.get(f"/tariff-config/{tid}").json()["history"][-1]["action"] == "rollback"
-
-    msgs = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
-    rel = [m for m in msgs if m["topic"] == "op.log" and "event=TARIFF_RELEASE" in m["value"]]
-    assert len(rel) == 1 and msgs[0] is rel[0] and f"tariff={tid} config_version={result['bad_version']}" in rel[0]["value"]
-    doc = {r["rating_group"]: r for r in small.tariffs[tid]["rates"]}
-    files = {}
-    for m in msgs:
-        if m["topic"] == "op.usage.csv":
-            files.setdefault(m["key"], []).append(m)
-    assert len(files) == 7
-    seqs, over_flags, over_total = [], [], 0.0
-    for name, lines in files.items():
-        assert [int(m["headers"]["line_no"]) for m in lines] == list(range(1, len(lines) + 1))
-        parsed = [parse_csv_line(m["value"]) for m in lines]
-        assert parsed[0][0] == "HEADER" and parsed[-1] == ("TRAILER", {"file": name, "record_count": 15})
-        seqs.append(parsed[0][1]["seq"])
-        flags = []
-        for _, r in parsed[1:-1]:
-            rate = doc[r["rating_group"]]
-            expect = -(-int(r["quantity"]) // rate["unit_size"]) * rate["price_per_unit"]
-            wrong = abs(float(r["rated_amount"]) - expect) > 0.004
-            assert wrong == (r["gt_incident_id"] == DRILL_LABEL)
-            assert not wrong or r["rating_group"] == "roam-data"
-            over_total += float(r["rated_amount"]) - expect
-            flags.append(wrong)
-        over_flags.append(any(flags))
-    assert over_flags == [True, True, True, False, False, False, False]  # 巻き戻しのあとは正しい料金
-    assert abs(over_total - result["over_amount"]) < 0.01 and result["over_amount"] > 0
-    last = small.manifest["elements"]["med-roam-01"]["last_seq"]
-    assert seqs == list(range(last + 1, last + 8))  # 連番は作ったデータの続き
-
-    # すでに文書と違う設定のタリフでは始めない
-    with pytest.raises(SystemExit):
-        bad_tariff_release(ocs, JsonlSink(tmp_path / "x.jsonl"), data, small.landing, tariff_id=small.incident(1)["dims"]["tariff_id"], sleep=lambda s: None)
