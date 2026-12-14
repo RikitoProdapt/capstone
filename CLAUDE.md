@@ -14,7 +14,7 @@ YAGNI の原則に従い、現在の目的に対して必要十分な仕事を�
 ### 場所を分ける
 - 書くセッションは、自分の git worktree と枝で作業する(`git worktree add ../capstone-v2-<名前> -b work/<名前>`)。元の作業フォルダ(`main`)で書くのは、取りまとめ役だけ。
 - 読むだけのセッション(調査、レビュー)は、元の作業フォルダを共有してよい。ファイルは変えない。
-- git に入らない物(`data/generated`、`data/landing`、`.secrets`)は worktree に無い。元の作業フォルダのものを junction で指す(`mklink /J data\generated ..\capstone-v2\data\generated`)。コピーして別物にしない。
+- `data/generated` と `data/landing` は git に入れない。`cd simulator && uv run python -m opsim.generate --seed 7` で作る(同じ種からは同じバイト列ができる。元データは `data/raw` の bitext と telco-churn、ミラノは集計済みの `data/derived/milano_pattern.json`)。元データの原本は Azure のストレージ `examplestorage` の `raw` にある。
 
 ### 持ち場を決めてから書く
 - 書き始める前に、掲示板 `<元の作業フォルダ>/.work/board.md`(git に入れない)に1行書く: セッションの名前、枝、触るファイルとディレクトリ、使う共有の資源(VM、試験用のコンテナ)。終わったら消す。
@@ -25,7 +25,7 @@ YAGNI の原則に従い、現在の目的に対して必要十分な仕事を�
 - 自分の変えたファイルだけを、名前を挙げて `git add` する。`git add -A`、`git add .`、`git commit -a` は使わない。
 - 他人の変更を stash、reset、checkout で動かさない。index の他人の分(staged の削除など)にも触らない。
 - 小さく、こまめにコミットする。途中の状態を長く置かない(他のセッションのテストを壊す)。
-- 取りまとめ役が、枝を `main` に取り込む。取り込む前に枝を `main` の上に載せ直し、取り込んだ後にテストを全部流す。push はしない(リモートは無い)。
+- 取りまとめ役が、枝を `main` に取り込む。取り込む前に枝を `main` の上に載せ直し、取り込んだ後にテストを全部流す。リモートは GitHub の `RikitoProdapt/capstone`(private)。枝は自由に push してよいが、`main` に push するのは取りまとめ役だけ。
 
 ### VM(Azure の `example-vm`)
 - 一度に VM へ載せるのは1人だけ。載せる人は掲示板に書く。
