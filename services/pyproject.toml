@@ -17,6 +17,8 @@ dependencies = [
     "argon2-cffi>=23.1",
     "httpx>=0.27",
     "openai>=1.60",
+    "azure-identity>=1.19",
+    "azure-keyvault-secrets>=4.9",
     "numpy>=1.26",
     "scipy>=1.11",
 ]

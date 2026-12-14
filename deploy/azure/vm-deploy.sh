@@ -50,6 +50,7 @@ echo "$SHA" > capstone-v2/DEPLOYED_COMMIT
 
 cd capstone-v2
 bash deploy/secrets.sh     # 足りない鍵だけを作る(ある鍵は作り直さない)。要る鍵が増えた時のため、毎回流す
+export KEY_VAULT_URL=https://example-kv.vault.azure.net   # 外部のサービスの鍵の置き場(README.md)
 C="docker compose -f deploy/compose.yaml"
 # コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次に載せる時に移せない)
 mkdir -p data/runtime/live data/runtime/inbox data/runtime/collected

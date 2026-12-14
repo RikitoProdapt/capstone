@@ -4,7 +4,7 @@
 #   deploy/azure/arm.sh <GET|POST|PUT|PATCH|DELETE> <パス(/subscriptions/... か、サブスクリプションより下の /resourceGroups/...)> [本文の JSON]
 #   deploy/azure/arm.sh token        # トークンだけを出す(ほかの道具に渡すとき)
 #
-# - 入るのはサービスプリンシパル example-vm-deployer(example-rg の共同作成者)。秘密はどのセッションにも無い。
+# - 入るのはサービスプリンシパル example-vm-deployer(サブスクリプションの所有者)。秘密はどのセッションにも無い。
 #   クラウドの環境のネットワークの秘密として login.microsoftonline.com に保存してあり、通信の段階で Basic 認証の
 #   ヘッダーとして付く。だから、ここではアプリの ID もシークレットも送らない(README.md)。
 # - パスに api-version が無ければ AZ_API_VERSION(既定 2024-07-01)を付ける。

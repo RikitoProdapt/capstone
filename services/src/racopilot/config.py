@@ -1,6 +1,8 @@
-"""設定。すべて環境変数から読む。鍵はファイルで渡す(docs/contracts.md 2章)。"""
+"""設定。すべて環境変数から読む。鍵はファイルで渡す(docs/contracts.md 2章)。
+外部のサービスの鍵(OpenAI の API キー)は、Azure の Key Vault から読む(`KEY_VAULT_URL`。VM のマネージド ID で入る)。"""
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +20,21 @@ def _secret_file(name: str) -> str | None:
         return None
     text = Path(path).read_text(encoding="utf-8").strip()
     return text or None
+
+
+def _key_vault_secret(name: str) -> str | None:
+    """`KEY_VAULT_URL` の Key Vault にある秘密 `name`。Key Vault が設定されていなければ None。
+    読めなければ None にして、理由の種類だけをログに出す(値は出さない)。"""
+    url = _env("KEY_VAULT_URL")
+    if not url:
+        return None
+    try:
+        from azure.identity import DefaultAzureCredential
+        from azure.keyvault.secrets import SecretClient
+        return SecretClient(url, DefaultAzureCredential()).get_secret(name).value or None
+    except Exception as exc:  # noqa: BLE001 鍵が無くても、ほかの機能は動かす(copilot は縮退モード)
+        logging.getLogger(__name__).warning("Key Vault から %s を読めなかった: %s", name, type(exc).__name__)
+        return None
 
 
 def _pg_dsn(prefix: str, default_name: str) -> str | None:
@@ -80,7 +97,7 @@ class Settings:
             jwt_key_file=_env("JWT_KEY_FILE"),
             landing_dir=_env("LANDING_DIR", "data/landing"),
             ref_dir=_env("REF_DIR", "data/landing/ref"),
-            openai_api_key=_env("OPENAI_API_KEY") or _secret_file("OPENAI_API_KEY"),
+            openai_api_key=_env("OPENAI_API_KEY") or _key_vault_secret("openai-api-key"),
             ocs_url=_env("OCS_URL", "http://localhost:8090"),
             vault_url=_env("VAULT_URL"),
             vault_service_token_file=_env("VAULT_SERVICE_TOKEN_FILE"),

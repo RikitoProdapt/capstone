@@ -49,7 +49,7 @@
 | `JWT_KEY_FILE` | API の署名鍵 |
 | `LANDING_DIR` | `data/landing` |
 | `REF_DIR` | 参照表の場所(`number_series.csv`、`cells.csv`) |
-| `OPENAI_API_KEY` | OpenAI の API キー(`OPENAI_API_KEY_FILE` でファイルからも)。無ければ copilot は縮退モード |
+| `OPENAI_API_KEY` / `KEY_VAULT_URL` | OpenAI の API キー。直接渡すか、Key Vault の秘密 `openai-api-key` から読む(VM はマネージド ID で読む)。どちらも無ければ copilot は縮退モード |
 | `OCS_URL` | `http://localhost:8090` |
 
 鍵はファイルか環境変数で渡す。コードと設定ファイルに書かない。

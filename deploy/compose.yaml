@@ -40,7 +40,6 @@ secrets:
   vault_service_token: { file: ../.secrets/vault-service.token }
   pg_password: { file: ../.secrets/pg.password }
   vault_pg_password: { file: ../.secrets/vault-pg.password }
-  openai_api_key: { file: ../.secrets/openai.key }   # 空のファイルでもよい(LLM なしの縮退で動く)
 
 networks:
   clear:
@@ -298,7 +297,7 @@ services:
       postgres: { condition: service_healthy }
       clickhouse: { condition: service_healthy }
     command: python -m racopilot.api
-    secrets: [jwt_key, pg_password, vault_service_token, openai_api_key]
+    secrets: [jwt_key, pg_password, vault_service_token]
     environment:
       API_HOST: 0.0.0.0
       PG_HOST: postgres
@@ -308,7 +307,7 @@ services:
       JWT_KEY_FILE: /run/secrets/jwt_key
       VAULT_URL: http://vault:8091
       VAULT_SERVICE_TOKEN_FILE: /run/secrets/vault_service_token
-      OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
+      KEY_VAULT_URL: ${KEY_VAULT_URL:-}            # OpenAI の API キー(秘密 openai-api-key)の置き場。無ければ copilot は縮退モード
       CONSOLE_ORIGINS: http://localhost:8080
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]

@@ -543,7 +543,7 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
 ## 9. 環境変数
 
 `racopilot.config.Settings` の項目(`PG_DSN`、`VAULT_PG_DSN`、`ANALYTICS_URL`、`QDRANT_URL`、`JWT_KEY_FILE`、`MASK_KEY_FILE`、
-`VAULT_KEY_FILE`、`VAULT_URL`、`VAULT_SERVICE_TOKEN_FILE`、`OPENAI_API_KEY`、`OCS_URL`)のほかに、次を読む。
+`VAULT_KEY_FILE`、`VAULT_URL`、`VAULT_SERVICE_TOKEN_FILE`、`OPENAI_API_KEY`、`KEY_VAULT_URL`、`OCS_URL`)のほかに、次を読む。
 
 | 変数 | 既定 | 意味 |
 |---|---|---|
@@ -556,4 +556,4 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
 | `AUDIT_ANCHOR_EVERY` | `50` | 監査記録の何行ごとに、先頭の `seq` とハッシュをログ(`racopilot.audit.anchor`)に出すか |
 | `DEMO_USERS_FILE` | `.secrets/demo-users.json` | `python -m racopilot.auth.seed` がデモ用の利用者のパスワードを書く先(コミットしない、表示しない) |
 
-`OPENAI_API_KEY` が無いとき、copilot は縮退モードで動く(ほかの API は変わらない)。
+`OPENAI_API_KEY` が無く、`KEY_VAULT_URL` の Key Vault からも読めないとき、copilot は縮退モードで動く(ほかの API は変わらない)。

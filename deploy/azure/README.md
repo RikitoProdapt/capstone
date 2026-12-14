@@ -11,7 +11,7 @@
 ## 入り方
 
 - 入るのはサービスプリンシパル `example-vm-deployer`(アプリの ID `00000000-0000-0000-0000-000000000000`、
-  `example-rg` の共同作成者)。
+  サブスクリプションの所有者)。
 - その ID とクライアントシークレットは、クラウドの環境(`capstone-v2`)のネットワークの秘密として、
   `login.microsoftonline.com` に Basic 認証で保存してある。通信の段階でヘッダーとして付くので、
   セッションの中には秘密が無い。`arm.sh` はアプリの ID もシークレットも送らずにトークンを取る
@@ -34,3 +34,18 @@ az ad sp create --id "$APP"
 az role assignment create --assignee "$APP" --role Contributor --scope "/subscriptions/$SUB/resourceGroups/example-rg"
 az ad app credential reset --id "$APP" --append --display-name cloud-env --years 1   # 出た値をネットワークの秘密に入れる
 ```
+
+## 外部のサービスの鍵(Key Vault)
+
+外部のサービスの鍵は Key Vault `example-kv`(`example-rg`、the region、権限は Azure の RBAC)に置く。
+ディスクにも、リポジトリにも、VM の上のファイルにも置かない。
+
+| 秘密の名前 | 中身 | 読む物 |
+|---|---|---|
+| `openai-api-key` | OpenAI の API キー | VM の上の `api`。起動時に、VM のマネージド ID で読む(`KEY_VAULT_URL`、`vm-deploy.sh` が渡す) |
+
+- 読めるのは VM のマネージド ID だけ(Key Vault Secrets User)。書けるのはサブスクリプションの管理者(Key Vault Secrets Officer)。
+- 値を入れる・入れ替えるのは管理者が Azure のポータルで行う(Key Vault → シークレット → 生成/インポート、または新しいバージョン)。
+  入れ替えた後は `deploy.sh HEAD api` で `api` を作り直すと読み直す。
+- サービスプリンシパル `example-vm-deployer` は 2026-12-14 からサブスクリプションの所有者(本人の判断)。
+  Key Vault のサービスの登録と、上の権限の割り当てに使った。
