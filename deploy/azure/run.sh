@@ -3,7 +3,8 @@
 #
 #   deploy/azure/run.sh [台本のファイル(既定 標準入力)]
 #
-# - 台本は root で動く。vmuser で動かすなら、台本の中で sudo -u vmuser -H bash -s <<'X' ... X とする。
+# - 台本は VM の上のファイルに置き、標準入力を切り離して流す(標準入力で渡すと、中の docker compose exec / run が
+#   台本の残りを読んで食べ、後ろの行が黙って流れない)。既定は root。AS_USER=vmuser でその利用者として流す。
 # - 1回の指示は最長 90 分。返る出力は、標準出力と標準エラーのそれぞれ末尾の 4KB ほど。長い出力はファイルに残す。
 # - 1台の VM に同時に流せる指示は1つ。ほかのスレッドが流している間は待たされるか断られる。
 # 宛先は AZ_RG(既定 example-rg)と AZ_VM(既定 example-vm)で変えられる。
@@ -12,7 +13,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 RG=${AZ_RG:-example-rg}
 NAME=${AZ_VM:-example-vm}
 
-BODY=$(python3 -c 'import json,sys; print(json.dumps({"commandId": "RunShellScript", "script": sys.stdin.read().splitlines()}))' < "${1:-/dev/stdin}")
+BODY=$(AS_USER=${AS_USER:-} python3 "$HERE/runcommand_body.py" < "${1:-/dev/stdin}")
 VM="/resourceGroups/$RG/providers/Microsoft.Compute/virtualMachines/$NAME"
 
 # 受け付けると 202 と、結果を取りに行く先(Location)が返る。終わるまでそこを見に行く

@@ -16,16 +16,8 @@ cd "$(git rev-parse --show-toplevel)"
 SHA=$(git rev-parse --verify "$REF^{commit}")
 echo "載せる: $SHA  $(git log -1 --format=%s "$SHA")"
 
-SCRIPT=$(mktemp)
-trap 'rm -f "$SCRIPT"' EXIT
-{
-  printf 'sudo -u vmuser -H bash -s -- %q' "$SHA"
-  for a in "$@"; do printf ' %q' "$a"; done
-  printf " <<'VM_DEPLOY'\n"
-  git show "$SHA:deploy/azure/vm-deploy.sh"
-  printf 'VM_DEPLOY\n'
-} > "$SCRIPT"
-
-OUT=$(deploy/azure/run.sh "$SCRIPT")
+# 載せるコミットの中の vm-deploy.sh の頭に、引数を置く1行(set --)を足して、vmuser として流す
+OUT=$( { printf 'set --'; printf ' %q' "$SHA" "$@"; printf '\n'; git show "$SHA:deploy/azure/vm-deploy.sh"; } |
+  AS_USER=vmuser deploy/azure/run.sh)
 echo "$OUT"
 grep -q "^載せた: $SHA" <<< "$OUT"
