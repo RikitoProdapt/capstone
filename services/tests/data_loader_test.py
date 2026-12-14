@@ -23,7 +23,7 @@ def usage(i: int) -> dict:
 
 
 def alarm(count: int, updated: str, status: str = "open") -> dict:
-    return dict(alarm_id="A1", side="definite", control="RATING_MISMATCH", dims=DIMS,
+    return dict(alarm_id="A1", control="RATING_MISMATCH", dims=DIMS,
                 bucket_start="2026-12-10T10:00:00Z", count=count, amount_over=1.5 * count, amount_under=0,
                 subscribers=1, first_event_time="2026-12-10T10:01:00Z", last_event_time="2026-12-10T10:09:00Z",
                 first_detected_at="2026-12-10T10:01:05Z", updated_at=updated, status=status,

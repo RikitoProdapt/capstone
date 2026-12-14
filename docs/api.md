@@ -118,11 +118,11 @@
  "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "findings": 13, "by_circle": [],
             "estimated": false, "measured": {}, "measured_from": "findings", "estimate": null},
  "confirmed_cause": null, "confirmed_by": null,
- "alarms": [{"alarm_id": "…", "side": "definite", "control": "RATING_MISMATCH",
+ "alarms": [{"alarm_id": "…", "control": "RATING_MISMATCH",
              "dims": {"service": "data", "rating_group": "default", "tariff_id": "PP199", "circle": "CIRCLE07"},
              "bucket_start": "2026-12-12T06:00:00Z", "count": 13, "amount_over": 260.0, "amount_under": 0.0,
              "subscribers": 13, "first_event_time": "…", "last_event_time": "…", "first_detected_at": "…",
-             "updated_at": "…", "status": "open", "sample_refs": [], "degree": null}],
+             "updated_at": "…", "status": "open", "sample_refs": []}],
  "adjustments": [{"adjustment_id": "…", "kind": "credit", "scope": "bulk", "status": "proposed",
                   "subscriber_count": 13, "total_amount": 650.0, "requested_by": "analyst1", "created_at": "…"}],
  "restricted_notes": "…"}
@@ -149,7 +149,7 @@
                       "amount_over": 20.0, "amount_under": 0.0}],
  "computed_at": "…"}
 ```
-`stored` はインシデントに書いてある値、`live` は数え直した値(確定側のアラームが無ければ `null`)。
+`stored` はインシデントに書いてある値、`live` は数え直した値(アラームが無ければ `null`)。
 `live` と `top_subscribers` の中の項目は `AnalyticsStore.impact` / `affected_subscribers` の形のまま。
 
 ### `GET /degree/watches`(程度側。分析の役割)
@@ -359,7 +359,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
   executor は自動では触らない。`/retry` か、実行できた分の取り消しで進める。
 - `failure`: `status: "failed"` のとき `{"operation": "rollback_tariff", "http_status": 404}`。
 - `params.overlaps_with`: 同じインシデント・同じ加入者に、生きているほかの補償があるとき、その是正の ID(単発だけ)。
-- 一括の補償の対象は、インシデントの確定側のアラームが指す検査結果から、分析用の置き場で決める(加入者の一覧は受け取らない)。
+- 一括の補償の対象は、インシデントのアラームが指す検査結果から、分析用の置き場で決める(加入者の一覧は受け取らない)。
 - 単発の補償の `required_approvals` は `["approver_ops|approver_finance"]`(どちらか1人)。
 - 上限は `approval_limit` の表(役割 × 提案/承認 × 種類 × 単発/一括。1人あたりと合計)。行が無い組み合わせはできない。
   上限を超える・行が無い → 403。

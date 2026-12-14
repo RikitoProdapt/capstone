@@ -114,34 +114,33 @@ def _aware(value: Any) -> datetime | None:
 
 
 _ALARM_UPSERT = """
-INSERT INTO alarm (alarm_id, side, control, dims, bucket_start, count, amount_over, amount_under, subscribers,
-                   first_event_time, last_event_time, first_detected_at, updated_at, status, sample_refs, degree)
-VALUES (%(alarm_id)s, %(side)s, %(control)s, %(dims)s, %(bucket_start)s, %(count)s, %(amount_over)s,
+INSERT INTO alarm (alarm_id, control, dims, bucket_start, count, amount_over, amount_under, subscribers,
+                   first_event_time, last_event_time, first_detected_at, updated_at, status, sample_refs)
+VALUES (%(alarm_id)s, %(control)s, %(dims)s, %(bucket_start)s, %(count)s, %(amount_over)s,
         %(amount_under)s, %(subscribers)s, %(first_event_time)s, %(last_event_time)s, %(first_detected_at)s,
-        %(updated_at)s, %(status)s, %(sample_refs)s, %(degree)s)
+        %(updated_at)s, %(status)s, %(sample_refs)s)
 ON CONFLICT (alarm_id) DO UPDATE SET
-    side = EXCLUDED.side, control = EXCLUDED.control, dims = EXCLUDED.dims, bucket_start = EXCLUDED.bucket_start,
+    control = EXCLUDED.control, dims = EXCLUDED.dims, bucket_start = EXCLUDED.bucket_start,
     count = EXCLUDED.count, amount_over = EXCLUDED.amount_over, amount_under = EXCLUDED.amount_under,
     subscribers = EXCLUDED.subscribers, first_event_time = EXCLUDED.first_event_time,
     last_event_time = EXCLUDED.last_event_time,
     first_detected_at = LEAST(alarm.first_detected_at, EXCLUDED.first_detected_at),
-    updated_at = EXCLUDED.updated_at, status = EXCLUDED.status, sample_refs = EXCLUDED.sample_refs,
-    degree = EXCLUDED.degree
+    updated_at = EXCLUDED.updated_at, status = EXCLUDED.status, sample_refs = EXCLUDED.sample_refs
 WHERE alarm.updated_at <= EXCLUDED.updated_at
   AND (alarm.count, alarm.amount_over, alarm.amount_under, alarm.subscribers, alarm.last_event_time,
-       alarm.updated_at, alarm.status, alarm.sample_refs, alarm.degree, alarm.dims)
+       alarm.updated_at, alarm.status, alarm.sample_refs, alarm.dims)
       IS DISTINCT FROM
       (EXCLUDED.count, EXCLUDED.amount_over, EXCLUDED.amount_under, EXCLUDED.subscribers, EXCLUDED.last_event_time,
-       EXCLUDED.updated_at, EXCLUDED.status, EXCLUDED.sample_refs, EXCLUDED.degree, EXCLUDED.dims)
+       EXCLUDED.updated_at, EXCLUDED.status, EXCLUDED.sample_refs, EXCLUDED.dims)
 """
 
 
 def alarm_params(record: dict[str, Any]) -> dict[str, Any] | None:
     try:
-        if record["side"] not in ("definite", "degree") or record["status"] not in ("open", "cleared"):
+        if record["status"] not in ("open", "cleared"):
             return None
         return {
-            "alarm_id": str(record["alarm_id"]), "side": record["side"], "control": str(record["control"]),
+            "alarm_id": str(record["alarm_id"]), "control": str(record["control"]),
             "dims": Jsonb({k: v for k, v in (record.get("dims") or {}).items() if v is not None}),
             "bucket_start": _aware(record["bucket_start"]), "count": int(record.get("count") or 0),
             "amount_over": float(record.get("amount_over") or 0), "amount_under": float(record.get("amount_under") or 0),
@@ -150,7 +149,6 @@ def alarm_params(record: dict[str, Any]) -> dict[str, Any] | None:
             "last_event_time": _aware(record.get("last_event_time")),
             "first_detected_at": _aware(record["first_detected_at"]), "updated_at": _aware(record["updated_at"]),
             "status": record["status"], "sample_refs": Jsonb(list(record.get("sample_refs") or [])[:5]),
-            "degree": Jsonb(record["degree"]) if record.get("degree") else None,
         }
     except (KeyError, TypeError, ValueError):
         return None

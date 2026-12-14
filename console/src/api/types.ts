@@ -59,13 +59,13 @@ export interface Impact {
   subscribers: number;
   amount_over: number;
   amount_under: number;
-  /** true のとき、加入者数と取り漏れに見積もり(届かなかった記録の分)が含まれる。 */
+  /** true のとき、金額に見積もり(精算の行の差額のうち、届いていない記録の分)が含まれる。加入者数は数えた分だけ。 */
   estimated: boolean;
   by_circle: CircleImpact[];
   /** 検査結果から数えた分。 */
   measured: { subscribers: number; amount_over: number; amount_under: number; findings: number } | null;
   /** 見積もりの分。estimated のときだけ。 */
-  estimate: { subscribers: number; amount_under: number; missing_records: number; basis: string } | null;
+  estimate: { amount_over: number; amount_under: number; missing_records: number; basis: string } | null;
 }
 
 export type IncidentStatus = 'open' | 'confirmed' | 'mitigated' | 'closed' | 'merged';
@@ -86,20 +86,8 @@ export interface Incident {
   confirmed_by: string | null;
 }
 
-export interface DegreeDetail {
-  measure: string;
-  now: number;
-  usual_median: number;
-  usual_min: number;
-  usual_max: number;
-  share: number;
-  path: DimPair[];
-  observations: number;
-}
-
 export interface Alarm {
   alarm_id: string;
-  side: 'definite' | 'degree';
   control: string;
   dims: Record<string, string | null>;
   bucket_start: string;
@@ -113,7 +101,6 @@ export interface Alarm {
   updated_at: string;
   status: 'open' | 'cleared';
   sample_refs: string[];
-  degree: DegreeDetail | null;
 }
 
 export interface LinkedAdjustment {

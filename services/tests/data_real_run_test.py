@@ -90,7 +90,7 @@ def test_real_stream_gives_one_open_incident_per_cause(analytics, pg_dsn, capsys
     with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
         incidents = conn.execute("SELECT * FROM incident WHERE status = 'open'").fetchall()
         by_status = dict(Counter(r["status"] for r in conn.execute("SELECT status FROM incident")))
-        alarms = conn.execute("SELECT incident_id, control, side, status FROM alarm").fetchall()
+        alarms = conn.execute("SELECT incident_id, control, status FROM alarm").fetchall()
     open_alarms = [a for a in alarms if a["status"] == "open"]
     assert all(a["incident_id"] for a in open_alarms)                      # 開いているアラームは、どれかに入っている
     controls_in = {i["incident_id"]: Counter() for i in incidents}
@@ -163,9 +163,8 @@ def test_real_stream_gives_one_open_incident_per_cause(analytics, pg_dsn, capsys
 
     # 正解に無い、開いているインシデント
     others = [i for i in incidents if i["incident_id"] not in explained]
-    assert not any(a["control"] == "VOLUME_SHIFT" for a in alarms)        # 程度側はアラームを自動では作らない
-    # 確定側: 場所の見つからないアラームは、検査ごとに1つにまとめる。だから、正解の検査のほかに鳴った検査の数まで
-    stray_controls = {a["control"] for a in open_alarms if a["side"] == "definite"} - \
+    # 場所の見つからないアラームは、検査ごとに1つにまとめる。だから、正解の検査のほかに鳴った検査の数まで
+    stray_controls = {a["control"] for a in open_alarms} - \
         set().union(*(c for _, _, c in expected))
     assert len(others) <= len(stray_controls)
 

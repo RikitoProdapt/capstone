@@ -411,7 +411,7 @@ class OtherChecksTest {
         assertEquals("ra.alarm", out.get(2).topic);
         assertEquals(a.alarmId, out.get(2).key);
         assertEquals(a.alarmId, third.get("alarm_id").asText());
-        assertEquals("definite", third.get("side").asText());
+        assertNull(third.get("side"), "アラームは1種類なので side は無い");
         assertEquals("RATING_MISMATCH", third.get("control").asText());
         assertEquals("2026-12-11T10:00:00Z", third.get("bucket_start").asText());
         assertEquals(3, third.get("count").asLong());

@@ -160,7 +160,8 @@ describe('応答の読み取り(サーバーの形)', () => {
     expect(splitAnswer('引用なし', cs)).toEqual(['引用なし']);
   });
   it('影響: 数えた分と見積もりを分けて持つ。文字列の金額も数にする', () => {
-    const im = normalizeImpact({ subscribers: 10, amount_under: '12.50', estimated: true, by_circle: [{ circle: 'CIRCLE07', subscribers: 3, amount_over: '1.5' }], measured: { subscribers: 4 }, estimate: { subscribers: 6, missing_records: 9 } });
+    const im = normalizeImpact({ subscribers: 10, amount_under: '12.50', estimated: true, by_circle: [{ circle: 'CIRCLE07', subscribers: 3, amount_over: '1.5' }], measured: { subscribers: 4 }, estimate: { amount_over: '2', missing_records: 9 } });
+    expect(im.estimate?.amount_over).toBe(2);
     expect(im.amount_under).toBe(12.5);
     expect(im.by_circle).toEqual([{ circle: 'CIRCLE07', subscribers: 3, amount_over: 1.5, amount_under: 0 }]);
     expect(im.measured?.subscribers).toBe(4);

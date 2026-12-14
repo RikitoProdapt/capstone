@@ -68,25 +68,19 @@ def pg(pg_dsn, analytics):
 _n = 0
 
 
-def alarm(control, dims, *, hour=0, side="definite", detected=None, degree=None, count=5, over=0.0, under=0.0,
+def alarm(control, dims, *, hour=0, detected=None, count=5, over=0.0, under=0.0,
           subscribers=5, alarm_id=None):
     global _n
     _n += 1
     bucket = H10 + timedelta(hours=hour)
     detected = detected or bucket + timedelta(minutes=5, seconds=_n)
-    return dict(alarm_id=alarm_id or f"AL-{_n:04d}", side=side, control=control, dims=dims,
+    return dict(alarm_id=alarm_id or f"AL-{_n:04d}", control=control, dims=dims,
                 bucket_start=bucket.isoformat(), count=count, amount_over=over, amount_under=under,
                 subscribers=subscribers, first_event_time=(bucket + timedelta(minutes=1)).isoformat(),
                 last_event_time=(bucket + timedelta(minutes=50)).isoformat(),
                 first_detected_at=detected.isoformat(), updated_at=detected.isoformat(), status="open",
-                sample_refs=[], degree=degree)
+                sample_refs=[])
 
-
-def degree(measure, path, now, lo, hi, *, direction="drop", missing=0.0, amount=0.0, subs=0.0, observations=2):
-    return {"measure": measure, "now": now, "usual_median": (lo + hi) / 2, "usual_min": lo, "usual_max": hi,
-            "share": 1.0, "path": [{"column": c, "value": v} for c, v in path], "observations": observations,
-            "direction": direction, "estimate": {"missing_records": missing, "missing_amount": amount,
-                                                 "subscribers": subs}}
 
 
 def finding(i, control, dims, sub, delta, hour=0):
@@ -158,27 +152,19 @@ def mediation_case():
     alarms = [alarm("FILE_SEQUENCE_GAP", dict(ne_token=ne, source_file=f"USG_x_{i}.csv"), count=1) for i in range(2)]
     alarms += [alarm("FILE_COUNT_MISMATCH", dict(ne_token=ne, source_file=f"USG_x_{i}.csv"), count=1) for i in range(2)]
     alarms.append(alarm("MEDIATION_IN_OUT_DIFF", dict(ne_token=ne, source_file="USG_x_1.csv"), count=1))
-    alarms.append(alarm("VOLUME_SHIFT", dict(ne_token=ne), side="degree", count=80, under=40.0,
-                        degree=degree("count", [("ne_token", ne)], 20, 90, 110, missing=80, amount=40.0, subs=30)))
-    alarms.append(alarm("VOLUME_SHIFT", dict(ne_token=ne, service="data"), side="degree", count=70, under=40.0,
-                        degree=degree("quantity", [("ne_token", ne), ("service", "data")], 5e4, 4e5, 5e5, missing=70,
-                                      amount=40.0, subs=25)))
     return alarms, []
 
 
-def test_mediation_cause_and_estimated_impact(analytics, pg):
+def test_mediation_cause(analytics, pg):
     send(analytics, pg, *mediation_case())
     (inc,) = incidents(pg)
-    assert inc["alarm_count"] == 7 and inc["signature"] == [{"column": "ne_token", "value": "NE_3"}]
+    assert inc["alarm_count"] == 5 and inc["signature"] == [{"column": "ne_token", "value": "NE_3"}]
     causes = inc["causes"]
     assert causes[0]["cause"] == "mediation" and causes[0]["score"] == 1.0
-    assert kinds(causes[0]) == {"mediation_controls", "one_element", "across_tariffs", "volume_shift_on_element"}
+    assert kinds(causes[0]) == {"mediation_controls", "one_element", "across_tariffs"}
     assert all(c["score"] == 0 and c["evidence"] == [] for c in causes[1:])
     impact = inc["impact"]
-    # 記録が無いので数えられない。「ふだん − いま」の見積もり。重なる2つの場所は足さずに大きいほう
-    assert impact["estimated"] is True and impact["measured"]["findings"] == 0
-    assert impact["estimate"]["missing_records"] == 80 and impact["amount_under"] == 40.0
-    assert impact["subscribers"] == 30 and len(impact["estimate"]["slices"]) == 2
+    assert impact["estimated"] is False and impact["findings"] == 0 and impact["estimate"] is None
 
 
 def partner_case():
@@ -205,8 +191,8 @@ def test_partner_cause(analytics, pg):
     assert inc["alarm_count"] == 7 and inc["signature"][0] == {"column": "partner_id", "value": "P1"}
     causes = inc["causes"]
     assert causes[0]["cause"] == "partner" and causes[0]["score"] == 1.0
-    assert kinds(causes[0]) == {"partner_controls", "roaming", "one_partner", "partner_shift"}
-    assert "PARTNER_SYNC" in next(e["text"] for e in causes[0]["evidence"] if e["kind"] == "partner_shift")
+    assert kinds(causes[0]) == {"partner_controls", "roaming", "one_partner", "partner_sync_failure"}
+    assert "PARTNER_SYNC" in next(e["text"] for e in causes[0]["evidence"] if e["kind"] == "partner_sync_failure")
     assert causes[1]["score"] < 0.3
     assert "rating_controls" not in kinds(next(c for c in causes if c["cause"] == "tariff"))   # ローミングの未課金は料金設定の根拠にしない
     impact = inc["impact"]
@@ -225,19 +211,16 @@ def fraud_case():
         dims = dict(circle="CIRCLE03", cell_cluster="C-7")
         alarms.append(alarm("BALANCE_CONTINUITY", dims, subscribers=1, count=3))
         findings += [finding(f"b{i}-{j}", "BALANCE_CONTINUITY", dims, "SUB-F-0", None) for j in range(3)]
-    path = [("cell_cluster", "C-7"), ("rating_group", "zr-social")]
-    alarms.append(alarm("VOLUME_SHIFT", dict(path), side="degree",
-                        degree=degree("quantity", path, 9e6, 1e6, 2e6, direction="rise")))
     return alarms, findings
 
 
 def test_fraud_cause(analytics, pg):
     send(analytics, pg, *fraud_case())
     (inc,) = incidents(pg)
-    assert inc["alarm_count"] == 7 and inc["signature"][0] == {"column": "cell_cluster", "value": "C-7"}
+    assert inc["alarm_count"] == 6 and inc["signature"][0] == {"column": "cell_cluster", "value": "C-7"}
     causes = inc["causes"]
     assert causes[0]["cause"] == "fraud" and causes[0]["score"] > 0.7
-    assert kinds(causes[0]) == {"fraud_controls", "few_subscribers", "one_cell_cluster", "zero_rating_or_cluster_rise"}
+    assert kinds(causes[0]) == {"fraud_controls", "few_subscribers", "one_cell_cluster"}
     few = next(e for e in causes[0]["evidence"] if e["kind"] == "few_subscribers")
     assert few["strength"] > 0.5 and "2 人" in few["text"]
     assert causes[1]["score"] < causes[0]["score"] - 0.2
@@ -273,9 +256,9 @@ def test_first_alarm_opens_incident_and_id_stays_while_it_is_refined(analytics, 
     tariff = next(i for i in both if i["incident_id"] == incident_id)
     other = next(i for i in both if i["incident_id"] != incident_id)
     assert tariff["alarm_count"] == 12 and tariff["causes"][0]["cause"] == "tariff"
-    assert other["alarm_count"] == 7 and other["causes"][0]["cause"] == "mediation"
+    assert other["alarm_count"] == 5 and other["causes"][0]["cause"] == "mediation"
     assert other["signature"] == [{"column": "ne_token", "value": "NE_3"}]
-    assert set(other["alarms"]) == {a["alarm_id"] for a in m_alarms}             # 確定側と程度側が同じインシデント
+    assert set(other["alarms"]) == {a["alarm_id"] for a in m_alarms}
 
     # 何も変わっていなければ、まとめ直しても何も書き換えない
     assert on_alarms_changed(analytics, pg, now=WALL + timedelta(hours=1)) == []
@@ -381,7 +364,7 @@ def test_incident_follows_its_open_alarms(analytics, pg):
 
 def test_analyst_feedback_moves_the_order_for_similar_signatures(analytics, pg):
     dims = dict(tariff_id="T7", ne_token="NE_3", service="data")
-    alarms = [alarm("RATING_MISMATCH", dims, hour=h % 2) for h in range(4)] + [alarm("DUPLICATE_CHARGE", dims)]
+    alarms = [alarm("RATING_MISMATCH", dims, hour=h % 2) for h in range(8)] + [alarm("DUPLICATE_CHARGE", dims)]
     send(analytics, pg, alarms)
     (inc,) = incidents(pg)
     before = {c["cause"]: c for c in inc["causes"]}

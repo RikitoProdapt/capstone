@@ -19,7 +19,7 @@ export function Ops() {
   );
 }
 
-const COMPONENT: Record<string, string> = { intake: 'intake(マスク)', checks: 'checks(到着時の検査)', loader: 'loader(分析用の置き場)', detector: 'detector(順位表・影響)' };
+const COMPONENT: Record<string, string> = { intake: 'intake(マスク)', checks: 'checks(到着時の検査)', loader: 'loader(分析用の置き場)', detector: 'detector(まとめ・影響)' };
 const ms = (v: number | null) => (v === null ? '—' : `${formatCount(Math.round(v))} ms`);
 
 function Metrics() {

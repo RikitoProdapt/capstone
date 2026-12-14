@@ -104,11 +104,8 @@ export const COLUMN_LABEL: Record<string, string> = {
 export const columnLabel = (c: string): string => COLUMN_LABEL[c] ?? c;
 
 export const MEASURE_LABEL: Record<string, string> = {
-  count: '件数',
   quantity: '量',
   amount: '金額',
-  delay: '遅れ',
-  lag: '遅れ',
   records: '件数',
   subscribers: '加入者数',
   lag_seconds: '届くまでの時間(秒)',
@@ -148,7 +145,6 @@ export const CONTROL_LABEL: Record<string, string> = {
   MEDIATION_IN_OUT_DIFF: '中継の入出力差',
   SETTLEMENT_MISMATCH: '精算の不一致',
   PARSE_REJECT: '解釈できない行',
-  VOLUME_SHIFT: '量の変化',
 };
 export const controlLabel = (c: string): string => CONTROL_LABEL[c] ?? c;
 

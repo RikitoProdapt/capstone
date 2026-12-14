@@ -3,15 +3,12 @@ import { useState, type FormEvent } from 'react';
 import type { AdjustmentKind, Alarm, Evidence, IncidentDetail } from '../api/types';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
 import {
-  columnLabel,
   controlLabel,
   formatAmount,
   formatCount,
-  formatNumber,
   formatScore,
   formatTime,
   kindLabel,
-  measureLabel,
   since,
   statusLabel,
 } from '../lib/format';
@@ -176,9 +173,10 @@ function ImpactBlock({ inc }: { inc: IncidentDetail }) {
       </dl>
       {im.estimated && im.estimate && (
         <p className="dim small">
-          推定を含みます。検査結果から数えた分は 加入者 {formatCount(im.measured?.subscribers)}・取り漏れ {formatAmount(im.measured?.amount_under)}。
-          届かなかった記録の分(見積もり)は 加入者 {formatCount(im.estimate.subscribers)}・取り漏れ {formatAmount(im.estimate.amount_under)}
-          {im.estimate.missing_records > 0 && `・記録 ${formatCount(im.estimate.missing_records)} 件`}。ふだんの中央値との差から見積もっています。
+          推定を含みます。検査結果から数えた分は 取りすぎ {formatAmount(im.measured?.amount_over)}・取り漏れ {formatAmount(im.measured?.amount_under)}。
+          精算の行の差額のうち、こちらの記録で説明がつかない分(届いていない記録の分。見積もり)は 取りすぎ {formatAmount(im.estimate.amount_over)}・取り漏れ{' '}
+          {formatAmount(im.estimate.amount_under)}
+          {im.estimate.missing_records > 0 && `・記録 ${formatCount(im.estimate.missing_records)} 件`}。加入者数は数えた分だけです。
         </p>
       )}
       {im.estimated && !im.estimate && <p className="dim small">推定を含みます。是正の対象は、提案の時点で記録から数え直します。</p>}
@@ -265,15 +263,11 @@ function ImpactBlock({ inc }: { inc: IncidentDetail }) {
 }
 
 function Alarms({ alarms }: { alarms: Alarm[] }) {
-  const definite = alarms.filter((a) => a.side === 'definite');
-  const degree = alarms.filter((a) => a.side === 'degree');
   return (
     <section className="block" aria-labelledby="h-alarms">
       <h2 id="h-alarms">アラーム</h2>
       {alarms.length === 0 && <Empty>このインシデントに結び付いたアラームはありません。</Empty>}
-      {definite.length > 0 && (
-        <>
-          <h3>確定側(記録が規則に合わない)</h3>
+      {alarms.length > 0 && (
           <table className="rows">
             <thead>
               <tr>
@@ -287,7 +281,7 @@ function Alarms({ alarms }: { alarms: Alarm[] }) {
               </tr>
             </thead>
             <tbody>
-              {definite.map((a) => (
+              {alarms.map((a) => (
                 <tr key={a.alarm_id} className={a.status === 'cleared' ? 'cleared' : undefined}>
                   <th scope="row">
                     {controlLabel(a.control)}
@@ -307,42 +301,6 @@ function Alarms({ alarms }: { alarms: Alarm[] }) {
               ))}
             </tbody>
           </table>
-        </>
-      )}
-      {degree.length > 0 && (
-        <>
-          <h3>程度側(量がふだんと違う)</h3>
-          <ul className="degree">
-            {degree.map((a) => {
-              const d = a.degree;
-              if (!d) return null;
-              return (
-                <li key={a.alarm_id}>
-                  <p>
-                    <strong>{measureLabel(d.measure)}</strong> が、この場所自身の過去の範囲の外にあります。
-                    <span className="dim"> 続けて {formatCount(d.observations)} 回特定 ・ {formatTime(a.bucket_start)} UTC</span>
-                  </p>
-                  <p className="num">
-                    いま {formatNumber(d.now)}
-                    <span className="dim">
-                      {' '}
-                      ・ ふだんの中央値 {formatNumber(d.usual_median)} ・ 範囲 {formatNumber(d.usual_min)}〜{formatNumber(d.usual_max)} ・ 全体の差に占める割合{' '}
-                      {Math.round(d.share * 100)}%
-                    </span>
-                  </p>
-                  <ol className="path" aria-label="場所を絞った順">
-                    <li className="dim">全体</li>
-                    {d.path.map((p) => (
-                      <li key={p.column + p.value}>
-                        <span className="dim">{columnLabel(p.column)}</span> <span className="mono">{p.value}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </li>
-              );
-            })}
-          </ul>
-        </>
       )}
     </section>
   );

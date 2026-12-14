@@ -204,13 +204,12 @@ event_time, expected, actual, delta, detail{…}, detected_at
 
 **`ra.alarm`**(キー `alarm_id`。同じ ID の後の値が前の値を置き換える)
 ```
-alarm_id, side("definite"|"degree"), control, dims{…}, bucket_start,
+alarm_id, control, dims{…}, bucket_start,
 count, amount_over, amount_under, subscribers(概数), first_event_time, last_event_time,
-first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで],
-degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,value}], direction("drop"|"rise"), observations, estimate{…}}(degree のときだけ)
+first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 ```
-いま作られるのは `side = "definite"` だけ(程度側はアラームを自動では作らない。5.2)。
-確定側の `alarm_id` は `control + dims + bucket_start(1時間)` のハッシュ。同じ場所・同じ時間帯の finding は1つのアラームに足し込む。
+アラームを作るのは確定側の検査だけ(程度側はアラームを作らない。5.2)。
+`alarm_id` は `control + dims + bucket_start(1時間)` のハッシュ。同じ場所・同じ時間帯の finding は1つのアラームに足し込む。
 
 ### 5.1 確定側の検査(control)
 
@@ -279,9 +278,9 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 - 並べる順: `rank_by` の比べ方の `|z|` の大きい順(`beyond` が先頭)。
 
 **決まっていないこと**(`docs/to-confirm.md`): 見張りのエージェントの間隔と権限、表を見ておかしいと判断した時に
-何を作るか(`ra.alarm` の `side = "degree"` の受け口は残っているが、いま作る係は無い)、苦情を見るものに入れる方法。
+何を作るか、苦情を見るものに入れる方法。
 
-### 5.3 インシデント(確定側のアラームのまとめ)
+### 5.3 インシデント(アラームのまとめ)
 
 - **インシデントの状態**: インシデントの件数、題、影響、原因の順位は、開いているアラームだけから作る。開いているアラームが無くなった `open` のインシデントは `cleared` にする(行とアラームの履歴は残る。一覧の「開いている」からは外れる)。そのとき題・影響・原因は「開いているアラームなし」を表す値に書き換え、消える前の姿は `last_open{title, alarm_count, impact, causes, cleared_at}` に残す。同じアラームがまた開けば `open` に戻る。
 - **影響を1回だけ数える**: 精算の行(相手先 × 日 × サービス × rating_group)の finding と、その行に入る記録1件ずつの finding は同じお金を指すので、記録1件ずつの finding をそのまま数え(`measured`)、行の差額からは同じ行の記録の finding の合計を引いた残りだけを足す。残りは届いていない記録の分で、数えられないので見積もり(`estimated: true`、`estimate.lines`)として出す。
