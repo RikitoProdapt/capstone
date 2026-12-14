@@ -29,6 +29,7 @@ from .landing import Inbox
 from .live import Operator
 from .logs import Noise, build_releases, build_secrets
 from .pattern import load_pattern
+from .population import Population
 from .tariffdoc import clauses, write_tariff_pdf
 from .usage import Rec
 from .world import World, build_world
@@ -314,11 +315,12 @@ def ground_truth(world: World, plan: inc.Plan, facts: Facts, releases: list[dict
 
 
 def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scale: float = 1.0, quiet: bool = False,
-             peak_rate: float = 50.0) -> dict:
+             peak_rate: float = 50.0, subscribers: int = 0, replicas: int = 1, file_records: int = 200) -> dict:
     t0 = time.time()
     win_start, win_end = window(END_DATE, DAYS)
     pattern = load_pattern(raw, derived)
     world = build_world(seed, scale, raw, pattern, win_start, win_end)
+    pop = Population(world, subscribers, replicas, seed)
     plan = inc.plan(world, sub_rng(seed, "plan"), win_start, win_end)
     releases = build_releases(world, plan, sub_rng(seed, "releases"))
     ocs_releases = [
@@ -343,7 +345,8 @@ def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scal
     sink = DatasetSink(out)
     inbox = CountingInbox(out)
     op = Operator(
-        world, pattern, sink, inbox, world_seed=seed, peak_rate=peak_rate, book=ocs_releases,
+        world, pattern, sink, inbox, world_seed=seed, pop=pop, peak_rate=peak_rate, file_records=file_records,
+        book=ocs_releases,
         tariff_label={plan.tariff_id: inc.GT1}, opening=opening, schedule=plan.schedule, plan_199=plan.plan_199,
         retention=plan.retention, recorder=_Hooks(facts), release_lag=RELEASE_LAG, seed=seed,
     )
@@ -369,15 +372,14 @@ def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scal
         ["msisdn", "imsi", "imei", "account_no", "name", "address", "id_doc_no", "circle", "tariff_id",
          "activation_date", "status", "email", "segment", "preferred_channel", "source_ref"]
     )
-    for s in world.subscribers:
-        w.writerow(
-            [s.msisdn, s.imsi, s.imei, s.account_no, s.name, s.address, s.id_doc_no, s.circle, s.tariff_id,
-             s.activation_date, s.status, s.email, s.segment, s.preferred_channel, s.src_ref]
-        )
     _write(landing / "subscribers.csv", sio.getvalue())
+    with open(landing / "subscribers.csv", "a", newline="", encoding="utf-8") as f:  # 本番の人数でも、1行ずつ書く
+        w = csv.writer(f, lineterminator="\n")
+        for lo in range(0, pop.N, 100_000):
+            w.writerows(pop.ledger_row(i) for i in range(lo, min(pop.N, lo + 100_000)))
     _write(
         landing / "ref" / "number_series.csv",
-        "prefix4,circle\n" + "".join(f"{p},{c.code}\n" for c in world.circles for p in c.prefixes),
+        "prefix4,circle\n" + "".join(f"{p},{c}\n" for p, c in pop.number_series()),
     )
     _write(
         landing / "ref" / "cells.csv",
@@ -387,7 +389,7 @@ def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scal
     _write(
         landing / "ref" / "network_elements.csv",
         "ne_host,ip,kind,format,circles\n"
-        + "".join(f"{e.host},{e.ip},{e.kind},{e.fmt},{'|'.join(e.circles)}\n" for e in world.elements),
+        + "".join(f"{e.host},{e.ip},{e.kind},{e.fmt},{'|'.join(e.circles)}\n" for e in op.elements.values()),
     )
     for c in complaint_list:
         text = cmp.render(c)
@@ -432,7 +434,7 @@ def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scal
         "emails": [s.email for s in subs],
         "cell_ids": [c.cell_id for c in world.cells] + partner_cells,
         "cell_coordinates": [f"{c.lat:.5f},{c.lon:.5f}" for c in world.cells],
-        "ips": sorted({e.ip for e in world.elements} | set(world.peer_ips)),
+        "ips": sorted({e.ip for e in op.elements.values()} | set(world.peer_ips)),
         "hostnames": sorted(set(noise.hosts)),
         "api_keys": secrets["api_keys"],
         "passwords": secrets["passwords"],
@@ -440,19 +442,31 @@ def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scal
         "secrets": secrets["secrets"],
         "session_tokens": secrets["tokens"],
         "complaint_embedded_phones": complaint_index["embedded"]["phones"],
+        # 写しの加入者(本番の人数に広げた分)は数が多いので、値ではなく形で示す(population.py の作り方)
+        "copies": {
+            "subscribers": pop.N - pop.B,
+            "msisdn_prefixes": sorted(p for ps in pop.extra.values() for p in ps),
+            "imsi_prefix": "40499", "imei_prefix": "86", "id_document_prefix": "1",
+            "email_domain": "mail.example", "account_prefix": "PPB",
+        },
     }
     _json(out / "seeded_sensitive.json", sensitive)
 
     # OCS の代役の初期状態(残高は期間の終わり、料金設定は版の履歴)と、送り手の続きの状態
-    _json(out / "ocs_seed.json", {
-        "as_of": ts(win_end),
-        "subscribers": {s.msisdn: {"balance": money(op.balance[s.idx]), "tariff_id": s.tariff_id} for s in subs},
-        "tariff_config": ocs_releases,
-    })
+    # (加入者は本番の人数になりうるので、別の CSV に1行ずつ)
+    with open(out / "ocs_subscribers.csv", "w", newline="", encoding="utf-8") as f:
+        f.write("msisdn,balance,tariff_id\n")
+        for lo in range(0, pop.N, 100_000):
+            f.writelines(
+                f"{pop.msisdn(i)},{money(op.bal[i])},{subs[i % pop.B].tariff_id}\n" for i in range(lo, min(pop.N, lo + 100_000))
+            )
+    _json(out / "ocs_seed.json", {"as_of": ts(win_end), "subscribers_file": "ocs_subscribers.csv",
+                                  "subscribers": pop.N, "tariff_config": ocs_releases})
     _write(out / "live_state.json", json.dumps(live_state, ensure_ascii=False) + "\n")
+    (out / "live_state.bin").write_bytes(op.bal.tobytes() + op.last.tobytes())
 
     counts = {
-        "subscribers": len(subs),
+        "subscribers": pop.N,
         "usage_records": inbox.usage_records,
         "usage_files": inbox.by_fmt["csv"] + inbox.by_fmt["fw"],
         "usage_files_csv": inbox.by_fmt["csv"],
@@ -473,6 +487,9 @@ def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scal
         "seed": seed,
         "scale": scale,
         "peak_rate": peak_rate,
+        "subscribers_total": pop.N,
+        "replicas": pop.R,
+        "file_records": file_records,
         "window": gt["window"],
         "counts": counts,
         "incident_labelled_records": {i["gt_incident_id"]: i["labelled_record_count"] for i in gt["incidents"]},
@@ -543,11 +560,16 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--scale", type=float, default=1.0, help="加入者と苦情の倍率(テスト用に小さくできる)")
     ap.add_argument("--peak-rate", type=float, default=50.0,
                     help="週でいちばん多い時間の、毎秒の利用記録の件数(送り手もこの値で続ける)")
+    ap.add_argument("--subscribers", type=int, default=0,
+                    help="加入者の総数(既定は型の人数。本番は 50000000。型から計算で広げる)")
+    ap.add_argument("--replicas", type=int, default=1, help="中継の装置ごとの台数(送り手のプロセスの数はこれを割り切る)")
+    ap.add_argument("--file-records", type=int, default=200, help="利用ファイル1つの記録の上限")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     out = resolve(a.out)
     landing = resolve(a.landing) if a.landing else out.parent / "landing"
-    generate(a.seed, out, landing, resolve(a.raw), resolve(a.derived), a.scale, a.quiet, a.peak_rate)
+    generate(a.seed, out, landing, resolve(a.raw), resolve(a.derived), a.scale, a.quiet, a.peak_rate,
+             a.subscribers, a.replicas, a.file_records)
 
 
 if __name__ == "__main__":

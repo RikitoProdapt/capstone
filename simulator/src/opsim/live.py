@@ -56,7 +56,6 @@ from .common import (
     DAYS,
     END_DATE,
     SETTLEMENT_DELAY_S,
-    luhn_check_digit,
     money,
     resolve,
     sub_rng,
@@ -68,9 +67,10 @@ from .common import (
 )
 from .emit import JsonlSink, KafkaSink, ensure_topics
 from .incidents import FRAUD_CLUSTER
-from .landing import Inbox
+from .landing import open_inbox
 from .logs import Noise, build_secrets
 from .pattern import HOURS, load_pattern
+from .population import Population, element_replicas, replica_label
 from .usage import IST_OFFSET, MIN_GAP, Rec, UFile, draw_quantity, file_lines
 from .world import NetworkElement, Subscriber, World, build_world
 
@@ -96,55 +96,19 @@ def load_world(data_dir: Path, raw_dir: Path, derived_dir: Path):
     pattern = load_pattern(raw_dir, derived_dir)
     world = build_world(manifest["seed"], manifest["scale"], raw_dir, pattern, win_start, win_end)
     ocs_seed = json.loads((data_dir / "ocs_seed.json").read_text(encoding="utf-8"))
-    if {s.msisdn for s in world.subscribers} != set(ocs_seed["subscribers"]):
+    with open(data_dir / ocs_seed["subscribers_file"], encoding="utf-8") as f:
+        next(f)
+        first = [next(f).split(",", 1)[0] for _ in world.subscribers]
+    if first != [s.msisdn for s in world.subscribers]:
         raise SystemExit(f"作り直した世界が {data_dir} の加入者と合わない(種か倍率か公開データが違う)")
     live_state = json.loads((data_dir / "live_state.json").read_text(encoding="utf-8"))
     return world, pattern, manifest, ocs_seed, live_state
 
 
-def expand_population(world: World, n: int, seed: int) -> list[Subscriber]:
-    """加入者を n 人まで増やす(測定用)。増やした人は元の誰かと同じ暮らし方で、番号だけが新しい。"""
-    base = world.subscribers
-    if n <= len(base):
-        return list(base)
-    rng = sub_rng(seed, "live-population")
-    used = {s.msisdn for s in base} | {s.imsi for s in base} | {s.imei for s in base}
-
-    def uniq(make):
-        while True:
-            v = make()
-            if v not in used:
-                used.add(v)
-                return v
-
-    out = list(base)
-    for i in range(len(base), n):
-        b = base[i % len(base)]
-        prefixes = world.circle_by_code[b.circle].prefixes
-        msisdn = uniq(lambda: rng.choice(prefixes) + f"{rng.randrange(10**6):06d}")
-        imsi = uniq(lambda: b.imsi[:5] + f"{rng.randrange(10**10):010d}")
-
-        def make_imei() -> str:
-            body = b.imei[:8] + f"{rng.randrange(10**6):06d}"
-            return body + luhn_check_digit(body)
-
-        out.append(dataclasses.replace(b, idx=i, msisdn=msisdn, imsi=imsi, imei=uniq(make_imei), name="", address=""))
-    return out
-
-
-def shard_elements(world: World, suffix: str) -> dict[str, NetworkElement]:
-    """装置。測定で複数の送り手を並べるときは、送り手ごとに別の装置にする(連番と record_id が重ならないように)。
-
-    → 元の装置の label → この送り手が名乗る装置
-    """
-    out = {}
-    for e in world.elements:
-        if suffix and e.fmt:
-            label, _, rest = e.host.partition(".")
-            out[e.label] = dataclasses.replace(e, host=f"{label}-{suffix}.{rest}", code=e.code + suffix)
-        else:
-            out[e.label] = e
-    return out
+def load_arrays(data_dir: Path) -> tuple[bytes, bytes]:
+    """過去づくりの終わりの、加入者ごとの残高と最後に使った時刻。"""
+    raw = (data_dir / "live_state.bin").read_bytes()
+    return raw[: len(raw) // 2], raw[len(raw) // 2:]
 
 
 class Mixer:
@@ -154,10 +118,11 @@ class Mixer:
     そのクラスタのミラノの区画の、その種類の週の中の形(平均で割ったもの)。
     """
 
-    def __init__(self, world: World, pattern, subs: list[Subscriber]):
+    def __init__(self, world: World, pattern, subs: list[Subscriber], copies=None):
         groups: dict[tuple[str, str], tuple[array, array]] = {}
         for s in subs:
-            if s.activity <= 0:
+            n = copies(s.idx) if copies else 1  # この型の写しを何人受け持つか
+            if s.activity <= 0 or n <= 0:
                 continue
             v, m, d = s.mix
             r = s.roam_p
@@ -166,7 +131,7 @@ class Mixer:
                     continue
                 idx, cum = groups.setdefault((s.home_cluster, svc), (array("i"), array("d")))
                 idx.append(s.idx)
-                cum.append((cum[-1] if cum else 0.0) + s.activity * p)
+                cum.append((cum[-1] if cum else 0.0) + s.activity * p * n)
         self.cells = [(cl, svc, idx, cum) for (cl, svc), (idx, cum) in sorted(groups.items())]
         shape: dict[tuple[str, str], list[float]] = {}
         for cl, svc, _, _ in self.cells:
@@ -258,12 +223,12 @@ class Operator:
         inbox,
         *,
         world_seed: int,
+        pop: Population | None = None,
         state: dict | None = None,
+        arrays: tuple | None = None,
         state_dir: Path | None = None,
-        peak_rate: float | None = 50.0,
+        peak_rate: float = 50.0,
         file_records: int = 200,
-        population: int = 0,
-        suffix: str = "",
         shard: int = 0,
         shards: int = 1,
         ocs=None,
@@ -275,7 +240,7 @@ class Operator:
         retention: dict[str, int] | None = None,
         recorder=None,
         release_lag: int = 0,
-        habit_ratio: float = 0.05,
+        habit_per_day: float = 0.05,
         log_ratio: float = 0.03,
         seed: int | None = None,
     ):
@@ -300,21 +265,27 @@ class Operator:
         self.state_dir = state_dir
         self.peak_rate = peak_rate
         self.file_records = file_records
-        self.habit_ratio, self.log_ratio = habit_ratio, log_ratio
-        self.suffix = suffix
+        self.habit_per_day, self.log_ratio = habit_per_day, log_ratio
         self.rng = random.Random(seed)
-        all_subs = expand_population(world, population, world_seed) if population else world.subscribers
-        self.subs = all_subs
-        mine = [s for s in all_subs if s.idx % shards == shard]
-        self.mixer = Mixer(world, pattern, mine)
-        self.elements = shard_elements(world, suffix)
+        # 加入者と装置の写し。プロセス shard(shards 個のうち)は、写しの番号 k が k % shards == shard の加入者と、
+        # r % shards == shard の装置の写しを受け持つ(population.py)
+        self.pop = pop or Population(world)
+        if self.pop.R % shards:
+            raise ValueError(f"プロセスの数 {shards} は、装置の写しの数 {self.pop.R} を割り切ること")
+        self.shard, self.shards = shard, shards
+        self.B = self.pop.B
+        self.mixer = Mixer(world, pattern, world.subscribers, lambda b: self.pop.owned(b, shard, shards))
+        self.elements: dict[str, NetworkElement] = {e.label: e for e in element_replicas(world, self.pop.R)}
         self.by_host = {e.host: e for e in self.elements.values()}
-        self.orig = {e.host: lab for lab, e in self.elements.items()}  # 名乗る装置 → データセットの装置の名前
-        self.gw = {c: self.elements[e.label] for e in world.elements_of("data-gateway") for c in e.circles}
-        self.msc = {c: self.elements[e.label] for e in world.elements_of("voice-mediation") for c in e.circles}
-        self.smsc = self.elements[world.elements_of("sms-mediation")[0].label]
-        self.roam = self.elements[world.elements_of("roaming-mediation")[0].label]
+        self.world_labels = {e.label for e in world.elements}
+        R = self.pop.R
+        inst = lambda e: [self.elements[replica_label(e.label, r)] for r in range(R)]  # noqa: E731
+        self.gw = {c: inst(e) for e in world.elements_of("data-gateway") for c in e.circles}
+        self.msc = {c: inst(e) for e in world.elements_of("voice-mediation") for c in e.circles}
+        self.smsc = inst(world.elements_of("sms-mediation")[0])
+        self.roam = inst(world.elements_of("roaming-mediation")[0])
         self.cfg_ne = world.elements_of("config-release")[0]
+        self.leader = shard == 0  # 障害の始め・止め、OCS への書き込み、相手先との同期、精算の取りまとめを受け持つ
         self.partners = world.partners
         self.partner_cum = []
         acc = 0.0
@@ -324,12 +295,15 @@ class Operator:
         self.noise = Noise(world, build_secrets(sub_rng(world_seed, "secrets")))
         habit_w, acc = array("d"), 0.0
         self.habit_idx = array("i")
-        for s in mine:
-            if s.status != "suspended":
-                acc += 0.3 + s.activity
+        for s in world.subscribers:
+            if s.status != "suspended" and self.pop.owned(s.idx, shard, shards):
+                acc += (0.3 + s.activity) * self.pop.owned(s.idx, shard, shards)
                 habit_w.append(acc)
                 self.habit_idx.append(s.idx)
         self.habit_cum = habit_w
+        # 習慣のチャージ: 加入者1人あたり1日 habit_per_day 回(課題文: 5,000 万人で1日 400 万件ほど)
+        active = sum(1 for s in world.subscribers if s.status != "suspended") / self.B
+        self.habit_rate = self.habit_per_day * active * self.pop.N / shards / 86400  # 1秒あたり
         self.doc_rates = {t.tariff_id: (t.rates, t.zero_rated) for t in world.tariffs}
         self.rates = dict(self.doc_rates)  # いま有効な料金(OCS か、版の履歴から)
         self.active_version: dict[str, int] = {}
@@ -342,13 +316,20 @@ class Operator:
         self.last_created: dict[str, int] = {}
         self.recharge_no = 0
         self.log_no = 0
-        self.balance = dict(opening or {})
-        brng = sub_rng(world_seed, "live-opening")
-        for s in all_subs:
-            if s.idx not in self.balance:
-                self.balance[s.idx] = brng.randint(5, 150) * 100
-        self.last_event: dict[int, int] = {}
+        # 受け持つ加入者の残高と、最後に使った時刻(配列。添字は local(idx))
+        size = self.pop.local_size(shards)
+        if arrays is not None:
+            self.bal, self.last = self._take_arrays(*arrays)
+        else:
+            self.bal = array("q", bytes(8 * size))
+            self.last = array("q", bytes(8 * size))
+            opening = opening or {}
+            for li in range(size):
+                idx = self._idx(li)
+                if idx < self.pop.N:
+                    self.bal[li] = opening[idx] if idx in opening else self.pop.opening(idx)
         self.settle: dict[tuple[str, int], dict[str, list]] = {}  # (相手先, 利用日) → rg → [件数, 金額, 当たった障害]
+        self.settle_day = 0  # 複数のプロセスのとき: どの利用日まで控えを書いた(取りまとめた)か
         self.next_sync: dict[str, int] = {}
         self.injections: dict[str, Injection] = {}
         self.active: dict[str, list[Injection]] = {}  # 種類 → 起きている障害
@@ -378,28 +359,78 @@ class Operator:
         saved = self._state_path() if state_dir is not None else None
         if saved is not None and saved.exists():
             self._load_state(json.loads(saved.read_text(encoding="utf-8")))
+            raw = self._arrays_path().read_bytes()
+            half = len(raw) // 2
+            self.bal, self.last = self._take_arrays(raw[:half], raw[half:])
         elif state is not None:
             self._load_state(state)
 
     # ------------------------------------------------------------ 状態
 
+    # ---- 受け持つ加入者の添字
+
+    def _idx(self, li: int) -> int:
+        """配列の添字 → 加入者の番号"""
+        B = self.B
+        return ((li // B) * self.shards + self.shard) * B + li % B
+
+    def _li(self, idx: int) -> int:
+        """加入者の番号 → 配列の添字"""
+        B = self.B
+        return (idx // B // self.shards) * B + idx % B
+
+    def copy_of(self, b: int) -> int:
+        """型 b の、受け持つ写しを1人引く。"""
+        n = self.pop.owned(b, self.shard, self.shards)
+        k = self.shard + self.shards * (self.rng.randrange(n) if n > 1 else 0)
+        return b + self.B * k
+
+    def _take_arrays(self, bal: bytes, last: bytes) -> tuple[array, array]:
+        """残高と最後に使った時刻の配列。1つのプロセスで作った配列(過去づくりの終わり)なら、受け持ちの分を切り出す。"""
+        out = []
+        size = self.pop.local_size(self.shards)
+        for raw in (bal, last):
+            a = array("q")
+            a.frombytes(raw)
+            if len(a) != size:
+                if len(a) != self.pop.local_size(1):
+                    raise ValueError("残高の配列の大きさが、加入者の数と合わない")
+                B, S = self.B, self.shards
+                mine = array("q", bytes(8 * size))
+                for j in range(size // B):  # 写し k = j*S + s の B 人ずつが、続いて並んでいる
+                    k = j * S + self.shard
+                    if (k + 1) * B <= len(a):
+                        mine[j * B:(j + 1) * B] = a[k * B:(k + 1) * B]
+                    elif k * B < len(a):
+                        mine[j * B:j * B + len(a) - k * B] = a[k * B:]
+                a = mine
+            out.append(a)
+        return out[0], out[1]
+
+    @property
+    def tag(self) -> str:
+        return f"-s{self.shard}" if self.shards > 1 else ""
+
     @property
     def status_file(self) -> str:
-        return f"status{('-' + self.suffix) if self.suffix else ''}.json"
+        return f"status{self.tag}.json"
 
     def _state_path(self) -> Path:
-        return self.state_dir / f"state{('-' + self.suffix) if self.suffix else ''}.json"
+        return self.state_dir / f"state{self.tag}.json"
+
+    def _arrays_path(self) -> Path:
+        return self.state_dir / f"state{self.tag}.bin"
 
     def _load_state(self, st: dict) -> None:
         self.seq.update(st["seq"])
         self.counter.update(st["counter"])
         self.last_created.update(st["last_created"])
         self.recharge_no, self.log_no = st["recharge_no"], st["log_no"]
-        self.balance.update({int(k): v for k, v in st["balance"].items()})
-        self.last_event.update({int(k): v for k, v in st["last_event"].items()})
-        self.settle = {(k.split("|")[0], int(k.split("|")[1])): v for k, v in st["settle"].items()}
-        self.ours = {(k.split("|")[0], int(k.split("|")[1])): v for k, v in st.get("ours", {}).items()}
-        self.next_sync = st["next_sync"]
+        if self.leader or st.get("shards", 1) == self.shards:  # 1つのプロセスの状態を分けるとき、精算と同期は 0 が持つ
+            self.settle = {(k.split("|")[0], int(k.split("|")[1])): v for k, v in st["settle"].items()}
+            self.ours = {(k.split("|")[0], int(k.split("|")[1])): v for k, v in st.get("ours", {}).items()}
+            self.next_sync = st["next_sync"]
+        self.settle_day = st.get("settle_day", 0)
         self.tariff_label.update(st.get("tariff_label", {}))
         self.gen_until = st.get("time")
         self.carry.update(st.get("carry", {}))
@@ -419,16 +450,17 @@ class Operator:
         return {
             "time": self.gen_until, "seq": self.seq, "counter": self.counter, "last_created": self.last_created,
             "recharge_no": self.recharge_no, "log_no": self.log_no,
-            "balance": self.balance, "last_event": self.last_event,
+            "subscribers": self.pop.N, "replicas": self.pop.R, "shard": self.shard, "shards": self.shards,
             "settle": {f"{p}|{d}": v for (p, d), v in self.settle.items()},
             "ours": {f"{p}|{d}": v for (p, d), v in self.ours.items()},
-            "next_sync": self.next_sync, "tariff_label": self.tariff_label, "carry": self.carry,
+            "next_sync": self.next_sync, "settle_day": self.settle_day, "tariff_label": self.tariff_label, "carry": self.carry,
             "injections": [dataclasses.asdict(i) for i in self.injections.values()],
         }
 
     def save_state(self) -> None:
         if self.state_dir is None:
             return
+        _atomic_write_bytes(self._arrays_path(), self.bal.tobytes() + self.last.tobytes())
         _atomic_write(self._state_path(), self.state())
         _atomic_write(self.state_dir / self.status_file, {i.id: i.view() for i in self.injections.values()})
 
@@ -451,8 +483,8 @@ class Operator:
 
     # ------------------------------------------------------------ 1回の見回り
 
-    def step(self, now: float | None = None, batch: int = 0) -> None:
-        """いまの時刻まで作って送る。batch を渡すと、時間と関係なく batch 件を「いま」で作る(最大の速さ)。
+    def step(self, now: float | None = None) -> None:
+        """いまの時刻まで作って送る。
 
         決まった時刻の出来事(料金設定の版の切り替え、段取りした障害の始まりと終わり)をまたぐときは、
         その時刻で区切って作る(出来事の前の利用と後の利用が混ざらないように)。
@@ -471,16 +503,11 @@ class Operator:
         if self.book.log_from is None:
             self.book.log_from = int(self.gen_until)
             self.events_until(int(self.gen_until))
-        if batch:
-            self.events_until(t)
-            self.generate(self.gen_until, now, batch)
-            self.gen_until = now
-        else:
-            while now > self.gen_until:
-                edge = self.next_edge(self.gen_until, now)
-                self.generate(self.gen_until, edge, 0)
-                self.gen_until = edge
-                self.events_until(int(edge))
+        while now > self.gen_until:
+            edge = self.next_edge(self.gen_until, now)
+            self.generate(self.gen_until, edge)
+            self.gen_until = edge
+            self.events_until(int(edge))
         self.close_due(t)
         self.make_copies(t)
         self.partner_sync(t)
@@ -511,7 +538,7 @@ class Operator:
             for tid, ver in self.book.released(t):
                 self.rates[tid] = (ver["rates"], ver["zero_rated"])
                 self.active_version[tid] = ver["config_version"]
-                if ver["log"]:
+                if ver["log"] and self.leader:
                     self.log(ver["at"], self.cfg_ne, "INFO", "charging", "TARIFF_RELEASE",
                              {"tariff": tid, "config_version": ver["config_version"], "released_by": ver["released_by"]},
                              f"charging config release {ver['change_ref']} applied: {ver['note']}")
@@ -524,35 +551,31 @@ class Operator:
 
     # ------------------------------------------------------------ 作る
 
-    def generate(self, t0: float, t1: float, batch: int) -> None:
-        """[t0, t1) の利用を作る。batch なら batch 件を、すべて t1 の秒で作る。"""
+    def generate(self, t0: float, t1: float) -> None:
+        """[t0, t1) の利用を作る。"""
         rng = self.rng
-        if batch:
-            n = batch
-            lo = hi = int(t1)
-        else:
-            self.carry["usage"] += (self.peak_rate or 0) * self.mixer.level(t0) * (t1 - t0)
-            n = int(self.carry["usage"])
-            self.carry["usage"] -= n
-            lo, hi = int(t0), max(int(t0), int(t1) - 1)  # [t0, t1) の秒
+        self.carry["usage"] += self.peak_rate * self.mixer.level(t0) * (t1 - t0)
+        n = int(self.carry["usage"])
+        self.carry["usage"] -= n
+        lo, hi = int(t0), max(int(t0), int(t1) - 1)  # [t0, t1) の秒
         events = []
         for _ in range(n):
             start = rng.randint(lo, hi)
             events.append((start, *self.mixer.pick(rng, start)))
         events.sort()
         vol = self.active.get("surge", []) + self.active.get("decline", [])
-        for start, idx, svc, ci in events:
-            idx = self.free(idx, ci, start)
+        for start, b, svc, ci in events:
+            idx = self.free(b, ci, start)
             if idx is not None:
-                self.usage_event(self.subs[idx], svc, start, vol, ci=ci)
+                self.usage_event(self.pop.sub(idx), svc, start, vol, ci=ci)
         self.fraud(t0, t1)
-        # 習慣のチャージと、ふだんのログ(利用の件数に比例)
-        self.carry["habit"] += n * self.habit_ratio
+        # 習慣のチャージ(加入者1人あたり1日 habit_per_day 回)と、ふだんのログ(利用の件数に比例)
+        self.carry["habit"] += self.habit_rate * (t1 - t0)
         k = int(self.carry["habit"])
         self.carry["habit"] -= k
         for _ in range(k):
-            idx = self.habit_idx[min(len(self.habit_idx) - 1, bisect(self.habit_cum, rng.random() * self.habit_cum[-1]))]
-            self.habit_recharge(self.subs[idx], rng.randint(lo, hi))
+            b = self.habit_idx[min(len(self.habit_idx) - 1, bisect(self.habit_cum, rng.random() * self.habit_cum[-1]))]
+            self.habit_recharge(self.pop.sub(self.copy_of(b)), rng.randint(lo, hi))
         self.carry["noise"] += n * self.log_ratio
         k = int(self.carry["noise"])
         self.carry["noise"] -= k
@@ -562,23 +585,26 @@ class Operator:
             line = self.noise.line(rng, when)
             self.later(when, "op.log", line.split(" ", 2)[1].removeprefix("host="), self.log_no, line)
 
-    def free(self, idx: int, ci: int, start: int) -> int | None:
-        """同じ加入者の利用は5秒以上あける。使ったばかりなら、同じ組の別の人に替える(時刻はずらさない)。"""
+    def free(self, b: int, ci: int, start: int) -> int | None:
+        """型 b の写しを1人引く。同じ加入者の利用は5秒以上あける。使ったばかりなら、同じ組の別の人に替える
+        (時刻はずらさない)。"""
         for _ in range(8):
-            if start >= self.last_event.get(idx, 0) + MIN_GAP:
+            idx = self.copy_of(b)
+            if start >= self.last[self._li(idx)] + MIN_GAP:
                 return idx
-            idx = self.mixer.pick_in(self.rng, ci)
+            b = self.mixer.pick_in(self.rng, ci)
         self.skipped += 1
         return None
 
     def route(self, sub: Subscriber, svc: str) -> NetworkElement:
+        r = sub.idx // self.B % self.pop.R  # 装置の写し
         if svc == "data":
-            return self.gw[sub.circle]
+            return self.gw[sub.circle][r]
         if svc == "voice":
-            return self.msc[sub.circle]
+            return self.msc[sub.circle][r]
         if svc == "sms":
-            return self.smsc
-        return self.roam
+            return self.smsc[r]
+        return self.roam[r]
 
     def usage_event(self, sub: Subscriber, svc: str, start: int, vol: list, label: str = "", ci: int = -1) -> None:
         rng = self.rng
@@ -587,7 +613,7 @@ class Operator:
             mult = 1.0
             hit = []
             for inj in vol:
-                if _matches(inj, self.orig[ne.host], svc, sub):
+                if _matches(inj, ne.label, svc, sub):
                     f = inj.params["factor"] if inj.kind == "surge" else max(
                         0.0, 1.0 - inj.params["per_hour"] * (start - inj.started_at) / 3600
                     )
@@ -603,7 +629,7 @@ class Operator:
                     extra -= 1
                     other = self.free(self.mixer.pick_in(rng, ci), ci, start)
                     if other is not None:
-                        self.usage_event(self.subs[other], svc, start, vol, hit[0].id, ci)
+                        self.usage_event(self.pop.sub(other), svc, start, vol, hit[0].id, ci)
         if svc == "roaming":
             r = rng.random()
             rg = "roam-data" if r < 0.60 else ("roam-voice" if r < 0.88 else "roam-sms")
@@ -629,7 +655,9 @@ class Operator:
         """0円の不正: 選んだ回線が zr-social を1回あたり数 GB 流す。zero-rated でないタリフでも 0 円。"""
         for inj in self.active.get("fraud", []):
             for idx in inj.targets["subscriber_idx"]:
-                sub = self.subs[idx]
+                if idx >= self.pop.N or idx // self.B % self.shards != self.shard:
+                    continue  # ほかのプロセスが受け持つ回線
+                sub = self.pop.sub(idx)
                 key = f"{inj.id}/{idx}"
                 if key not in self.fraud_carry:  # 回線ごとに積み始めをばらす(全部の回線の1回目が同じ頃にならないように)
                     self.fraud_carry[key] = self.rng.random()
@@ -640,14 +668,15 @@ class Operator:
                     qty = max(500_000, int(self.rng.lognormvariate(15.07, 0.4)))  # 中央値 約3.5GB
                     rec = Rec(sub, "data", "zr-social", start, qty, self.rng.choice(self.world.cluster_cells[inj.targets["cluster"]]))
                     rec.gt = inj.id
-                    self.place(rec, self.gw[sub.circle], zero=True)
+                    self.place(rec, self.route(sub, "data"), zero=True)
                     inj.add("records_labelled")
                     inj.add("amount_under_paise", rec.expected)
 
     def place(self, rec: Rec, ne: NetworkElement, zero: bool = False) -> None:
         """課金し、残高を動かし、装置の開いたファイルに入れる。"""
         sub = rec.sub
-        last = self.last_event.get(sub.idx, 0)
+        li = self._li(sub.idx)
+        last = self.last[li]
         if rec.start < last + MIN_GAP:
             rec.start = last + MIN_GAP + self.rng.randrange(20)
         # 相手先の障害: 届かない記録、未課金の記録
@@ -678,7 +707,7 @@ class Operator:
                 self._settle_add(rec, pinj.id)
                 if self.rec is not None:
                     self.rec.missing(rec, pinj.id)
-                self.last_event[sub.idx] = rec.start
+                self.last[li] = rec.start
                 return
             if pinj.params["unrated"]:
                 rec.rated = None
@@ -690,7 +719,7 @@ class Operator:
             rec.state = "dropped"
         else:
             for inj in self.active.get("drop", ()):
-                if inj.targets["element"] == self.orig[ne.host] and not rec.gt:
+                if inj.targets["element"] == ne.label and not rec.gt:
                     if self.rng.random() < inj.params["fraction"]:
                         rec.state = "dropped"
                         f.labels.add(inj.id)
@@ -699,10 +728,10 @@ class Operator:
                         inj.add("amount_under_paise", rec.expected)
                     break
         if rec.state == "ok" and rec.rated:
-            w = self.planned_dups.get(self.orig[ne.host]) if self.planned_dups else None
+            w = self.planned_dups.get(ne.label) if self.planned_dups else None
             self.charge(sub, rec, rec.rated * (2 if w and w[0] <= rec.start < w[1] else 1))
         else:
-            self.last_event[sub.idx] = max(last, rec.start)
+            self.last[li] = max(last, rec.start)
         rec.ne = ne
         f.recs.append(rec)
         self.records += 1
@@ -712,7 +741,7 @@ class Operator:
     def _maybe_199(self, rec: Rec, ne: NetworkElement) -> None:
         """段取りどおり、ちょうど 199.00 になる量の記録を1件作る(読み直しで二重になる時間帯の、ゲートウェイの記録)。"""
         p = self.plan_199
-        if self.orig[ne.host] != p["element"] or not p["from"] + 1800 <= rec.start < p["to"]:
+        if ne.label != p["element"] or not p["from"] + 1800 <= rec.start < p["to"]:
             return
         t = self.world.tariff_by_id[rec.tariff]
         if rec.rg in t.zero_rated:
@@ -726,8 +755,9 @@ class Operator:
             self.rec.special_199(rec)
 
     def charge(self, sub: Subscriber, rec: Rec, amount: int) -> None:
-        bal = self.balance[sub.idx]
-        last = self.last_event.get(sub.idx, 0)
+        li = self._li(sub.idx)
+        bal = self.bal[li]
+        last = self.last[li]
         if bal < amount:
             need = amount - bal
             top = next((d for d in DENOMS if d >= need), -(-need // 10000) * 10000)
@@ -735,16 +765,17 @@ class Operator:
                 rec.start = last + 2
             rt = self.rng.randint(max(last + 1, rec.start - 1800), rec.start - 1)
             self.recharge(sub, rt, top, self._channel(sub))
-            bal = self.balance[sub.idx]
-        self.balance[sub.idx] = bal - amount
-        self.last_event[sub.idx] = rec.start
+            bal = self.bal[li]
+        self.bal[li] = bal - amount
+        self.last[li] = rec.start
 
     def habit_recharge(self, sub: Subscriber, t: int) -> None:
-        t = max(t, self.last_event.get(sub.idx, 0) + 1)
+        li = self._li(sub.idx)
+        t = max(t, self.last[li] + 1)
         centre = 3 + min(6, int(sub.monthly // 15))
         amount = DENOMS[max(0, min(len(DENOMS) - 1, centre + self.rng.randint(-3, 2)))]
         self.recharge(sub, t, amount, self._channel(sub))
-        self.last_event[sub.idx] = t
+        self.last[li] = t
 
     def _channel(self, sub: Subscriber) -> str:
         if self.rng.random() < 0.7:
@@ -752,11 +783,12 @@ class Operator:
         return self.rng.choice(["retail", "wallet", "partner"])
 
     def recharge(self, sub: Subscriber, t: int, amount: int, channel: str) -> None:
-        before = self.balance[sub.idx]
+        li = self._li(sub.idx)
+        before = self.bal[li]
         after = before + amount
-        self.balance[sub.idx] = after
+        self.bal[li] = after
         self.recharge_no += 1
-        rid = f"RCH{self.suffix}{ymd(t)[2:]}{self.recharge_no:07d}"
+        rid = f"RCH{self.shard:X}{ymd(t)[2:]}{self.recharge_no:08d}" if self.shards > 1 else f"RCH{ymd(t)[2:]}{self.recharge_no:07d}"
         value = (
             f'{{"recharge_id":"{rid}","msisdn":"{sub.msisdn}","channel":"{channel}","amount":{money(amount)},'
             f'"balance_before":{money(before)},"balance_after":{money(after)},"timestamp":"{ts(t)}"}}'
@@ -776,7 +808,7 @@ class Operator:
         if f is None:
             f = LiveFile(ne, slot, start)
             for inj in self.active.get("drop", ()):
-                if inj.targets["element"] == self.orig[ne.host] and self.rng.random() < inj.params["lost_files"]:
+                if inj.targets["element"] == ne.label and self.rng.random() < inj.params["lost_files"]:
                     f.lost = True
                     f.labels.add(inj.id)
                     inj.add("files_lost")
@@ -850,7 +882,7 @@ class Operator:
                          f"no rate for partner {r.partner} rating group {r.rg}, record forwarded unrated")
         extra = 0
         for inj in self.active.get("delay", ()):
-            if _element_hit(inj, self.orig[ne.host]):
+            if _element_hit(inj, ne.label):
                 extra = max(extra, int(float(inj.params["minutes"]) * 60))
         f.due = created + extra
         self.outq.setdefault(ne.host, deque()).append(f)
@@ -858,11 +890,11 @@ class Operator:
             # 読み直しのために、装置ごとに決めた秒数ぶん(既定 1 時間)の閉じたファイルを残す
             hist = self.history.setdefault(ne.host, deque())
             hist.append(f)
-            keep = self.retention.get(self.orig[ne.host], 3600)
+            keep = self.retention.get(ne.label, 3600)
             while hist and hist[0].created < created - keep:
                 hist.popleft()
             for inj in self.active.get("duplicate", ()):
-                if self.orig[ne.host] in inj.targets["elements"] and not inj.params.get("once"):
+                if ne.label in inj.targets["elements"] and not inj.params.get("once"):
                     self._copy_later(created + self.rng.randint(30, 120), f, inj.id)
 
     def _copy_later(self, when: int, f: LiveFile, inj_id: str) -> None:
@@ -886,7 +918,7 @@ class Operator:
             clones.append(c)
             if c.rated:
                 if not inj.params.get("once"):  # 段取りした読み直しは、使った時点で引いてある
-                    self.balance[c.sub.idx] -= c.rated  # 二重に引かれる
+                    self.bal[self._li(c.sub.idx)] -= c.rated  # 二重に引かれる
                 inj.add("amount_over_paise", c.rated)
         inj.add("records_labelled", len(clones))
         inj.add("files_affected")
@@ -905,7 +937,7 @@ class Operator:
         """届ける時刻が来たものを送る。force なら全部(届ける時刻がまだなら、その時刻を付けて)。"""
         stalled = {lab for i in self.active.get("stall", ()) for lab in i.targets["elements"]}
         for host, q in self.outq.items():
-            if self.orig[host] in stalled and not force:
+            if self.by_host[host].label in stalled and not force:
                 continue
             while q and (force or q[0].due <= t):
                 f = q.popleft()
@@ -940,7 +972,15 @@ class Operator:
             cell[2].append(inj_id)
 
     def settlement(self, t: int) -> None:
+        """相手先の精算ファイル(相手先ごと・利用日ごと)を置く。プロセスが複数あれば、ほかのプロセスは利用日ごとの
+        控え(state の settle/)を書き、プロセス 0 が全員分そろってから足し合わせて置く。"""
+        if self.shards > 1 and self.state_dir is not None:
+            self._settle_parts(t)
+            if not self.leader:
+                return
         for (pid, day) in sorted(k for k in self.settle if k[1] + SETTLEMENT_DELAY_S <= t):
+            if self.shards > 1 and day > self.settle_day:
+                continue  # ほかのプロセスの控えがまだそろっていない
             rows = self.settle.pop((pid, day))
             name = fmt.settlement_file_name(pid, ymd(day))
             date = ymd(day, "-")
@@ -958,7 +998,39 @@ class Operator:
             for inj_id in sorted({i for c in rows.values() for i in c[2]}):
                 self._eval_file(t, inj_id, name)
 
+    def _settle_parts(self, t: int) -> None:
+        d = self.state_dir / "settle"
+        if not self.settle_day:  # 始めたとき: 届け時を過ぎたいちばん新しい日から、控えを書く
+            self.settle_day = (t - SETTLEMENT_DELAY_S) // DAY * DAY - DAY
+        due = sorted({day for _, day in self.settle if day + SETTLEMENT_DELAY_S <= t})
+        if not self.leader:
+            for day in due:
+                part = {pid: self.settle.pop((pid, dd)) for (pid, dd) in list(self.settle) if dd == day}
+                _atomic_write(d / f"{day}-s{self.shard}.json", part)
+            # 利用が無かった日も、無かったと書く(プロセス 0 が待たずに済むように)
+            for day in range(self.settle_day + DAY, (t - SETTLEMENT_DELAY_S) // DAY * DAY + 1, DAY):
+                if not (d / f"{day}-s{self.shard}.json").exists():
+                    _atomic_write(d / f"{day}-s{self.shard}.json", {})
+            self.settle_day = max(self.settle_day, (t - SETTLEMENT_DELAY_S) // DAY * DAY)
+            return
+        for day in range(self.settle_day + DAY, (t - SETTLEMENT_DELAY_S) // DAY * DAY + 1, DAY):
+            parts = [d / f"{day}-s{s}.json" for s in range(1, self.shards)]
+            if not all(p.exists() for p in parts):
+                break
+            for p in parts:
+                for pid, rows in json.loads(p.read_text(encoding="utf-8")).items():
+                    mine = self.settle.setdefault((pid, day), {})
+                    for rg, (c, a, labs) in rows.items():
+                        cell = mine.setdefault(rg, [0, 0, []])
+                        cell[0] += c
+                        cell[1] += a
+                        cell[2] += [x for x in labs if x not in cell[2]]
+                p.unlink()
+            self.settle_day = day
+
     def partner_sync(self, t: int) -> None:
+        if not self.leader:
+            return
         for p in self.partners:
             nxt = self.next_sync.get(p.partner_id)
             if nxt is None:
@@ -967,7 +1039,7 @@ class Operator:
             if t < nxt:
                 continue
             failed = any(i.targets["partner_id"] == p.partner_id and i.params["unrated"] for i in self.active.get("partner-gap", ()))
-            self.log(t, self.roam, "ERROR" if failed else "INFO", "mediation", "PARTNER_SYNC",
+            self.log(t, self.roam[0], "ERROR" if failed else "INFO", "mediation", "PARTNER_SYNC",
                      {"partner": p.partner_id, "status": "FAILED" if failed else "OK"},
                      "partner rate sheet sync failed: remote closed connection" if failed else "partner rate sheet in sync")
             self.next_sync[p.partner_id] = t + (PARTNER_SYNC_FAILED_S if failed else PARTNER_SYNC_S)
@@ -988,10 +1060,11 @@ class Operator:
             self.active_version[tid] = v
             if prev is not None and prev != v:
                 ver = next((x for x in cfg["versions"] if x["config_version"] == v), {})
-                self.log(t, self.cfg_ne, "INFO", "charging", "TARIFF_RELEASE",
-                         {"tariff": tid, "config_version": v, "released_by": ver.get("released_by") or "u_relops_01"},
-                         f"charging config release {ver.get('change_ref') or 'CR-' + str(v)} applied: "
-                         f"{ver.get('note') or 'version change'}")
+                if self.leader:
+                    self.log(t, self.cfg_ne, "INFO", "charging", "TARIFF_RELEASE",
+                             {"tariff": tid, "config_version": v, "released_by": ver.get("released_by") or "u_relops_01"},
+                             f"charging config release {ver.get('change_ref') or 'CR-' + str(v)} applied: "
+                             f"{ver.get('note') or 'version change'}")
                 for inj in list(self.active.get("tariff", ())):
                     if inj.targets["tariff_id"] == tid and v == inj.targets["good_version"]:
                         self.stop(inj, t, rolled_back=True)
@@ -999,25 +1072,49 @@ class Operator:
     # ------------------------------------------------------------ 障害の指示
 
     def read_control(self, t: int) -> None:
-        p = self.state_dir / CONTROL_FILE
+        """障害の指示を読む。プロセス 0 は指示から起こし・止める。ほかのプロセスは、プロセス 0 が起こした中身
+        (選んだ装置、相手先、OCS の版)をその状態のファイルから写して、同じ障害を自分の受け持ちに当てる。"""
+        p = self.state_dir / (CONTROL_FILE if self.leader else "status-s0.json")
         try:
             mtime = p.stat().st_mtime
         except FileNotFoundError:
             return
         if mtime == self.control_mtime:
             return
-        self.control_mtime = mtime
         try:
-            ctl = json.loads(p.read_text(encoding="utf-8"))
+            doc = json.loads(p.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             return
-        for item in ctl.get("items", []):
-            inj = self.injections.get(item["id"])
-            if inj is None and not item.get("stop_requested_at"):
-                self.start(item, t)
-            elif inj is not None and inj.status == "active" and item.get("stop_requested_at"):
-                self.stop(inj, t)
+        self.control_mtime = mtime
+        if self.leader:
+            for item in doc.get("items", []):
+                inj = self.injections.get(item["id"])
+                if inj is None and not item.get("stop_requested_at"):
+                    self.start(item, t)
+                elif inj is not None and inj.status == "active" and item.get("stop_requested_at"):
+                    self.stop(inj, t)
+        else:
+            for v in doc.values():
+                inj = self.injections.get(v["id"])
+                if inj is None and v["status"] == "active":
+                    self.adopt(v, t)
+                elif inj is not None and inj.status == "active" and v["status"] != "active":
+                    self.stop(inj, t)
         self.save_state()
+
+    def adopt(self, v: dict, t: int) -> None:
+        """プロセス 0 が起こした障害を、このプロセスでも起こす(選び直さない)。"""
+        start = to_epoch(v["started_at"]) if v.get("started_at") else t
+        inj = Injection(v["id"], v["kind"], dict(v["params"]), started_at=start, targets=dict(v["targets"]))
+        if v.get("until"):
+            inj.until = to_epoch(v["until"])
+        self.injections[inj.id] = inj
+        if inj.kind == "tariff":
+            self.tariff_label[inj.targets["tariff_id"]] = inj.id
+            self.last_ocs = 0
+        elif inj.kind == "duplicate":
+            self._reprocess(inj, t, random.Random(inj.id))
+        self.reindex()
 
     def start(self, item: dict, t: int) -> Injection:
         inj = Injection(item["id"], item["kind"], dict(item.get("params") or {}), started_at=t)
@@ -1032,12 +1129,13 @@ class Operator:
             inj.status, inj.error = "failed", str(e)
             return inj
         self.reindex()
-        self.label(t, inj.id, {"injection_id": inj.id, "event": "start", "kind": inj.kind, "at": ts(t),
-                               "params": inj.params, "targets": _public_targets(inj)})
+        if self.leader:
+            self.label(t, inj.id, {"injection_id": inj.id, "event": "start", "kind": inj.kind, "at": ts(t),
+                                   "params": inj.params, "targets": _public_targets(inj)})
         return inj
 
     def stop(self, inj: Injection, t: int, rolled_back: bool = False) -> None:
-        if inj.kind == "tariff" and not rolled_back and self.ocs is not None:
+        if inj.kind == "tariff" and not rolled_back and self.ocs is not None and self.leader:
             cfg = self.ocs.get(f"/tariff-config/{inj.targets['tariff_id']}").raise_for_status().json()
             if cfg["active_version"] != inj.targets["good_version"]:
                 self.ocs.post(f"/tariff-config/{inj.targets['tariff_id']}/rollback",
@@ -1047,16 +1145,47 @@ class Operator:
         inj.targets["stopped_at"] = ts(t)
         self.reindex()
         if inj.kind == "stall":
-            inj.counts["files_held"] = sum(len(q) for h, q in self.outq.items() if self.orig[h] in inj.targets["elements"])
+            inj.counts["files_held"] = sum(len(q) for h, q in self.outq.items() if self.by_host[h].label in inj.targets["elements"])
             for h in self.outq:
-                if self.orig[h] in inj.targets["elements"]:
+                if self.by_host[h].label in inj.targets["elements"]:
                     self.unstalled[h] = t
         counts = dict(inj.counts)
         for k in ("amount_over_paise", "amount_under_paise"):
             if k in counts:
                 counts[k.replace("_paise", "")] = counts.pop(k) / 100
-        self.label(t, inj.id, {"injection_id": inj.id, "event": "stop", "kind": inj.kind, "at": ts(t), "counts": counts,
-                               "rolled_back_by_system": rolled_back})
+        if self.leader:  # 数はプロセス 0 の分(ほかのプロセスの分は、それぞれの状態のファイルにある)
+            self.label(t, inj.id, {"injection_id": inj.id, "event": "stop", "kind": inj.kind, "at": ts(t), "counts": counts,
+                                   "rolled_back_by_system": rolled_back})
+
+    def _reprocess(self, inj: Injection, t: int, rng: random.Random) -> None:
+        """読み直し: windows があれば、装置ごとにその時間帯の区切りのファイル。無ければ直近 lookback 分。
+        このプロセスが受け持つ装置のファイルだけ(装置の写しはプロセスごとに分かれている)。"""
+        p = inj.params
+        windows = p.get("windows")
+        picked = []
+        for lab in inj.targets["elements"]:
+            ne = self.elements[lab]
+            if not self.owns(ne):
+                continue
+            if windows:
+                lo, hi = windows[lab]
+                old = [f for f in self.history.get(ne.host, ()) if lo <= f.slot < hi and f.present]
+            else:
+                old = [f for f in self.history.get(ne.host, ())
+                       if f.created >= t - float(p["lookback_minutes"]) * 60 and f.present]
+            self.log(t - rng.randint(5, 30), ne, "WARN", "mediation", "REPROCESS_START", {"files": len(old)},
+                     "collector restarted from stale checkpoint, re-reading files already delivered")
+            picked += old
+        picked.sort(key=lambda f: (f.ne.host, f.slot, f.created))
+        for i, f in enumerate(picked):
+            self._copy_later(t + i * 11, f, inj.id)
+
+    def owns(self, ne: NetworkElement) -> bool:
+        """この装置(の写し)のファイルを、このプロセスが書くか。"""
+        if not ne.fmt:
+            return self.leader
+        _, _, r = ne.label.rpartition("-r")
+        return (int(r) if r.isdigit() and ne.label not in self.world_labels else 0) % self.shards == self.shard
 
     def _eval_file(self, t: int, inj_id: str, name: str) -> None:
         self.label(t, name, {"injection_id": inj_id, "event": "file", "source_file": name})
@@ -1065,7 +1194,7 @@ class Operator:
         """既定値を埋め、起こす。"""
         p = inj.params
         rng = random.Random(inj.id)
-        mediation = [e for e in self.world.elements if e.fmt]
+        mediation = [e for e in self.elements.values() if e.fmt]  # 写しも含む
         gws = self.world.elements_of("data-gateway")
         fraud_circles = set()
         busy = {
@@ -1138,25 +1267,9 @@ class Operator:
                 if lab not in self.elements:
                     raise ValueError(f"装置 {lab} がない")
             inj.targets = {"elements": labs}
-            # 読み直すファイル: windows があれば、装置ごとにその時間帯の区切りのファイル。無ければ直近 lookback 分
-            windows = p.get("windows")
-            if not windows:
+            if not p.get("windows"):
                 p.setdefault("lookback_minutes", 60)
-            picked = []
-            for lab in labs:
-                ne = self.elements[lab]
-                if windows:
-                    lo, hi = windows[lab]
-                    old = [f for f in self.history.get(ne.host, ()) if lo <= f.slot < hi and f.present]
-                else:
-                    old = [f for f in self.history.get(ne.host, ())
-                           if f.created >= t - float(p["lookback_minutes"]) * 60 and f.present]
-                self.log(t - rng.randint(5, 30), ne, "WARN", "mediation", "REPROCESS_START", {"files": len(old)},
-                         "collector restarted from stale checkpoint, re-reading files already delivered")
-                picked += old
-            picked.sort(key=lambda f: (f.ne.host, f.slot, f.created))
-            for i, f in enumerate(picked):
-                self._copy_later(t + i * 11, f, inj.id)
+            self._reprocess(inj, t, rng)
         elif inj.kind == "partner-gap":
             pid = p.get("partner") or max(self.partners, key=lambda x: x.weight).partner_id
             if pid not in self.world.partner_by_id:
@@ -1166,8 +1279,9 @@ class Operator:
             p.setdefault("unrated", True)
             inj.targets = {"partner_id": pid}
             if p["unrated"]:
-                self.log(t, self.roam, "ERROR", "mediation", "PARTNER_SYNC", {"partner": pid, "status": "FAILED"},
-                         "partner rate sheet sync failed: certificate rejected by peer")
+                if self.leader:
+                    self.log(t, self.roam[0], "ERROR", "mediation", "PARTNER_SYNC", {"partner": pid, "status": "FAILED"},
+                             "partner rate sheet sync failed: certificate rejected by peer")
                 self.next_sync[pid] = t + PARTNER_SYNC_FAILED_S
         elif inj.kind == "fraud":
             cluster = p.setdefault("cluster", FRAUD_CLUSTER)
@@ -1181,7 +1295,7 @@ class Operator:
             }
             zero = lambda s: "zr-social" in self.doc_rates[s.tariff_id][1]  # noqa: E731
             if p.get("subscribers"):  # 段取りで決めた回線
-                chosen = [self.subs[i] for i in p["subscribers"]]
+                chosen = [self.pop.sub(i) for i in p["subscribers"]]
             else:  # 新しく開通した回線から。zero-rated でないタリフを 5/8、zero-rated のタリフを 3/8
                 cands = [s for s in self.world.subscribers
                          if s.home_cluster == cluster and s.status == "active" and s.idx not in taken]
@@ -1270,6 +1384,13 @@ def _public_targets(inj: Injection) -> dict:
     return {k: v for k, v in inj.targets.items() if k != "subscriber_idx"}
 
 
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
 def _atomic_write(path: Path, obj) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
@@ -1284,7 +1405,6 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
     data_dir = resolve(a.data)
     world, pattern, manifest, ocs_seed, live_state = load_world(data_dir, resolve(a.raw), resolve(a.derived))
     peak = a.peak_rate if a.peak_rate is not None else manifest["peak_rate"]
-    suffix = a.suffix + (str(shard) if shards > 1 else "")
     if a.dry_run:
         sink = JsonlSink(resolve(a.dry_run if shards == 1 else f"{a.dry_run}.{shard}"))
     else:
@@ -1292,20 +1412,21 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
             "linger.ms": 50, "batch.size": 1_000_000, "compression.type": "lz4",
             "queue.buffering.max.messages": 2_000_000, "queue.buffering.max.kbytes": 1_048_576,
         })
-    inbox = Inbox(resolve(a.inbox))
+    inbox = open_inbox(a.inbox if a.inbox.startswith("sftp://") else str(resolve(a.inbox)), a.inbox_key)
     ocs = None
     if a.ocs:
         import httpx
 
         ocs = httpx.Client(base_url=a.ocs, timeout=10)
     state_dir = None if a.no_state else resolve(a.state)
-    measuring = bool(suffix or a.max or a.flat_rate)
+    pop = Population(world, manifest.get("subscribers_total", 0), manifest.get("replicas", 1), manifest["seed"])
+    saved = state_dir is not None and (state_dir / f"state{'-s' + str(shard) if shards > 1 else ''}.json").exists()
     op = Operator(
-        world, pattern, sink, inbox, world_seed=manifest["seed"], state_dir=state_dir,
-        # 続きの状態: 自分の状態が無ければ、データセットの終わり(live_state.json)から。測定は続きにしない
-        state=None if measuring else live_state,
-        peak_rate=None if (a.max or a.flat_rate) else peak / shards, file_records=a.file_records,
-        population=a.population, suffix=suffix, shard=shard, shards=shards, ocs=ocs, book=ocs_seed["tariff_config"],
+        world, pattern, sink, inbox, world_seed=manifest["seed"], pop=pop, state_dir=state_dir,
+        # 続きの状態: 自分の状態が無ければ、データセットの終わり(live_state.json と .bin)から
+        state=live_state, arrays=None if saved else load_arrays(data_dir),
+        peak_rate=peak / shards, file_records=manifest.get("file_records", 200),
+        shard=shard, shards=shards, ocs=ocs, book=ocs_seed["tariff_config"],
         seed=None if a.seed is None else a.seed * 1000 + shard,
     )
     stop = {"now": False}
@@ -1317,26 +1438,11 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
     signal.signal(signal.SIGINT, on_signal)
     t_start = time.time()
     last_report, last_records, last_msgs = t_start, 0, 0
-    flat_carry, flat_at = 0.0, t_start
     while not stop["now"]:
         now = time.time()
         if a.duration and now - t_start >= a.duration:
             break
-        if a.max:
-            op.step(now, batch=a.batch)
-            if hasattr(sink, "producer"):
-                sink.producer.poll(0)
-        elif a.flat_rate:
-            flat_carry += a.flat_rate / shards * (now - flat_at)
-            flat_at = now
-            n = int(flat_carry)
-            flat_carry -= n
-            if n:
-                op.step(now, batch=n)
-            if hasattr(sink, "producer"):
-                sink.producer.poll(0)
-            time.sleep(max(0.0, 0.1 - (time.time() - now)))
-        elif op.gen_until is not None and op.gen_until < now - CATCH_UP_STEP:
+        if op.gen_until is not None and op.gen_until < now - CATCH_UP_STEP:
             # 状態の時刻(データセットの終わり、止まっていた間)から「いま」まで、待たずに埋める。
             # 届いた時刻は、それぞれの本来の時刻にする(切れ目なく続いていたのと同じ姿になる)
             op.step(min(op.gen_until + CATCH_UP_STEP, now))
@@ -1359,6 +1465,8 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
     op.drain()
     op.save_state()
     sink.close()
+    if hasattr(inbox, "close"):
+        inbox.close()
     elapsed = time.time() - t_start
     return {"shard": shard, "records": op.records, "seconds": round(elapsed, 1),
             "records_per_s": round(op.records / max(elapsed, 1e-9), 1), "sent": op.stats, "errors": sink.errors}
@@ -1377,27 +1485,18 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--derived", default=os.environ.get("OPSIM_DERIVED_DIR", "data/derived"))
     ap.add_argument("--state", default=os.environ.get("OPSIM_LIVE_STATE", "data/runtime/live"))
     ap.add_argument("--inbox", default=os.environ.get("OPSIM_INBOX", "data/runtime/inbox"),
-                    help="受け取る側の受け口(利用記録と精算のファイルを置く)")
-    ap.add_argument("--no-state", action="store_true", help="状態を読まず書かない(測定)")
-    g = ap.add_mutually_exclusive_group()
-    g.add_argument("--peak-rate", type=float, default=float(os.environ["OPSIM_PEAK_RATE"]) if os.environ.get("OPSIM_PEAK_RATE") else None,
+                    help="受け取る側の受け口(利用記録と精算のファイルを置く)。sftp://user@host:port/path なら SFTP で置く")
+    ap.add_argument("--inbox-key", default=os.environ.get("OPSIM_INBOX_KEY"), help="SFTP の鍵(ed25519 の秘密鍵のファイル)")
+    ap.add_argument("--no-state", action="store_true", help="状態を読まず書かない(試し)")
+    ap.add_argument("--peak-rate", type=float, default=float(os.environ["OPSIM_PEAK_RATE"]) if os.environ.get("OPSIM_PEAK_RATE") else None,
                    help="週でいちばん多い時間の、毎秒の利用記録の件数(既定はデータセットと同じ値。変えると過去と量が合わない)")
-    g.add_argument("--max", action="store_true", help="待たずに作れるだけ作る(時刻はすべて「いま」)")
-    g.add_argument("--flat-rate", type=float, default=None, help="1日の波を使わず、毎秒この件数で一定に作る(測定)")
-    ap.add_argument("--batch", type=int, default=2000, help="--max で1回に作る件数")
-    ap.add_argument("--file-records", type=int, default=200)
-    ap.add_argument("--population", type=int, default=0, help="加入者を何人まで増やすか(測定用)")
-    ap.add_argument("--workers", type=int, default=1, help="送り手のプロセスの数(測定用。装置を送り手ごとに分ける)")
-    ap.add_argument("--suffix", default="", help="装置名と ID に付ける印(測定用。前の測定と重ならないように)")
+    ap.add_argument("--workers", type=int, default=int(os.environ.get("OPSIM_WORKERS", "1")),
+                    help="送り手のプロセスの数(装置の台数 replicas を割り切ること。続きは同じ数で)")
     ap.add_argument("--duration", type=float, default=0, help="この秒数で止める(0 は止めない)")
     ap.add_argument("--report-every", type=float, default=10)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--dry-run", default=None, metavar="JSONL", help="Kafka に送らず、メッセージをこのファイルに書く")
     a = ap.parse_args(argv)
-    if a.workers > 1 and not a.suffix:
-        a.suffix = "w"
-    if len(a.suffix) + (1 if a.workers > 1 else 0) > 3 or not all(c.isalnum() for c in a.suffix):
-        raise SystemExit("--suffix は英数字で、送り手の番号と合わせて3文字まで")
     if not a.dry_run:
         ensure_topics(a.bootstrap, 4, OP_TOPICS + (EVAL_TOPIC,))
     if a.workers == 1:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import csv
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,11 +25,12 @@ def _credit(client, key, msisdn, amount=25.5, reason="refund for double charge")
 
 
 def test_balances_come_from_generated_data(ocs, small):
-    seed = json.loads((small.out / "ocs_seed.json").read_text(encoding="utf-8"))
-    assert ocs.get("/health").json()["subscribers"] == len(small.subscribers)
+    with open(small.out / "ocs_subscribers.csv", newline="", encoding="utf-8") as f:
+        seed = {m: bal for m, bal, _ in list(csv.reader(f))[1:]}
+    assert ocs.get("/health").json()["subscribers"] == len(small.subscribers) == len(seed)
     for s in small.subscribers[:50]:
         got = ocs.get(f"/balances/{s['msisdn']}").json()
-        assert f"{got['balance']:.2f}" == seed["subscribers"][s["msisdn"]]["balance"] and got["tariff_id"] == s["tariff_id"]
+        assert f"{got['balance']:.2f}" == seed[s["msisdn"]] and got["tariff_id"] == s["tariff_id"]
     # 番号の書き方が違っても同じ加入者
     m = small.subscribers[0]["msisdn"]
     assert ocs.get(f"/balances/+91{m}").json()["msisdn"] == m and ocs.get(f"/balances/0{m}").json()["msisdn"] == m

@@ -10,6 +10,7 @@ dependencies = [
     "confluent-kafka>=2.6",
     "reportlab>=4",
     "httpx>=0.27",
+    "paramiko>=3.4",
 ]
 
 [dependency-groups]

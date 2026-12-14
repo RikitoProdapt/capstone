@@ -288,10 +288,13 @@ def seed_postgres(dsn: str) -> None:
 def _ocs_seed(path: Path) -> None:
     rate = {"default": {"unit_size": 1024, "price_per_unit": "5.00"}}
     bad = {"default": {"unit_size": 1024, "price_per_unit": "15.00"}}
+    (path.parent / "ocs_subscribers.csv").write_text(
+        "msisdn,balance,tariff_id\n" + "".join(f"{m},{START_BALANCE:.2f},PP199\n"
+                                                for m in (MSISDN_7A, MSISDN_7B, MSISDN_3A, *BULK_MSISDNS)),
+        encoding="utf-8")
     path.write_text(json.dumps({
         "as_of": "2026-12-13T00:00:00Z",
-        "subscribers": {m: {"balance": f"{START_BALANCE:.2f}", "tariff_id": "PP199"}
-                        for m in (MSISDN_7A, MSISDN_7B, MSISDN_3A, *BULK_MSISDNS)},
+        "subscribers_file": "ocs_subscribers.csv",
         "tariff_config": [
             {"tariff_id": "PP199", "config_version": v, "released_at": "2026-11-01T00:00:00Z",
              "released_by": "ops", "rates": r, "zero_rated_groups": ["zr-edu"]}
