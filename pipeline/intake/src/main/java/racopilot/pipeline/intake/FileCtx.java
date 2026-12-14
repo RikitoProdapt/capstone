@@ -9,6 +9,8 @@ public class FileCtx {
     /** 届いたデータ行の数(解釈できなかった行も数える)。 */
     public long arrived;
     public boolean headerSeen;
+    /** 先頭行の created_utc。無ければ null。 */
+    public Long createdMs;
 
     public FileCtx() {}
 }

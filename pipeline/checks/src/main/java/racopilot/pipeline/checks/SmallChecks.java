@@ -11,6 +11,7 @@ import org.apache.flink.api.common.state.MapStateDescriptor;
 import org.apache.flink.api.common.state.StateTtlConfig;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.util.Collector;
@@ -131,9 +132,17 @@ public final class SmallChecks {
     }
 
     /**
-     * SETTLEMENT_MISMATCH。キーは 相手・日・サービス・rating_group。
-     * こちらの利用(再送を除いたもの)が届くたびに件数と金額を足し込み、精算の行が届いたときに比べる。
-     * 精算の行より後に利用が届いたら、比べ直して同じ finding を訂正か解消する。
+     * SETTLEMENT_MISMATCH。キーは 相手・日。その中で サービス・rating_group ごとに合計を持つ。
+     *
+     * <ul>
+     * <li>こちらの利用(再送を除いたもの)が届くたびに件数と金額を足し込む。
+     * <li>精算の行が届いたら比べる。同じ (サービス, rating_group) の行が複数あれば合計する。
+     *     同じファイルの同じ行番号がもう一度届いたら再送として捨てる。
+     *     行番号の無い記録(古い形)は再送と区別できないので、合計せずに後の値で置き換える。
+     * <li>精算ファイルの末尾行が届いたら(その相手・その日のファイルを読み終えた)、行の無かった
+     *     (サービス, rating_group) を「相手の申告 0件 0円」として比べる。相手が行を落としても見える。
+     * <li>あとから利用や行が届いたら、比べ直して同じ finding を訂正か解消する。
+     * </ul>
      */
     public static class SettlementChecks extends KeyedProcessFunction<String, SettleEvent, FindingUpdate> {
         private static final long serialVersionUID = 1L;
@@ -148,8 +157,10 @@ public final class SmallChecks {
             public String service;
             public String ratingGroup;
             public long partnerCount;
-            public BigDecimal partnerAmount;
+            public BigDecimal partnerAmount = BigDecimal.ZERO;
             public String sourceFile;
+            /** 足し込んだ行(ファイル名 # 行番号)。再送を除くため。 */
+            public List<String> lines = new ArrayList<>();
             /** いま finding を出しているか、そのときの差。 */
             public boolean reported;
             public BigDecimal reportedDelta;
@@ -160,7 +171,8 @@ public final class SmallChecks {
 
         private final long ttlDays;
         private final Clock clock;
-        private transient ValueState<Totals> totals;
+        private transient MapState<String, Totals> totals;
+        private transient ValueState<String> closedBy;
 
         public SettlementChecks(ChecksSettings settings, Clock clock) {
             this.ttlDays = settings.settlementTtlDays;
@@ -169,38 +181,79 @@ public final class SmallChecks {
 
         @Override
         public void open(OpenContext openContext) {
-            ValueStateDescriptor<Totals> d = new ValueStateDescriptor<>("totals", Totals.class);
-            d.enableTimeToLive(StateTtlConfig.newBuilder(Duration.ofDays(ttlDays)).build());
-            totals = getRuntimeContext().getState(d);
+            StateTtlConfig ttl = StateTtlConfig.newBuilder(Duration.ofDays(ttlDays)).build();
+            MapStateDescriptor<String, Totals> d =
+                    new MapStateDescriptor<>("totals", Types.STRING, TypeInformation.of(Totals.class));
+            d.enableTimeToLive(ttl);
+            totals = getRuntimeContext().getMapState(d);
+            ValueStateDescriptor<String> c = new ValueStateDescriptor<>("closed-by", Types.STRING);
+            c.enableTimeToLive(ttl);
+            closedBy = getRuntimeContext().getState(c);
         }
 
         @Override
         public void processElement(SettleEvent e, Context ctx, Collector<FindingUpdate> out) throws Exception {
-            Totals t = totals.value();
+            if (e.closedPartner != null) {
+                if (closedBy.value() == null) {
+                    closedBy.update(e.closedFile);
+                }
+                List<String> groups = new ArrayList<>();
+                for (String g : totals.keys()) {
+                    groups.add(g);
+                }
+                for (String g : groups) {
+                    Totals t = totals.get(g);
+                    evaluate(t, ctx.getCurrentKey() + "|" + g, e.closedFile, out);
+                    totals.put(g, t);
+                }
+                return;
+            }
+            String group = e.group();
+            Totals t = totals.get(group);
             if (t == null) {
                 t = new Totals();
             }
             if (e.usage != null) {
                 t.count++;
                 t.amount = t.amount.add(Records.zeroIfNull(e.usage.ratedAmount));
+                if (t.partnerId == null) {
+                    t.partnerId = e.usage.partnerId;
+                    t.usageDate = e.usage.startTime.substring(0, 10);
+                    t.service = e.usage.service;
+                    t.ratingGroup = e.usage.ratingGroup;
+                }
             } else {
                 SettlementLine l = e.line;
+                String lineId = l.lineNo == null ? null : l.sourceFile + "#" + l.lineNo;
+                if (lineId != null && t.lines.contains(lineId)) {
+                    return; // 同じ行の再送
+                }
+                if (lineId != null) {
+                    t.lines.add(lineId);
+                } else {
+                    // 行番号の無い記録(古い形)。再送と別の行を区別できないので、足さずに置き換える(後の値が勝つ)。
+                    // 足すと、再送のたびに相手の合計が増えて誤った finding になる。
+                    t.lines.clear();
+                    t.partnerCount = 0;
+                    t.partnerAmount = BigDecimal.ZERO;
+                }
                 t.hasLine = true;
                 t.partnerId = l.partnerId;
                 t.usageDate = l.usageDate;
                 t.service = l.service;
                 t.ratingGroup = l.ratingGroup;
-                t.partnerCount = l.recordCount;
-                t.partnerAmount = l.settledAmount;
+                t.partnerCount += l.recordCount;
+                t.partnerAmount = t.partnerAmount.add(l.settledAmount);
                 t.sourceFile = l.sourceFile;
             }
-            if (t.hasLine) {
-                evaluate(t, ctx.getCurrentKey(), out);
+            String closed = closedBy.value();
+            if (t.hasLine || closed != null) {
+                evaluate(t, ctx.getCurrentKey() + "|" + group, closed, out);
             }
-            totals.update(t);
+            totals.put(group, t);
         }
 
-        private void evaluate(Totals t, String key, Collector<FindingUpdate> out) {
+        private void evaluate(Totals t, String ref, String closedFile, Collector<FindingUpdate> out) {
             // 差 = こちらの合計 − 相手の合計。負は、相手のほうが多い(こちらの取り漏れ)。
             BigDecimal delta = Findings.money(t.amount.subtract(t.partnerAmount));
             long countDiff = t.count - t.partnerCount;
@@ -210,12 +263,12 @@ public final class SmallChecks {
             if (same) {
                 return;
             }
-            Finding f = Findings.create(Findings.SETTLEMENT_MISMATCH, "settlement", key,
+            Finding f = Findings.create(Findings.SETTLEMENT_MISMATCH, "settlement", ref,
                     Records.dayStartMs(t.usageDate), clock.nowMs());
             f.partnerId = t.partnerId;
             f.service = t.service;
             f.ratingGroup = t.ratingGroup;
-            f.sourceFile = t.sourceFile;
+            f.sourceFile = t.sourceFile != null ? t.sourceFile : closedFile;
             f.expected = Findings.money(t.partnerAmount);
             f.actual = Findings.money(t.amount);
             f.delta = delta;
@@ -224,6 +277,9 @@ public final class SmallChecks {
             f.detail.put("partner_count", Long.toString(t.partnerCount));
             f.detail.put("our_amount", t.amount.toPlainString());
             f.detail.put("partner_amount", t.partnerAmount.toPlainString());
+            if (!t.hasLine) {
+                f.detail.put("reason", "NO_SETTLEMENT_LINE");
+            }
             if (!mismatch) {
                 out.collect(Findings.resolved(f, t.reportedDelta));
             } else if (t.reported) {

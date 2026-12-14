@@ -92,9 +92,14 @@ final class Fixtures {
     }
 
     static String settlementJson(String partner, String date, String group, long count, String amount) {
+        return settlementJson(partner, date, group, count, amount, null);
+    }
+
+    static String settlementJson(String partner, String date, String group, long count, String amount, Long lineNo) {
         return "{\"partner_id\":\"" + partner + "\",\"usage_date\":\"" + date + "\",\"service\":\"roaming\","
                 + "\"rating_group\":\"" + group + "\",\"record_count\":" + count + ",\"settled_amount\":" + amount
-                + ",\"source_file\":\"STL_" + partner + "_20261211.csv\",\"arrived_at\":\"2026-12-12T02:00:00Z\"}";
+                + ",\"source_file\":\"STL_" + partner + "_20261211.csv\",\"line_no\":" + lineNo
+                + ",\"arrived_at\":\"2026-12-12T02:00:00Z\"}";
     }
 
     static String rejectJson(String source, String file, Long lineNo, String reason) {

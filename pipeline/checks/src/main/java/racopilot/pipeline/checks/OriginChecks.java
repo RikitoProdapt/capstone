@@ -38,6 +38,8 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
     public static class Gap {
         public long from;
         public long to;
+        /** 連番の最大値をまたぐ抜け(from > to)のとき、その最大値。またがなければ 0。 */
+        public long maxSeq;
         /** 抜けを明らかにしたファイル(finding の対象)。 */
         public String sourceFile;
         public long eventMs;
@@ -73,6 +75,8 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
     private transient MapState<Long, Gap> gaps;
     private transient MapState<String, FileSeen> files;
     private transient ValueState<Meta> meta;
+    private transient org.apache.flink.metrics.Counter sequenceResets;
+    private transient org.apache.flink.metrics.Counter staleFiles;
 
     public OriginChecks(ChecksSettings settings, Clock clock) {
         this.retentionMs = settings.retentionMs();
@@ -87,6 +91,8 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
         files = getRuntimeContext().getMapState(
                 new MapStateDescriptor<>("files", Types.STRING, TypeInformation.of(FileSeen.class)));
         meta = getRuntimeContext().getState(new ValueStateDescriptor<>("meta", Meta.class));
+        sequenceResets = getRuntimeContext().getMetricGroup().counter("sequenceResets");
+        staleFiles = getRuntimeContext().getMetricGroup().counter("filesFromBeforeWrap");
     }
 
     @Override
@@ -115,6 +121,29 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
         prune(e.arrivedMs);
     }
 
+    private static final java.util.regex.Pattern SEQ_IN_NAME =
+            java.util.regex.Pattern.compile("_(\\d{1,17})\\.[A-Za-z0-9]+$");
+
+    /**
+     * 連番の最大値。ファイル名の末尾の連番の桁数から決める(6桁なら 999999。その次は 1 に戻る)。
+     * 名前から分からなければ 0(一巡を考えない)。
+     */
+    static long maxSeqOf(String sourceFile) {
+        if (sourceFile == null) {
+            return 0;
+        }
+        java.util.regex.Matcher m = SEQ_IN_NAME.matcher(sourceFile);
+        return m.find() ? (long) Math.pow(10, m.group(1).length()) - 1 : 0;
+    }
+
+    private static boolean contains(Gap g, long seq) {
+        return g.from <= g.to ? seq >= g.from && seq <= g.to : seq >= g.from || seq <= g.to;
+    }
+
+    static long size(Gap g) {
+        return g.from <= g.to ? g.to - g.from + 1 : (g.maxSeq - g.from + 1) + g.to;
+    }
+
     private void onSequence(FileEvent e, long now, Collector<FindingUpdate> out) throws Exception {
         long seq = e.fileSeq;
         Long last = lastSeq.value();
@@ -124,15 +153,46 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
             lowest.update(marker(e, seq));
             return;
         }
+        // 1. 抜けていたファイルが遅れて届いた。
+        //    抜けは「届いていない番号の続き」1つにつき finding 1件で、対象はその続きのすぐ後ろのファイル。
+        //    こうしておくと、ファイルがどの順で届いても、最後に残る finding は同じになる。
+        for (Gap g : gaps.values()) {
+            if (contains(g, seq)) {
+                fill(g, seq, e, now, out);
+                return;
+            }
+        }
+        long max = maxSeqOf(e.sourceFile);
+        long half = (max + 1) / 2;
         if (seq > last) {
+            if (max > 0 && seq - last >= half) {
+                // 一巡する前の番号が遅れて届いた(前に進んだのではない)。抜けは既に追っていないので数えるだけ。
+                staleFiles.inc();
+                return;
+            }
             if (seq > last + 1) {
-                openGap(last + 1, seq - 1, e, now, out);
+                openGap(last + 1, seq - 1, 0, e, now, out);
             }
             lastSeq.update(seq);
             return;
         }
+        // ここから先は seq <= last。
+        // 2. 連番が最大値を越えて 1 に戻った(一巡)。最大値をはさんだ前向きの距離が半周より短ければ一巡と見る。
+        if (max > 0) {
+            long forward = seq - last + max;
+            if (forward < half) {
+                if (forward > 1) {
+                    long from = last == max ? 1 : last + 1;
+                    long to = seq == 1 ? max : seq - 1;
+                    openGap(from, to, max, e, now, out);
+                }
+                lastSeq.update(seq);
+                lowest.update(marker(e, seq));
+                return;
+            }
+        }
         if (low != null && seq < low.to) {
-            // これまでで最も小さい番号より前。間が空いていれば、それも抜け(明らかにしたのは、前の「最も小さい」ファイル)。
+            // 3. これまでで最も小さい番号より前。間が空いていれば、それも抜け(明らかにしたのは、前の「最も小さい」ファイル)。
             if (seq + 1 <= low.to - 1) {
                 Gap g = new Gap();
                 g.from = seq + 1;
@@ -148,39 +208,51 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
             lowest.update(marker(e, seq));
             return;
         }
-        // 既に通り過ぎた番号。抜けていたファイルが遅れて届いたのかを見る。
-        // 抜けは「届いていない番号の続き」1つにつき finding 1件で、対象はその続きのすぐ後ろのファイル。
-        // こうしておくと、ファイルがどの順で届いても、最後に残る finding は同じになる。
-        for (Gap g : gaps.values()) {
-            if (seq >= g.from && seq <= g.to) {
-                long from = g.from;
-                gaps.remove(from);
-                Finding f;
-                if (seq < g.to) {
-                    // 後ろ側は同じ finding のまま、範囲を縮める
-                    g.from = seq + 1;
-                    gaps.put(g.from, g);
-                    f = gapFinding(g, now);
-                    f.detail.put("late_file", String.valueOf(e.sourceFile));
-                    out.collect(Findings.revised(f, null));
-                } else {
-                    g.from = seq + 1; // 残りは無い
-                    f = gapFinding(g, now);
-                    f.detail.put("late_file", String.valueOf(e.sourceFile));
-                    out.collect(Findings.resolved(f, null));
-                }
-                if (from <= seq - 1) {
-                    // 前側は、いま届いたファイルが明らかにした抜けになる
-                    openGap(from, seq - 1, e, now, out);
-                }
-                return;
-            }
+        // 4. 既に届いた範囲の番号が、別のファイルでもう一度使われた。装置の連番が振り直された(リセット)。
+        //    新しい並びとして追い直す。前の並びの抜けは番号がすぐに使い回されるので、追うのをやめる(finding は残る)。
+        List<Long> old = new ArrayList<>();
+        for (Long k : gaps.keys()) {
+            old.add(k);
+        }
+        for (Long k : old) {
+            gaps.remove(k);
+        }
+        lastSeq.update(seq);
+        lowest.update(marker(e, seq));
+        sequenceResets.inc();
+    }
+
+    /** 抜け g の中の番号 seq が届いた。後ろ側は同じ finding のまま範囲を縮め、前側は届いたファイルが明らかにした抜けにする。 */
+    private void fill(Gap g, long seq, FileEvent e, long now, Collector<FindingUpdate> out) throws Exception {
+        long from = g.from;
+        gaps.remove(from);
+        long next = g.maxSeq > 0 && seq == g.maxSeq ? 1 : seq + 1;
+        long prev = g.maxSeq > 0 && seq == 1 ? g.maxSeq : seq - 1;
+        boolean afterEmpty = seq == g.to;
+        boolean beforeEmpty = seq == from;
+        g.from = next;
+        if (afterEmpty) {
+            g.from = from; // 解消の記録には、最後に残っていた範囲を載せる
+            g.to = seq;
+            Finding f = gapFinding(g, now);
+            f.detail.put("late_file", String.valueOf(e.sourceFile));
+            out.collect(Findings.resolved(f, null));
+        } else {
+            gaps.put(g.from, g);
+            Finding f = gapFinding(g, now);
+            f.detail.put("late_file", String.valueOf(e.sourceFile));
+            out.collect(Findings.revised(f, null));
+        }
+        if (!beforeEmpty) {
+            openGap(from, prev, g.maxSeq, e, now, out);
         }
     }
 
-    private void openGap(long from, long to, FileEvent e, long now, Collector<FindingUpdate> out) throws Exception {
+    private void openGap(long from, long to, long maxSeq, FileEvent e, long now, Collector<FindingUpdate> out)
+            throws Exception {
         Gap g = marker(e, to);
         g.from = from;
+        g.maxSeq = from > to ? maxSeq : 0;
         gaps.put(g.from, g);
         out.collect(Findings.opened(gapFinding(g, now)));
     }
@@ -208,7 +280,10 @@ public class OriginChecks extends KeyedProcessFunction<String, FileEvent, Findin
         f.detail.put("stream", String.valueOf(g.stream));
         f.detail.put("missing_from", Long.toString(g.from));
         f.detail.put("missing_to", Long.toString(g.to));
-        f.detail.put("missing_count", Long.toString(g.to - g.from + 1));
+        f.detail.put("missing_count", Long.toString(size(g)));
+        if (g.from > g.to) {
+            f.detail.put("wraps_at", Long.toString(g.maxSeq));
+        }
         return f;
     }
 

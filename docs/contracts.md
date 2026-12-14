@@ -180,10 +180,10 @@ partner_id(null 可), ne_token, source_file, file_seq, line_no, format("csv"|"fw
 
 **`ra.log`**(キー `ne_token`)
 `ts, ne_token, net_token, level, component, event, attrs{…}, message(マスク済み), arrived_at`
-`attrs.file` はそのまま。`attrs.record` はそのまま。 種類の決まった属性は、ほかの規則より先に鍵の名前でトークンにする: `msisdn`(`*_msisdn`)→ MSISDN のトークン、`imsi` / `imei` → それぞれのトークン、`cell` / `cell_id` → `CELL_…`(あわせて `attrs.cell_cluster` を足す)、`account` / `account_no` など口座の鍵 → `ACC_…`。それ以外の属性の値と、本文に同じ値が書かれている箇所は、3章の自由文の規則で消す。
+`attrs.file` と `attrs.record` は、ID かファイル名の形で、識別子の形(電話番号などの数字だけの並び、IP、ホスト名、セル ID)でなければそのまま。そうでなければ3章の自由文の規則でトークンにし、それでも識別子に見えれば `[REMOVED]`。 種類の決まった属性は、ほかの規則より先に鍵の名前でトークンにする: 名前に `msisdn` を含む鍵 → MSISDN のトークン、`imsi` / `imei` を含む鍵 → それぞれのトークン、`cell` を含む鍵(`cell_id` `target_cell` など)→ `CELL_…`(あわせて `attrs.cell_cluster` を足す)、`account` / `acct` を含む鍵 → `ACC_…`。それ以外の属性の値と、本文に同じ値が書かれている箇所は、3章の自由文の規則で消す。
 
 **`ra.settlement`**(キー `partner_id`)
-`partner_id, usage_date, service, rating_group, record_count, settled_amount, source_file, arrived_at`
+`partner_id, usage_date, service, rating_group, record_count, settled_amount, source_file, line_no, arrived_at`
 
 **`ra.reject`**(キーは入力の種類)
 `source, source_file, line_no, reason, arrived_at`。行の中身は載せない。

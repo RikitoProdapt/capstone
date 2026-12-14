@@ -436,6 +436,48 @@ class GeneratedDataIT {
         assertMatchesTruth(outcome("GeneratedDataIT 順に届く", results, labels), labels, data, droppedNeToken(data));
     }
 
+    /**
+     * 料金表が利用より後に届く(最後に全部、または途中に1つずつ)。料金表を先に渡したときと同じ結果になること。
+     * 利用は届いたときの料金表で一度判定され、料金表の版が届いたときに判定し直される。
+     */
+    @Test
+    void t1b_tariffsArrivingLastOrInterleavedGiveTheSameFindings(@TempDir Path dir) throws Exception {
+        Path data = dataDir();
+        List<OutRecord> masked = masked(dir);
+        Map<String, String> labels = labels(masked);
+        List<KafkaMsg> tariffs = tariffMessages(data);
+        List<KafkaMsg> records = new ArrayList<>();
+        long offset = tariffs.size();
+        for (OutRecord r : masked) {
+            if (!r.topic.equals(Topics.EVAL_LABEL)) {
+                records.add(new KafkaMsg(r.topic, r.key, r.value, null).at(0, offset++));
+            }
+        }
+        // 最後に全部
+        List<KafkaMsg> last = new ArrayList<>(records);
+        last.addAll(tariffs);
+        // 途中に、逆順で1つずつ(同じタリフの新しい版が古い版より先に届く)
+        List<KafkaMsg> interleaved = new ArrayList<>(records);
+        int step = records.size() / (tariffs.size() + 1);
+        for (int i = 0; i < tariffs.size(); i++) {
+            interleaved.add(Math.min(interleaved.size(), (i + 1) * step + i), tariffs.get(tariffs.size() - 1 - i));
+        }
+        int n = 0;
+        for (List<KafkaMsg> ra : List.of(last, interleaved)) {
+            String name = n++ == 0 ? "料金表が最後" : "料金表が途中";
+            ChecksSettings cs = new ChecksSettings();
+            // 並列度1: 料金表が利用より後に処理されることを確かにする(並列だと、別の経路の料金表が先に着くことがある)
+            StreamExecutionEnvironment one = env(cs, dir, "gen-tariff-order-" + n);
+            one.setParallelism(1);
+            List<OutRecord> results = collect(ChecksTopology.build(one.fromData(ra), cs, Clock.SYSTEM));
+            long rejudged = results.stream().filter(r -> r.topic.equals(Topics.RA_FINDING)
+                    && r.value.contains("TARIFF_ARRIVED")).count();
+            assertTrue(rejudged > 0, name + ": 料金表が後から届いたのに、判定し直した finding が無い");
+            assertMatchesTruth(outcome("GeneratedDataIT " + name + "(判定し直し " + rejudged + " 件)", results, labels),
+                    labels, data, droppedNeToken(data));
+        }
+    }
+
     /** 記録が書いている時刻(無ければ -1)。届いた時刻のまねに使う。 */
     static long eventMs(OutRecord r) {
         JsonNode n = Json.parseOrNull(r.value);
@@ -501,13 +543,17 @@ class GeneratedDataIT {
         cs.kafkaBootstrap = bootstrap;
         String group = "ra-replay-it-" + System.currentTimeMillis();
         StreamExecutionEnvironment env = env(cs, dir, "gen-checks-kafka");
-        KafkaSource<KafkaMsg> source = KafkaSource.<KafkaMsg>builder()
-                .setBootstrapServers(bootstrap).setGroupId(group).setTopics(ChecksJob.INPUT_TOPICS)
+        // 本番(ChecksJob.define)と同じ分け方: 進み具合は利用とチャージのパーティションだけで決める
+        java.util.function.Function<List<String>, KafkaSource<KafkaMsg>> source = topics -> KafkaSource.<KafkaMsg>builder()
+                .setBootstrapServers(bootstrap).setGroupId(group).setTopics(topics)
                 .setStartingOffsets(OffsetsInitializer.earliest()).setBounded(OffsetsInitializer.latest())
                 .setProperty("isolation.level", "read_committed")
                 .setDeserializer(new KafkaIo.MsgDeserializer()).build();
-        List<OutRecord> results = collect(ChecksTopology.build(
-                env.fromSource(source, ChecksJob.arrivalProgress(cs), "ra-topics"), cs, Clock.SYSTEM));
+        DataStream<KafkaMsg> in = env.fromSource(source.apply(ChecksJob.SUBSCRIBER_TOPICS), ChecksJob.arrivalProgress(),
+                "ra-usage-recharge")
+                .union(env.fromSource(source.apply(ChecksJob.OTHER_TOPICS), ChecksJob.unconstrained(), "ra-other"),
+                        env.fromSource(source.apply(List.of(Topics.RA_TARIFF)), ChecksJob.unconstrained(), "ra-tariff"));
+        List<OutRecord> results = collect(ChecksTopology.build(in, cs, Clock.SYSTEM));
 
         StreamExecutionEnvironment labelEnv = env(cs, dir, "gen-labels-kafka");
         KafkaSource<KafkaMsg> labelSource = KafkaSource.<KafkaMsg>builder()

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
@@ -151,33 +152,109 @@ public final class Masker {
     private static final int U = Pattern.UNICODE_CHARACTER_CLASS;
     private static final int UI = U | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
     private static final Pattern NON_DIGIT = Pattern.compile("\\D", U);
-    private static final Pattern SECRET =
-            Pattern.compile("\\b(api[_-]?key|password|passwd|secret|token)\\s*[=:]\\s*(\"[^\"]*\"|\\S+)", UI);
-    private static final Pattern BEARER = Pattern.compile("(authorization\\s*:\\s*bearer)\\s+\\S+", UI);
+    // 秘密。鍵の名前に前置き・後置きが付いていても拾う(client_secret、access_token、db_password)。
+    private static final Pattern SECRET = Pattern.compile(
+            "([A-Za-z0-9_.-]*(?:api[_-]?key|password|passwd|pwd|secret|token|credential)[A-Za-z0-9_.-]*)"
+                    + "\\s*[=:]\\s*(?!\\[REMOVED\\])(\"[^\"]*\"|\\S+)", UI);
+    private static final Pattern AUTH = Pattern.compile(
+            "(authorization\\s*[:=]\\s*\"?(?:(?:basic|bearer|digest|negotiate)\\s+)?+)(?!\\[REMOVED\\])[^\\s\"]+", UI);
+    private static final Pattern BARE_AUTH =
+            Pattern.compile("\\b(bearer|basic)\\s+(?!\\[REMOVED\\])[A-Za-z0-9._~+/=-]{16,}", UI);
     private static final Pattern EMAIL = Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", U);
-    private static final Pattern IPV4 = Pattern.compile("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", U);
-    private static final Pattern HOST =
-            Pattern.compile("\\b[a-z0-9][a-z0-9-]*(?:\\.[a-z0-9-]+)*\\.opnet\\.example\\b", UI);
-    private static final Pattern PAN = Pattern.compile("\\b[A-Z]{5}[0-9]{4}[A-Z]\\b", U);
-    private static final Pattern DIGITS = Pattern.compile("(?<![\\w.])\\+?\\d[\\d \\-]{8,}\\d(?![\\w])", U);
+    private static final Pattern IPV4 = Pattern.compile("(?<![\\d.])(?:\\d{1,3}\\.){3}\\d{1,3}(?![\\d.])", U);
+    private static final Pattern HOST_LIKE =
+            Pattern.compile("(?<![A-Za-z0-9_.-])[A-Za-z0-9][A-Za-z0-9-]*(?:\\.[A-Za-z0-9-]+)+", U);
+    private static final Pattern PAN = Pattern.compile("(?<![A-Za-z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z0-9])", U);
+    /** このクラスが作るトークン。数字の並びを探すときに、トークンの中身を数字と見なさないために使う。 */
+    private static final String TOKEN = "(?<![A-Za-z0-9])(?:SUB|IMSI|IMEI|ACC|CELL|NE)_[A-Z2-7]{12}(?![A-Za-z0-9])"
+            + "|(?<![A-Za-z0-9])NET_[A-Z2-7]{8}\\.[A-Z2-7]{4}(?![A-Za-z0-9])";
+    /** 10桁以上の数字の並び(間に空白かハイフンが1つずつ入ってもよい)。前後の文字は問わない。 */
+    private static final Pattern DIGITS = Pattern.compile("(" + TOKEN + ")|\\+?\\d(?:[ \\-]?\\d){9,}", U);
+    private static final Set<String> FILE_EXTENSIONS = Set.of("csv", "dat", "txt", "gz", "zip", "json", "xml", "log",
+            "eml", "pdf", "tmp", "bak", "tar");
 
     /**
-     * 自由文から平文を消す。ログの本文と属性の値に使う。
-     * 秘密は [REMOVED]、メールは [REMOVED]、ホスト名と IPv4 はトークン、
+     * 自由文から平文を消す。ログの本文、属性の値と名前に使う。
+     * 秘密とメールは [REMOVED]、ホスト名・IPv4・セル ID はトークン、
      * PAN 形式と12桁(Aadhaar)は [REMOVED]、10桁以上の数字の並びはトークンか [REMOVED]。
+     * 結果にもう一度かけても変わらない(出力の確認にも同じ関数を使う)。
      */
     public String scrubText(String text) {
         if (text == null) {
             return null;
         }
-        String out = replace(SECRET, text, m -> m.group(1) + "=" + REMOVED);
-        out = replace(BEARER, out, m -> m.group(1) + " " + REMOVED);
+        String out = replace(AUTH, text, m -> m.group(1) + REMOVED);
+        out = replace(BARE_AUTH, out, m -> m.group(1) + " " + REMOVED);
+        out = replace(SECRET, out, m -> m.group(1) + "=" + REMOVED);
         out = replace(EMAIL, out, m -> REMOVED);
-        out = replace(HOST, out, m -> host(m.group()));
+        out = replace(HOST_LIKE, out, m -> isHostName(m.group()) ? host(m.group()) : m.group());
         out = replace(IPV4, out, m -> ipv4(m.group()));
+        out = replace(ref.cellShape(), out, m -> cell(m.group()));
         out = replace(PAN, out, m -> REMOVED);
-        out = replace(DIGITS, out, m -> scrubDigits(m.group()));
+        out = replace(DIGITS, out, m -> m.group(1) != null ? m.group() : scrubDigits(m.group()));
         return out;
+    }
+
+    /** 事業者のホスト名か。*.opnet.example か、参照表(network_elements.csv)にある名前。 */
+    public boolean isHostName(String name) {
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".opnet.example") || ref.isKnownHost(lower);
+    }
+
+    /** この値を自由文の規則にかけても変わらないか(平文らしいものが残っていないか)。 */
+    public boolean isClean(String text) {
+        return text == null || scrubText(text).equals(text);
+    }
+
+    /**
+     * ID やファイル名として、マスクせずに通してよい値か。
+     * 形が合い、かつ識別子(電話番号・IMSI・IMEI のような数字だけの値、IP、ホスト名、セル ID、メール)に見えないこと。
+     */
+    public boolean isOpaqueId(String v) {
+        return v != null && OPAQUE.matcher(v).matches() && !looksLikeIdentifier(v);
+    }
+
+    /** 識別子に見えるか: 数字だけの7桁以上、IP、ホスト名、セル ID、メール。 */
+    public boolean looksLikeIdentifier(String v) {
+        if (v == null) {
+            return false;
+        }
+        if (NUMERIC_ONLY.matcher(v).matches() && digitsOf(v).length() >= 7) {
+            return true;
+        }
+        if (IPV4.matcher(v).find() || ref.cellShape().matcher(v).find() || EMAIL.matcher(v).find()) {
+            return true;
+        }
+        return hostLike(v);
+    }
+
+    /**
+     * ID かファイル名のはずの値。通してよければそのまま、そうでなければ自由文の規則でトークンにし、
+     * それでも識別子に見えるもの(知らないホスト名、7〜9桁の数字など)は [REMOVED] にする。
+     */
+    public String scrubOpaque(String v) {
+        if (isOpaqueId(v)) {
+            return v;
+        }
+        String t = scrubText(v);
+        return looksLikeIdentifier(t) ? REMOVED : t;
+    }
+
+    private static final Pattern OPAQUE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}");
+    private static final Pattern NUMERIC_ONLY = Pattern.compile("\\+?[0-9 .:\\-]+");
+    private static final Pattern DOTTED = Pattern.compile("[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+");
+
+    /** ホスト名に見えるか。点で区切った名前で、最後がファイルの拡張子でないもの。 */
+    private boolean hostLike(String v) {
+        if (isHostName(v)) {
+            return true;
+        }
+        if (!DOTTED.matcher(v).matches()) {
+            return false;
+        }
+        String last = v.substring(v.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
+        boolean alphabetic = last.chars().allMatch(Character::isLetter);
+        return alphabetic && !FILE_EXTENSIONS.contains(last);
     }
 
     private String scrubDigits(String matched) {

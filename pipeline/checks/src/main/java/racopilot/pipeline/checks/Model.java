@@ -120,6 +120,8 @@ public final class Model {
         public long recordCount;
         public BigDecimal settledAmount;
         public String sourceFile;
+        /** null 可(古い形の記録)。 */
+        public Long lineNo;
         public long arrivedMs;
 
         public SettlementLine() {}
@@ -129,8 +131,35 @@ public final class Model {
     public static class SettleEvent {
         public Usage usage;
         public SettlementLine line;
+        /** 精算ファイルを読み終えた印。相手と日(YYYY-MM-DD)。 */
+        public String closedPartner;
+        public String closedDate;
+        public String closedFile;
 
         public SettleEvent() {}
+
+        private static final java.util.regex.Pattern FILE_DATE =
+                java.util.regex.Pattern.compile("_(\\d{4})(\\d{2})(\\d{2})\\.[A-Za-z0-9]+$");
+
+        /**
+         * 精算ファイルの末尾行なら、読み終えた印にする。日はファイル名 STL_<partner>_<YYYYMMDD>.csv から取る
+         * (ra.file に利用日の欄が無いため)。精算のファイルでない、名前から日が取れない、のときは null。
+         */
+        public static SettleEvent closeOf(FileEvent f) {
+            if (!"settlement".equals(f.stream) || !"TRAILER".equals(f.kind) || f.partnerId == null
+                    || f.sourceFile == null) {
+                return null;
+            }
+            java.util.regex.Matcher m = FILE_DATE.matcher(f.sourceFile);
+            if (!m.find()) {
+                return null;
+            }
+            SettleEvent e = new SettleEvent();
+            e.closedPartner = f.partnerId;
+            e.closedDate = m.group(1) + "-" + m.group(2) + "-" + m.group(3);
+            e.closedFile = f.sourceFile;
+            return e;
+        }
 
         public static SettleEvent of(Usage u) {
             SettleEvent e = new SettleEvent();
@@ -144,13 +173,20 @@ public final class Model {
             return e;
         }
 
-        /** 相手・日・サービス・rating_group。 */
+        /** 突き合わせの単位: 相手・日。 */
         public String key() {
-            if (line != null) {
-                return line.partnerId + "|" + line.usageDate + "|" + line.service + "|" + line.ratingGroup;
+            if (closedPartner != null) {
+                return closedPartner + "|" + closedDate;
             }
-            return usage.partnerId + "|" + usage.startTime.substring(0, 10) + "|" + usage.service + "|"
-                    + usage.ratingGroup;
+            if (line != null) {
+                return line.partnerId + "|" + line.usageDate;
+            }
+            return usage.partnerId + "|" + usage.startTime.substring(0, 10);
+        }
+
+        /** その中の1行: サービス・rating_group。 */
+        public String group() {
+            return line != null ? line.service + "|" + line.ratingGroup : usage.service + "|" + usage.ratingGroup;
         }
     }
 

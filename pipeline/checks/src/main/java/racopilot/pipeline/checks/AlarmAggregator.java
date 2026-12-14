@@ -54,6 +54,7 @@ public class AlarmAggregator extends KeyedProcessFunction<String, FindingUpdate,
 
     private final long ttlDays;
     private transient ValueState<AlarmState> state;
+    private transient org.apache.flink.metrics.Counter lateAfterExpiry;
 
     public AlarmAggregator(ChecksSettings settings) {
         this.ttlDays = settings.alarmTtlDays;
@@ -65,12 +66,19 @@ public class AlarmAggregator extends KeyedProcessFunction<String, FindingUpdate,
         // 時間帯が過ぎたアラームには次の finding が来ないので、実時間の TTL で消す。
         d.enableTimeToLive(StateTtlConfig.newBuilder(Duration.ofDays(ttlDays)).build());
         state = getRuntimeContext().getState(d);
+        lateAfterExpiry = getRuntimeContext().getMetricGroup().counter("alarmUpdateAfterExpiryDropped");
     }
 
     @Override
     public void processElement(FindingUpdate u, Context ctx, Collector<OutRecord> out) throws Exception {
         Finding f = u.finding;
         AlarmState a = state.value();
+        if (a == null && u.countDelta <= 0) {
+            // 訂正か解消なのに、足し込み先が無い。状態が TTL で消えたあとに遅れて届いたもの。
+            // ここで 0 から作り直すと、下流にある本来のアラームを小さい件数で上書きしてしまうので、出さずに数える。
+            lateAfterExpiry.inc();
+            return;
+        }
         if (a == null) {
             a = new AlarmState();
             a.control = f.control;

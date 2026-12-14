@@ -24,12 +24,26 @@ import org.apache.kafka.common.header.Header;
 public final class KafkaIo {
     private KafkaIo() {}
 
+    /** 状態なしで始めるとき、前回のグループの位置から読む(位置が無ければ先頭から)。 */
+    public static OffsetsInitializer committed() {
+        return OffsetsInitializer.committedOffsets(OffsetResetStrategy.EARLIEST);
+    }
+
     public static KafkaSource<KafkaMsg> source(JobSettings s, String groupId, List<String> topics, boolean readCommitted) {
+        return source(s, groupId, topics, readCommitted, committed());
+    }
+
+    /**
+     * start は「状態なしで始めるとき」の読み始めの位置。チェックポイントやセーブポイントから再開するときは、
+     * そこに入っている位置が使われ、start は使われない。
+     */
+    public static KafkaSource<KafkaMsg> source(JobSettings s, String groupId, List<String> topics, boolean readCommitted,
+            OffsetsInitializer start) {
         return KafkaSource.<KafkaMsg>builder()
                 .setBootstrapServers(s.kafkaBootstrap)
                 .setTopics(topics)
                 .setGroupId(groupId)
-                .setStartingOffsets(OffsetsInitializer.committedOffsets(OffsetResetStrategy.EARLIEST))
+                .setStartingOffsets(start)
                 .setDeserializer(new MsgDeserializer())
                 .setProperty("isolation.level", readCommitted ? "read_committed" : "read_uncommitted")
                 .setProperty("commit.offsets.on.checkpoint", "true")

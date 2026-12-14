@@ -26,17 +26,22 @@ import racopilot.pipeline.checks.Model.TariffVersion;
 class SubscriberChecksTest {
     KeyedBroadcastOperatorTestHarness<String, SubEvent, TariffVersion, FindingUpdate> h;
     int consumed;
+    /** テストの時計。届いた時刻も、指定が無ければこの時刻。 */
+    static final java.util.concurrent.atomic.AtomicLong CLOCK = new java.util.concurrent.atomic.AtomicLong(Fixtures.NOW);
+    /** 届いた時刻を指定するテストの起点。時計の 15日前。 */
+    static final long T0 = Fixtures.NOW - 15 * 86_400_000L;
 
     static KeyedBroadcastOperatorTestHarness<String, SubEvent, TariffVersion, FindingUpdate> harness(ChecksSettings s)
             throws Exception {
         return new KeyedBroadcastOperatorTestHarness<>(
-                new CoBroadcastWithKeyedOperator<>(new SubscriberChecks(s, () -> Fixtures.NOW),
+                new CoBroadcastWithKeyedOperator<>(new SubscriberChecks(s, () -> CLOCK.get()),
                         List.of(SubscriberChecks.TARIFFS)),
                 SubEvent::subToken, Types.STRING, 1, 1, 0);
     }
 
     @BeforeEach
     void setUp() throws Exception {
+        CLOCK.set(Fixtures.NOW);
         h = harness(new ChecksSettings());
         h.open();
     }
@@ -55,11 +60,11 @@ class SubscriberChecksTest {
     }
 
     void in(SubEvent e) throws Exception {
-        h.processElement(e, 0);
+        h.processElement(e, CLOCK.get());
     }
 
     void tariff(TariffVersion t) throws Exception {
-        h.processBroadcastElement(t, 0);
+        h.processBroadcastElement(t, CLOCK.get());
     }
 
     // --- 料金 ---
@@ -293,15 +298,15 @@ class SubscriberChecksTest {
 
     static final long DAY = 86_400_000L;
 
-    /** 届いた時刻 arrivedMs を付けて流す(Kafka の記録の時刻にあたる)。 */
-    void in(SubEvent e, long arrivedMs) throws Exception {
-        h.processElement(e, arrivedMs);
+    /** 届いた時刻(T0 からのミリ秒)を付けて流す(Kafka の記録の時刻にあたる)。 */
+    void in(SubEvent e, long arrivedOffsetMs) throws Exception {
+        h.processElement(e, T0 + arrivedOffsetMs);
     }
 
     /** 全パーティションが、届いた時刻でここまで進んだ。 */
-    void progress(long arrivedMs) throws Exception {
-        h.processWatermark(arrivedMs);
-        h.processBroadcastWatermark(arrivedMs);
+    void progress(long arrivedOffsetMs) throws Exception {
+        h.processWatermark(T0 + arrivedOffsetMs);
+        h.processBroadcastWatermark(T0 + arrivedOffsetMs);
     }
 
     @Test
@@ -366,6 +371,79 @@ class SubscriberChecksTest {
         // 保持期間を過ぎてから届いた課金では、判定をやり直さない(黙って解消しない)
         in(ev(voice("U1", "2026-12-01T10:00:00Z", "125", "1.50")), 14 * DAY);
         assertEquals(List.of(), fresh());
+    }
+
+    @Test
+    void tariffVersionArrivingAfterTheUsageRejudgesIt() throws Exception {
+        tariff(Fixtures.t100()); // v1: 60秒ごとに 0.50
+        // 10:00 から有効な v2(0.80)が、まだ届いていない。10:05 の利用は v2 どおりに 0.80 で課金されている。
+        in(ev(voice("AFTER", "2026-12-11T10:05:00Z", "60", "0.80")));
+        in(ev(voice("BEFORE", "2026-12-11T09:55:00Z", "60", "0.50")));
+        in(ev(voice("WRONG", "2026-12-11T10:06:00Z", "60", "0.50")));
+        List<FindingUpdate> out = fresh();
+        assertEquals(List.of("RATING_MISMATCH:open"), controls(out), "v1 しか知らないので、いまは不一致に見える");
+        assertEquals("AFTER", out.get(0).finding.refId);
+
+        tariff(Fixtures.tariff("T100", "v2", "2026-12-11T10:00:00Z", "0.80"));
+        out = fresh();
+        // v2 の有効期間に入る利用だけを判定し直す: AFTER は合っていた(解消)。WRONG は v1 の金額のままなので不一致。
+        assertEquals(List.of("RATING_MISMATCH:resolved", "RATING_MISMATCH:open"), controls(out).stream().sorted(
+                java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList()));
+        FindingUpdate resolved = out.stream().filter(u -> u.countDelta < 0).findFirst().get();
+        assertEquals("AFTER", resolved.finding.refId);
+        assertEquals(bd("0.30"), resolved.prevDelta);
+        FindingUpdate opened = out.stream().filter(u -> u.countDelta > 0).findFirst().get();
+        assertEquals("WRONG", opened.finding.refId);
+        assertEquals(bd("-0.30"), opened.finding.delta);
+        assertEquals("v2", opened.finding.detail.get("doc_version"));
+
+        // 料金表が先に届いた場合と同じ結果になる
+        h.close();
+        h = harness(new ChecksSettings());
+        h.open();
+        consumed = 0;
+        tariff(Fixtures.t100());
+        tariff(Fixtures.tariff("T100", "v2", "2026-12-11T10:00:00Z", "0.80"));
+        in(ev(voice("AFTER", "2026-12-11T10:05:00Z", "60", "0.80")));
+        in(ev(voice("BEFORE", "2026-12-11T09:55:00Z", "60", "0.50")));
+        in(ev(voice("WRONG", "2026-12-11T10:06:00Z", "60", "0.50")));
+        out = fresh();
+        assertEquals(List.of("RATING_MISMATCH:open"), controls(out));
+        assertEquals("WRONG", out.get(0).finding.refId);
+    }
+
+    @Test
+    void rechargesAtTheSameMillisecondAreOrderedByContentNotArrival() throws Exception {
+        in(recharge("RC0", "2026-12-11T08:00:00Z", "10.00", "0.00", "10.00"));
+        // 同じ時刻に2件。本来の順は A(10→60)、B(60→110)。B が先に届く。
+        in(recharge("RC-B", "2026-12-11T09:00:00Z", "50.00", "60.00", "110.00"));
+        in(recharge("RC-A", "2026-12-11T09:00:00Z", "50.00", "10.00", "60.00"));
+        in(recharge("RC3", "2026-12-11T10:00:00Z", "50.00", "110.00", "160.00"));
+        List<FindingUpdate> out = fresh();
+        // B だけが届いた時点では A を知らないので一度開くが、A が届いたら解消する。最後に残るものは無い。
+        int open = out.stream().mapToInt(u -> u.countDelta).sum();
+        assertEquals(0, open, controls(out).toString());
+        assertEquals(List.of("BALANCE_CONTINUITY:open", "BALANCE_CONTINUITY:resolved"), controls(out));
+    }
+
+    @Test
+    void dormantSubscriberStateIsDroppedAsAWholeAfterTheStateTtl() throws Exception {
+        tariff(Fixtures.t100());
+        in(recharge("RC1", "2026-12-01T09:00:00Z", "100.00", "0.00", "100.00"));
+        in(ev(voice("R1", "2026-12-01T10:00:00Z", "125", "1.50")));
+        assertEquals(List.of(), fresh());
+        // 保持期間の中(TTL の前)なら、これまでどおりつながりを確かめる
+        CLOCK.addAndGet(5 * DAY);
+        in(recharge("RC2", "2026-12-06T09:00:00Z", "50.00", "90.00", "140.00"));
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()));
+        // 31日のあいだ記録が無かった(TTL は 30日)。次の記録で状態を全部捨てる: 一部だけ残った台帳で判定しない
+        CLOCK.addAndGet(31 * DAY);
+        in(recharge("RC3", "2027-01-06T09:00:00Z", "50.00", "0.00", "50.00"));
+        assertEquals(List.of(), fresh(), "比べる相手は捨ててあるので、判定しない(誤った finding を出さない)");
+        in(recharge("RC4", "2027-01-06T10:00:00Z", "50.00", "50.00", "100.00"));
+        assertEquals(List.of(), fresh(), "捨てたあとは、新しい加入者と同じように続く");
+        in(recharge("RC5", "2027-01-06T11:00:00Z", "50.00", "70.00", "120.00"));
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()));
     }
 
     @Test

@@ -7,6 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import racopilot.pipeline.common.Json;
@@ -38,14 +40,20 @@ public final class IntakeProcessor {
     private static final Map<String, String> UNIT_BY_SERVICE = Map.of("voice", "sec", "sms", "count", "data", "KB");
     private static final Pattern SECRET_KEY = Pattern.compile(
             "(?i)(api[_-]?key|password|passwd|secret|token|authorization|credential)");
-    private static final Pattern ACCOUNT_KEY =
-            Pattern.compile("(?:.*_)?(?:account|acct)(?:_no|_id|_number|_num)?");
-    private static final Pattern RECORD_REF = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.:-]{0,39}");
+    /** マスクせずに通す ID とファイル名の欄。形が合い、識別子に見えないものだけを通す。 */
+    private static final Set<String> OPAQUE_FIELDS = Set.of("record_id", "recharge_id", "source_file", "file", "record");
+    public static final long DEFAULT_MAX_CLOCK_AHEAD_MS = 300_000L;
 
     private final Masker masker;
+    private final long maxAheadMs;
 
     public IntakeProcessor(Masker masker) {
+        this(masker, DEFAULT_MAX_CLOCK_AHEAD_MS);
+    }
+
+    public IntakeProcessor(Masker masker, long maxClockAheadMs) {
         this.masker = masker;
+        this.maxAheadMs = maxClockAheadMs;
     }
 
     /** トピック名から入力の種類へ。知らないトピックは null。 */
@@ -86,16 +94,16 @@ public final class IntakeProcessor {
             switch (source) {
                 case SRC_USAGE_CSV:
                 case SRC_USAGE_FW:
-                    usage(source, key, lineNo, value, store, arrivedAt, out);
+                    usage(source, key, lineNo, value, store, arrivedAt, nowMs, out);
                     break;
                 case SRC_SETTLEMENT:
                     settlement(lineNo, value, store, arrivedAt, out);
                     break;
                 case SRC_RECHARGE:
-                    recharge(lineNo, value, arrivedAt, out);
+                    recharge(lineNo, value, arrivedAt, nowMs, out);
                     break;
                 default:
-                    log(lineNo, value, arrivedAt, out);
+                    log(lineNo, value, arrivedAt, nowMs, out);
             }
         } catch (RejectException e) {
             out.clear();
@@ -111,12 +119,13 @@ public final class IntakeProcessor {
     // --- 利用 ---
 
     private void usage(String source, String key, Long lineNo, String value, FileCtxStore store, String arrivedAt,
-            List<OutRecord> out) throws Exception {
+            long nowMs, List<OutRecord> out) throws Exception {
         boolean csv = SRC_USAGE_CSV.equals(source);
         FileCtx ctx = store.get();
         Parsed parsed;
         try {
             parsed = csv ? UsageParsers.parseCsv(value) : UsageParsers.parseFixedWidth(value);
+            validateUsage(parsed, ctx, nowMs);
         } catch (RejectException e) {
             boolean dataLine = !e.reason().equals("BAD_HEADER") && !e.reason().equals("BAD_TRAILER");
             if (dataLine) {
@@ -132,6 +141,7 @@ public final class IntakeProcessor {
             fresh.neToken = masker.host(h.neHost());
             fresh.fileSeq = h.seq();
             fresh.headerSeen = true;
+            fresh.createdMs = h.createdUtc().toEpochMilli();
             store.put(fresh);
             out.add(fileEvent(fresh, source, "HEADER", null, null, arrivedAt));
         } else if (parsed instanceof Trailer) {
@@ -172,13 +182,47 @@ public final class IntakeProcessor {
             n.put("arrived_at", arrivedAt);
             String json = Json.write(n);
             guard(json, msisdn10, u.imsi(), u.imei(), u.cellId());
-            out.add(new OutRecord(Topics.RA_USAGE, subToken, json));
+            out.add(checked(Topics.RA_USAGE, subToken, n));
             if (u.gtIncidentId() != null) {
                 // 評価用のラベルは利用記録から切り離す。検知はこのトピックを読まない。
                 ObjectNode label = Json.object();
                 label.put("record_id", u.recordId());
                 label.put("gt_incident_id", u.gtIncidentId());
-                out.add(new OutRecord(Topics.EVAL_LABEL, u.recordId(), Json.write(label)));
+                out.add(checked(Topics.EVAL_LABEL, u.recordId(), label));
+            }
+        }
+    }
+
+    /**
+     * 解析のあとの検証。ID とファイル名は識別子に見えないこと。時刻は先の日付でないこと。
+     * 利用の開始時刻は、それを運ぶファイルの作成時刻より後にはならない(ファイルの中身から決まる上限)。
+     * 先頭行の無いファイルと、ファイルの作成時刻そのものは、届いた時刻 + 時計のずれの幅を上限にする。
+     */
+    private void validateUsage(Parsed parsed, FileCtx ctx, long nowMs) throws RejectException {
+        if (parsed instanceof UsageHeader) {
+            UsageHeader h = (UsageHeader) parsed;
+            if (!masker.isOpaqueId(h.file())) {
+                throw new RejectException("BAD_HEADER");
+            }
+            if (h.createdUtc().toEpochMilli() > nowMs + maxAheadMs) {
+                throw new RejectException("BAD_HEADER");
+            }
+        } else if (parsed instanceof Trailer) {
+            if (!masker.isOpaqueId(((Trailer) parsed).file())) {
+                throw new RejectException("BAD_TRAILER");
+            }
+        } else {
+            UsageLine u = (UsageLine) parsed;
+            if (!masker.isOpaqueId(u.recordId())) {
+                throw new RejectException("BAD_RECORD_ID");
+            }
+            long start = u.startTime().toEpochMilli();
+            long limit = nowMs + maxAheadMs;
+            if (ctx != null && ctx.createdMs != null) {
+                limit = Math.min(limit, ctx.createdMs);
+            }
+            if (start > limit) {
+                throw new RejectException("EVENT_TIME_IN_FUTURE");
             }
         }
     }
@@ -190,15 +234,15 @@ public final class IntakeProcessor {
         return c;
     }
 
-    private static FileCtx headerless(String sourceFile) {
+    private FileCtx headerless(String sourceFile) {
         FileCtx c = new FileCtx();
         c.sourceFile = sourceFile;
         return c;
     }
 
     /** 利用のキーはファイル名。ファイル名の形をしているときだけ使う。 */
-    private static String fileFromKey(String key) {
-        return Fields.isFile(key) && key.contains(".") ? key : null;
+    private String fileFromKey(String key) {
+        return Fields.isFile(key) && key.contains(".") && masker.isOpaqueId(key) ? key : null;
     }
 
     // --- 精算 ---
@@ -209,6 +253,12 @@ public final class IntakeProcessor {
         Parsed parsed;
         try {
             parsed = SettlementParser.parse(value);
+            if (parsed instanceof SettlementHeader && !masker.isOpaqueId(((SettlementHeader) parsed).file())) {
+                throw new RejectException("BAD_HEADER");
+            }
+            if (parsed instanceof Trailer && !masker.isOpaqueId(((Trailer) parsed).file())) {
+                throw new RejectException("BAD_TRAILER");
+            }
         } catch (RejectException e) {
             if (!e.reason().equals("BAD_HEADER") && !e.reason().equals("BAD_TRAILER")) {
                 ctx = countArrival(ctx, null, store);
@@ -240,13 +290,14 @@ public final class IntakeProcessor {
             n.put("record_count", r.recordCount());
             n.put("settled_amount", money(r.settledAmount()));
             n.put("source_file", ctx.sourceFile);
+            putLong(n, "line_no", lineNo);
             n.put("arrived_at", arrivedAt);
-            out.add(new OutRecord(Topics.RA_SETTLEMENT, r.partnerId(), Json.write(n)));
+            out.add(checked(Topics.RA_SETTLEMENT, r.partnerId(), n));
         }
     }
 
-    private static OutRecord fileEvent(FileCtx c, String stream, String kind, Long declared, Long arrived,
-            String arrivedAt) {
+    private OutRecord fileEvent(FileCtx c, String stream, String kind, Long declared, Long arrived,
+            String arrivedAt) throws RejectException {
         ObjectNode n = Json.object();
         n.put("source_file", c.sourceFile);
         n.put("stream", stream);
@@ -257,13 +308,20 @@ public final class IntakeProcessor {
         putLong(n, "declared_count", declared);
         putLong(n, "arrived_count", arrived);
         n.put("arrived_at", arrivedAt);
-        return new OutRecord(Topics.RA_FILE, c.sourceFile, Json.write(n));
+        return checked(Topics.RA_FILE, c.sourceFile, n);
     }
 
     // --- チャージ ---
 
-    private void recharge(Long lineNo, String value, String arrivedAt, List<OutRecord> out) throws RejectException {
+    private void recharge(Long lineNo, String value, String arrivedAt, long nowMs, List<OutRecord> out)
+            throws RejectException {
         Recharge r = RechargeParser.parse(value);
+        if (!masker.isOpaqueId(r.rechargeId())) {
+            throw new RejectException("BAD_RECHARGE_ID");
+        }
+        if (r.timestamp().toEpochMilli() > nowMs + maxAheadMs) {
+            throw new RejectException("EVENT_TIME_IN_FUTURE");
+        }
         String msisdn10 = Masker.normaliseMsisdn(r.msisdn());
         String subToken = masker.msisdn(r.msisdn());
         ObjectNode n = Json.object();
@@ -278,17 +336,22 @@ public final class IntakeProcessor {
         n.put("arrived_at", arrivedAt);
         String json = Json.write(n);
         guard(json, msisdn10);
-        out.add(new OutRecord(Topics.RA_RECHARGE, subToken, json));
+        out.add(checked(Topics.RA_RECHARGE, subToken, n));
     }
 
     // --- ログ ---
 
-    private void log(Long lineNo, String value, String arrivedAt, List<OutRecord> out) throws RejectException {
+    private void log(Long lineNo, String value, String arrivedAt, long nowMs, List<OutRecord> out)
+            throws RejectException {
         LogLine l = LogLineParser.parse(value);
+        if (l.ts().toEpochMilli() > nowMs + maxAheadMs) {
+            throw new RejectException("EVENT_TIME_IN_FUTURE");
+        }
         String neToken = masker.host(l.host());
         String netToken = l.ip() == null ? null : masker.ipv4(l.ip());
 
-        // 1. 種類の決まった属性(msisdn、imsi、imei、cell、口座)を、ほかの何よりも先に鍵の名前でトークンにする。
+        // 1. 種類の決まった属性を、ほかの何よりも先に鍵の名前でトークンにする。
+        //    鍵の名前に msisdn / imsi / imei / cell / account(acct)を含むものが対象(target_cell、a_msisdn など)。
         //    known には「平文 → トークン」を覚え、本文やほかの属性に同じ値が書かれていれば同じトークンに置き換える。
         Map<String, String> typed = new LinkedHashMap<>();
         Map<String, String> known = new LinkedHashMap<>();
@@ -296,24 +359,28 @@ public final class IntakeProcessor {
         for (Map.Entry<String, String> e : l.attrs().entrySet()) {
             String k = e.getKey().toLowerCase(Locale.ROOT);
             String v = e.getValue();
-            if (v.isEmpty()) {
+            if (v.isEmpty() || SECRET_KEY.matcher(k).find()) {
                 continue;
             }
             String token = null;
-            if (k.equals("msisdn") || k.endsWith("_msisdn")) {
+            if (k.contains("msisdn")) {
                 String digits = Masker.normaliseMsisdn(v);
                 token = digits != null ? masker.msisdn(v) : Masker.REMOVED;
                 if (digits != null) {
                     known.put(digits, token);
                 }
-            } else if (k.equals("imsi") || k.equals("imei")) {
+            } else if (k.contains("imsi") || k.contains("imei")) {
                 String digits = Masker.digitsOf(v);
-                token = digits.isEmpty() ? Masker.REMOVED : k.equals("imsi") ? masker.imsi(v) : masker.imei(v);
-                known.put(digits, token);
-            } else if (k.equals("cell") || k.equals("cell_id")) {
+                token = digits.isEmpty() ? Masker.REMOVED : k.contains("imsi") ? masker.imsi(v) : masker.imei(v);
+                if (!digits.isEmpty()) {
+                    known.put(digits, token);
+                }
+            } else if (k.contains("cell") && !k.equals("cell_cluster")) {
                 token = masker.cell(v);
-                cellCluster = masker.cellCluster(v);
-            } else if (ACCOUNT_KEY.matcher(k).matches()) {
+                if (k.equals("cell") || k.equals("cell_id")) {
+                    cellCluster = masker.cellCluster(v);
+                }
+            } else if (k.contains("account") || k.contains("acct")) {
                 token = masker.account(v);
             }
             if (token != null) {
@@ -332,7 +399,9 @@ public final class IntakeProcessor {
         ObjectNode attrs = n.putObject("attrs");
         for (Map.Entry<String, String> e : l.attrs().entrySet()) {
             String t = typed.get(e.getKey());
-            attrs.put(e.getKey(), t != null ? t : maskAttr(e.getKey(), e.getValue(), l, neToken, netToken, known));
+            // 鍵の名前にも平文が入りうる(msisdn_9820012345=…)。名前も自由文の規則にかける。
+            String name = masker.scrubText(replaceKnown(e.getKey(), known));
+            attrs.put(name, t != null ? t : maskAttr(e.getKey(), e.getValue(), l, neToken, netToken, known));
         }
         if (cellCluster != null && !l.attrs().containsKey("cell_cluster")) {
             attrs.put("cell_cluster", cellCluster);
@@ -349,23 +418,21 @@ public final class IntakeProcessor {
             clear.add(v.toLowerCase(Locale.ROOT));
         }
         guard(json, clear.toArray(new String[0]));
-        out.add(new OutRecord(Topics.RA_LOG, neToken, Json.write(n)));
+        out.add(checked(Topics.RA_LOG, neToken, n));
     }
 
-    /** 種類の決まっていない属性の値。秘密は消し、file と record は取り決めどおりそのまま(形が合うときだけ)、ほかは自由文の規則。 */
+    /** 種類の決まっていない属性の値。秘密は消し、file と record は形が合い識別子に見えないときだけそのまま、ほかは自由文の規則。 */
     private String maskAttr(String key, String value, LogLine l, String neToken, String netToken,
             Map<String, String> known) {
         String k = key.toLowerCase(Locale.ROOT);
         if (SECRET_KEY.matcher(k).find()) {
             return Masker.REMOVED;
         }
-        if (k.equals("file") && Fields.isFile(value)) {
-            return value;
+        String replaced = replaceKnown(replaceOwn(value, l, neToken, netToken), known);
+        if (k.equals("file") || k.equals("record")) {
+            return masker.scrubOpaque(replaced);
         }
-        if (k.equals("record") && RECORD_REF.matcher(value).matches()) {
-            return value;
-        }
-        return masker.scrubText(replaceKnown(replaceOwn(value, l, neToken, netToken), known));
+        return masker.scrubText(replaced);
     }
 
     /** 属性で分かった平文が文中にあれば、同じトークンに置き換える。長い値から先に。 */
@@ -398,10 +465,10 @@ public final class IntakeProcessor {
 
     // --- 共通 ---
 
-    private static OutRecord reject(String source, String sourceFile, Long lineNo, String reason, String arrivedAt) {
+    private OutRecord reject(String source, String sourceFile, Long lineNo, String reason, String arrivedAt) {
         ObjectNode n = Json.object();
         n.put("source", source);
-        n.put("source_file", sourceFile);
+        n.put("source_file", sourceFile != null && masker.isOpaqueId(sourceFile) ? sourceFile : null);
         putLong(n, "line_no", lineNo);
         n.put("reason", reason);
         n.put("arrived_at", arrivedAt);
@@ -415,6 +482,56 @@ public final class IntakeProcessor {
     private static void guard(String json, String... clearValues) throws RejectException {
         for (String v : clearValues) {
             if (v != null && v.length() >= 6 && json.contains(v)) {
+                throw new RejectException("LEAK_GUARD");
+            }
+        }
+    }
+
+    /**
+     * 出力する記録すべてに共通の確認。JSON の中の文字列(欄の名前も)を1つずつ見る。
+     * <ul>
+     * <li>ID とファイル名の欄(record_id、recharge_id、source_file、attrs.file、attrs.record)は、
+     *     形が合い、識別子(数字だけの値、IP、ホスト名、セル ID)に見えないこと。
+     * <li>それ以外の文字列は、自由文の規則にかけても変わらないこと(平文らしいものが残っていない)。
+     * <li>数値は整数部が10桁未満であること(欄がずれて電話番号が数値の欄に入った場合の備え)。
+     * </ul>
+     * 1つでも合わなければ、その行を LEAK_GUARD で退ける。
+     */
+    private OutRecord checked(String topic, String key, ObjectNode n) throws RejectException {
+        if (key != null && (masker.looksLikeIdentifier(key) || !masker.isOpaqueId(key) && !masker.isClean(key))) {
+            throw new RejectException("LEAK_GUARD");
+        }
+        checkNode(null, n);
+        return new OutRecord(topic, key, Json.write(n));
+    }
+
+    private void checkNode(String field, JsonNode node) throws RejectException {
+        if (node == null || node.isNull() || node.isBoolean()) {
+            return;
+        }
+        if (node.isObject()) {
+            java.util.Iterator<Map.Entry<String, JsonNode>> it = node.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, JsonNode> e = it.next();
+                if (!masker.isClean(e.getKey())) {
+                    throw new RejectException("LEAK_GUARD");
+                }
+                checkNode(e.getKey(), e.getValue());
+            }
+        } else if (node.isArray()) {
+            for (JsonNode child : node) {
+                checkNode(field, child);
+            }
+        } else if (node.isNumber()) {
+            if (node.decimalValue().abs().precision() - node.decimalValue().scale() >= 10) {
+                throw new RejectException("LEAK_GUARD");
+            }
+        } else {
+            String v = node.asText();
+            boolean ok = OPAQUE_FIELDS.contains(field)
+                    ? !masker.looksLikeIdentifier(v) && (masker.isOpaqueId(v) || masker.isClean(v))
+                    : masker.isClean(v);
+            if (!ok) {
                 throw new RejectException("LEAK_GUARD");
             }
         }

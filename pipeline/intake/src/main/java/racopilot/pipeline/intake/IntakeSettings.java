@@ -12,6 +12,11 @@ public class IntakeSettings extends JobSettings {
     public String refDir = "data/landing/ref";
     /** 末尾行が来ないファイルの文脈を消すまでの時間(最後に触ってから。実時間)。 */
     public long fileContextTtlHours = 168;
+    /**
+     * 記録の時刻が、届いた時刻よりこれ以上先なら行を退ける(入力の検証。検知のしきい値ではない)。
+     * 事業者の装置と取り込みの時計のずれとして認める幅。NTP で合わせた装置どうしなら数秒なので、既定は 5分。
+     */
+    public long maxClockAheadSeconds = 300;
     public String groupId = "ra-intake";
     public String transactionalIdPrefix = "ra-intake";
 
@@ -28,6 +33,7 @@ public class IntakeSettings extends JobSettings {
         s.maskKeyFile = str(env, "MASK_KEY_FILE", null);
         s.refDir = str(env, "REF_DIR", s.refDir);
         s.fileContextTtlHours = num(env, "INTAKE_FILE_CONTEXT_TTL_HOURS", s.fileContextTtlHours);
+        s.maxClockAheadSeconds = num(env, "INTAKE_MAX_CLOCK_AHEAD_SECONDS", s.maxClockAheadSeconds);
         s.groupId = str(env, "INTAKE_GROUP_ID", s.groupId);
         s.transactionalIdPrefix = str(env, "INTAKE_TRANSACTIONAL_ID_PREFIX", s.transactionalIdPrefix);
         if (s.maskKeyFile == null) {

@@ -137,6 +137,7 @@ public final class Records {
         Long count = Json.integer(n, "record_count");
         s.settledAmount = Json.decimal(n, "settled_amount");
         s.sourceFile = Json.text(n, "source_file");
+        s.lineNo = Json.integer(n, "line_no");
         Long arrived = Json.instantMs(Json.text(n, "arrived_at"));
         if (s.partnerId == null || dayStartMs(s.usageDate) == null || s.service == null || s.ratingGroup == null
                 || count == null || s.settledAmount == null || arrived == null) {

@@ -133,7 +133,7 @@ class IntakeProcessorTest {
         assertEquals("P01", r.get(0).key);
         assertEquals("{\"partner_id\":\"P01\",\"usage_date\":\"2026-12-11\",\"service\":\"roaming\","
                 + "\"rating_group\":\"roam-voice\",\"record_count\":120,\"settled_amount\":345.60,"
-                + "\"source_file\":\"STL_P01_20261211.csv\",\"arrived_at\":\"" + Json.iso(NOW) + "\"}", r.get(0).value);
+                + "\"source_file\":\"STL_P01_20261211.csv\",\"line_no\":2,\"arrived_at\":\"" + Json.iso(NOW) + "\"}", r.get(0).value);
         JsonNode t = Json.parseOrNull(
                 p.process(Topics.OP_SETTLEMENT, "P01", 3L, "#TRL,STL_P01_20261211.csv,1", store, NOW).get(0).value);
         assertEquals(1, t.get("arrived_count").asLong());
@@ -233,6 +233,117 @@ class IntakeProcessorTest {
         JsonNode bad = Json.parseOrNull(p.process(Topics.OP_LOG, "h", null, base + "event=X msisdn=12345 msg=\"x\"",
                 FileCtxStore.NONE, NOW).get(0).value);
         assertEquals(Masker.REMOVED, bad.get("attrs").get("msisdn").asText());
+    }
+
+    static final String LOG_BASE =
+            "2026-12-11T10:00:01Z host=ocs-chg-01.del.opnet.example ip=10.20.1.10 level=WARN comp=charging ";
+
+    OutRecord logOut(String rest) {
+        List<OutRecord> r = p.process(Topics.OP_LOG, "h", null, LOG_BASE + rest, FileCtxStore.NONE, NOW);
+        assertEquals(1, r.size());
+        return r.get(0);
+    }
+
+    @Test
+    void identifiersInFileAndRecordAttributesAreNotPassedThrough() {
+        // file と record は「そのまま通す」欄だが、識別子に見える値は通さない
+        OutRecord r = logOut("event=RATING_ERROR record=9820054321 file=chg-08.del.opnet.example msg=\"\"");
+        assertEquals(Topics.RA_LOG, r.topic);
+        assertFalse(r.value.contains("9820054321"));
+        assertFalse(r.value.contains("chg-08"));
+        JsonNode a = Json.parseOrNull(r.value).get("attrs");
+        assertEquals(TestData.masker().msisdn("9820054321"), a.get("record").asText());
+        assertEquals(TestData.masker().host("chg-08.del.opnet.example"), a.get("file").asText());
+        // 知らないホスト名、IP、セル ID、短めの数字だけの値も通さない
+        for (String v : new String[] {"db1.internal.corp", "10.9.8.7", "MH-MUM-04512", "98200123", "404200123456789"}) {
+            OutRecord x = logOut("event=RATING_ERROR record=" + v + " file=" + v + " msg=\"x\"");
+            assertFalse(x.value.contains(v), v);
+        }
+        // 本物の形はそのまま
+        JsonNode ok = Json.parseOrNull(logOut("event=RATING_ERROR record=R1261211000003536 file=" + TestData.CSV_FILE
+                + " msg=\"x\"").value).get("attrs");
+        assertEquals("R1261211000003536", ok.get("record").asText());
+        assertEquals(TestData.CSV_FILE, ok.get("file").asText());
+    }
+
+    @Test
+    void anotherSubscribersNumberInTheRecordIdColumnIsRejected() {
+        csv(1, TestData.csvHeader(TestData.CSV_FILE, 123));
+        // 欄がずれて、別の加入者の番号が record_id の欄に入った行
+        for (String id : new String[] {"9820054321", "+919820054321", "404200123456789", "10.12.3.4",
+                "chg-08.del.opnet.example", "MH-MUM-04512"}) {
+            List<OutRecord> r = csv(2, TestData.csv(id, "9820012345", "1.00", "INC-1"));
+            assertEquals(1, r.size(), id);
+            assertEquals(Topics.RA_REJECT, r.get(0).topic, id);
+            assertFalse(r.get(0).value.contains(id), id);
+        }
+        assertEquals("BAD_RECORD_ID", Json.parseOrNull(
+                csv(3, TestData.csv("9820054321", "9820012345", "1.00", "")).get(0).value).get("reason").asText());
+        // 数値の欄に入った電話番号も出さない
+        List<OutRecord> q = csv(4, TestData.csv("R-1", "9820012345", "1.00", "").replace(",2048,", ",9820054321,"));
+        assertEquals(Topics.RA_REJECT, q.get(0).topic);
+        // チャージの ID も同じ
+        List<OutRecord> rc = p.process(Topics.OP_RECHARGE, "k", null, "{\"recharge_id\":\"9820054321\",\"msisdn\":"
+                + "\"9820012345\",\"channel\":\"retail\",\"amount\":10,\"balance_before\":1,\"balance_after\":11,"
+                + "\"timestamp\":\"2026-12-11T09:00:00Z\"}", FileCtxStore.NONE, NOW);
+        assertEquals(Topics.RA_REJECT, rc.get(0).topic);
+    }
+
+    @Test
+    void secretsWithPrefixedNamesAndAuthorizationHeadersAreRemoved() {
+        OutRecord r = logOut("event=HTTP_TRACE msg=\"call failed client_secret=abc123XYZ access_token: xyz789tok "
+                + "db_password=hunter2pw X-Api-Key: k3y-v4lue Authorization: Basic dXNlcjpwYXNzd29yZA== "
+                + "retry with Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig and refresh_token=\\\"rt-555\\\"\"");
+        assertEquals(Topics.RA_LOG, r.topic);
+        for (String clear : new String[] {"abc123XYZ", "xyz789tok", "hunter2pw", "k3y-v4lue", "dXNlcjpwYXNzd29yZA",
+                "eyJhbGciOiJIUzI1NiJ9", "rt-555"}) {
+            assertFalse(r.value.contains(clear), clear);
+        }
+        // 属性の鍵に付いた名前でも消す
+        OutRecord a = logOut("event=VAULT client_secret=abc123XYZ oauth_token=tok-1 msg=\"x\"");
+        assertFalse(a.value.contains("abc123XYZ"));
+        assertFalse(a.value.contains("tok-1"));
+    }
+
+    @Test
+    void cellIdsAndGluedDigitRunsAreTokenisedAnywhere() {
+        OutRecord r = logOut("event=HANDOVER target_cell=MH-MUM-04512 src_imsi=404200123456789 "
+                + "msg=\"handover to MH-MUM-04512 failed, roaming cell XUS-NYC-33781, ref msisdn_9820012345x and id7011122233\"");
+        assertEquals(Topics.RA_LOG, r.topic);
+        JsonNode n = Json.parseOrNull(r.value);
+        assertEquals("CELL_7JQENLK6T53B", n.get("attrs").get("target_cell").asText());
+        assertEquals("IMSI_RPLK5R3BBULH", n.get("attrs").get("src_imsi").asText());
+        for (String clear : new String[] {"MH-MUM-04512", "XUS-NYC-33781", "9820012345", "7011122233", "404200123456789"}) {
+            assertFalse(r.value.contains(clear), clear);
+        }
+        assertTrue(n.get("message").asText().startsWith("handover to CELL_7JQENLK6T53B failed"));
+        // 属性の名前に平文が入っていても出さない
+        OutRecord k = logOut("event=X msisdn_9820012345=1 sub.7011122233=ok msg=\"x\"");
+        assertFalse(k.value.contains("9820012345"));
+        assertFalse(k.value.contains("7011122233"));
+    }
+
+    @Test
+    void recordsDatedAheadOfArrivalAreRejected() {
+        csv(1, TestData.csvHeader(TestData.CSV_FILE, 123)); // created 10:05
+        // ファイルの作成時刻より後に始まった利用は、そのファイルに入るはずがない
+        List<OutRecord> late = csv(2, TestData.csv("R-1", "9820012345", "1.00", "").replace("T10:00:00Z", "T10:05:01Z"));
+        assertEquals("EVENT_TIME_IN_FUTURE", Json.parseOrNull(late.get(0).value).get("reason").asText());
+        List<OutRecord> far = csv(3, TestData.csv("R-2", "9820012345", "1.00", "").replace("2026-12-11T10:00:00Z",
+                "2099-01-01T00:00:00Z"));
+        assertEquals("EVENT_TIME_IN_FUTURE", Json.parseOrNull(far.get(0).value).get("reason").asText());
+        assertEquals(Topics.RA_USAGE, csv(4, TestData.csv("R-3", "9820012345", "1.00", "")).get(0).topic);
+        // 末尾行の件数には、退けた行も入る(届いた行として数える)
+        assertTrue(csv(5, "#TRL," + TestData.CSV_FILE + ",3").get(0).value.contains("\"arrived_count\":3"));
+        // チャージとログは、届いた時刻 + 時計のずれの幅(既定 5分)まで
+        String rc = "{\"recharge_id\":\"RC-1\",\"msisdn\":\"9820012345\",\"channel\":\"retail\",\"amount\":10,"
+                + "\"balance_before\":1,\"balance_after\":11,\"timestamp\":\"%s\"}";
+        assertEquals(Topics.RA_RECHARGE, p.process(Topics.OP_RECHARGE, "k", null,
+                String.format(rc, Json.iso(NOW + 60_000)), FileCtxStore.NONE, NOW).get(0).topic);
+        assertEquals("EVENT_TIME_IN_FUTURE", Json.parseOrNull(p.process(Topics.OP_RECHARGE, "k", null,
+                String.format(rc, Json.iso(NOW + 600_000)), FileCtxStore.NONE, NOW).get(0).value).get("reason").asText());
+        assertEquals(Topics.RA_REJECT, p.process(Topics.OP_LOG, "h", null, LOG_BASE.replace("2026-12-11", "2099-12-11")
+                + "event=X msg=\"x\"", FileCtxStore.NONE, NOW).get(0).topic);
     }
 
     @Test

@@ -212,8 +212,14 @@ class OtherChecksTest {
         return SettleEvent.of(Fixtures.usage(id, "roaming", "roam-voice", start, "60", rated, "T100", "P01"));
     }
 
-    static SettleEvent line(long count, String amount) {
-        return SettleEvent.of(Records.settlement(Fixtures.settlementJson("P01", "2026-12-11", "roam-voice", count, amount)));
+    static SettleEvent line(long lineNo, long count, String amount) {
+        return SettleEvent.of(Records.settlement(
+                Fixtures.settlementJson("P01", "2026-12-11", "roam-voice", count, amount, lineNo)));
+    }
+
+    static SettleEvent closed() {
+        return SettleEvent.closeOf(Records.file(Fixtures.fileJson("STL_P01_20261211.csv", "settlement", null, null,
+                "TRAILER", 2L, 2L, "2026-12-12T02:00:01Z").replace("\"partner_id\":null", "\"partner_id\":\"P01\"")));
     }
 
     @Test
@@ -225,11 +231,11 @@ class OtherChecksTest {
         h.processElement(roam("R3", "2026-12-12T00:00:00Z", "5.00"), 0);
         assertEquals(List.of(), h.extractOutputValues(), "精算の行が来るまでは判定しない");
 
-        h.processElement(line(2, "10.00"), 0);
+        h.processElement(line(2, 2, "10.00"), 0);
         assertEquals(List.of(), h.extractOutputValues(), "件数も金額も合っている");
 
-        // 相手の行が訂正されて、件数が合わなくなった
-        h.processElement(line(3, "15.00"), 0);
+        // 同じ (サービス, rating_group) の行がもう1つある。合計して比べる: 件数が合わなくなった
+        h.processElement(line(3, 1, "5.00"), 0);
         List<FindingUpdate> out = h.extractOutputValues();
         assertEquals(List.of("SETTLEMENT_MISMATCH:open"), controls(out));
         Finding f = out.get(0).finding;
@@ -243,8 +249,9 @@ class OtherChecksTest {
         assertEquals("P01", f.partnerId);
         assertEquals("2026-12-11T00:00:00Z", Fixtures.iso(f.eventMs));
 
-        // 同じ行の再送では何も出ない
-        h.processElement(line(3, "15.00"), 0);
+        // 同じ行(同じファイルの同じ行番号)の再送は足さない
+        h.processElement(line(3, 1, "5.00"), 0);
+        h.processElement(line(2, 2, "10.00"), 0);
         assertEquals(1, h.extractOutputValues().size());
 
         // 遅れていた利用が届いて合う: 解消
@@ -265,10 +272,112 @@ class OtherChecksTest {
     void settlementCountDiffersButAmountEqual() throws Exception {
         var h = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
         h.processElement(roam("R1", "2026-12-11T01:00:00Z", "10.00"), 0);
-        h.processElement(line(2, "10.00"), 0);
+        h.processElement(line(2, 2, "10.00"), 0);
         List<FindingUpdate> out = h.extractOutputValues();
         assertEquals(List.of("SETTLEMENT_MISMATCH:open"), controls(out));
         assertEquals(bd("0.00"), out.get(0).finding.delta);
+        h.close();
+    }
+
+    @Test
+    void settlementLineOmittedByThePartnerIsFlaggedWhenTheFileCloses() throws Exception {
+        var h = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
+        h.processElement(roam("R1", "2026-12-11T01:00:00Z", "5.00"), 0);
+        h.processElement(SettleEvent.of(Fixtures.usage("D1", "roaming", "roam-data", "2026-12-11T02:00:00Z", "1024",
+                "7.00", "T100", "P01")), 0);
+        h.processElement(line(2, 1, "5.00"), 0);
+        assertEquals(List.of(), h.extractOutputValues(), "roam-voice は合っている。roam-data の行はまだ来ていないだけかもしれない");
+
+        // 精算ファイルの末尾行: この相手・この日のファイルは読み終えた。roam-data の行は無かった。
+        assertEquals("P01|2026-12-11", closed().key());
+        h.processElement(closed(), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("SETTLEMENT_MISMATCH:open"), controls(out));
+        Finding f = out.get(0).finding;
+        assertEquals("P01|2026-12-11|roaming|roam-data", f.refId);
+        assertEquals("NO_SETTLEMENT_LINE", f.detail.get("reason"));
+        assertEquals(bd("0.00"), f.expected);
+        assertEquals(bd("7.00"), f.actual);
+        assertEquals(bd("7.00"), f.delta);
+        assertEquals("roam-data", f.ratingGroup);
+        assertEquals("STL_P01_20261211.csv", f.sourceFile);
+
+        // 読み終えたあとに届いた利用も、行が無ければすぐ出る(訂正)
+        h.processElement(SettleEvent.of(Fixtures.usage("D2", "roaming", "roam-data", "2026-12-11T03:00:00Z", "1024",
+                "7.00", "T100", "P01")), 0);
+        assertEquals("SETTLEMENT_MISMATCH:revised", controls(h.extractOutputValues()).get(1));
+        // 行が遅れて届けば解消する(末尾行と行は別のトピックなので、順序は決まっていない)
+        h.processElement(SettleEvent.of(Records.settlement(
+                Fixtures.settlementJson("P01", "2026-12-11", "roam-data", 2, "14.00", 3L))), 0);
+        assertEquals("SETTLEMENT_MISMATCH:resolved", controls(h.extractOutputValues()).get(2));
+        h.close();
+    }
+
+    @Test
+    void alarmUpdateForExpiredStateIsDroppedInsteadOfRestartingFromZero() throws Exception {
+        var h = harness(new AlarmAggregator(new ChecksSettings()), (FindingUpdate u) -> u.alarmId);
+        // アラームの状態が TTL で消えたあとに、訂正や解消だけが遅れて届いた(足し込み先が無い)
+        FindingUpdate open = usageFinding("RATING_MISMATCH", "R1", Fixtures.SUB, "2026-12-11T10:05:00Z", "0.50");
+        h.processElement(Findings.resolved(open.finding, bd("0.50")), 0);
+        h.processElement(Findings.revised(open.finding, bd("0.50")), 0);
+        assertEquals(List.of(), h.extractOutputValues(), "件数 0 のアラームで本来のアラームを上書きしない");
+        h.close();
+    }
+
+    @Test
+    void sequenceWrapsAroundAfterTheLastNumber() throws Exception {
+        var h = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
+        // 6桁の連番。999997 の次に 999998, 999999, 1 が届かず 2 が届く
+        h.processElement(header("USG_x_20261211_999996.csv", 999996, "2026-12-11T10:00:00Z"), 0);
+        h.processElement(header("USG_x_20261211_999997.csv", 999997, "2026-12-11T10:01:00Z"), 0);
+        h.processElement(header("USG_x_20261211_000002.csv", 2, "2026-12-11T10:02:00Z"), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("FILE_SEQUENCE_GAP:open"), controls(out));
+        assertEquals("3", out.get(0).finding.detail.get("missing_count"));
+        assertEquals("999998", out.get(0).finding.detail.get("missing_from"));
+        assertEquals("1", out.get(0).finding.detail.get("missing_to"));
+        // 一巡のあとも、抜けの検査は続く
+        h.processElement(header("USG_x_20261211_000003.csv", 3, "2026-12-11T10:03:00Z"), 0);
+        h.processElement(header("USG_x_20261211_000005.csv", 5, "2026-12-11T10:04:00Z"), 0);
+        out = h.extractOutputValues();
+        assertEquals(List.of("FILE_SEQUENCE_GAP:open", "FILE_SEQUENCE_GAP:open"), controls(out));
+        assertEquals("4", out.get(1).finding.detail.get("missing_from"));
+        // 一巡をまたぐ抜けに、遅れたファイルが届く: 999999 → 前側(999998)と後ろ側(1)に分かれる
+        h.processElement(header("USG_x_20261211_999999.csv", 999999, "2026-12-11T10:05:00Z"), 0);
+        h.processElement(header("USG_x_20261211_000001.csv", 1, "2026-12-11T10:06:00Z"), 0);
+        h.processElement(header("USG_x_20261211_999998.csv", 999998, "2026-12-11T10:07:00Z"), 0);
+        out = h.extractOutputValues();
+        assertEquals(List.of("USG_x_20261211_000005.csv:4-4"), openGaps(out));
+        // 一巡する前の番号が、もっと遅れて届いても、前に進んだとは見なさない
+        h.processElement(header("USG_x_20261211_999990.csv", 999990, "2026-12-11T10:08:00Z"), 0);
+        h.processElement(header("USG_x_20261211_000006.csv", 6, "2026-12-11T10:09:00Z"), 0);
+        assertEquals(List.of("USG_x_20261211_000005.csv:4-4"), openGaps(h.extractOutputValues()));
+        // 抜けなしの一巡(999999 → 1)は何も出さない
+        var h2 = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
+        h2.processElement(header("USG_y_20261211_999999.csv", 999999, "2026-12-11T10:00:00Z"), 0);
+        h2.processElement(header("USG_y_20261211_000001.csv", 1, "2026-12-11T10:01:00Z"), 0);
+        h2.processElement(header("USG_y_20261211_000002.csv", 2, "2026-12-11T10:02:00Z"), 0);
+        assertEquals(List.of(), h2.extractOutputValues());
+        h.close();
+        h2.close();
+    }
+
+    @Test
+    void sequenceResetStartsANewRunAndGapsAreStillFound() throws Exception {
+        var h = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
+        for (int seq = 1; seq <= 40; seq++) {
+            h.processElement(header("USG_x_20261211_" + String.format("%06d", seq) + ".csv", seq, "2026-12-11T10:00:00Z"), 0);
+        }
+        // 装置の連番が振り直された: 次の日のファイルが 1 から始まる
+        h.processElement(header("USG_x_20261212_000001.csv", 1, "2026-12-12T00:01:00Z"), 0);
+        h.processElement(header("USG_x_20261212_000002.csv", 2, "2026-12-12T00:02:00Z"), 0);
+        assertEquals(List.of(), h.extractOutputValues(), "振り直しそのものは抜けではない");
+        // 振り直しのあとも、抜けは見つかる(前は「既に通り過ぎた番号」として全部無視していた)
+        h.processElement(header("USG_x_20261212_000005.csv", 5, "2026-12-12T00:05:00Z"), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("FILE_SEQUENCE_GAP:open"), controls(out));
+        assertEquals("3", out.get(0).finding.detail.get("missing_from"));
+        assertEquals("4", out.get(0).finding.detail.get("missing_to"));
         h.close();
     }
 

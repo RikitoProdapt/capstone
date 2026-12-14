@@ -37,6 +37,38 @@ class ScrubTextTest {
     }
 
     @Test
+    void prefixedSecretNamesAuthorizationSchemesCellIdsAndGluedDigits() {
+        assertEquals("client_secret=[REMOVED] access_token=[REMOVED] db_password=[REMOVED]",
+                m.scrubText("client_secret=abc123 access_token: xyz db_password=\"p w\""));
+        assertEquals("Authorization: Basic [REMOVED]", m.scrubText("Authorization: Basic dXNlcjpwYXNz"));
+        assertEquals("Authorization: Bearer [REMOVED]", m.scrubText("Authorization: Bearer abc.def.ghi"));
+        assertEquals("Authorization: [REMOVED]", m.scrubText("Authorization: 0123456789abcdef"));
+        assertEquals("handover to CELL_7JQENLK6T53B failed", m.scrubText("handover to MH-MUM-04512 failed"));
+        assertEquals("msisdn_98XX-CIRCLE07-SUB_I4LO4P5GFFQEx", m.scrubText("msisdn_9820012345x"));
+        // かけ直しても変わらない(出力の確認に同じ関数を使うため)
+        for (String in : new String[] {"client_secret=abc123 password: x", "Authorization: Bearer abc.def.ghi and Basic "
+                + "dXNlcjpwYXNzd29yZA==", "call +91 98200 12345 via med-gw-01.blr.opnet.example (10.12.3.4) MH-MUM-04512",
+                "imsi 404200123456789 card 4111111111111111 mail a@b.io pan ABCDE1234F"}) {
+            String once = m.scrubText(in);
+            assertEquals(once, m.scrubText(once), in);
+            assertTrue(m.isClean(once));
+            assertFalse(m.isClean(in));
+        }
+    }
+
+    @Test
+    void opaqueIdsMustNotLookLikeIdentifiers() {
+        for (String ok : new String[] {"R1261211000003536", "G1261130000000001", "RCH2611300000001", "R-0001",
+                "USG_med-gw-01_20261211_000123.csv", "STL_AREX1_20261211.csv", "f1.csv"}) {
+            assertTrue(m.isOpaqueId(ok), ok);
+        }
+        for (String bad : new String[] {"9820054321", "+919820054321", "98200-54321", "404200123456789", "1234567",
+                "10.12.3.4", "chg-08.del.opnet.example", "db1.internal.corp", "MH-MUM-04512", "a@b.io", "has space", ""}) {
+            assertFalse(m.isOpaqueId(bad), bad);
+        }
+    }
+
+    @Test
     void harmlessTextIsKept() {
         String s = "file USG_med-gw-01_20261211_000123.csv closed at 2026-12-11T10:00:00Z, 1200 records, code 404";
         assertEquals(s, m.scrubText(s));

@@ -98,6 +98,14 @@ class IntakeLeakIT {
         in.add(new KafkaMsg(Topics.OP_LOG, HOST2, "2026-12-11T10:00:03Z host=" + HOST2 + " ip=192.168.44.17 level=INFO"
                 + " comp=charging event=PARTNER_SYNC partner=P01 status=ok Authorization: Bearer " + SECRETS[2]
                 + " msg=\"sync ok\"", null));
+        // 通す欄に入った識別子、前置きの付いた秘密、本文のセル ID、くっついた数字、属性の名前
+        in.add(new KafkaMsg(Topics.OP_LOG, HOST2, "2026-12-11T10:00:04Z host=" + HOST2 + " ip=192.168.44.17 level=WARN"
+                + " comp=charging event=RATING_ERROR record=" + MSISDNS[1] + " file=" + TestData.HOST + " msg=\"\"", null));
+        in.add(new KafkaMsg(Topics.OP_LOG, HOST2, "2026-12-11T10:00:05Z host=" + HOST2 + " ip=192.168.44.17 level=WARN"
+                + " comp=charging event=HANDOVER target_cell=" + CELL + " client_secret=" + SECRETS[3] + " msisdn_"
+                + MSISDNS[2] + "=1 msg=\"handover to " + CELL + " failed for msisdn_" + MSISDNS[0] + "x; access_token: "
+                + SECRETS[4] + " db_password=" + SECRETS[1] + " Authorization: Basic " + SECRETS[2] + "\"", null));
+        in.add(new KafkaMsg(Topics.OP_USAGE_CSV, TestData.CSV_FILE, TestData.csv(MSISDNS[2], MSISDNS[0], "1.00", "INC-1"), 40L));
         // 精算
         in.add(new KafkaMsg(Topics.OP_SETTLEMENT, "P01", "#HDR,STL_P01_20261211.csv,P01,2026-12-11", 1L));
         in.add(new KafkaMsg(Topics.OP_SETTLEMENT, "P01", "P01,2026-12-11,roaming,roam-voice,10,125.00", 2L));
@@ -118,11 +126,11 @@ class IntakeLeakIT {
         assertEquals(40L, perTopic.get(Topics.RA_USAGE));
         assertEquals(6L, perTopic.get(Topics.EVAL_LABEL), "INC-1 の付いた行は6件");
         assertEquals(6L, perTopic.get(Topics.RA_RECHARGE));
-        assertEquals(3L, perTopic.get(Topics.RA_LOG));
+        assertEquals(5L, perTopic.get(Topics.RA_LOG));
         assertEquals(1L, perTopic.get(Topics.RA_SETTLEMENT));
         assertEquals(6L, perTopic.get(Topics.RA_FILE));
         // CSV 4件(欄の数、record_id に入った電話番号、tariff_id、rating_group)、固定長1、チャージ1、ログ1、精算1
-        assertEquals(8L, perTopic.get(Topics.RA_REJECT));
+        assertEquals(9L, perTopic.get(Topics.RA_REJECT));
 
         List<String> clear = new ArrayList<>(List.of(MSISDNS));
         clear.addAll(List.of(IMSI, IMEI, CELL, "opnet.example", "med-gw-01.blr", "chg-07.del", "10.12.3.4", "10.12.3.99",
@@ -147,11 +155,11 @@ class IntakeLeakIT {
 
         // ログにも平文が無いこと
         Path log = Path.of("target/test-logs/test.log");
-        if (Files.exists(log)) {
-            String text = Files.readString(log).toLowerCase();
-            for (String c : clear) {
-                assertFalse(text.contains(c.toLowerCase()), "平文がログにある");
-            }
+        assertTrue(Files.exists(log), "テスト用のログのファイルが無い(log4j2-test.properties が効いていない)");
+        String text = Files.readString(log).toLowerCase();
+        assertTrue(text.contains("参照表を読んだ"), "ログに何も書かれていない");
+        for (String c : clear) {
+            assertFalse(text.contains(c.toLowerCase()), "平文がログにある");
         }
     }
 }

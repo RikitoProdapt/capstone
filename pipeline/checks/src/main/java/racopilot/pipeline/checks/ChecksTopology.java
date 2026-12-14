@@ -18,7 +18,7 @@ import racopilot.pipeline.common.OutRecord;
  * ra.* ─ Router ─┬─ 利用・チャージ ─ keyBy(sub_token) ─┐
  *                ├─ ra.tariff ─ broadcast ────────────┴─ SubscriberChecks ─┬─ finding
  *                │                                         └─ 相手つきの利用 ─┐
- *                ├─ 精算の行 ───────────────── keyBy(相手・日・…) ─ SettlementChecks ─ finding
+ *                ├─ 精算の行、精算ファイルの末尾行 ── keyBy(相手・日) ─ SettlementChecks ─ finding
  *                ├─ ファイル ── keyBy(流れ + 装置) ─ OriginChecks ─ finding
  *                ├─ ログ ───── keyBy(ne_token) ─── LogChecks ──── finding
  *                └─ 退けた行 ─ keyBy(ファイル) ──── RejectChecks ─ finding
@@ -43,7 +43,8 @@ public final class ChecksTopology {
         DataStream<SettleEvent> settleEvents = subscriber.getSideOutput(SubscriberChecks.PARTNER_USAGE)
                 .map(SettleEvent::of).returns(TypeInformation.of(SettleEvent.class)).name("partner-usage")
                 .union(routed.getSideOutput(Router.SETTLEMENTS)
-                        .map(SettleEvent::of).returns(TypeInformation.of(SettleEvent.class)).name("settlement-lines"));
+                        .map(SettleEvent::of).returns(TypeInformation.of(SettleEvent.class)).name("settlement-lines"),
+                        routed.getSideOutput(Router.SETTLEMENT_CLOSED));
         DataStream<FindingUpdate> settlement = settleEvents
                 .keyBy(SettleEvent::key, Types.STRING)
                 .process(new SmallChecks.SettlementChecks(settings, clock))

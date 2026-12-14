@@ -10,6 +10,7 @@ import racopilot.pipeline.checks.Model.FindingUpdate;
 import racopilot.pipeline.checks.Model.LogEvent;
 import racopilot.pipeline.checks.Model.Recharge;
 import racopilot.pipeline.checks.Model.Reject;
+import racopilot.pipeline.checks.Model.SettleEvent;
 import racopilot.pipeline.checks.Model.SettlementLine;
 import racopilot.pipeline.checks.Model.SubEvent;
 import racopilot.pipeline.checks.Model.TariffVersion;
@@ -30,6 +31,9 @@ public class Router extends ProcessFunction<KafkaMsg, SubEvent> {
     public static final OutputTag<LogEvent> LOGS = new OutputTag<>("logs", TypeInformation.of(LogEvent.class));
     public static final OutputTag<SettlementLine> SETTLEMENTS =
             new OutputTag<>("settlements", TypeInformation.of(SettlementLine.class));
+    /** 精算ファイルの末尾行(その相手・その日のファイルを読み終えた印)。 */
+    public static final OutputTag<SettleEvent> SETTLEMENT_CLOSED =
+            new OutputTag<>("settlement-closed", TypeInformation.of(SettleEvent.class));
     public static final OutputTag<Reject> REJECTS = new OutputTag<>("rejects", TypeInformation.of(Reject.class));
     public static final OutputTag<TariffVersion> TARIFFS =
             new OutputTag<>("tariffs", TypeInformation.of(TariffVersion.class));
@@ -67,6 +71,10 @@ public class Router extends ProcessFunction<KafkaMsg, SubEvent> {
                 FileEvent f = Records.file(m.value);
                 if (ok = f != null) {
                     ctx.output(FILES, f);
+                    SettleEvent close = SettleEvent.closeOf(f);
+                    if (close != null) {
+                        ctx.output(SETTLEMENT_CLOSED, close);
+                    }
                 }
                 break;
             }
@@ -105,8 +113,11 @@ public class Router extends ProcessFunction<KafkaMsg, SubEvent> {
                 break;
         }
         if (!ok) {
+            // 出来事の時刻は、その記録が届いた時刻(Kafka が付けた時刻)。処理した時刻で alarm_id が変わらないようにする。
             long now = clock.nowMs();
-            Finding f = Findings.create(Findings.PARSE_REJECT, refType(m.topic), m.position(), now, now);
+            Long arrived = ctx.timestamp();
+            Finding f = Findings.create(Findings.PARSE_REJECT, refType(m.topic), m.position(),
+                    arrived != null ? arrived : now, now);
             f.stream = m.topic;
             f.detail.put("source", m.topic);
             f.detail.put("reason", "MALFORMED_RA_RECORD");

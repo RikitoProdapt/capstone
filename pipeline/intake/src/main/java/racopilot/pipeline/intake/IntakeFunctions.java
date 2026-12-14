@@ -31,7 +31,7 @@ public final class IntakeFunctions {
         byte[] key = Masker.readKey(Paths.get(s.maskKeyFile));
         RefTables ref = RefTables.load(Paths.get(s.refDir));
         LOG.info("参照表を読んだ: 番号帯 {} 件, セル {} 件", ref.seriesSize(), ref.cellsSize());
-        return new IntakeProcessor(new Masker(key, ref));
+        return new IntakeProcessor(new Masker(key, ref), s.maxClockAheadSeconds * 1000L);
     }
 
     private static void emit(Iterable<OutRecord> records, Collector<OutRecord> out, Counter rejects) {

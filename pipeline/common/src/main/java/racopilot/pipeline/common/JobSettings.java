@@ -30,6 +30,10 @@ public class JobSettings implements Serializable {
         s.checkpointIntervalMs = num(env, "CHECKPOINT_INTERVAL_MS", s.checkpointIntervalMs);
         s.stateBackend = str(env, "STATE_BACKEND", s.stateBackend).toLowerCase();
         s.transactionTimeoutMs = num(env, "KAFKA_TRANSACTION_TIMEOUT_MS", s.transactionTimeoutMs);
+        // トランザクションはチェックポイントの間ずっと開いている。期限が間隔より短いと、確定の前に必ず切れる。
+        if (s.transactionTimeoutMs <= s.checkpointIntervalMs) {
+            throw new IllegalArgumentException("KAFKA_TRANSACTION_TIMEOUT_MS は CHECKPOINT_INTERVAL_MS より長くする");
+        }
         s.restorePath = str(env, "RESTORE_PATH", null);
         return s;
     }

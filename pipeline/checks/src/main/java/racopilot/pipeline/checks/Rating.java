@@ -69,6 +69,12 @@ public final class Rating {
         }
         BigDecimal expected = expectedAmount(u.service, u.ratingGroup, u.quantity, v);
         if (expected == null) {
+            // その (service, rating_group) の料金が文書に無い。
+            // 0円で課金されていれば「zero-rated にしていないのに 0円」(取り決め 5.1 の INVALID_ZERO_RATING)。
+            // 料金表の行の有無で control が変わらないようにする。本来の金額は分からないので delta は null。
+            if (u.ratedAmount != null && u.ratedAmount.signum() == 0) {
+                return new Verdict(INVALID_ZERO_RATING, null, null, "ZERO_CHARGE_NO_RATE_FOR_GROUP", v.docVersion, false);
+            }
             return new Verdict(UNRATED_USAGE, null, null, "NO_RATE_FOR_GROUP", v.docVersion, false);
         }
         if (u.ratedAmount == null) {
