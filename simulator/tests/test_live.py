@@ -1,6 +1,7 @@
 """ずっと動く送り手(opsim.live)と、障害の指示(opsim.inject)。
 
-時計は偽物を使い、Kafka の代わりにメッセージを手元に貯める。確かめるのは送ったメッセージだけ。
+時計は偽物を使い、Kafka の代わりにメッセージを、受け口の代わりにファイルを手元に貯める。
+確かめるのは送ったメッセージと置いたファイルだけ。
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 from opsim import formats as fmt
 from opsim import inject
 from opsim.common import resolve, to_epoch, to_paise
+from opsim.landing import ListInbox
 from opsim.live import Operator, load_world
 from opsim.ocs import create_app
 
@@ -52,6 +54,7 @@ class Run:
             small.out, resolve("data/raw"), resolve("data/derived")
         )
         self.sink = ListSink()
+        self.inbox = ListInbox()
         self.clock = Clock(T0)
         self.state = tmp_path / "state" if state else None
         self.ocs = ocs
@@ -59,7 +62,7 @@ class Run:
         self.op = self.make()
 
     def make(self):
-        return Operator(self.world, self.pattern, self.manifest, self.ocs_seed, self.gt, self.sink,
+        return Operator(self.world, self.pattern, self.manifest, self.ocs_seed, self.gt, self.sink, self.inbox,
                         state_dir=self.state, data_dir=self.small.out, ocs=self.ocs, clock=self.clock, **self.kw)
 
     def advance(self, seconds, step=5):
@@ -82,19 +85,25 @@ class Run:
     # ---- 読み戻し
 
     def files(self) -> list[dict]:
-        by = defaultdict(list)
-        for m in self.sink.msgs:
-            if m["topic"] in ("op.usage.csv", "op.usage.fw"):
-                by[m["key"]].append(m)
+        """受け口に置いた利用ファイル。arrived は置いた時刻(ファイルの時刻)。"""
         out = []
-        for name, ms in by.items():
+        names = set()
+        for it in self.inbox.items:
+            if it["kind"] != "usage":
+                continue
+            name = it["name"]
+            assert name not in names, name  # 同じ名前を2回置かない
+            names.add(name)
+            assert it["sub"] == name.split("_")[1]  # 装置ごとの場所に置く
             kind = "csv" if name.endswith(".csv") else "fw"
-            parsed = [fmt.parse_usage_line(m["value"], kind) for m in sorted(ms, key=lambda m: m["line_no"])]
+            parsed = [fmt.parse_usage_line(line, kind) for line in it["lines"]]
             assert parsed[0][0] == "HEADER" and parsed[-1][0] == "TRAILER", name
-            assert [m["line_no"] for m in sorted(ms, key=lambda m: m["line_no"])] == list(range(1, len(ms) + 1))
             out.append({"name": name, "header": parsed[0][1], "trailer": parsed[-1][1],
-                        "records": [p[1] for p in parsed[1:-1]], "arrived": ms[0]["when"]})
+                        "records": [p[1] for p in parsed[1:-1]], "arrived": it["when"]})
         return out
+
+    def settlement(self) -> list[dict]:
+        return [it for it in self.inbox.items if it["kind"] == "settlement"]
 
     def logs(self, event=None) -> list[dict]:
         out = [fmt.parse_log_line(m["value"]) for m in self.sink.msgs if m["topic"] == "op.log"]
@@ -218,11 +227,12 @@ def test_settlement_arrives_next_day_at_two(small, tmp_path):
     r = Run(small, tmp_path, peak_rate=3.0)
     r.clock.t = to_epoch("2026-12-15T00:00:00Z")
     r.advance(26 * 3600 + 120, step=30)
-    stl = [m for m in r.sink.msgs if m["topic"] == "op.settlement"]
+    stl = r.settlement()
     assert stl
-    assert all(m["when"] >= to_epoch("2026-12-16T02:00:00Z") for m in stl)
-    days = {fmt.parse_settlement_line(m["value"])[1].get("usage_date") for m in stl if m["value"].startswith("#HDR")}
+    assert all(it["when"] >= to_epoch("2026-12-16T02:00:00Z") for it in stl)
+    days = {fmt.parse_settlement_line(it["lines"][0])[1]["usage_date"] for it in stl}
     assert days == {"2026-12-15"}
+    assert {it["name"] for it in stl} == {f"STL_{p.partner_id}_20261215.csv" for p in r.world.partners}
     # 相手先が数えた件数 = こちらに届いた件数(障害がなければ合う)
     ours = defaultdict(int)
     for f in r.files():
@@ -230,10 +240,11 @@ def test_settlement_arrives_next_day_at_two(small, tmp_path):
             if rec["partner_id"] and rec["start_time"].startswith("2026-12-15"):
                 ours[(rec["partner_id"], rec["rating_group"])] += 1
     theirs = {}
-    for m in stl:
-        kind, d = fmt.parse_settlement_line(m["value"])
-        if kind == "LINE":
-            theirs[(d["partner_id"], d["rating_group"])] = d["record_count"]
+    for it in stl:
+        for line in it["lines"]:
+            kind, d = fmt.parse_settlement_line(line)
+            if kind == "LINE":
+                theirs[(d["partner_id"], d["rating_group"])] = d["record_count"]
     assert theirs == dict(ours)
 
 
@@ -296,7 +307,7 @@ def test_partner_gap_unrated_missing_and_settlement(small, tmp_path):
     assert roam and all(rec["rated_amount"] == "" and rec["gt_incident_id"] == iid for rec in roam)
     assert any(x["attrs"]["status"] == "FAILED" for x in r.logs("PARTNER_SYNC"))
     assert r.logs("RATING_ERROR")
-    lines = [fmt.parse_settlement_line(m["value"]) for m in r.sink.msgs if m["topic"] == "op.settlement"]
+    lines = [fmt.parse_settlement_line(line) for it in r.settlement() for line in it["lines"]]
     theirs = sum(d["record_count"] for k, d in lines if k == "LINE" and d["partner_id"] == "SGPX2")
     ours = sum(1 for rec in roam if rec["start_time"].startswith("2026-12-15"))
     assert theirs > ours                                                   # 届かなかった分が精算にだけある
@@ -373,12 +384,10 @@ def test_tariff_release_overcharges_until_rollback(small, tmp_path):
         assert r.op.injections[iid].status == "stopped"
         stop = [x for x in r.labels() if x.get("event") == "stop"][0]
         assert stop["rolled_back_by_system"] is True and stop["counts"]["amount_over"] > 0
-        n = len(r.sink.msgs)
         r.advance(1800)
-        after = [json.loads(json.dumps(m)) for m in r.sink.msgs[n:]]
-        for m in after:
-            if m["topic"] == "op.usage.csv" and not m["value"].startswith("#"):
-                rec = fmt.parse_csv_line(m["value"])[1]
+        r.op.drain()
+        for f in r.files():
+            for rec in f["records"]:
                 if rec["tariff_id"] == tid and to_epoch(rec["start_time"]) > to_epoch(stop["at"]) + 20:
                     assert rec["gt_incident_id"] == ""
 

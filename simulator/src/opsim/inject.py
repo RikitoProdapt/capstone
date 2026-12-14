@@ -7,7 +7,7 @@
     python -m opsim.inject stop INJ-0003                       # all で全部
     python -m opsim.inject report --bootstrap kafka:9092       # 起こしてから何分で見つかったか
 
-指示は状態の置き場(`--state`、`opsim.live` と同じ)の `injections.json` に書く。`opsim.live` が1秒ごとに読み、
+指示は状態の場所(`--state`、`opsim.live` と同じ)の `injections.json` に書く。`opsim.live` が1秒ごとに読み、
 起こしたこと・止めたこと・当たったファイルを評価専用のトピック `eval.label` に書く。
 
 種類(`docs/demo-operator.md` に表):

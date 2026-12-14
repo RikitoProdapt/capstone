@@ -3,7 +3,7 @@
 通信事業者が持っているはずのものを代わりに作る部品。Python パッケージ `opsim`。
 
 - 平文のデータセットを作る(`opsim.generate`)
-- それを Kafka の `op.*` に、出来事の時刻の順に流す(`opsim.emit`)
+- それを出来事の時刻の順に届ける(`opsim.emit`)。利用記録と精算はファイルで受け取る側の受け口に置き、チャージとログは Kafka に流す(`docs/contracts.md` 4.0)
 - 課金システム(OCS)の代わりをする(`opsim.ocs`)
 - その続きを、壁時計の「いま」で作り続ける(`opsim.live`)。デモ中に障害を起こす(`opsim.inject`)。`docs/live-operator.md`
 
@@ -36,11 +36,13 @@ uv run python -m opsim.emit --from 2026-12-10 --speed 600                    # �
 uv run python -m opsim.emit --dry-run data/generated/messages.jsonl --max    # Kafka なし。送るはずのメッセージを書く
 ```
 
-- トピックは `op.usage.csv` `op.usage.fw` `op.recharge` `op.log` `op.settlement`。無ければ作る(`--partitions`、既定3)。
-- キーは、利用と精算がファイル名と partner_id、チャージが msisdn、ログがホスト名。ヘッダ `line_no`(1始まり)。
-- 利用ファイルは `created_utc` の時刻にまとめて流す。精算ファイルは利用日の翌日 02:00 UTC。
+- 利用ファイルは `created_utc` の時刻に、受け口(`--inbox`、既定 `data/runtime/inbox`)の `usage/<装置>/` に置く。
+  精算ファイルは利用日の翌日 02:00 UTC に `settlement/` に置く。隠した名前で書いてから付け替え、ファイルの時刻を
+  その時刻にする。拾って `op.usage.*` `op.settlement` に入れるのは受け取る側の集める係(`racopilot.collector`)。
+- チャージ(`op.recharge`、キー msisdn)とログ(`op.log`、キー ホスト名)は Kafka に流す。無ければトピックを作る
+  (`--partitions`、既定3)。ヘッダ `line_no`(1始まり)。記録の時刻は出来事の時刻。
 - プロデューサは冪等(`enable.idempotence`、`acks=all`)。
-- `--dry-run` の1行: `{"topic","key","headers":{"line_no"},"value","event_time"}`。
+- `--dry-run` は Kafka に送らずメッセージを書く(1行: `{"topic","key","headers":{"line_no"},"value","event_time"}`)。ファイルは受け口に置く。
 - `--topic-prefix` は試験用(ほかの人のトピックを汚さないため)。
 
 OCS の代役:
@@ -77,10 +79,10 @@ uv run python -m opsim.live --dry-run out.jsonl --duration 60                   
 uv run python -m opsim.inject start fraud                                         # 起こす(種類か、場面の名前)
 uv run python -m opsim.inject stop all
 uv run python -m opsim.inject report --bootstrap localhost:9092                   # 何分で見つかったか
-uv run python -m opsim.live --bootstrap <host:port> --max --workers 4 --population 1000000 --suffix a --duration 600 --no-state  # 測定
+uv run python -m opsim.live --flat-rate 20000 --workers 4 --population 1000000 --suffix a --duration 600 --no-state  # 本番の山の量
 ```
 
-中身、障害の種類、`eval.label` に書くものは `docs/live-operator.md`。測定は `docs/scale-test.md`。
+中身、届け方(利用記録と精算はファイルで受け口に置く)、障害の種類、`eval.label` に書くものは `docs/live-operator.md`。
 悪い料金リリースの訓練(以前の `opsim.drill`)は `opsim.inject start tariff` に置き換えた。
 
 ## 何ができるか

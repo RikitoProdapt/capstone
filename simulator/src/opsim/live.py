@@ -4,14 +4,19 @@
     python -m opsim.live --bootstrap 10.0.0.4:29092 --max --workers 4 --population 1000000 \
         --suffix a --duration 600 --no-state                                                  # 測定
 
-`opsim.generate` が作った世界(加入者、装置、料金表、相手先)の続きを、壁時計の「いま」の時刻で作り続けて
-Kafka の `op.*` に送る。世界は manifest の種と倍率から `build_world` で作り直すので、データセットと同じもの。
+`opsim.generate` が作った世界(加入者、装置、料金表、相手先)の続きを、壁時計の「いま」の時刻で作り続ける。
+世界は manifest の種と倍率から `build_world` で作り直すので、データセットと同じもの。
+
+届け方は本物に合わせる(`docs/contracts.md` 4章):
+- 利用記録と精算は、ファイルとして受け取る側の受け口(`--inbox`)に置く(`opsim.landing`)。拾って取り込みに渡すのは
+  受け取る側(`racopilot.collector`)。
+- チャージとログは、1件ずつ Kafka の `op.recharge` `op.log` に流す。
 
 - 量: 1日の波はミラノの集計(`data/derived/milano_pattern.json`)。加入者のクラスタと種類(音声・SMS・データ)
   ごとに、週の中の時間(インド時間)の活動量に比例させる。`--peak-rate` は週でいちばん多い時間の毎秒の件数。
   `--max` は待たずに作れるだけ作る(時刻はすべて「いま」)。
 - 利用記録: 装置ごとに開いたファイルに入れ、区切り(ゲートウェイ10分、ほか60分)が終わるか、1ファイルの件数
-  (`--file-records`、既定200)に達したら閉じる。区切りで閉じたファイルは 20〜90 秒後に届く(データセットと同じ)。
+  (`--file-records`、既定200)に達したら閉じる。区切りで閉じたファイルは 20〜90 秒後に受け口に置く(データセットと同じ)。
   連番と record_id は装置ごとに、データセット(と前回の続き)から通しで振る。
 - 料金: OCS の代役の「いま有効な版」(`--ocs`、10秒ごとに読み直す)で計算する。タリフ文書の料金と違えば
   取りすぎの印を付ける(何の印かは、その料金を変えた障害。データセットのインシデント1の悪い版が有効なままなら
@@ -20,11 +25,11 @@ Kafka の `op.*` に送る。世界は manifest の種と倍率から `build_wor
   少し前にチャージが入り、それとは別に習慣のチャージがある。残高の連続はデータセットからつながる。
 - ログ: ファイルを閉じた記録、料金設定の版の変化(OCS で版が変わったのを見たとき)、相手先との同期(6時間ごと)、
   ふだんの雑音(心拍、資格情報の混ざった行など)。
-- 精算: 相手先ごと・利用日ごとに、相手先が数えた件数と金額を、翌日 02:00 UTC に送る。
-- 障害: `opsim.inject` が状態の置き場に書いた指示を1秒ごとに読み、起こしたり止めたりする。起こしたこと・
+- 精算: 相手先ごと・利用日ごとに、相手先が数えた件数と金額を、翌日 02:00 UTC に受け口に置く。
+- 障害: `opsim.inject` が状態の場所に書いた指示を1秒ごとに読み、起こしたり止めたりする。起こしたこと・
   止めたこと・当たったファイルは評価専用のトピック `eval.label` に書く(検知の側は読まない)。
 
-状態(連番、残高、精算の途中、障害の状態)は `--state` の置き場に10秒ごとに書き、起動し直すと続きから作る。
+状態(連番、残高、精算の途中、障害の状態)は `--state` の場所に10秒ごとに書き、起動し直すと続きから作る。
 """
 
 from __future__ import annotations
@@ -63,12 +68,13 @@ from .common import (
 from .emit import JsonlSink, KafkaSink, ensure_topics
 from .generate import file_lines
 from .incidents import FRAUD_CLUSTER
+from .landing import Inbox
 from .logs import Noise, build_secrets
 from .pattern import HOURS, load_pattern
 from .usage import IST_OFFSET, MIN_GAP, Rec, UFile, draw_quantity
 from .world import NetworkElement, Subscriber, World, build_world
 
-OP_TOPICS = ("op.usage.csv", "op.usage.fw", "op.recharge", "op.log", "op.settlement")
+OP_TOPICS = ("op.recharge", "op.log")  # 1件ずつ流すもの。利用記録と精算はファイルで受け口に置く
 EVAL_TOPIC = "eval.label"
 CONTROL_FILE = "injections.json"
 OCS_REFRESH_S = 10
@@ -251,6 +257,7 @@ class Operator:
         ocs_seed: dict,
         gt: dict,
         sink,
+        inbox,
         *,
         state_dir: Path | None,
         data_dir: Path | None = None,
@@ -266,7 +273,7 @@ class Operator:
         seed: int | None = None,
         clock=time.time,
     ):
-        self.world, self.sink, self.ocs, self.clock = world, sink, ocs, clock
+        self.world, self.sink, self.inbox, self.ocs, self.clock = world, sink, inbox, ocs, clock
         self.state_dir = state_dir
         self.peak_rate = peak_rate
         self.file_records = file_records
@@ -339,7 +346,7 @@ class Operator:
         self.gap_after: dict[str, set[str]] = {}  # 装置 → 次のファイルに連番の飛びとして見える障害
         self.carry = {"usage": 0.0, "habit": 0.0, "noise": 0.0}
         self.fraud_carry: dict[str, float] = {}
-        self.stats = {t: 0 for t in OP_TOPICS + (EVAL_TOPIC,)}
+        self.stats = {t: 0 for t in OP_TOPICS + (EVAL_TOPIC,)} | {"usage_files": 0, "settlement_files": 0}
         self.records = 0
         self.skipped = 0  # 使ったばかりの人しか引けず、作らなかった利用
         self.gen_until: float | None = None
@@ -786,9 +793,8 @@ class Operator:
                 f = q.popleft()
                 if f.lost:
                     continue
-                topic = "op.usage.csv" if f.ne.fmt == "csv" else "op.usage.fw"
-                for n, line in enumerate(file_lines(f), 1):
-                    self.send(max(t, f.due), topic, f.name, n, line)
+                self.inbox.put("usage", f.name, file_lines(f), max(t, f.due), sub=f.ne.label)
+                self.stats["usage_files"] += 1
         while self.timed and self.timed[0][0] <= t:
             when, _, topic, key, line_no, value = heappop(self.timed)
             self.send(when, topic, key, line_no, value)
@@ -821,8 +827,8 @@ class Operator:
             lines = [f"#HDR,{name},{pid},{date}"]
             lines += [f"{pid},{date},roaming,{rg},{c},{money(a)}" for rg, (c, a, _) in sorted(rows.items())]
             lines.append(f"#TRL,{name},{len(rows)}")
-            for n, line in enumerate(lines, 1):
-                self.send(t, "op.settlement", pid, n, line)
+            self.inbox.put("settlement", name, lines, t)
+            self.stats["settlement_files"] += 1
             for inj_id in sorted({i for c in rows.values() for i in c[2]}):
                 self._eval_file(t, inj_id, name)
 
@@ -1095,6 +1101,7 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
             "linger.ms": 50, "batch.size": 1_000_000, "compression.type": "lz4",
             "queue.buffering.max.messages": 2_000_000, "queue.buffering.max.kbytes": 1_048_576,
         })
+    inbox = Inbox(resolve(a.inbox))
     ocs = None
     if a.ocs:
         import httpx
@@ -1102,7 +1109,7 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
         ocs = httpx.Client(base_url=a.ocs, timeout=10)
     state = None if a.no_state else resolve(a.state)
     op = Operator(
-        world, pattern, manifest, ocs_seed, gt, sink, state_dir=state, data_dir=data_dir,
+        world, pattern, manifest, ocs_seed, gt, sink, inbox, state_dir=state, data_dir=data_dir,
         peak_rate=None if (a.max or a.flat_rate) else a.peak_rate / shards, file_records=a.file_records,
         population=a.population,
         suffix=suffix, shard=shard, shards=shards, ocs=ocs, seed=None if a.seed is None else a.seed * 1000 + shard,
@@ -1139,7 +1146,7 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
             op.step(now)
             time.sleep(max(0.0, 0.25 - (time.time() - now)))
         if now - last_report >= a.report_every:
-            msgs = sum(op.stats.values())
+            msgs = sum(v for k, v in op.stats.items() if k in OP_TOPICS)
             dt = now - last_report
             print(json.dumps({
                 "at": ts(int(now)), "shard": shard, "records_per_s": round((op.records - last_records) / dt, 1),
@@ -1170,6 +1177,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--raw", default=os.environ.get("OPSIM_RAW_DIR", "data/raw"))
     ap.add_argument("--derived", default=os.environ.get("OPSIM_DERIVED_DIR", "data/derived"))
     ap.add_argument("--state", default=os.environ.get("OPSIM_LIVE_STATE", "data/runtime/live"))
+    ap.add_argument("--inbox", default=os.environ.get("OPSIM_INBOX", "data/runtime/inbox"),
+                    help="受け取る側の受け口(利用記録と精算のファイルを置く)")
     ap.add_argument("--no-state", action="store_true", help="状態を読まず書かない(測定)")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--peak-rate", type=float, default=float(os.environ.get("OPSIM_PEAK_RATE", "50")),

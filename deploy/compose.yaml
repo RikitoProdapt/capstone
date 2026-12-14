@@ -14,7 +14,7 @@
 #   docker compose -f deploy/compose.yaml exec live python -m opsim.inject start fraud   (docs/live-operator.md)
 #
 # 区画:
-#   clear   平文を扱う。事業者側の代役、intake(マスクする)、文書の取り込み、保管庫、是正の実行
+#   clear   平文を扱う。事業者側の代役、集める係、intake(マスクする)、文書の取り込み、保管庫、是正の実行
 #   masked  マスク済みだけを扱う。検査、置き場、検知、API、画面
 # Kafka は両方の区画から届く。平文の op.* とマスク済みの ra.* をトピックの権限で分けるのは、
 # この構成ではしていない(docs/to-confirm.md「全体の作り」)。
@@ -66,13 +66,10 @@ services:
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      # EXTERNAL は、コンテナの外から入る口(本番相当の量の測定で、別の VM の送り手が使う)。
-      # 既定は VM の中だけ(127.0.0.1)。測定の間だけ KAFKA_EXTERNAL_BIND と KAFKA_EXTERNAL_HOST に VM の私的な IP を渡す
-      # (docs/scale-test.md)。ネットワークの決まり(NSG)で、外からは VNet の中しか届かない。
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://${KAFKA_EXTERNAL_HOST:-localhost}:29092
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
@@ -81,7 +78,6 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_RETENTION_HOURS: 336
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-    ports: ["${KAFKA_EXTERNAL_BIND:-127.0.0.1}:29092:29092"]
     volumes: [kafka:/var/lib/kafka/data]
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
@@ -241,6 +237,20 @@ services:
       REF_DIR: /landing/ref
     volumes: [../data/landing:/landing:ro]
 
+  collector:   # 集める係。通信会社が受け口(data/runtime/inbox。SFTP の受け口に当たる場所)に置いた利用記録と精算の
+               # ファイルを、届いた順に拾って op.* に入れる。拾ったものは data/runtime/collected に移す
+    <<: *services
+    networks: [clear]
+    depends_on: { kafka-topics: { condition: service_completed_successfully } }
+    command: python -m racopilot.collector
+    user: "0"   # 受け口のファイルは置く側(別の利用者)が書く。拾って移すために要る
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      COLLECTOR_INBOX: /inbox
+      COLLECTOR_ARCHIVE: /archive
+      COLLECTOR_KEEP_DAYS: "3"
+    volumes: [../data/runtime/inbox:/inbox, ../data/runtime/collected:/archive]
+
   executor:   # 承認された是正だけを実行する。平文の電話番号を保管庫から引いて、課金システムを呼ぶ
     <<: *services
     networks: [clear]
@@ -334,24 +344,26 @@ services:
     environment: { OPSIM_DATA_DIR: /generated, OPSIM_OCS_DB: /state/ocs_state.sqlite }
     volumes: [../data/generated:/generated:ro, ocs:/state]
 
-  emit:   # 作ったデータセット(過去の14日)を流す。1回流して終わる
+  emit:   # 作ったデータセット(過去の14日)を届ける。1回流して終わる。利用記録と精算は受け口に置き、チャージとログは流す
     build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
     profiles: [jobs]
     restart: "no"
     networks: [clear]
     depends_on: { kafka-topics: { condition: service_completed_successfully } }
-    command: python -m opsim.emit --bootstrap kafka:9092 --data /generated --speed 3600
-    volumes: [../data/generated:/generated:ro]
+    command: python -m opsim.emit --bootstrap kafka:9092 --data /generated --inbox /inbox --speed 3600
+    volumes: [../data/generated:/generated:ro, ../data/runtime/inbox:/inbox]
 
-  live:   # 通信会社の代わり。データセットの続きを、壁時計の「いま」で作り続ける。障害は opsim.inject で起こす
+  live:   # 通信会社の代わり。データセットの続きを、壁時計の「いま」で作り続ける。利用記録と精算は受け口に置き、
+          # チャージとログは流す。障害は opsim.inject で起こす
     build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
     profiles: [live]
     restart: unless-stopped
     networks: [clear]
     depends_on: { kafka-topics: { condition: service_completed_successfully }, ocs: { condition: service_started } }
-    command: python -m opsim.live --bootstrap kafka:9092 --ocs http://ocs:8090 --data /generated --raw /raw --derived /derived --state /state
+    command: python -m opsim.live --bootstrap kafka:9092 --ocs http://ocs:8090 --data /generated --raw /raw --derived /derived --state /state --inbox /inbox
     environment:
       OPSIM_PEAK_RATE: ${OPSIM_PEAK_RATE:-50}   # 週でいちばん多い時間の、毎秒の利用記録の件数
       OPSIM_LIVE_STATE: /state                  # opsim.inject もここを読む
       KAFKA_BOOTSTRAP: kafka:9092
-    volumes: [../data/generated:/generated:ro, ../data/raw:/raw:ro, ../data/derived:/derived:ro, ../data/runtime/live:/state]
+    volumes: [../data/generated:/generated:ro, ../data/raw:/raw:ro, ../data/derived:/derived:ro, ../data/runtime/live:/state,
+              ../data/runtime/inbox:/inbox]

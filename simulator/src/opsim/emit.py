@@ -1,16 +1,17 @@
-"""作ったデータを Kafka の `op.*` に、出来事の時刻の順に流す。
+"""作ったデータセット(過去の14日)を、出来事の時刻の順に届ける。
 
     uv run python -m opsim.emit --bootstrap localhost:9092 [--speed N | --max]
-        [--from <ts>] [--until <ts>] [--dry-run <jsonl>]
+        [--from <ts>] [--until <ts>] [--inbox <dir>] [--dry-run <jsonl>]
 
-- 利用ファイルは `created_utc` の時刻に、1ファイルをまとめて(行の順に)流す。キーはファイル名。
-- チャージは `timestamp`、ログは行頭の時刻。キーは msisdn、ホスト名。
-- 精算ファイルは利用日の翌日 02:00 UTC。キーは partner_id。
-- どのメッセージにも、Kafka の記録の時刻として着地した時刻(上の時刻)を付ける。速く再生しても、
-  届いた時刻は事業者側の時刻のままになる。
-- どのメッセージにもヘッダ `line_no`(元のファイルの中の行番号、1始まり)を付ける。
+届け方は本物に合わせる(`docs/contracts.md` 4章):
+- 利用ファイルは `created_utc` の時刻に、受け取る側の受け口(`--inbox`)に置く(`opsim.landing`)。
+- 精算ファイルは、利用日の翌日 02:00 UTC に受け口に置く。
+- ファイルの時刻(mtime)は、置いた(届いた)その時刻にする。速く再生しても、届いた時刻は事業者側の時刻のまま。
+  拾って `op.usage.*` `op.settlement` に入れるのは受け取る側(`racopilot.collector`)で、ファイルの時刻を届いた時刻にする。
+- チャージは `timestamp`、ログは行頭の時刻に、1件ずつ Kafka の `op.recharge` `op.log` に流す。キーは msisdn、
+  ホスト名。Kafka の記録の時刻を、その時刻にする。ヘッダ `line_no`(元のファイルの中の行番号、1始まり)。
 - `--from` 以上 `--until` 未満だけを流せる(段階に分けて再生するため)。
-- `--dry-run` は Kafka に送らず、送るはずのメッセージをそのまま JSONL に書く。
+- `--dry-run` は Kafka に送らず、送るはずのメッセージをそのまま JSONL に書く(ファイルは受け口に置く)。
 """
 
 from __future__ import annotations
@@ -20,51 +21,41 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import Iterable
 
 from .common import SETTLEMENT_DELAY_S, resolve, to_epoch, ts
+from .landing import Inbox
 
-TOPICS = ("op.usage.csv", "op.usage.fw", "op.recharge", "op.log", "op.settlement")
+TOPICS = ("op.recharge", "op.log")  # 1件ずつ流すもの
 
 
 def _read_lines(path: Path) -> list[str]:
     return path.read_bytes().decode("utf-8").splitlines()
 
 
-def load_batches(data_dir: Path) -> list[tuple[int, int, str, str, list[tuple[int, str]]]]:
-    """→ [(時刻, 並べ替え用の番号, トピック, キー, [(line_no, 値)])] を時刻の順に。"""
+def load_batches(data_dir: Path) -> list[tuple]:
+    """→ [(時刻, 並べ替え用の番号, 届け先, 名前かキー, 行)] を時刻の順に。
+
+    届け先は ("file", 種類, 装置) か ("kafka", トピック)。ファイルの行は文字列の並び、Kafka の行は [(line_no, 値)]。
+    """
     batches = []
     for path in sorted((data_dir / "usage").glob("*/*")):
         lines = _read_lines(path)
-        if path.suffix == ".csv":
-            created = lines[0].split(",")[4]
-            topic = "op.usage.csv"
-        else:
-            created = lines[0][87:107].strip()
-            topic = "op.usage.fw"
-        batches.append((to_epoch(created), 1, topic, path.name, list(enumerate(lines, 1))))
+        created = lines[0].split(",")[4] if path.suffix == ".csv" else lines[0][87:107].strip()
+        batches.append((to_epoch(created), 1, ("file", "usage", path.parent.name), path.name, lines))
     for n, line in enumerate(_read_lines(data_dir / "recharges.jsonl"), 1):
         d = json.loads(line)
-        batches.append((to_epoch(d["timestamp"]), 0, "op.recharge", d["msisdn"], [(n, line)]))
+        batches.append((to_epoch(d["timestamp"]), 0, ("kafka", "op.recharge"), d["msisdn"], [(n, line)]))
     for n, line in enumerate(_read_lines(data_dir / "logs.txt"), 1):
         when, _, rest = line.partition(" ")
         host = rest.split(" ", 1)[0].removeprefix("host=")
-        batches.append((to_epoch(when), 2, "op.log", host, [(n, line)]))
+        batches.append((to_epoch(when), 2, ("kafka", "op.log"), host, [(n, line)]))
     for path in sorted((data_dir / "settlement").glob("STL_*.csv")):
         lines = _read_lines(path)
-        _, _, partner, usage_date = lines[0].split(",")
-        batches.append((to_epoch(usage_date) + SETTLEMENT_DELAY_S, 3, "op.settlement", partner, list(enumerate(lines, 1))))
+        usage_date = lines[0].split(",")[3]
+        batches.append((to_epoch(usage_date) + SETTLEMENT_DELAY_S, 3, ("file", "settlement", ""), path.name, lines))
     batches.sort(key=lambda b: (b[0], b[1], b[3]))
     return batches
-
-
-def messages(batches: Iterable, t_from: int | None, t_until: int | None) -> Iterator[tuple[int, str, str, int, str]]:
-    """→ (時刻, トピック, キー, line_no, 値)"""
-    for when, _, topic, key, lines in batches:
-        if (t_from is not None and when < t_from) or (t_until is not None and when >= t_until):
-            continue
-        for line_no, value in lines:
-            yield when, topic, key, line_no, value
 
 
 def ensure_topics(bootstrap: str, partitions: int, topics: Iterable[str] = TOPICS) -> list[str]:
@@ -146,28 +137,40 @@ class JsonlSink:
         self.f.close()
 
 
-def replay(batches, sink, speed: float | None, t_from: int | None, t_until: int | None, sleep=time.sleep) -> dict:
+def replay(batches, sink, inbox, speed: float | None, t_from: int | None, t_until: int | None, sleep=time.sleep,
+           topic_prefix: str = "") -> dict:
     """speed は「現実の1秒で進めるデータの秒数」。None なら待たない。"""
     first = None
     wall0 = time.monotonic()
     per_topic: dict[str, int] = {}
-    for when, topic, key, line_no, value in messages(batches, t_from, t_until):
+    files = 0
+    for when, _, dest, key, lines in batches:
+        if (t_from is not None and when < t_from) or (t_until is not None and when >= t_until):
+            continue
         if first is None:
             first = when
         if speed:
             wait = (when - first) / speed - (time.monotonic() - wall0)
             if wait > 0:
                 sleep(wait)
-        sink.send(when, topic, key, line_no, value)
-        per_topic[topic] = per_topic.get(topic, 0) + 1
+        if dest[0] == "file":
+            inbox.put(dest[1], key, lines, when, sub=dest[2])
+            files += 1
+            continue
+        topic = topic_prefix + dest[1]
+        for line_no, value in lines:
+            sink.send(when, topic, key, line_no, value)
+            per_topic[topic] = per_topic.get(topic, 0) + 1
     sink.close()
-    return {"sent": sink.sent, "errors": sink.errors, "per_topic": per_topic, "seconds": round(time.monotonic() - wall0, 2)}
+    return {"sent": sink.sent, "errors": sink.errors, "per_topic": per_topic, "files": files,
+            "seconds": round(time.monotonic() - wall0, 2)}
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(description="作ったデータを op.* に流す")
+    ap = argparse.ArgumentParser(description="作ったデータ(過去の14日)を届ける")
     ap.add_argument("--bootstrap", default="localhost:9092")
     ap.add_argument("--data", default="data/generated")
+    ap.add_argument("--inbox", default="data/runtime/inbox", help="受け取る側の受け口(利用記録と精算のファイルを置く)")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--speed", type=float, default=3600.0, help="現実の1秒で進めるデータの秒数(既定 3600 = 1秒で1時間)")
     g.add_argument("--max", action="store_true", help="待たずに流す")
@@ -179,8 +182,6 @@ def main(argv: list[str] | None = None) -> None:
     a = ap.parse_args(argv)
 
     batches = load_batches(resolve(a.data))
-    if a.topic_prefix:
-        batches = [(w, o, a.topic_prefix + t, k, lines) for w, o, t, k, lines in batches]
     t_from = to_epoch(a.t_from) if a.t_from else None
     t_until = to_epoch(a.t_until) if a.t_until else None
     if a.dry_run:
@@ -190,7 +191,8 @@ def main(argv: list[str] | None = None) -> None:
         if created:
             print(f"created topics: {', '.join(created)}", file=sys.stderr)
         sink = KafkaSink(a.bootstrap)
-    result = replay(batches, sink, None if a.max else a.speed, t_from, t_until)
+    result = replay(batches, sink, Inbox(resolve(a.inbox)), None if a.max else a.speed, t_from, t_until,
+                    topic_prefix=a.topic_prefix)
     print(json.dumps(result))
     if result["errors"]:
         sys.exit(1)
