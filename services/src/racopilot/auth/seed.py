@@ -3,6 +3,8 @@
     uv run python -m racopilot.auth.seed            # PG_DSN の先に入れる
 
 パスワードはその場で作り、`.secrets/demo-users.json` に書く(git には入れない)。画面には出さない。
+同じ場所に `demo-fixed-passwords.json`({"user_id": "パスワード"})があれば、そこに書いた利用者だけはその値にする
+(作り直しても変わらないパスワードが要るとき。本人の判断で置く)。
 """
 from __future__ import annotations
 
@@ -67,11 +69,13 @@ def seed_limits(conn) -> None:
 
 def seed_users(conn, secrets_path: str | Path) -> dict[str, str]:
     """利用者を作り、パスワードをファイルに書く。返り値は user_id -> パスワード(呼んだ側は表示しないこと)。"""
+    path = Path(secrets_path)
+    fixed_file = path.with_name("demo-fixed-passwords.json")
+    fixed: dict[str, str] = json.loads(fixed_file.read_text(encoding="utf-8")) if fixed_file.exists() else {}
     passwords: dict[str, str] = {}
     for user_id, name, roles, ents, circle, channel in DEMO_USERS:
-        passwords[user_id] = secrets.token_urlsafe(18)
+        passwords[user_id] = fixed.get(user_id) or secrets.token_urlsafe(18)
         service.create_user(conn, user_id, name, passwords[user_id], list(roles), list(ents), circle, channel)
-    path = Path(secrets_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"users": [
         {"user_id": u, "password": passwords[u], "roles": list(r), "entitlements": list(e),
