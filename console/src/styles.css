@@ -1,7 +1,7 @@
 /* 見た目は console/DESIGN.md に従う。
    土台は黒に近い灰色。面を枠で囲まず、余白と文字の濃淡で区切る。
    energy(光のグラデーション)を出すのは3か所だけ:
-     1. .energy-edge   画面の下端
+     1. .energy-edge   画面の下端(AI が考えている間だけ)
      2. .ask.thinking  copilot が考えている間の入力欄の縁
      3. tr.sweep       新しいインシデントの行に一度だけ
    それ以外は灰色の濃淡と、役割を示す1色だけ。 */
@@ -1011,7 +1011,7 @@ tr.sweep {
   }
 }
 
-/* ---- 画面の下端の光。検知が動いていることを示す。弱く、常に ----
+/* ---- 画面の下端の光。AI が考えている間だけ出て、答えが出たら引く ----
    帯は画面の2倍の幅で、同じ並びを2回くり返す。半分だけ横に流すと継ぎ目なく一巡する。 */
 .energy-edge {
   position: fixed;
@@ -1022,6 +1022,7 @@ tr.sweep {
   overflow: hidden;
   pointer-events: none;
   z-index: 5;
+  opacity: 0;
   transition: opacity 1.2s;
   -webkit-mask-image: linear-gradient(to top, rgb(0 0 0 / 0.5) 0, rgb(0 0 0 / 0.17) 2px, rgb(0 0 0 / 0.04) 32%, transparent 100%);
   mask-image: linear-gradient(to top, rgb(0 0 0 / 0.5) 0, rgb(0 0 0 / 0.17) 2px, rgb(0 0 0 / 0.04) 32%, transparent 100%);
@@ -1034,8 +1035,8 @@ tr.sweep {
   background: linear-gradient(90deg, var(--energy), var(--energy), #34e07f);
   animation: drift 60s linear infinite;
 }
-.energy-edge.off {
-  opacity: 0;
+body.ai-working .energy-edge {
+  opacity: 1;
 }
 @keyframes drift {
   to {

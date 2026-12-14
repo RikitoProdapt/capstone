@@ -51,8 +51,8 @@ export function Shell({ views, current, children }: { views: ViewKey[]; current:
         )}
         {children}
       </main>
-      {/* 検知が動いていることを示す下端の光。サーバーに届かない間は消える。 */}
-      <div className={`energy-edge${reachable ? '' : ' off'}`} aria-hidden="true" />
+      {/* 下端の光。AI が考えている間だけ出る(body.ai-working)。ふだんは出さない。 */}
+      <div className="energy-edge" aria-hidden="true" />
     </div>
   );
 }
