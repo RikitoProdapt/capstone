@@ -7,9 +7,12 @@ YAGNI の原則に従い、現在の目的に対して必要十分な仕事を�
 
 場当たり的な対応ではなく、問題を本質から解決できる方法を考える。継ぎ足し継ぎ足しの実装はごみの積み重ねになる危険性があるため、慎重になる。
 
+CLAUDE.md は、本人の承認なしに書き換えない。変える前に、変える文をそのまま見せて承認を得る。
+
 ## 資料
 - `references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`:課題文の英語原文。
 - `references/instructor-notes.md`:2026-12-11 の講師説明。生の字幕と照合済み。
+- `data/generated` と `data/landing` は git に入れない。`cd simulator && uv run python -m opsim.generate --seed 7` で作る(同じ種からは同じバイト列ができる。元データは `data/raw` の bitext と telco-churn、ミラノは集計済みの `data/derived/milano_pattern.json`)。元データの原本は Azure のストレージ `examplestorage` の `raw` にある。
 
 ## 図の見せ方
 - 図は Mermaid で書き、Mermaid Live Editor の表示専用ページを Chrome のタブで開いて見せる。
