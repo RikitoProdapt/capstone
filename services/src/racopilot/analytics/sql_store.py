@@ -33,7 +33,7 @@ COLUMNS: dict[str, list[tuple[str, str]]] = {
                 ("dims", "j"), ("service", "s"), ("rating_group", "s"), ("tariff_id", "s"), ("ne_token", "s"),
                 ("circle", "s"), ("cell_cluster", "s"), ("partner_id", "s"), ("source_file", "s"),
                 ("event_time", "t"), ("expected", "n"), ("actual", "n"), ("delta", "n"), ("detail", "j"),
-                ("detected_at", "t")],
+                ("detected_at", "t"), ("status", "s"), ("version", "i")],
     "file_event": [("event_id", "s"), ("source_file", "s"), ("stream", "s"), ("ne_token", "s"), ("partner_id", "s"),
                    ("file_seq", "i"), ("kind", "s"), ("declared_count", "i"), ("arrived_count", "i"),
                    ("arrived_at", "t")],
@@ -91,16 +91,44 @@ def coerce(kind: str, value: Any) -> Any:
     return str(value)
 
 
+FINDING_STATUS = {"open": 0, "revised": 1, "resolved": 2}
+
+
+def finding_version(row: Row) -> tuple[str, int]:
+    """finding の状態と、後先を決める数。
+
+    同じ finding_id は出し直される(open → revised → resolved)。後の値が勝つ。Kafka の再送で古い値が
+    後から届いても戻らないよう、後先は届いた順ではなく、detected_at と状態の順で決める。
+    """
+    detail = row.get("detail")
+    if isinstance(detail, str):
+        try:
+            detail = json.loads(detail)
+        except ValueError:
+            detail = {}
+    status = str((detail or {}).get("status") or "open")
+    detected = to_utc_naive(row.get("detected_at")) or to_utc_naive(row.get("event_time")) or datetime(1970, 1, 1)
+    millis = int((detected - datetime(1970, 1, 1)).total_seconds() * 1000)
+    return status, millis * 4 + FINDING_STATUS.get(status, 1)
+
+
 def prepare_rows(table: str, rows: Sequence[Row]) -> tuple[list[str], list[tuple]]:
-    """行を列の順にそろえ、同じ ID は最初の1件だけにする。"""
+    """行を列の順にそろえ、同じ ID は1件だけにする(finding は version の大きいもの、ほかは最初の1件)。"""
     spec = COLUMNS[table]
     key = TABLES[table]
     seen: dict[str, tuple] = {}
     for row in rows:
-        if table == "finding" and isinstance(row.get("dims"), dict):
-            row = {**{d: row["dims"].get(d) for d in FINDING_DIMS}, **row}
         ident = row.get(key)
-        if ident is None or ident in seen:
+        if ident is None:
+            continue
+        if table == "finding":
+            status, version = finding_version(row)
+            dims = row["dims"] if isinstance(row.get("dims"), dict) else {}
+            row = {**{d: dims.get(d) for d in FINDING_DIMS}, **row, "status": status, "version": version}
+            previous = seen.get(str(ident))
+            if previous is not None and previous[-1] > version:
+                continue
+        elif ident in seen:
             continue
         seen[str(ident)] = tuple(coerce(kind, row.get(name)) for name, kind in spec)
     return [name for name, _ in spec], list(seen.values())
@@ -205,6 +233,32 @@ class SqlAnalyticsStore(AnalyticsStore):
             out.setdefault(row["value"], {})[int(row["k"])] = row
         return days, out
 
+    def usage_cube(self, window_end: datetime, window_hours: float,
+                   columns: Sequence[str]) -> tuple[int, list[Row]]:
+        """(過去の日数, 行)。行は、切るカラムすべての値の組み合わせ × 何日前か(k。0 がいま)ごとの
+        件数 n・量 quantity・金額 amount・遅れの合計 lag_sum。detector はこれを1回だけ取り、後は手元で切る。"""
+        end = to_utc_naive(window_end)
+        days = self.history_days(end, window_hours)
+        width = int(round(window_hours * 3600))
+        lower = end - timedelta(seconds=days * DAY + width)
+        names = [self._column(c) for c in columns]
+        inner = "".join(f"coalesce({c}, '') AS {c}, " for c in names)
+        outer = "".join(f"{c}, " for c in names)
+        sql = f"""
+            SELECT {outer}k, count(*) AS n, sum(quantity) AS quantity, sum(amount) AS amount, sum(lag_s) AS lag_sum
+            FROM (
+                SELECT {inner}quantity, coalesce(rated_amount, 0) AS amount,
+                       date_diff('second', start_time, arrived_at) AS lag_s,
+                       CAST(floor(date_diff('second', start_time, ?) / 86400) AS BIGINT) AS k,
+                       date_diff('second', start_time, ?) % 86400 AS within
+                FROM {self._table('usage')}
+                WHERE start_time <= ? AND start_time > ?
+            ) u
+            WHERE within < ?
+            GROUP BY {outer}k
+        """
+        return days, self._run(sql, [end, end, end, lower, width])
+
     @staticmethod
     def _measure(row: Row | None, measure: str) -> float:
         if row is None:
@@ -248,9 +302,10 @@ class SqlAnalyticsStore(AnalyticsStore):
     def _for_subscriber(self, table: str, time_column: str, sub_token: str, start: datetime,
                         end: datetime) -> list[Row]:
         columns = ", ".join(name for name, _ in COLUMNS[table])
+        live = f" AND {self._LIVE}" if table == "finding" else ""
         rows = self._run(
             f"SELECT {columns} FROM {self._table(table)} "
-            f"WHERE sub_token = ? AND {time_column} >= ? AND {time_column} < ? ORDER BY {time_column}",
+            f"WHERE sub_token = ? AND {time_column} >= ? AND {time_column} < ?{live} ORDER BY {time_column}",
             [sub_token, to_utc_naive(start), to_utc_naive(end)])
         return [self._decode(table, r) for r in rows]
 
@@ -315,7 +370,12 @@ class SqlAnalyticsStore(AnalyticsStore):
                 parts.append(f"{column} = ?")
                 params.append(value)
             clauses.append("(" + " AND ".join(parts) + ")")
-        return " OR ".join(clauses), params
+        if not clauses:
+            return "", params
+        return "(" + " OR ".join(clauses) + f") AND {self._LIVE}", params
+
+    # 解消済み(最新の状態が resolved)の finding は、影響にも請求の明細にも数えない
+    _LIVE = "coalesce(status, 'open') <> 'resolved'"
 
     _IMPACT = ("count(DISTINCT sub_token) AS subscribers, "
                "sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS amount_over, "

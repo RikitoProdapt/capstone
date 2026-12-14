@@ -61,8 +61,12 @@ CREATE TABLE IF NOT EXISTS finding (
     actual        DOUBLE,
     delta         DECIMAL(16,2),
     detail        VARCHAR,
-    detected_at   TIMESTAMP
+    detected_at   TIMESTAMP,
+    status        VARCHAR,                   -- detail.status(open / revised / resolved)。同じ finding_id は後の値が勝つ
+    version       BIGINT                     -- 後先を決める数。detected_at(ミリ秒)× 4 + 状態の順(open 0, revised 1, resolved 2)
 );
+ALTER TABLE finding ADD COLUMN IF NOT EXISTS status VARCHAR;
+ALTER TABLE finding ADD COLUMN IF NOT EXISTS version BIGINT;
 CREATE INDEX IF NOT EXISTS finding_time_idx ON finding (event_time);
 CREATE INDEX IF NOT EXISTS finding_sub_idx ON finding (sub_token);
 

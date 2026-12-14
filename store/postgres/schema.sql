@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS session (
 -- 料金表(タリフ文書から取り出したもの)。版ごとに1行。
 CREATE TABLE IF NOT EXISTS tariff (
     tariff_id       text NOT NULL,
-    doc_version     int  NOT NULL,
+    doc_version     text NOT NULL,              -- 文書に書いてあるとおりの版(例: 4.3)。新旧は effective_from で決める
     effective_from  timestamptz NOT NULL,
     name            text NOT NULL,
     circles         text[] NOT NULL DEFAULT '{}',

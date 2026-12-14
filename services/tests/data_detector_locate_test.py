@@ -98,15 +98,15 @@ def test_every_first_cut_ends_at_the_same_place(loaded):
     """切るカラムの順番を変えても、同じ場所は同じ言い方になる。"""
     loaded.insert("usage", synth.window(T, 1.0, "now", keep=synth.lose_data_on("NE_B")))
     slicer = Slicer(loaded, loaded.latest_usage_time())
-    expected = (("ne_token", "NE_B"), ("service", "data"))
+    expected = [(("ne_token", "NE_B"), ("service", "data"))]
     orders = [("format", "circle", "service", "ne_token", "tariff_id", "cell_cluster", "rating_group", "partner_id"),
               ("circle", "service", "ne_token", "tariff_id", "cell_cluster"),
               ("service", "format", "circle", "ne_token", "tariff_id"),
               ("tariff_id", "cell_cluster", "ne_token", "service")]
     for columns in orders:
         assert locate("count", slicer, columns) == expected
-    # 装置のカラムを使えないときは、同じ記録を別のカラムで言う(ここでは cell_cluster 2つに分かれて止まる)
-    assert locate("count", slicer, ("service", "tariff_id")) == (("service", "data"),)
+    # 装置のカラムを使えないときは、使えるカラムで言えるところまで
+    assert locate("count", slicer, ("service", "tariff_id")) == [(("service", "data"),)]
 
 
 def test_observations_grow_then_clear(loaded, pg_dsn):
@@ -156,3 +156,71 @@ def test_needs_two_days_of_history(analytics, pg_dsn):
 
 def test_no_usage_is_a_no_op(analytics, pg_dsn):
     assert on_usage_arrived(analytics, pg_dsn)["window_end"] is None
+
+
+# --- 全体の合計で門前払いにしない ---
+
+def degree_alarms(pg_dsn):
+    with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
+        return conn.execute("SELECT * FROM alarm WHERE side = 'degree' ORDER BY alarm_id").fetchall()
+
+
+def test_hidden_slice_is_located_while_total_stays_in_range(analytics, pg_dsn):
+    """全体はふだんの範囲の中(−1% ほど)。小さな装置 NE_S の data だけが 9 割減っている。"""
+    analytics.insert("usage", synth.history(extra=synth.SMALL))
+    analytics.insert("usage", synth.window(T, 1.0, "now", keep=synth.lose_data_on("NE_S"), extra=synth.SMALL))
+    slicer = Slicer(analytics, analytics.latest_usage_time())
+    total = slicer.total(())["count"]
+    assert min(total.history) < total.now < max(total.history)                  # 全体は範囲の中
+    assert total.now / (sum(total.history) / len(total.history)) > 0.98
+    expected = [(("ne_token", "NE_S"), ("service", "data"))]
+    assert locate("count", slicer) == expected and locate("quantity", slicer) == expected
+
+    on_usage_arrived(analytics, pg_dsn, now=WALL)
+    found = degree_alarms(pg_dsn)
+    by_measure = {a["degree"]["measure"]: a for a in found}
+    assert len(found) == 3 and set(by_measure) == {"count", "quantity", "amount"}   # 測りものごとに1つだけ
+    assert by_measure["count"]["dims"] == {"ne_token": "NE_S", "service": "data"}
+    assert by_measure["quantity"]["dims"] == {"ne_token": "NE_S", "service": "data"}
+    assert by_measure["amount"]["dims"] == {"ne_token": "NE_S", "rating_group": "default"}
+    assert len({a["incident_id"] for a in found}) == 1
+
+
+def test_even_fluctuation_adds_no_spurious_column(loaded, pg_dsn):
+    """全体が均等に動いたときは、どのカラムにも絞らない。"""
+    # ふだんの範囲の中の小さな揺れ(−1.5%): 何も出さない
+    loaded.insert("usage", synth.window(T, 0.985, "now"))
+    assert on_usage_arrived(loaded, pg_dsn, now=WALL)["located"] == [] and degree_alarms(pg_dsn) == []
+
+
+def test_even_shift_outside_range_is_one_alarm_for_the_whole(loaded, pg_dsn):
+    # 範囲の外まで均等に減る(−10%): どの値も自分の範囲の外に出るが、場所は「全体」の1つだけ
+    loaded.insert("usage", synth.window(T, 0.9, "now"))
+    on_usage_arrived(loaded, pg_dsn, now=WALL)
+    found = degree_alarms(pg_dsn)
+    assert {a["degree"]["measure"] for a in found} == {"count", "quantity", "amount"} and len(found) == 3
+    assert all(a["dims"] == {} and a["degree"]["path"] == [] for a in found)
+    assert len({a["incident_id"] for a in found}) == 1
+
+
+def test_two_independent_anomalies_give_two_alarms(loaded, pg_dsn):
+    """装置 NE_B の data が 9 割減り、同じ時間帯にタリフ T2 の音声の金額が3倍になる。"""
+    rows = synth.window(T, 1.0, "now", keep=synth.lose_data_on("NE_B"))
+    for r in rows:
+        if r["tariff_id"] == "T2" and r["service"] == "voice":
+            r["rated_amount"] *= 3
+    loaded.insert("usage", rows)
+    slicer = Slicer(loaded, loaded.latest_usage_time())
+    assert locate("amount", slicer) == [(("ne_token", "NE_B"), ("rating_group", "default")),
+                                        (("service", "voice"), ("tariff_id", "T2"))]
+    assert locate("count", slicer) == [(("ne_token", "NE_B"), ("service", "data"))]
+
+    on_usage_arrived(loaded, pg_dsn, now=WALL)
+    amount = [a for a in degree_alarms(pg_dsn) if a["degree"]["measure"] == "amount"]
+    assert len(amount) == 2
+    by_direction = {a["degree"]["direction"]: a for a in amount}
+    assert by_direction["drop"]["dims"] == {"ne_token": "NE_B", "rating_group": "default"}
+    assert by_direction["rise"]["dims"] == {"service": "voice", "tariff_id": "T2"}
+    assert float(by_direction["rise"]["amount_under"]) == 0                     # 増えた側に取り漏れの見積もりは付けない
+    # 場所が違うので、2つのインシデントに分かれる
+    assert by_direction["drop"]["incident_id"] != by_direction["rise"]["incident_id"]

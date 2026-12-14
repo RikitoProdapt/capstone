@@ -27,7 +27,7 @@ class TariffRejected(Exception):
 @dataclass
 class TariffDoc:
     tariff_id: str
-    doc_version: int                     # 整数にした版(並べ替え用)。書いてあるとおりの版は version_label
+    doc_version: str                     # 文書に書いてあるとおりの版(例: 4.3)。新旧は effective_from で決める
     effective_from: datetime
     name: str
     circles: list[str]
@@ -65,12 +65,6 @@ def _list_field(text: str, labels: str) -> str | None:
             break
         value += " " + line.strip()
     return value
-
-
-def version_number(label: str) -> int:
-    """版を整数にする(業務の置き場の列が整数のため)。`3` → 3、`4.3` → 4003。大小の順は保たれる。"""
-    major, _, minor = label.partition(".")
-    return int(major) * 1000 + int(minor) if minor else int(major)
 
 
 def _split_list(value: str | None) -> list[str]:
@@ -134,7 +128,7 @@ def parse_tariff_text(pages: list[str], source_doc: str) -> TariffDoc:
     if not rates:
         raise TariffRejected("no_rates")
 
-    doc = TariffDoc(tariff_id=tariff_id, doc_version=version_number(version), version_label=version,
+    doc = TariffDoc(tariff_id=tariff_id, doc_version=version, version_label=version,
                     effective_from=effective, name=name,
                     circles=circles, pack_price=float(price) if price is not None else None, rates=rates,
                     zero_rated_groups=zero_rated, source_doc=source_doc, rates_page=rates_page)

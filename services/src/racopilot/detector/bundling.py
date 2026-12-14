@@ -16,7 +16,8 @@
    人が合わせる数字は無い。割合の大きい値(`service=data` など)は、ほとんど全部のアラームが持っていても、
    件数が少ないうちは候補にならない。
 4. **最も意外な共通点から順に取る**: 候補のうち P が最小の組を選び、その値を持つアラームを1つのグループにする。
-   残りのアラームについて 2〜4 を繰り返す。どの組にも入らないアラームは、1件だけのグループになる。
+   残りのアラームについて 2〜4 を繰り返す。どの組にも入らないアラームは、場所がまったく同じものどうし
+   (場所を持たない「全体」のアラームどうしを含む)でグループにし、それ以外は1件だけのグループになる。
 5. **共通点の一覧(signature)**: 選んだ組に、グループの全員が持ち、かつ 3 の条件を満たす組を足す。
    1件だけのグループは、そのアラーム自身の場所(ふだんの割合の小さい順)を signature にする。
 
@@ -152,9 +153,12 @@ def group_alarms(alarms: Sequence[dict[str, Any]], shares: Shares) -> list[tuple
         remaining = [a for a in remaining if pair not in pairs_of(a)]
         signature = [pair] + [p for _, p, _ in _candidates(members, shares, need_all=True) if p != pair]
         groups.append((signature, members))
+    # 共通点でまとまらなかったもの。場所がまったく同じ(「全体」どうしを含む)なら同じグループ、あとは1件ずつ
+    same_place: dict[tuple, list[dict[str, Any]]] = {}
     for alarm in remaining:
-        signature = sorted(pairs_of(alarm), key=lambda p: (shares.share(p), p))
-        groups.append((signature, [alarm]))
+        same_place.setdefault(tuple(sorted(pairs_of(alarm))), []).append(alarm)
+    for place, members in same_place.items():
+        groups.append((sorted(place, key=lambda p: (shares.share(p), p)), members))
     return groups
 
 

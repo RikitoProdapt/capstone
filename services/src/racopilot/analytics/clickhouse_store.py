@@ -4,6 +4,7 @@
 問い合わせは sql_store.py の共通のもの(DuckDB で確かめたもの)をそのまま使い、違いは次だけにしてある。
 - 読むときは `FINAL` を付けて、同じ ID の行を1件に畳む(ReplacingMergeTree)。
 - `?` の引数は clickhouse-connect の `%(pN)s` に書き換える。
+- finding は同じ finding_id で出し直される。`version` の大きい行が残る(ReplacingMergeTree(version) と FINAL)。
 - 挿入は重複を除かずに送る。同じ ID は ClickHouse が後で畳む。返す件数は送った件数。
 """
 from __future__ import annotations

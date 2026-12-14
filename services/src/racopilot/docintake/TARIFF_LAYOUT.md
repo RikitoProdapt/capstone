@@ -51,9 +51,8 @@ roaming  roam-data  KB    10    0.05
 
 ## 4. 取り込んだ後の形
 
-版の扱い: 業務の置き場の `tariff.doc_version` は整数の列なので、`3` は 3、`4.3` は 4003(= 4×1000 + 3)にして入れる。
-`ra.tariff` の `doc_version` も同じ整数。書いてあるとおりの版(`4.3`)は、`tariff_change.version`、条項の ID、
-`document` の題名と出典に使う。
+版の扱い: `tariff.doc_version` と `ra.tariff` の `doc_version` は、文書に書いてあるとおりの文字列(`3`、`4.3`)。
+版の新旧は `effective_from` で決める(版の文字列の大小では決めない)。
 
 - `ra.tariff`(Kafka。キーは tariff_id)と、業務の置き場の `tariff`:docs/contracts.md 5章の形。
   `clauses[].clause_id` は `<tariff_id>-v<書いてあるとおりの版>-<番号>`。

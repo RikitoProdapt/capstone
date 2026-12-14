@@ -56,43 +56,94 @@ def in_range(value: float, history: Sequence[float]) -> bool:
 
 
 class Slicer:
-    """1回の評価の間、置き場への問い合わせを覚えておく。"""
+    """1回の評価の間に使う、いまと過去の集計。
 
-    def __init__(self, store: AnalyticsStore, window_end: datetime, window_hours: float = WINDOW_HOURS):
+    置き場からは、切るカラムすべての組み合わせごとの集計(`usage_cube`)を1回だけ取り、後は手元(numpy)で切る。
+    場所の特定は何百通りもの切り方を試すので、そのたびに置き場へ問い合わせると遅い。
+    加入者数(重複を除いた数)だけは足し合わせられないので、必要な場所について置き場に問い合わせる。
+    """
+
+    def __init__(self, store: AnalyticsStore, window_end: datetime, window_hours: float = WINDOW_HOURS,
+                 columns: Sequence[str] = SLICE_COLUMNS):
+        import numpy as np
+
+        self._np = np
         self.store = store
         self.window_end = window_end
         self.window_hours = window_hours
-        self._totals: dict[Path, dict[str, SliceValue]] = {}
-        self._values: dict[tuple[str, Path], dict[str, dict[str, SliceValue]]] = {}
+        self.columns = tuple(columns)
+        self.days, rows = store.usage_cube(window_end, window_hours, self.columns)
+        self._codes: dict[str, Any] = {}
+        self._names: dict[str, list[str]] = {}
+        self._index: dict[str, dict[str, int]] = {}
+        for column in self.columns:
+            names = sorted({r[column] for r in rows})
+            index = {v: i for i, v in enumerate(names)}
+            self._names[column], self._index[column] = names, index
+            self._codes[column] = np.array([index[r[column]] for r in rows], dtype=np.int64)
+        self._k = np.array([int(r["k"]) for r in rows], dtype=np.int64)
+        self._data = {
+            "count": np.array([float(r["n"]) for r in rows], dtype=np.float64),
+            "quantity": np.array([float(r["quantity"] or 0) for r in rows], dtype=np.float64),
+            "amount": np.array([float(r["amount"] or 0) for r in rows], dtype=np.float64),
+            "lag_sum": np.array([float(r["lag_sum"] or 0) for r in rows], dtype=np.float64),
+        }
+        self._totals: dict[tuple, dict[str, SliceValue]] = {}
+        self._values: dict[tuple, dict[str, dict[str, SliceValue]]] = {}
+
+    def _mask(self, path: Path) -> Any:
+        np = self._np
+        mask = np.ones(len(self._k), dtype=bool)
+        for column, value in path:
+            code = self._index[column].get(value)
+            if code is None:
+                return np.zeros(len(self._k), dtype=bool)
+            mask &= self._codes[column] == code
+        return mask
+
+    def _series(self, mask: Any, value: str = "") -> dict[str, SliceValue]:
+        np = self._np
+        sums = {m: np.bincount(self._k[mask], weights=a[mask], minlength=self.days + 1)[: self.days + 1]
+                for m, a in self._data.items()}
+        out = {}
+        for m, by_day in sums.items():
+            out[m] = SliceValue(value, float(by_day[0]), tuple(float(by_day[k]) for k in range(self.days, 0, -1)))
+        count, lag_sum = sums["count"], sums["lag_sum"]
+        lag = [float(lag_sum[k] / count[k]) if count[k] else 0.0 for k in range(self.days + 1)]
+        out["lag"] = SliceValue(value, lag[0], tuple(lag[k] for k in range(self.days, 0, -1)))
+        out["subscribers"] = SliceValue(value, 0.0, tuple(0.0 for _ in range(self.days)))   # ここでは数えない
+        return out
 
     def total(self, path: Path) -> dict[str, SliceValue]:
         key = tuple(sorted(path))
         if key not in self._totals:
-            if hasattr(self.store, "total_all"):
-                self._totals[key] = self.store.total_all(self.window_end, self.window_hours, key)
-            else:
-                self._totals[key] = {m: self.store.slice_total(m, self.window_end, self.window_hours, key)
-                                     for m in _INTERNAL}
+            self._totals[key] = self._series(self._mask(key))
         return self._totals[key]
 
-    def total_excluding(self, path: Path, exclude: Sequence[Path]) -> dict[str, SliceValue] | None:
-        """path の中で、exclude のどの場所にも当たらない記録の合計。置き場が対応していなければ None。"""
-        if not hasattr(self.store, "total_all"):
-            return None
-        return self.store.total_all(self.window_end, self.window_hours, tuple(sorted(path)),
-                                    exclude=[tuple(sorted(e)) for e in exclude])
+    def total_excluding(self, path: Path, exclude: Sequence[Path]) -> dict[str, SliceValue]:
+        """path の中で、exclude のどの場所にも当たらない記録の合計。"""
+        mask = self._mask(path)
+        for other in exclude:
+            mask &= ~self._mask(other)
+        return self._series(mask)
 
     def values(self, column: str, path: Path) -> dict[str, dict[str, SliceValue]]:
         """測りもの -> 値 -> SliceValue"""
         key = (column, tuple(sorted(path)))
         if key not in self._values:
-            if hasattr(self.store, "slice_all"):
-                data = self.store.slice_all(column, self.window_end, self.window_hours, key[1])
-            else:
-                data = {m: self.store.slice_values(m, column, self.window_end, self.window_hours, key[1])
-                        for m in _INTERNAL}
-            self._values[key] = {m: {v.value: v for v in values} for m, values in data.items()}
+            np = self._np
+            mask = self._mask(key[1])
+            out: dict[str, dict[str, SliceValue]] = {m: {} for m in _INTERNAL}
+            for code in np.unique(self._codes[column][mask]):
+                name = self._names[column][int(code)]
+                for m, series in self._series(mask & (self._codes[column] == code), name).items():
+                    out[m][name] = series
+            self._values[key] = out
         return self._values[key]
+
+    def subscribers(self, path: Path) -> SliceValue:
+        """その場所の加入者数(重複を除く)。置き場に問い合わせる。"""
+        return self.store.slice_total("subscribers", self.window_end, self.window_hours, tuple(sorted(path)))
 
 
 def _remainder(measure: str, total: dict[str, SliceValue], part: dict[str, SliceValue]) -> tuple[float, list[float]]:
@@ -212,7 +263,7 @@ def locate(measure: str, slicer: Slicer, columns: Sequence[str] = SLICE_COLUMNS)
         inside = [k for k in kept if k]
         if inside:
             rest = slicer.total_excluding(path, inside)
-            if rest is not None and len(rest[measure].history) >= 2 and in_range(rest[measure].now,
+            if len(rest[measure].history) >= 2 and in_range(rest[measure].now,
                                                                                 rest[measure].history):
                 continue
         kept.append(path)
@@ -244,8 +295,6 @@ def _canonical(path: Path, slicer: Slicer, columns: Sequence[str]) -> Path:
         return median(series.history) if series and series.history else 0.0
 
     for element in sorted(kept, key=lambda e: (-breadth(e), e)):
-        if len(kept) < 2:
-            break
         without = tuple(e for e in kept if e != element)
         a, b = here["count"], slicer.total(without)["count"]
         if a.now == b.now and a.history == b.history:
@@ -314,7 +363,7 @@ def locate_all(slicer: Slicer, columns: Sequence[str] = SLICE_COLUMNS) -> list[L
                 measure=measure, path=path, now=series.now, usual_median=usual, usual_min=low, usual_max=high,
                 share=_diff(here[share_measure]) / top_diff if top_diff else 0.0,
                 missing_records=max(0.0, -_diff(here["count"])), missing_amount=max(0.0, -_diff(here["amount"])),
-                missing_subscribers=max(0.0, -_diff(here["subscribers"]))))
+                missing_subscribers=max(0.0, -_diff(slicer.subscribers(path)))))
     return found
 
 
@@ -412,9 +461,9 @@ def evaluate(store: AnalyticsStore, pg: Any, *, now: datetime | None = None,
         return {"window_end": None, "ranking": 0, "located": [], "changed": False}
     window_end = aware(window_end)
     now = now or utc_now()
-    slicer = Slicer(store, window_end)
+    slicer = Slicer(store, window_end, columns=columns)
     entries = compute_ranking(slicer, columns)
-    history_days = len(slicer.total(())["count"].history)
+    history_days = slicer.days
     located = locate_all(slicer, columns) if history_days >= 2 else []
     with pg_conn(pg) as conn:
         write_ranking(conn, entries, window_end, now)

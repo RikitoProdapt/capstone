@@ -1,7 +1,9 @@
 # API(`/api/v1`)
 
 `docs/contracts.md` 8章の実装の形。コンソール(`console/`)はこの文書だけを見て作れる。
-実装は `services/src/racopilot/api/`。起動は `uv run python -m racopilot.api`(`services/` で)。
+実装は `services/src/racopilot/api/`。起動は `services/` で次のどちらか(どちらもポート 8080)。
+- `uv run python -m racopilot.local`: API、loader、detector を1つのプロセスで動かす。置き場が DuckDB のときはこちら(DuckDB のファイルに書けるのは1プロセスだけ)。
+- `uv run python -m racopilot.api`: API だけ。置き場が ClickHouse のとき、または読むだけのとき。
 
 ## 1. 共通の決まり
 
@@ -206,7 +208,8 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
               "plan": "PP199", "circle": null, "doc_date": "2026-11-01", "source_ref": "PP199_v2.pdf p.2 §3",
               "score": 0.71}]}
 ```
-- `mode` は `racopilot.search` が返した値(`hybrid`、またはベクトルの索引が使えないときの `keyword`)。
+- 検索は `racopilot.search` の `HybridSearch` 1つだけ。`mode` はそれが返した値(`hybrid`、またはベクトルの索引が使えないときの `keyword`)。
+- `plan` / `circle` で絞ると、その値の文書に加えて、plan / circle を持たない文書(全体に共通のタリフの条項など)も返る。
 - `fraud_note` と `restricted` の文書は、`fraud_investigator` 以外には返らない。索引の結果を、置き場の文書で確かめ直してから返す。
 - `care_agent` には、タリフの条項と、担当の circle の苦情だけが返る。
 - `q` に平文の番号・メールアドレスなどらしいものがあると `422 clear_identifier_in_query`(監査記録に `leakage_blocked`)。
@@ -247,7 +250,8 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
  "proposals": [], "proposal_drafts": []}
 ```
 - `answer` の中の `[cite:ID]` は、必ず `citations` の `id` のどれかに対応する。対応しない引用のある回答は捨てて作り直す。
-  `citations[].type`: `usage_summary|usage|recharge|finding|tariff|tariff_clause|incident|alarm|complaint|fraud_note|tariff_change|traffic|adjustment`。
+  `citations[].type`: `usage_summary|usage_record|recharge|finding|tariff_clause|complaint|incident|fraud_note|alarm|tariff_change|traffic_aggregate|adjustment`
+  (検索で得た文書は、その文書の `kind`)。
   `id`、`type`、`label` は必ずあり、そのほかの項目(`source_ref`、`doc_id`、`ref_id` など)は種類による。
 - `abstained: true`: 根拠が足りない、または役割では答えられないので、答えを控えた(`answer` に理由)。
 - `degraded: true`: LLM を使わずに、記録から決まった形で作った答え。`answer` は「【縮退モード】」で始まる。
@@ -304,8 +308,11 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 - 単発の補償の `required_approvals` は `["approver_ops|approver_finance"]`(どちらか1人)。
 - 上限は `approval_limit` の表(役割 × 提案/承認 × 種類 × 単発/一括。1人あたりと合計)。行が無い組み合わせはできない。
   上限を超える・行が無い → 403。
-- `reconciliation`(突き合わせの結果)は実行のあとに入る。補償では
-  `{"clean", "items_done", "items_failed", "amount_credited", "mismatched", …}`、巻き戻しでは `{"clean", "actual_version", "previous_version"}`。
+- `reconciliation`(突き合わせの結果)は実行のあとに入る。どの種類にも `kind`、`checked_at`、`clean`(食い違いが無い)がある。
+  - 補償: `items_total`、`items_done`、`items_failed`、`amount_requested`、`amount_credited`(金額は文字列)、`mismatched`、
+    `mismatched_sample`、`failed_sample`(トークン。20 件まで)。OCS の記録と1件ずつ比べた結果。
+  - 巻き戻し: `tariff_id`、`expected_version`、`actual_version`、`previous_version`。
+  - 精算の保留: `partner_id`、`usage_date`、`hold_ref`。
 
 ### `GET /adjustments?status=&incident_id=&limit=50&offset=0`
 `{"items": [是正の形], "limit": 50, "offset": 0}`。`care_agent` には自分が出した分だけが返る。
@@ -402,6 +409,27 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 - `time_to_detect_seconds`: アラームの最初の出来事の時刻から、インシデントを開くまで。
 - `all_time` は `last_24h` と同じ形。`security_24h` のキーは `event`(許可)または `event:outcome`。
 
+### `GET /ops/traces/{trace_id}`(契約への追加、`ra_analyst` / `security_admin`)
+`trace_id` は 32 桁の16進(応答の `X-Trace-Id`、エラーの `trace_id`、監査記録の `trace_id`)。
+```json
+{"trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+ "spans": [{"span_id": "00f067aa0ba902b7", "parent": null, "name": "http.request",
+            "started_at": "…", "ended_at": "…", "duration_ms": 412,
+            "attrs": {"method": "POST", "route": "/api/v1/copilot/sessions/{session_id}/messages", "status": 200,
+                      "duration_ms": 412}},
+           {"span_id": "…", "parent": "00f067aa0ba902b7", "name": "copilot.turn", "started_at": "…", "ended_at": "…",
+            "duration_ms": 398, "attrs": {}}],
+ "audit": [{"seq": 41, "at": "…", "actor": "care07", "event": "access_denied", "outcome": "denied",
+            "object_type": "subscriber", "object_id": "…"}],
+ "llm_calls": [{"call_id": 7, "at": "…", "purpose": "copilot_chat", "model": "claude-opus-5-5",
+                "input_tokens": 5200, "output_tokens": 410, "cost_usd": 0.029, "latency_ms": 2100,
+                "outcome": "end_turn"}]}
+```
+- `spans` は始まった順。`name`: `http.request`、`copilot.turn`、`copilot.tool`、`llm.call`、executor の処理など。
+  `parent` は親の `span_id`(リクエストの `traceparent` から来た親は、この一覧に無いことがある)。
+- `attrs` に入るのは、経路のひな型・状態・時間・件数など。リクエストの本文や平文の値は入らない。
+- その trace id の記録が何も無ければ 404。
+
 ## 9. 環境変数
 
 `racopilot.config.Settings` の項目(`PG_DSN`、`VAULT_PG_DSN`、`ANALYTICS_URL`、`QDRANT_URL`、`JWT_KEY_FILE`、`MASK_KEY_FILE`、
@@ -414,6 +442,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 | `CONSOLE_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | CORS で許す origin |
 | `EXECUTOR_MODE` | `inline` | `inline`: API のプロセスの中で実行する。`external`: 通知だけ出し、`python -m racopilot.executor` が実行する |
 | `COPILOT_MODEL` `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `claude-opus-5-5` `medium` `30` | copilot の LLM |
+| `LOCAL_LOADER` | `1` | `racopilot.local` で、`0` にすると loader を動かさない |
 | `DEMO_USERS_FILE` | `.secrets/demo-users.json` | `python -m racopilot.auth.seed` がデモ用の利用者のパスワードを書く先(コミットしない、表示しない) |
 
 `ANTHROPIC_API_KEY` が無いとき、copilot は縮退モードで動く(ほかの API は変わらない)。

@@ -107,3 +107,51 @@ def test_open_store_file(tmp_path):
     store = open_store(f"duckdb:///{path}")
     assert store.count("usage") == 1
     store.close()
+
+
+# --- finding は同じ finding_id の後の値が勝つ。解消済みは数えない ---
+
+def _finding(fid, sub, status, delta, detected_minutes, control="UNRATED_USAGE"):
+    return dict(finding_id=fid, control=control, ref_type="usage", ref_id=f"R-{fid}", sub_token=sub,
+                dims=dict(service="data", rating_group="default", tariff_id="PP199", ne_token="NE_A",
+                          circle="CIRCLE07", cell_cluster="C-118", partner_id=None, source_file="f.csv"),
+                event_time=T0, expected="1.00", actual="1.00", delta=delta,
+                detail={"status": status, "reason": "x"}, detected_at=T0 + timedelta(minutes=detected_minutes))
+
+
+def test_findings_are_latest_wins_and_resolved_ones_do_not_count(analytics):
+    scope = Scope(("UNRATED_USAGE",), {"tariff_id": "PP199"}, T0, T0 + timedelta(minutes=59))
+    hour = (T0, T0 + timedelta(hours=1))
+    opened = [_finding("F1", "S1", "open", -2.0, 1), _finding("F2", "S2", "open", -3.0, 1)]
+    revised = _finding("F1", "S1", "revised", -5.0, 2)
+    resolved = _finding("F1", "S1", "resolved", None, 3)
+
+    assert analytics.insert("finding", opened) == 2
+    assert analytics.impact([scope])["amount_under"] == 5.0 and analytics.impact([scope])["subscribers"] == 2
+
+    assert analytics.insert("finding", [revised]) == 1                      # 金額が変わる
+    assert analytics.count("finding") == 2
+    assert analytics.impact([scope])["amount_under"] == 8.0
+    got = analytics.findings_for_subscriber("S1", *hour)
+    assert len(got) == 1 and got[0]["delta"] == -5.0 and got[0]["detail"]["status"] == "revised"
+    assert got[0]["status"] == "revised"
+
+    assert analytics.insert("finding", [resolved]) == 1                     # 解消
+    assert analytics.count("finding") == 2                                   # 行は残る(履歴として)
+    impact = analytics.impact([scope])
+    assert (impact["subscribers"], impact["findings"], impact["amount_under"]) == (1, 1, 3.0)
+    assert [s["sub_token"] for s in analytics.affected_subscribers([scope])] == ["S2"]
+    assert analytics.findings_for_subscriber("S1", *hour) == []
+
+    # 再送: 古い値が後から届いても、戻らない
+    assert analytics.insert("finding", opened + [revised, resolved]) == 0
+    assert analytics.insert("finding", [revised]) == 0
+    assert analytics.impact([scope])["amount_under"] == 3.0 and analytics.count("finding") == 2
+
+    # 1つの束の中に open → revised → resolved が順に入っていても、順不同でも、最後の状態になる
+    for order in ([0, 1, 2], [2, 0, 1]):
+        seq = [_finding(f"G{order[0]}", "S3", "open", -1.0, 1), _finding(f"G{order[0]}", "S3", "revised", -4.0, 2),
+               _finding(f"G{order[0]}", "S3", "resolved", None, 3)]
+        assert analytics.insert("finding", [seq[i] for i in order]) == 1
+    assert analytics.findings_for_subscriber("S3", *hour) == []
+    assert analytics.impact([scope])["amount_under"] == 3.0

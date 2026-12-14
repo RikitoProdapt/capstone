@@ -17,16 +17,21 @@ FACTORS = (0.97, 1.03, 0.98, 1.02, 0.99, 1.01)          # 6日前 … 昨日
 PER_WINDOW = sum(m[2] for m in MIX) * len(TARIFFS) * 2 * len(NES)      # 4320
 
 
+# 通信量が全体の 2% ほどしかない小さな装置(全体の合計では見えないずれの試験に使う)
+SMALL = {"NE_S": ("CIRCLE03", "csv", 0.1)}
+
+
 def window(end: datetime, factor: float = 1.0, tag: str = "w", keep=None, lag_seconds: int = 30,
-           minutes: int = 60) -> list[dict]:
+           minutes: int = 60, extra: dict | None = None) -> list[dict]:
     """(end − minutes, end] の利用記録。`keep(ne, service, rating_group, tariff, cluster)` は残す割合(既定 1)。"""
     rows = []
-    for ne, (circle, fmt) in NES.items():
+    elements = {ne: (circle, fmt, 1.0) for ne, (circle, fmt) in NES.items()} | (extra or {})
+    for ne, (circle, fmt, scale) in elements.items():
         for cluster in (f"C-{ne[-1]}1", f"C-{ne[-1]}2"):
             for tariff in TARIFFS:
                 for service, group, per_hour, quantity, amount in MIX:
                     share = keep(ne, service, group, tariff, cluster) if keep else 1.0
-                    n = round(per_hour * minutes / 60 * factor * share)
+                    n = round(per_hour * scale * minutes / 60 * factor * share)
                     for j in range(n):
                         start = end - timedelta(seconds=(j + 0.5) * minutes * 60 / n)
                         start = start.replace(microsecond=0)
@@ -41,11 +46,11 @@ def window(end: datetime, factor: float = 1.0, tag: str = "w", keep=None, lag_se
     return rows
 
 
-def history(end: datetime = T) -> list[dict]:
+def history(end: datetime = T, extra: dict | None = None) -> list[dict]:
     """過去6日分の同じ時刻帯と、その前の慣らしの1件(最も古い窓がまるごとデータの範囲に入るように)。"""
     rows = []
     for days_ago, factor in zip(range(6, 0, -1), FACTORS):
-        rows += window(end - timedelta(days=days_ago), factor, tag=f"d{days_ago}")
+        rows += window(end - timedelta(days=days_ago), factor, tag=f"d{days_ago}", extra=extra)
     warmup = window(end - timedelta(days=6, hours=3), 1.0, tag="warm")[:1]
     return warmup + rows
 

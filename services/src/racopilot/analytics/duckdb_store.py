@@ -41,8 +41,10 @@ class DuckDBStore(SqlAnalyticsStore):
         columns, values = prepare_rows(table, rows)
         if not values:
             return 0
+        if table == "finding":
+            return self._insert_findings(columns, values)
         with self._lock:
-            before = self._conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            before = self._conn.execute(f"SELECT count(*) FROM {table}").fetchall()[0][0]
             self._conn.execute("BEGIN")
             try:
                 self._bulk(table, columns, values)
@@ -50,8 +52,33 @@ class DuckDBStore(SqlAnalyticsStore):
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise
-            after = self._conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            after = self._conn.execute(f"SELECT count(*) FROM {table}").fetchall()[0][0]
         return int(after - before)
+
+    def _insert_findings(self, columns: list[str], values: list[tuple]) -> int:
+        """finding は同じ ID の後の値で置き換える(version が大きいものだけ)。入れた・置き換えた件数を返す。
+
+        DuckDB は同じトランザクションの中で「消して同じキーを入れ直す」ことができないので、消すのと入れるのを
+        別のトランザクションにする。間で落ちても、Kafka のオフセットは進んでいないので、同じ束が届き直して入る。
+        """
+        id_at, version_at = columns.index("finding_id"), columns.index("version")
+        with self._lock:
+            known = dict(self._conn.execute(
+                "SELECT finding_id, coalesce(version, -1) FROM finding WHERE finding_id IN (SELECT unnest(?))",
+                [[v[id_at] for v in values]]).fetchall())
+            winners = [v for v in values if v[id_at] not in known or v[version_at] > known[v[id_at]]]
+            replaced = [v[id_at] for v in winners if v[id_at] in known]
+            if replaced:
+                self._conn.execute("DELETE FROM finding WHERE finding_id IN (SELECT unnest(?))", [replaced]).fetchall()
+            if winners:
+                self._conn.execute("BEGIN")
+                try:
+                    self._bulk("finding", columns, winners)
+                    self._conn.execute("COMMIT")
+                except Exception:
+                    self._conn.execute("ROLLBACK")
+                    raise
+        return len(winners)
 
     def _bulk(self, table: str, columns: list[str], values: list[tuple]) -> None:
         """まとめて入れる。numpy の配列を一時的な表として見せて INSERT … SELECT する(1行ずつ渡すより数十倍速い)。"""
@@ -63,11 +90,11 @@ class DuckDBStore(SqlAnalyticsStore):
             for i in range(0, len(values), _CHUNK):
                 chunk = values[i:i + _CHUNK]
                 self._conn.execute(f"INSERT OR IGNORE INTO {table} ({names}) VALUES " + ", ".join([one] * len(chunk)),
-                                   [v for row in chunk for v in row])
+                                   [v for row in chunk for v in row]).fetchall()
             return
         data = {name: np.array([row[i] for row in values], dtype=object) for i, name in enumerate(columns)}
         self._conn.register("incoming_rows", data)
         try:
-            self._conn.execute(f"INSERT OR IGNORE INTO {table} ({names}) SELECT {names} FROM incoming_rows")
+            self._conn.execute(f"INSERT OR IGNORE INTO {table} ({names}) SELECT {names} FROM incoming_rows").fetchall()
         finally:
             self._conn.unregister("incoming_rows")

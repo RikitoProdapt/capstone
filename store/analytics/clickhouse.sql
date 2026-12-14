@@ -1,6 +1,7 @@
 -- 分析用の置き場(本体: ClickHouse)。列は docs/contracts.md 5章の記録と同じ。
 -- 【未検証】この PC には ClickHouse が無いので、この DDL は一度も流していない。
 -- ReplacingMergeTree を ID で並べる。同じ ID の行は後で1件に畳まれる。読む側は FINAL を付ける。
+-- finding は同じ finding_id で出し直される(open → revised → resolved)。version の大きい行が残る。
 -- 文は「;」で区切る。racopilot.analytics.clickhouse_store が1文ずつ流す。
 
 CREATE TABLE IF NOT EXISTS usage (
@@ -59,8 +60,10 @@ CREATE TABLE IF NOT EXISTS finding (
     actual        Nullable(Float64),
     delta         Nullable(Decimal(16,2)),
     detail        String,
-    detected_at   DateTime64(3, 'UTC')
-) ENGINE = ReplacingMergeTree(detected_at) ORDER BY finding_id;
+    detected_at   DateTime64(3, 'UTC'),
+    status        Nullable(String),
+    version       Int64
+) ENGINE = ReplacingMergeTree(version) ORDER BY finding_id;
 
 CREATE TABLE IF NOT EXISTS file_event (
     event_id        String,

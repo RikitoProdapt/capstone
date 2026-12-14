@@ -113,7 +113,7 @@ def test_intake_end_to_end_without_leaks(landing, parts, pg_dsn, vault_dsn, capl
         assert conn.execute("SELECT count(*) AS n FROM subscriber_profile").fetchone()["n"] == 3
 
         tariffs = conn.execute("SELECT * FROM tariff ORDER BY tariff_id, doc_version").fetchall()
-        assert [(t["tariff_id"], t["doc_version"]) for t in tariffs] == [("PP199", 1), ("PP199", 2), ("PP499", 3001)]
+        assert [(t["tariff_id"], t["doc_version"]) for t in tariffs] == [("PP199", "1"), ("PP199", "2"), ("PP499", "3.1")]
         assert tariffs[1]["zero_rated_groups"] == ["zr-social"] and tariffs[0]["zero_rated_groups"] == []
         assert {"service": "data", "rating_group": "default", "unit": "KB", "unit_size": 1024,
                 "price_per_unit": 0.25} in tariffs[1]["rates"]
@@ -156,7 +156,7 @@ def test_intake_end_to_end_without_leaks(landing, parts, pg_dsn, vault_dsn, capl
 
     # Kafka: 古い版から順に、契約の形で
     assert [(t, k, v["doc_version"]) for t, k, v in publisher.messages] == [
-        ("ra.tariff", "PP199", 1), ("ra.tariff", "PP199", 2), ("ra.tariff", "PP499", 3001)]
+        ("ra.tariff", "PP199", "1"), ("ra.tariff", "PP199", "2"), ("ra.tariff", "PP499", "3.1")]
     message = publisher.messages[1][2]
     assert set(message) == {"tariff_id", "doc_version", "effective_from", "name", "circles", "pack_price", "rates",
                             "zero_rated_groups", "source_doc", "clauses"}

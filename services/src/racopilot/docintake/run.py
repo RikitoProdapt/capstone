@@ -96,8 +96,8 @@ def load_tariffs(folder: Path, masker: Masker, pg_dsn: str, publisher: Publisher
         for clause in doc.clauses:
             clause["text"] = masker.scrub_text(clause["text"])
         docs.append(doc)
-    # 同じタリフは古い版から順に出す(圧縮トピックに残るのが最新の版になるように)
-    docs.sort(key=lambda d: (d.tariff_id, d.doc_version))
+    # 同じタリフは、効力の始まりが古い版から順に出す(圧縮トピックに残るのが最新の版になるように)
+    docs.sort(key=lambda d: (d.tariff_id, d.effective_from, d.doc_version))
     for doc in docs:
         with psycopg.connect(pg_dsn) as conn:
             report.tariff_clauses += store_tariff(conn, doc, masker)

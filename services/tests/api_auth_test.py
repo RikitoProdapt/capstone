@@ -251,6 +251,28 @@ def test_api_trace_id_is_accepted_and_returned(env):
     assert r.status_code == 403 and env.audit("access_denied", "denied", "analyst1")[-1]["trace_id"] == "ab" * 16
 
 
+def test_api_ops_trace_returns_spans_audit_and_is_role_gated(env):
+    trace = "ab" * 16
+    tp = {"traceparent": f"00-{trace}-{'cd' * 8}-01"}
+    env.client.get(f"{V1}/subscribers/{S7A}/bill", headers={**env.auth("partner1"), **tp})      # 拒否される
+    env.client.get(f"{V1}/incidents", headers={**env.auth("analyst1"), **tp})
+    out = env.get("analyst1", f"/ops/traces/{trace}")
+    assert out.status_code == 200
+    body = out.json()
+    assert [s["name"] for s in body["spans"]] == ["http.request", "http.request"]
+    first = body["spans"][0]
+    assert first["parent"] == "cd" * 8 and len(first["span_id"]) == 16 and first["duration_ms"] >= 0
+    assert first["attrs"] == {"method": "GET", "route": "/api/v1/subscribers/{sub_token}/bill", "status": 403,
+                              "duration_ms": first["duration_ms"]}
+    assert [(a["event"], a["outcome"], a["actor"]) for a in body["audit"]] == [("access_denied", "denied", "partner1")]
+    assert body["llm_calls"] == [] and S7A not in out.text.replace(S7A, "", 1)
+    assert env.get("secadmin", f"/ops/traces/{trace}").status_code == 200
+    for user in ("care07", "partner1", "ops1", "fraud1"):
+        assert env.get(user, f"/ops/traces/{trace}").status_code == 403
+    assert env.get("analyst1", f"/ops/traces/{'0' * 32}").status_code == 404
+    assert env.get("analyst1", "/ops/traces/not-a-trace").status_code == 422
+
+
 def test_api_cors_allows_console_origin_only(env):
     ok = env.client.options(f"{V1}/incidents", headers={"Origin": "http://localhost:5173",
                                                        "Access-Control-Request-Method": "GET"})
