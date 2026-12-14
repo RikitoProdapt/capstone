@@ -55,14 +55,19 @@ cd capstone-v2
 bash deploy/secrets.sh     # 足りない鍵だけを作る(ある鍵は作り直さない)。要る鍵が増えた時のため、毎回流す
 export KEY_VAULT_URL=https://example-kv.vault.azure.net   # 外部のサービスの鍵のストア(README.md)
 C="docker compose -f deploy/compose.yaml"
+# Kafka の VNET の口と SFTP は、この VM のプライベート IP にだけ開く(deploy/compose.yaml)
+echo "VNET_IP=$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)" > deploy/.env
 # コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次にデプロイする時に移せない)
 mkdir -p data/runtime/live data/runtime/inbox data/runtime/collected
 # 作るのは、1回流すコンポーネント(profile jobs: seed、docintake、emit)と通信会社の代わり(profile live)のイメージも含めて全部。
 # 含めないと、それらだけ古いコードのまま残る。
 # 起こすのは、ふだんのコンポーネントと、live は一度起こしたもの(状態 data/runtime/live が残っているもの)だけ。まだなら起こさない
 # (過去の14日を emit で流し終える前に起こすと、連番が前後するため。deploy/compose.yaml の冒頭)。
+# 送り手を別の VM(sender-vm.sh)に置いたら(SFTP の鍵 data/runtime/sftp/authorized_keys がある)、ここでは送り手を
+# 動かさず、SFTP の受け口を起こす。2か所で送ると、同じ記録が2回届く。
 UP=(up -d)
-if [ -e data/runtime/live/state.json ]; then UP=(--profile live up -d); fi
+if [ -e data/runtime/sftp/authorized_keys ]; then UP=(--profile sender up -d)
+elif [ -e data/runtime/live/state.json ]; then UP=(--profile live up -d); fi
 if ! { $C --profile jobs --profile live build "$@" && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
   tail -40 ~/deploy.log >&2
   exit 1

@@ -37,7 +37,8 @@ class SftpInbox:
     """別の機械の inbox に SFTP で置く(送り手を別の VM で動かすとき)。置き方は Inbox と同じ: 隠した名前で書き、
     ファイルの時刻を届いた時刻にしてから、本当の名前に付け替える(posix-rename。付け替えは一瞬で、途中は見えない)。
 
-    url は sftp://<user>@<host>:<port>/<inbox の場所>。鍵は key_file(パスワードは使わない)。
+    url は sftp://<user>@<host>:<port>/<inbox の場所>。鍵は key_file(パスワードは使わない)。相手の鍵は
+    ~/.ssh/known_hosts で確かめる。
     """
 
     def __init__(self, url: str, key_file: str):
@@ -47,9 +48,16 @@ class SftpInbox:
 
         u = urlparse(url)
         self.root = u.path.rstrip("/") or "."
-        self.transport = paramiko.Transport((u.hostname, u.port or 22))
+        port = u.port or 22
+        # 相手の鍵は known_hosts で確かめる(載っていなければつながない)
+        known = paramiko.HostKeys(os.path.expanduser("~/.ssh/known_hosts"))
+        entry = known.lookup(u.hostname if port == 22 else f"[{u.hostname}]:{port}") or {}
+        if "ssh-ed25519" not in entry:
+            raise SystemExit(f"{u.hostname}:{port} の鍵が ~/.ssh/known_hosts に無い(ssh-keyscan で載せる)")
+        self.transport = paramiko.Transport((u.hostname, port))
         self.transport.use_compression(False)
-        self.transport.connect(username=u.username, pkey=paramiko.Ed25519Key.from_private_key_file(key_file))
+        self.transport.connect(hostkey=entry["ssh-ed25519"], username=u.username,
+                               pkey=paramiko.Ed25519Key.from_private_key_file(os.path.expanduser(key_file)))
         self.sftp = paramiko.SFTPClient.from_transport(self.transport)
         self.made: set[str] = set()
         self.files = 0
