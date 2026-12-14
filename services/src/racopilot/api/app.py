@@ -149,6 +149,10 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
     app = FastAPI(title="racopilot API", version="1", lifespan=lifespan)
     app.state.deps = deps
     app.include_router(build_router(deps))
+
+    @app.get("/health", include_in_schema=False)
+    def _health() -> dict[str, str]:      # 生きているかだけを返す。認証なし。中身は何も返さない
+        return {"status": "ok"}
     _install_error_handlers(app, deps)
     origins = cors_origins or [o.strip() for o in os.environ.get("CONSOLE_ORIGINS", DEFAULT_ORIGINS).split(",")
                                if o.strip()]

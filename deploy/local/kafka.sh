@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# この PC で Kafka を直接起動する(コンテナなし)。使い方: deploy/local/kafka.sh start|stop|reset|topics
+# この PC で Kafka を直接起動する(コンテナなし)。使い方: deploy/local/kafka.sh start|stop|reset|create-topics|topics
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 K=.tools/kafka_2.13-4.4.0
@@ -17,7 +17,7 @@ case "${1:-}" in
     echo $! > "$PIDFILE"
     for _ in $(seq 1 60); do
       if java -cp "$CP" org.apache.kafka.tools.TopicCommand --bootstrap-server localhost:9092 --list >/dev/null 2>&1; then
-        echo "kafka: 起動した"; exit 0
+        "$0" create-topics; echo "kafka: 起動した"; exit 0
       fi
       sleep 2
     done
@@ -27,7 +27,13 @@ case "${1:-}" in
     echo "kafka: 止めた" ;;
   reset)
     "$0" stop; sleep 3; rm -rf data/runtime/kafka; echo "kafka: 保存領域を消した" ;;
+  create-topics)   # 読む側が先に起きても落ちないよう、先に作る。既にあれば何もしない
+    for t in op.usage.csv op.usage.fw op.recharge op.log op.settlement \
+             ra.usage ra.recharge ra.file ra.log ra.settlement ra.reject ra.tariff ra.finding ra.alarm eval.label; do
+      java -cp "$CP" org.apache.kafka.tools.TopicCommand --bootstrap-server localhost:9092 \
+        --create --if-not-exists --topic "$t" --partitions 4 --replication-factor 1 >/dev/null
+    done ;;
   topics)
     java -cp "$CP" org.apache.kafka.tools.TopicCommand --bootstrap-server localhost:9092 --list ;;
-  *) echo "使い方: $0 start|stop|reset|topics" >&2; exit 2 ;;
+  *) echo "使い方: $0 start|stop|reset|create-topics|topics" >&2; exit 2 ;;
 esac
