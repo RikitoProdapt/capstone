@@ -75,6 +75,11 @@ def seed_users(conn, secrets_path: str | Path) -> dict[str, str]:
          "circle": c, "channel": ch} for u, _, r, e, c, ch in DEMO_USERS]}, indent=2), encoding="utf-8")
     try:
         os.chmod(path, 0o600)
+        # compose では root で動かす(.secrets は持ち主しか入れないため)。そのままだとファイルの持ち主が root になり、
+        # 機械の利用者がデモの前に読めない。置き場所のディレクトリの持ち主に渡す
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            owner = path.parent.stat()
+            os.chown(path, owner.st_uid, owner.st_gid)
     except OSError:
         pass
     return passwords
