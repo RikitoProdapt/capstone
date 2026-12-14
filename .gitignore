@@ -1,6 +1,7 @@
 # 公開データの原本(約2.4GB)
 data/raw/
 # 生成物と実行時の状態
+.work/
 data/generated/
 data/landing/
 data/runtime/
