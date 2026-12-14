@@ -1,0 +1,594 @@
+// エンドポイントごとの関数。画面はここだけを呼ぶ。
+// 経路・入力・応答の形は services/src/racopilot/api/routes.py に合わせてある。
+// 応答は normalize* を通して、欠けた値を既定で埋める(画面側で undefined を踏まないため)。
+import { ApiClient } from './client';
+import type {
+  Adjustment,
+  AdjustmentProposal,
+  Alarm,
+  AuditEvent,
+  AuditVerify,
+  Bill,
+  Citation,
+  CopilotReply,
+  CopilotSession,
+  Evidence,
+  Impact,
+  ImpactView,
+  Incident,
+  IncidentDetail,
+  LlmWindow,
+  LoginResponse,
+  Me,
+  OpsMetrics,
+  ProposalNote,
+  Ranking,
+  RankingEntry,
+  RechargeLine,
+  FindingLine,
+  SearchQuery,
+  SearchResponse,
+  TariffChange,
+  UnmaskResult,
+} from './types';
+import { requiredApprovals } from '../lib/logic';
+
+type Raw = Record<string, unknown>;
+
+const obj = (v: unknown): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {});
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : d);
+const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : str(v));
+const num = (v: unknown, d = 0): number => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : d;
+};
+const numOrNull = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : num(v));
+const counts = (v: unknown): Record<string, number> => Object.fromEntries(Object.entries(obj(v)).map(([k, n]) => [k, num(n)]));
+const pairs = (v: unknown) => arr(v).map((p) => ({ column: str(obj(p).column), value: str(obj(p).value) }));
+const enc = encodeURIComponent;
+
+/** 原因の根拠は {kind, strength, text, alarm_ids}、是正の根拠は {type, ref, note}。どちらも同じ型にそろえる。 */
+export function normalizeEvidence(v: unknown): Evidence {
+  if (typeof v === 'string') return { text: v, ref_type: null, ref_id: null, strength: null, alarm_count: 0 };
+  const o = obj(v);
+  const ref = strOrNull(o.ref ?? o.ref_id);
+  return {
+    text: str(o.text ?? o.note) || ref || str(o.kind ?? o.type),
+    ref_type: strOrNull(o.kind ?? o.type ?? o.ref_type),
+    ref_id: ref,
+    strength: numOrNull(o.strength),
+    alarm_count: arr(o.alarm_ids).length,
+  };
+}
+
+export function normalizeImpact(v: unknown): Impact {
+  const o = obj(v);
+  const m = o.measured ? obj(o.measured) : null;
+  const e = o.estimate ? obj(o.estimate) : null;
+  return {
+    subscribers: num(o.subscribers),
+    amount_over: num(o.amount_over),
+    amount_under: num(o.amount_under),
+    estimated: o.estimated === true,
+    by_circle: arr(o.by_circle).map((r) => {
+      const ro = obj(r);
+      return { circle: str(ro.circle), subscribers: num(ro.subscribers), amount_over: num(ro.amount_over), amount_under: num(ro.amount_under) };
+    }),
+    measured: m && { subscribers: num(m.subscribers), amount_over: num(m.amount_over), amount_under: num(m.amount_under), findings: num(m.findings) },
+    estimate: e && { subscribers: num(e.subscribers), amount_under: num(e.amount_under), missing_records: num(e.missing_records), basis: str(e.basis) },
+  };
+}
+
+export function normalizeIncident(v: unknown): Incident {
+  const o = obj(v);
+  // 一覧は top_cause だけ、詳細は causes の全件。
+  const top = o.top_cause ? obj(o.top_cause) : null;
+  const causes = Array.isArray(o.causes) ? o.causes : top ? [top] : [];
+  return {
+    incident_id: str(o.incident_id),
+    status: str(o.status, 'open') as Incident['status'],
+    title: str(o.title),
+    signature: pairs(o.signature),
+    opened_at: str(o.opened_at),
+    first_alarm_at: str(o.first_alarm_at ?? o.opened_at),
+    updated_at: str(o.updated_at),
+    alarm_count: num(o.alarm_count),
+    causes: causes.map((c) => {
+      const co = obj(c);
+      return { cause: str(co.cause), score: num(co.score), evidence: arr(co.evidence).map(normalizeEvidence) };
+    }),
+    impact: normalizeImpact(o.impact),
+    confirmed_cause: strOrNull(o.confirmed_cause),
+    confirmed_by: strOrNull(o.confirmed_by),
+  };
+}
+
+export function normalizeAlarm(v: unknown): Alarm {
+  const o = obj(v);
+  const d = o.degree ? obj(o.degree) : null;
+  return {
+    alarm_id: str(o.alarm_id),
+    side: o.side === 'degree' ? 'degree' : 'definite',
+    control: str(o.control),
+    dims: obj(o.dims) as Alarm['dims'],
+    bucket_start: str(o.bucket_start),
+    count: num(o.count),
+    amount_over: num(o.amount_over),
+    amount_under: num(o.amount_under),
+    subscribers: num(o.subscribers),
+    first_event_time: strOrNull(o.first_event_time),
+    last_event_time: strOrNull(o.last_event_time),
+    first_detected_at: str(o.first_detected_at),
+    updated_at: str(o.updated_at),
+    status: o.status === 'cleared' ? 'cleared' : 'open',
+    sample_refs: arr(o.sample_refs).map((r) => (typeof r === 'string' ? r : str(obj(r).ref_id ?? obj(r).id))),
+    degree: d && {
+      measure: str(d.measure),
+      now: num(d.now),
+      usual_median: num(d.usual_median),
+      usual_min: num(d.usual_min),
+      usual_max: num(d.usual_max),
+      share: num(d.share),
+      path: pairs(d.path),
+      observations: num(d.observations, 1),
+    },
+  };
+}
+
+function normalizeIncidentDetail(v: unknown): IncidentDetail {
+  const r = obj(v);
+  const detail: IncidentDetail = {
+    ...normalizeIncident(r),
+    alarms: arr(r.alarms).map(normalizeAlarm),
+    adjustments: arr(r.adjustments).map((a) => {
+      const ao = obj(a);
+      return {
+        adjustment_id: str(ao.adjustment_id),
+        kind: str(ao.kind, 'credit') as Adjustment['kind'],
+        scope: ao.scope === 'bulk' ? 'bulk' : 'single',
+        status: str(ao.status, 'proposed') as Adjustment['status'],
+        subscriber_count: num(ao.subscriber_count),
+        total_amount: num(ao.total_amount),
+        requested_by: str(ao.requested_by),
+        created_at: str(ao.created_at),
+      };
+    }),
+  };
+  if ('restricted_notes' in r) detail.restricted_notes = strOrNull(r.restricted_notes);
+  return detail;
+}
+
+/** {id, type, label, source_ref?, doc_id?, ref_id?}。id は "usage:REC…" のように種類が頭に付く。 */
+export function normalizeCitation(v: unknown): Citation {
+  const o = obj(v);
+  const id = str(o.id);
+  return {
+    id,
+    kind: str(o.type ?? o.kind, id.split(':')[0] || 'record'),
+    label: str(o.label) || id,
+    source_ref: strOrNull(o.source_ref),
+    ref_id: strOrNull(o.ref_id ?? o.doc_id) ?? (id.includes(':') ? id.slice(id.indexOf(':') + 1) : id || null),
+  };
+}
+
+export function normalizeAdjustment(v: unknown): Adjustment {
+  const o = obj(v);
+  const kind = str(o.kind, 'credit') as Adjustment['kind'];
+  const scope = o.scope === 'bulk' ? 'bulk' : 'single';
+  const status = str(o.status, 'proposed') as Adjustment['status'];
+  const approvals: Adjustment['approvals'] = arr(o.approvals).map((a) => {
+    const ao = obj(a);
+    return {
+      approver: str(ao.approver),
+      role: str(ao.role),
+      decision: ao.decision === 'rejected' ? 'rejected' : 'approved',
+      comment: str(ao.comment),
+      decided_at: str(ao.decided_at),
+    };
+  });
+  const required = arr(o.required_approvals).map((r) => str(r));
+  const required_approvals = required.length ? required : requiredApprovals(kind, scope);
+  const have = new Set(approvals.filter((a) => a.decision === 'approved').map((a) => a.role));
+  const st = obj(o.item_states);
+  return {
+    adjustment_id: str(o.adjustment_id),
+    kind,
+    scope,
+    subscriber_count: num(o.subscriber_count),
+    total_amount: num(o.total_amount),
+    requested_by: str(o.requested_by),
+    approved_by: arr(o.approved_by).map((a) => str(a)),
+    status,
+    incident_id: strOrNull(o.incident_id),
+    reason: str(o.reason),
+    params: obj(o.params),
+    evidence: arr(o.evidence).map(normalizeEvidence),
+    rollback_plan: str(o.rollback_plan),
+    created_at: str(o.created_at),
+    updated_at: str(o.updated_at ?? o.created_at),
+    executed_at: strOrNull(o.executed_at),
+    reconciliation: o.reconciliation ? obj(o.reconciliation) : null,
+    approvals,
+    required_approvals,
+    missing_approvals: Array.isArray(o.missing_approvals)
+      ? o.missing_approvals.map((r) => str(r))
+      : status === 'proposed'
+        ? required_approvals.filter((r) => !r.split('|').some((x) => have.has(x)))
+        : [],
+    item_states: { pending: num(st.pending), done: num(st.done), failed: num(st.failed), reversed: num(st.reversed) },
+    reversal_requested: o.reversal_requested === true,
+  };
+}
+
+function normalizeMe(v: unknown): Me {
+  const o = obj(v);
+  return {
+    user_id: str(o.user_id),
+    display_name: str(o.display_name) || str(o.user_id),
+    roles: arr(o.roles).map((r) => str(r)) as Me['roles'],
+    entitlements: arr(o.entitlements).map((r) => str(r)),
+    circle: strOrNull(o.circle),
+    channel: strOrNull(o.channel),
+  };
+}
+
+function normalizeProposalNote(v: unknown): ProposalNote {
+  const o = obj(v);
+  return {
+    adjustment_id: strOrNull(o.adjustment_id),
+    kind: str(o.kind),
+    scope: str(o.scope),
+    status: strOrNull(o.status),
+    subscriber_count: numOrNull(o.subscriber_count),
+    total_amount: numOrNull(o.total_amount),
+  };
+}
+
+/** TurnResult.as_dict()。trace id は応答のヘッダから取る。 */
+export function normalizeReply(v: unknown, traceId: string | null = null): CopilotReply {
+  const o = obj(v);
+  return {
+    session_id: strOrNull(o.session_id),
+    content: str(o.answer),
+    citations: arr(o.citations).map(normalizeCitation),
+    tool_calls: arr(o.tool_calls).map((t) => ({ name: str(obj(t).name), status: str(obj(t).status, 'ok') })),
+    degraded: o.degraded === true,
+    degraded_reason: strOrNull(o.degraded_reason),
+    abstained: o.abstained === true,
+    blocked: o.blocked === true,
+    proposals: arr(o.proposals).map(normalizeProposalNote),
+    proposal_drafts: arr(o.proposal_drafts).map(normalizeProposalNote),
+    trace_id: traceId,
+  };
+}
+
+const normalizeRecharge = (r: unknown): RechargeLine => {
+  const ro = obj(r);
+  return {
+    recharge_id: str(ro.recharge_id),
+    channel: str(ro.channel),
+    amount: num(ro.amount),
+    balance_before: num(ro.balance_before),
+    balance_after: num(ro.balance_after),
+    ts: str(ro.ts),
+  };
+};
+const normalizeFinding = (f: unknown): FindingLine => {
+  const fo = obj(f);
+  return {
+    finding_id: str(fo.finding_id),
+    control: str(fo.control),
+    ref_type: str(fo.ref_type),
+    ref_id: str(fo.ref_id),
+    event_time: str(fo.event_time),
+    expected: numOrNull(fo.expected),
+    actual: numOrNull(fo.actual),
+    delta: numOrNull(fo.delta),
+  };
+};
+
+export function normalizeBill(v: unknown, subToken: string, rechargesOnly = false): Bill {
+  const o = obj(v);
+  const p = o.period ? obj(o.period) : null;
+  const t = o.totals ? obj(o.totals) : null;
+  return {
+    sub_token: str(o.sub_token, subToken),
+    circle: strOrNull(o.circle),
+    period: p && { from: str(p.from), to: str(p.to) },
+    totals: t && {
+      usage_records: num(t.usage_records),
+      charged_amount: num(t.charged_amount),
+      recharge_count: num(t.recharge_count),
+      recharged_amount: num(t.recharged_amount),
+      findings: num(t.findings),
+      overcharged: num(t.overcharged),
+      undercharged: num(t.undercharged),
+    },
+    usage_summary: arr(o.usage_summary).map((g) => {
+      const go = obj(g);
+      return {
+        service: str(go.service),
+        rating_group: str(go.rating_group),
+        tariff_id: str(go.tariff_id),
+        unit: str(go.unit),
+        count: num(go.count),
+        quantity: num(go.quantity),
+        amount: num(go.amount),
+        unrated: num(go.unrated),
+      };
+    }),
+    usage: arr(o.usage).map((u) => {
+      const uo = obj(u);
+      return {
+        record_id: str(uo.record_id),
+        service: str(uo.service),
+        rating_group: str(uo.rating_group),
+        unit: str(uo.unit),
+        start_time: str(uo.start_time),
+        quantity: num(uo.quantity),
+        tariff_id: str(uo.tariff_id),
+        rated_amount: numOrNull(uo.rated_amount),
+        cell_cluster: strOrNull(uo.cell_cluster),
+      };
+    }),
+    usage_truncated: o.usage_truncated === true,
+    recharges: arr(o.recharges).map(normalizeRecharge),
+    findings: arr(o.findings).map(normalizeFinding),
+    recharges_only: rechargesOnly,
+  };
+}
+
+function normalizeLlm(v: unknown): LlmWindow {
+  const o = obj(v);
+  return {
+    calls: num(o.calls),
+    errors: num(o.errors),
+    error_rate: num(o.error_rate),
+    input_tokens: num(o.input_tokens),
+    output_tokens: num(o.output_tokens),
+    cost_usd: num(o.cost_usd),
+    p50_latency_ms: numOrNull(o.p50_latency_ms),
+    p95_latency_ms: numOrNull(o.p95_latency_ms),
+  };
+}
+
+export function normalizeMetrics(v: unknown): OpsMetrics {
+  const o = obj(v);
+  const api = obj(o.api);
+  const llm = obj(o.llm);
+  const rev = obj(o.revenue);
+  const risk = obj(rev.revenue_at_risk);
+  const rec = obj(rev.leakage_recovered);
+  const ttd = obj(rev.time_to_detect_seconds);
+  return {
+    generated_at: strOrNull(o.generated_at),
+    pipeline: arr(o.pipeline).map((c) => {
+      const co = obj(c);
+      return {
+        component: str(co.component),
+        last_event_time: strOrNull(co.last_event_time),
+        records: num(co.records),
+        errors: num(co.errors),
+        lag_seconds: numOrNull(co.lag_seconds),
+        idle_seconds: numOrNull(co.idle_seconds),
+        error_rate: num(co.error_rate),
+      };
+    }),
+    api: {
+      window_minutes: num(api.window_minutes, 60),
+      requests: num(api.requests),
+      errors_5xx: num(api.errors_5xx),
+      denied: num(api.denied),
+      error_rate: num(api.error_rate),
+      p50_ms: numOrNull(api.p50_ms),
+      p95_ms: numOrNull(api.p95_ms),
+    },
+    llm: {
+      last_24h: normalizeLlm(llm.last_24h),
+      all_time: normalizeLlm(llm.all_time),
+      by_model: arr(llm.by_model).map((m) => {
+        const mo = obj(m);
+        return { model: str(mo.model), calls: num(mo.calls), input_tokens: num(mo.input_tokens), output_tokens: num(mo.output_tokens), cost_usd: num(mo.cost_usd) };
+      }),
+      copilot_turns_24h: num(llm.copilot_turns_24h),
+      degraded_turns_24h: num(llm.degraded_turns_24h),
+    },
+    revenue: {
+      revenue_at_risk: { undercharged: num(risk.undercharged), overcharged: num(risk.overcharged), total: num(risk.total), incidents: num(risk.incidents) },
+      leakage_recovered: {
+        undercharge_stopped: num(rec.undercharge_stopped),
+        incidents: num(rec.incidents),
+        credits_refunded: num(rec.credits_refunded),
+        credited_subscribers: num(rec.credited_subscribers),
+      },
+      incidents_open: num(rev.incidents_open),
+      incidents_by_status: counts(rev.incidents_by_status),
+      time_to_detect_seconds: { incidents: num(ttd.incidents), median: numOrNull(ttd.median), p95: numOrNull(ttd.p95) },
+    },
+    adjustments_by_status: counts(obj(o.adjustments).by_status),
+    security_24h: counts(o.security_24h),
+  };
+}
+
+function normalizeAudit(a: unknown): AuditEvent {
+  const o = obj(a);
+  return {
+    seq: num(o.seq),
+    at: str(o.at),
+    actor: str(o.actor),
+    actor_roles: arr(o.actor_roles).map((r) => str(r)),
+    event: str(o.event),
+    outcome: str(o.outcome, 'allowed') as AuditEvent['outcome'],
+    object_type: strOrNull(o.object_type),
+    object_id: strOrNull(o.object_id),
+    detail: obj(o.detail),
+    trace_id: strOrNull(o.trace_id),
+  };
+}
+
+export function makeApi(c: ApiClient) {
+  return {
+    /** POST /auth/login → {access_token, token_type, expires_at, user} */
+    async login(user_id: string, password: string): Promise<LoginResponse> {
+      const r = obj(await c.request('/auth/login', { method: 'POST', body: { user_id, password } }));
+      const token = str(r.access_token);
+      c.setToken(token);
+      return { token, user: normalizeMe(r.user) };
+    },
+    async logout(): Promise<void> {
+      try {
+        await c.request('/auth/logout', { method: 'POST' });
+      } finally {
+        c.setToken(null);
+      }
+    },
+    async me(): Promise<Me> {
+      return normalizeMe(await c.request('/me'));
+    },
+
+    /** GET /incidents → {items, total, limit, offset}。merged は既定で入らない。 */
+    async incidents(signal?: AbortSignal): Promise<Incident[]> {
+      const r = obj(await c.request('/incidents', { query: { limit: 200 }, signal }));
+      return arr(r.items).map(normalizeIncident);
+    },
+    async incident(id: string, signal?: AbortSignal): Promise<IncidentDetail> {
+      return normalizeIncidentDetail(await c.request(`/incidents/${enc(id)}`, { signal }));
+    },
+    /** GET /incidents/{id}/impact → {stored, live, affected_total, top_subscribers, computed_at} */
+    async impact(id: string, signal?: AbortSignal): Promise<ImpactView> {
+      const r = obj(await c.request(`/incidents/${enc(id)}/impact`, { query: { top: 10 }, signal }));
+      return {
+        stored: normalizeImpact(r.stored),
+        live: r.live ? normalizeImpact(r.live) : null,
+        affected_total: num(r.affected_total),
+        top_subscribers: arr(r.top_subscribers).map((s) => {
+          const so = obj(s);
+          return { sub_token: str(so.sub_token), circle: strOrNull(so.circle), amount_over: num(so.amount_over), amount_under: num(so.amount_under), findings: num(so.findings) };
+        }),
+        computed_at: strOrNull(r.computed_at),
+      };
+    },
+    /** PUT /incidents/{id}/confirm {cause} */
+    async confirmCause(id: string, cause: string): Promise<void> {
+      await c.request(`/incidents/${enc(id)}/confirm`, { method: 'PUT', body: { cause } });
+    },
+
+    /** GET /ranking → {window_end, computed_at, entries[{measure, column_name, value, …, out_of_range}]} */
+    async ranking(signal?: AbortSignal): Promise<Ranking> {
+      const o = obj(await c.request('/ranking', { query: { limit: 500 }, signal }));
+      const entries = arr(o.entries).map((e): RankingEntry => {
+        const eo = obj(e);
+        const now = num(eo.now);
+        return {
+          measure: str(eo.measure),
+          column: str(eo.column_name ?? eo.column),
+          value: str(eo.value),
+          now,
+          usual_median: num(eo.usual_median),
+          usual_min: num(eo.usual_min),
+          usual_max: num(eo.usual_max),
+          diff: num(eo.diff, now - num(eo.usual_median)),
+          share: num(eo.share),
+          out_of_range: typeof eo.out_of_range === 'boolean' ? eo.out_of_range : now > num(eo.usual_max) || now < num(eo.usual_min),
+        };
+      });
+      return { window_end: strOrNull(o.window_end), computed_at: strOrNull(o.computed_at), entries };
+    },
+
+    /** GET /tariffs/changes?days=7 → {days, as_of, changes} */
+    async tariffChanges(days = 7, signal?: AbortSignal): Promise<TariffChange[]> {
+      const r = obj(await c.request('/tariffs/changes', { query: { days }, signal }));
+      return arr(r.changes).map((t) => {
+        const o = obj(t);
+        return {
+          change_id: str(o.change_id),
+          tariff_id: str(o.tariff_id),
+          tariff_name: strOrNull(o.tariff_name),
+          kind: str(o.kind, 'document') as TariffChange['kind'],
+          version: str(o.version),
+          changed_at: str(o.changed_at),
+          source: str(o.source),
+          detail: obj(o.detail),
+        };
+      });
+    },
+
+    async bill(subToken: string, signal?: AbortSignal): Promise<Bill> {
+      return normalizeBill(await c.request(`/subscribers/${enc(subToken)}/bill`, { signal }), subToken);
+    },
+    /** チャージの状況だけ(partner / retail は自分の経路の分だけが返る)。 */
+    async recharges(subToken: string, signal?: AbortSignal): Promise<Bill> {
+      return normalizeBill(await c.request(`/subscribers/${enc(subToken)}/recharges`, { signal }), subToken, true);
+    },
+    /** POST /subscribers/{sub_token}/explain {question?} → copilot の答えと同じ形 + bill */
+    async explain(subToken: string, question: string): Promise<CopilotReply> {
+      const r = await c.requestMeta(`/subscribers/${enc(subToken)}/explain`, { method: 'POST', body: question ? { question } : {} });
+      return normalizeReply(r.data, r.traceId);
+    },
+    /** POST /unmask {token, reason} → {token, kind, value}。応答はサーバーにも残らない。 */
+    async unmask(token: string, reason: string): Promise<UnmaskResult> {
+      const o = obj(await c.request('/unmask', { method: 'POST', body: { token, reason } }));
+      return { kind: strOrNull(o.kind), clear: str(o.value) };
+    },
+
+    async adjustments(signal?: AbortSignal): Promise<Adjustment[]> {
+      const r = obj(await c.request('/adjustments', { query: { limit: 200 }, signal }));
+      return arr(r.items).map(normalizeAdjustment);
+    },
+    async propose(p: AdjustmentProposal): Promise<Adjustment> {
+      return normalizeAdjustment(await c.request('/adjustments', { method: 'POST', body: p }));
+    },
+    /** approve / reject は {comment}、reverse は {reason}(10 文字以上)。 */
+    async decide(id: string, action: 'approve' | 'reject' | 'reverse', comment: string): Promise<void> {
+      const body = action === 'reverse' ? { reason: comment } : { comment };
+      await c.request(`/adjustments/${enc(id)}/${action}`, { method: 'POST', body });
+    },
+
+    async openCopilot(scope_type: 'incident' | 'subscriber', scope_id: string): Promise<CopilotSession> {
+      const o = obj(await c.request('/copilot/sessions', { method: 'POST', body: { scope_type, scope_id } }));
+      return { session_id: str(o.session_id), scope_type, scope_id, llm_available: o.llm_available !== false };
+    },
+    async sendCopilot(sessionId: string, message: string): Promise<CopilotReply> {
+      const r = await c.requestMeta(`/copilot/sessions/${enc(sessionId)}/messages`, { method: 'POST', body: { message } });
+      return normalizeReply(r.data, r.traceId);
+    },
+
+    /** GET /search?q=…&kind=&plan=&circle=&date_from=&date_to= */
+    async search(q: SearchQuery, signal?: AbortSignal): Promise<SearchResponse> {
+      const o = obj(await c.request('/search', { query: { ...q, limit: 20 }, signal }));
+      return {
+        mode: str(o.mode, 'keyword'),
+        results: arr(o.results).map((r) => {
+          const ro = obj(r);
+          return {
+            doc_id: str(ro.doc_id),
+            kind: str(ro.kind),
+            title: str(ro.title),
+            snippet: str(ro.snippet),
+            plan: strOrNull(ro.plan),
+            circle: strOrNull(ro.circle),
+            doc_date: strOrNull(ro.doc_date),
+            source_ref: strOrNull(ro.source_ref),
+            score: numOrNull(ro.score),
+          };
+        }),
+      };
+    },
+
+    /** GET /audit → {items, next_before_seq}。trace_id で絞ると、その処理の監査記録だけになる。 */
+    async audit(query: { event?: string; outcome?: string; trace_id?: string; limit?: number }, signal?: AbortSignal): Promise<AuditEvent[]> {
+      const r = obj(await c.request('/audit', { query, signal }));
+      return arr(r.items).map(normalizeAudit);
+    },
+    async auditVerify(signal?: AbortSignal): Promise<AuditVerify> {
+      const o = obj(await c.request('/audit/verify', { signal }));
+      return { ok: o.ok === true, rows: num(o.rows), broken_at_seq: numOrNull(o.broken_at_seq) };
+    },
+    async opsMetrics(signal?: AbortSignal): Promise<OpsMetrics> {
+      return normalizeMetrics(await c.request('/ops/metrics', { signal }));
+    },
+  };
+}
+
+export type Api = ReturnType<typeof makeApi>;

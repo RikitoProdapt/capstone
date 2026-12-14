@@ -1,0 +1,121 @@
+"""運用の指標。GET /ops/metrics の中身。すべて業務の置き場の表から、その場で数える。
+
+- 遅れ: pipeline_progress(loader と detector が書く)
+- エラー率: API は trace_span の入口の足跡、LLM は llm_call、取り込みは pipeline_progress
+- トークン数と費用: llm_call
+- 金額の指標: incident と adjustment
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+
+def _f(v: Any) -> float | None:
+    return float(v) if v is not None else None
+
+
+def collect(conn) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+
+    pipeline = []
+    for r in conn.execute("SELECT * FROM pipeline_progress ORDER BY component"):
+        lag = None
+        if r["last_event_time"] and r["last_arrived_at"]:
+            lag = (r["last_arrived_at"] - r["last_event_time"]).total_seconds()
+        total = (r["records"] or 0) + (r["errors"] or 0)
+        pipeline.append({
+            "component": r["component"], "last_event_time": r["last_event_time"],
+            "last_arrived_at": r["last_arrived_at"], "records": r["records"], "errors": r["errors"],
+            "updated_at": r["updated_at"],
+            "lag_seconds": lag,                                             # 出来事の時刻から、届くまで
+            "idle_seconds": (now - r["updated_at"]).total_seconds(),        # 最後に進んでから、いままで
+            "error_rate": (r["errors"] / total) if total else 0.0})
+
+    api = conn.execute(
+        """SELECT count(*) AS requests,
+                  count(*) FILTER (WHERE (attrs->>'status')::int >= 500) AS errors_5xx,
+                  count(*) FILTER (WHERE (attrs->>'status')::int IN (401, 403)) AS denied,
+                  percentile_cont(0.5) WITHIN GROUP (ORDER BY (attrs->>'duration_ms')::float) AS p50_ms,
+                  percentile_cont(0.95) WITHIN GROUP (ORDER BY (attrs->>'duration_ms')::float) AS p95_ms
+           FROM trace_span WHERE name = 'http.request' AND started_at > now() - interval '60 minutes'""").fetchone()
+
+    def llm_window(where: str) -> dict[str, Any]:
+        r = conn.execute(
+            f"""SELECT count(*) AS calls, count(*) FILTER (WHERE outcome LIKE 'error:%%') AS errors,
+                       COALESCE(sum(input_tokens),0) AS input_tokens, COALESCE(sum(output_tokens),0) AS output_tokens,
+                       COALESCE(sum(cost_usd),0) AS cost_usd,
+                       percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50_latency_ms,
+                       percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_latency_ms
+                FROM llm_call WHERE {where}""").fetchone()       # noqa: S608 条件の語は固定
+        return {"calls": r["calls"], "errors": r["errors"],
+                "error_rate": (r["errors"] / r["calls"]) if r["calls"] else 0.0,
+                "input_tokens": int(r["input_tokens"]), "output_tokens": int(r["output_tokens"]),
+                "cost_usd": float(r["cost_usd"]), "p50_latency_ms": _f(r["p50_latency_ms"]),
+                "p95_latency_ms": _f(r["p95_latency_ms"])}
+
+    by_model = [{"model": r["model"], "calls": r["calls"], "input_tokens": int(r["input_tokens"]),
+                 "output_tokens": int(r["output_tokens"]), "cost_usd": float(r["cost_usd"])}
+                for r in conn.execute(
+                    """SELECT model, count(*) AS calls, sum(input_tokens) AS input_tokens,
+                              sum(output_tokens) AS output_tokens, sum(cost_usd) AS cost_usd
+                       FROM llm_call GROUP BY model ORDER BY model""")]
+    degraded = conn.execute(
+        """SELECT count(*) FILTER (WHERE (attrs->>'degraded')::boolean) AS degraded, count(*) AS turns
+           FROM trace_span WHERE name = 'copilot.turn' AND started_at > now() - interval '24 hours'""").fetchone()
+
+    risk = conn.execute(
+        """SELECT COALESCE(sum((impact->>'amount_under')::numeric),0) AS under,
+                  COALESCE(sum((impact->>'amount_over')::numeric),0) AS over, count(*) AS n
+           FROM incident WHERE status IN ('open','confirmed')""").fetchone()
+    stopped = conn.execute(
+        """SELECT COALESCE(sum((impact->>'amount_under')::numeric),0) AS under, count(*) AS n
+           FROM incident WHERE status IN ('mitigated','closed')""").fetchone()
+    refunded = conn.execute(
+        """SELECT COALESCE(sum(i.amount),0) AS amount, count(*) AS items
+           FROM adjustment_item i JOIN adjustment a USING (adjustment_id)
+           WHERE a.kind = 'credit' AND a.status = 'reconciled' AND i.state = 'done'""").fetchone()
+    by_status = {r["status"]: r["n"] for r in conn.execute(
+        "SELECT status, count(*) AS n FROM incident GROUP BY status")}
+    detect = conn.execute(
+        """WITH d AS (
+               SELECT EXTRACT(EPOCH FROM (i.opened_at - min(a.first_event_time))) AS s
+               FROM incident i JOIN alarm a ON a.incident_id = i.incident_id
+               WHERE a.first_event_time IS NOT NULL AND i.status <> 'merged' GROUP BY i.incident_id, i.opened_at)
+           SELECT count(*) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY s) AS median,
+                  percentile_cont(0.95) WITHIN GROUP (ORDER BY s) AS p95 FROM d""").fetchone()
+    adj = {r["status"]: r["n"] for r in conn.execute("SELECT status, count(*) AS n FROM adjustment GROUP BY status")}
+    security = {r["event"]: r["n"] for r in conn.execute(
+        """SELECT event || CASE WHEN outcome = 'allowed' THEN '' ELSE ':' || outcome END AS event, count(*) AS n
+           FROM audit_log WHERE at > now() - interval '24 hours'
+             AND event IN ('access_denied','unmask','leakage_blocked','injection_blocked','approval_granted',
+                           'approval_rejected','role_revoked','login')
+           GROUP BY 1 ORDER BY 1""")}
+
+    return {
+        "generated_at": now,
+        "pipeline": pipeline,
+        "api": {"window_minutes": 60, "requests": api["requests"], "errors_5xx": api["errors_5xx"],
+                "denied": api["denied"],
+                "error_rate": (api["errors_5xx"] / api["requests"]) if api["requests"] else 0.0,
+                "p50_ms": _f(api["p50_ms"]), "p95_ms": _f(api["p95_ms"])},
+        "llm": {"last_24h": llm_window("at > now() - interval '24 hours'"), "all_time": llm_window("true"),
+                "by_model": by_model,
+                "copilot_turns_24h": degraded["turns"], "degraded_turns_24h": degraded["degraded"] or 0},
+        "revenue": {
+            # 開いているインシデントの、取り漏れ(入ってこなかった売上)と取りすぎ(返す義務のある額)
+            "revenue_at_risk": {"undercharged": float(risk["under"]), "overcharged": float(risk["over"]),
+                                "total": float(risk["under"] + risk["over"]), "incidents": risk["n"]},
+            # 取り戻した分: 手当ての済んだインシデントの取り漏れと、突き合わせまで済んだ補償の額
+            "leakage_recovered": {"undercharge_stopped": float(stopped["under"]), "incidents": stopped["n"],
+                                  "credits_refunded": float(refunded["amount"]),
+                                  "credited_subscribers": refunded["items"]},
+            "incidents_open": by_status.get("open", 0) + by_status.get("confirmed", 0),
+            "incidents_by_status": by_status,
+            # 最初の出来事の時刻から、インシデントを開くまで
+            "time_to_detect_seconds": {"incidents": detect["n"], "median": _f(detect["median"]),
+                                       "p95": _f(detect["p95"])},
+        },
+        "adjustments": {"by_status": adj},
+        "security_24h": security,
+    }

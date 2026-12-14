@@ -1,0 +1,456 @@
+// 画面が使う型。サーバー(services/src/racopilot/api/routes.py)の応答を endpoints.ts の normalize* に通した後の形。
+// 金額は小数2桁の数値、時刻は UTC の ISO 8601。
+
+export type Role =
+  | 'ra_analyst'
+  | 'care_agent'
+  | 'partner_agent'
+  | 'retail_agent'
+  | 'fraud_investigator'
+  | 'approver_ops'
+  | 'approver_finance'
+  | 'security_admin';
+
+export interface Me {
+  user_id: string;
+  display_name: string;
+  roles: Role[];
+  entitlements: string[];
+  circle: string | null;
+  channel: string | null;
+}
+
+export interface LoginResponse {
+  token: string;
+  user: Me;
+}
+
+export interface DimPair {
+  column: string;
+  value: string;
+}
+
+/** 原因の4分類。確定した原因は自由な文字列もありうる。 */
+export type CauseKind = 'tariff' | 'mediation' | 'partner' | 'fraud';
+
+/** 根拠1件。インシデントの原因では {kind, strength, text, alarm_ids}、是正では {type, ref, note}。 */
+export interface Evidence {
+  text: string;
+  ref_type: string | null;
+  ref_id: string | null;
+  strength: number | null;
+  alarm_count: number;
+}
+
+export interface RankedCause {
+  cause: string;
+  score: number;
+  evidence: Evidence[];
+}
+
+export interface CircleImpact {
+  circle: string;
+  subscribers: number;
+  amount_over: number;
+  amount_under: number;
+}
+
+export interface Impact {
+  subscribers: number;
+  amount_over: number;
+  amount_under: number;
+  /** true のとき、加入者数と取り漏れに見積もり(届かなかった記録の分)が含まれる。 */
+  estimated: boolean;
+  by_circle: CircleImpact[];
+  /** 検査結果から数えた分。 */
+  measured: { subscribers: number; amount_over: number; amount_under: number; findings: number } | null;
+  /** 見積もりの分。estimated のときだけ。 */
+  estimate: { subscribers: number; amount_under: number; missing_records: number; basis: string } | null;
+}
+
+export type IncidentStatus = 'open' | 'confirmed' | 'mitigated' | 'closed' | 'merged';
+
+export interface Incident {
+  incident_id: string;
+  status: IncidentStatus;
+  title: string;
+  signature: DimPair[];
+  opened_at: string;
+  first_alarm_at: string;
+  updated_at: string;
+  alarm_count: number;
+  /** 一覧では最有力の1件だけ(根拠なし)。詳細では全件。 */
+  causes: RankedCause[];
+  impact: Impact;
+  confirmed_cause: string | null;
+  confirmed_by: string | null;
+}
+
+export interface DegreeDetail {
+  measure: string;
+  now: number;
+  usual_median: number;
+  usual_min: number;
+  usual_max: number;
+  share: number;
+  path: DimPair[];
+  observations: number;
+}
+
+export interface Alarm {
+  alarm_id: string;
+  side: 'definite' | 'degree';
+  control: string;
+  dims: Record<string, string | null>;
+  bucket_start: string;
+  count: number;
+  amount_over: number;
+  amount_under: number;
+  subscribers: number;
+  first_event_time: string | null;
+  last_event_time: string | null;
+  first_detected_at: string;
+  updated_at: string;
+  status: 'open' | 'cleared';
+  sample_refs: string[];
+  degree: DegreeDetail | null;
+}
+
+export interface LinkedAdjustment {
+  adjustment_id: string;
+  kind: AdjustmentKind;
+  scope: 'single' | 'bulk';
+  status: AdjustmentStatus;
+  subscriber_count: number;
+  total_amount: number;
+  requested_by: string;
+  created_at: string;
+}
+
+export interface IncidentDetail extends Incident {
+  alarms: Alarm[];
+  adjustments: LinkedAdjustment[];
+  /** 不正調査のメモ。権限のない人には項目ごと無い(undefined)。 */
+  restricted_notes?: string | null;
+}
+
+export interface AffectedSubscriber {
+  sub_token: string;
+  circle: string | null;
+  amount_over: number;
+  amount_under: number;
+  findings: number;
+}
+
+/** GET /incidents/{id}/impact */
+export interface ImpactView {
+  stored: Impact;
+  /** いま記録から数え直した値。数えられないときは null。 */
+  live: Impact | null;
+  affected_total: number;
+  top_subscribers: AffectedSubscriber[];
+  computed_at: string | null;
+}
+
+export interface RankingEntry {
+  measure: string;
+  column: string;
+  value: string;
+  now: number;
+  usual_median: number;
+  usual_min: number;
+  usual_max: number;
+  diff: number;
+  share: number;
+  /** 自身の過去の範囲の外か(サーバーの判定)。 */
+  out_of_range: boolean;
+}
+
+export interface Ranking {
+  window_end: string | null;
+  computed_at: string | null;
+  entries: RankingEntry[];
+}
+
+export interface TariffChange {
+  change_id: string;
+  tariff_id: string;
+  tariff_name: string | null;
+  kind: 'document' | 'config_release' | 'rollback';
+  version: string;
+  changed_at: string;
+  source: string;
+  detail: Record<string, unknown>;
+}
+
+export interface UsageLine {
+  record_id: string;
+  service: string;
+  rating_group: string;
+  unit: string;
+  start_time: string;
+  quantity: number;
+  tariff_id: string;
+  rated_amount: number | null;
+  cell_cluster: string | null;
+}
+
+export interface RechargeLine {
+  recharge_id: string;
+  channel: string;
+  amount: number;
+  balance_before: number;
+  balance_after: number;
+  ts: string;
+}
+
+export interface FindingLine {
+  finding_id: string;
+  control: string;
+  ref_type: string;
+  ref_id: string;
+  event_time: string;
+  expected: number | null;
+  actual: number | null;
+  delta: number | null;
+}
+
+export interface UsageSummaryLine {
+  service: string;
+  rating_group: string;
+  tariff_id: string;
+  unit: string;
+  count: number;
+  quantity: number;
+  amount: number;
+  unrated: number;
+}
+
+export interface BillTotals {
+  usage_records: number;
+  charged_amount: number;
+  recharge_count: number;
+  recharged_amount: number;
+  findings: number;
+  overcharged: number;
+  undercharged: number;
+}
+
+/** GET /subscribers/{sub_token}/bill。recharges_only は /recharges から作った場合(partner / retail)。 */
+export interface Bill {
+  sub_token: string;
+  circle: string | null;
+  period: { from: string; to: string } | null;
+  totals: BillTotals | null;
+  usage_summary: UsageSummaryLine[];
+  usage: UsageLine[];
+  usage_truncated: boolean;
+  recharges: RechargeLine[];
+  findings: FindingLine[];
+  recharges_only: boolean;
+}
+
+/** 根拠の引用。サーバーの形は {id, type, label, source_ref?, doc_id?, ref_id?, …}。 */
+export interface Citation {
+  id: string;
+  kind: string;
+  label: string;
+  /** 出典(文書名とページ・条項、苦情 ID など)。 */
+  source_ref: string | null;
+  ref_id: string | null;
+}
+
+export interface ToolNote {
+  name: string;
+  status: string;
+}
+
+export interface ProposalNote {
+  adjustment_id: string | null;
+  kind: string;
+  scope: string;
+  status: string | null;
+  subscriber_count: number | null;
+  total_amount: number | null;
+}
+
+/** copilot の1回の答え(POST …/messages と POST …/explain で同じ形)。 */
+export interface CopilotReply {
+  session_id: string | null;
+  content: string;
+  citations: Citation[];
+  tool_calls: ToolNote[];
+  degraded: boolean;
+  degraded_reason: string | null;
+  /** 根拠が足りず、答えを控えた。 */
+  abstained: boolean;
+  /** 出力の検査で止めた。 */
+  blocked: boolean;
+  /** copilot が出した是正の提案(承認待ちに入っている)。 */
+  proposals: ProposalNote[];
+  /** 提案にしなかった下書き(外から来た文を読んだ後など)。 */
+  proposal_drafts: ProposalNote[];
+  trace_id: string | null;
+}
+
+export interface UnmaskResult {
+  kind: string | null;
+  clear: string;
+}
+
+export type AdjustmentKind = 'credit' | 'tariff_rollback' | 'settlement_hold';
+export type AdjustmentStatus = 'proposed' | 'approved' | 'rejected' | 'executed' | 'reconciled' | 'reversed';
+
+export interface Approval {
+  approver: string;
+  role: string;
+  decision: 'approved' | 'rejected';
+  comment: string;
+  decided_at: string;
+}
+
+export interface Adjustment {
+  adjustment_id: string;
+  kind: AdjustmentKind;
+  scope: 'single' | 'bulk';
+  subscriber_count: number;
+  total_amount: number;
+  requested_by: string;
+  approved_by: string[];
+  status: AdjustmentStatus;
+  incident_id: string | null;
+  reason: string;
+  params: Record<string, unknown>;
+  evidence: Evidence[];
+  rollback_plan: string;
+  created_at: string;
+  updated_at: string;
+  executed_at: string | null;
+  reconciliation: Record<string, unknown> | null;
+  approvals: Approval[];
+  /** そろえる承認。"a|b" は、どちらか1人でよいことを表す。 */
+  required_approvals: string[];
+  /** まだ出ていない承認。proposed のときだけ意味がある。 */
+  missing_approvals: string[];
+  item_states: { pending: number; done: number; failed: number; reversed: number };
+  reversal_requested: boolean;
+}
+
+export interface EvidenceIn {
+  type: string; // 小文字と _ だけ(incident, finding, tariff_clause, log …)
+  ref: string;
+  note?: string;
+}
+
+/** POST /adjustments の入力(services の AdjustmentIn と同じ。知らない項目は断られる)。 */
+export interface AdjustmentProposal {
+  kind: AdjustmentKind;
+  scope: 'single' | 'bulk';
+  reason: string;
+  rollback_plan: string;
+  evidence: EvidenceIn[];
+  sub_token?: string;
+  incident_id?: string;
+  amount?: number;
+  amount_mode?: 'fixed' | 'overcharged';
+  tariff_id?: string;
+  to_version?: string;
+  partner_id?: string;
+  usage_date?: string;
+}
+
+export interface CopilotSession {
+  session_id: string;
+  scope_type: 'incident' | 'subscriber';
+  scope_id: string;
+  /** false のとき、言語モデルにつながっていない(縮退モード)。 */
+  llm_available: boolean;
+}
+
+export interface AuditEvent {
+  seq: number;
+  at: string;
+  actor: string;
+  actor_roles: string[];
+  event: string;
+  outcome: 'allowed' | 'denied' | 'error';
+  object_type: string | null;
+  object_id: string | null;
+  detail: Record<string, unknown>;
+  trace_id: string | null;
+}
+
+export interface AuditVerify {
+  ok: boolean;
+  rows: number;
+  broken_at_seq: number | null;
+}
+
+export interface LlmWindow {
+  calls: number;
+  errors: number;
+  error_rate: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  p50_latency_ms: number | null;
+  p95_latency_ms: number | null;
+}
+
+/** GET /ops/metrics */
+export interface OpsMetrics {
+  generated_at: string | null;
+  pipeline: {
+    component: string;
+    last_event_time: string | null;
+    records: number;
+    errors: number;
+    lag_seconds: number | null;
+    idle_seconds: number | null;
+    error_rate: number;
+  }[];
+  api: { window_minutes: number; requests: number; errors_5xx: number; denied: number; error_rate: number; p50_ms: number | null; p95_ms: number | null };
+  llm: {
+    last_24h: LlmWindow;
+    all_time: LlmWindow;
+    by_model: { model: string; calls: number; input_tokens: number; output_tokens: number; cost_usd: number }[];
+    copilot_turns_24h: number;
+    degraded_turns_24h: number;
+  };
+  revenue: {
+    revenue_at_risk: { undercharged: number; overcharged: number; total: number; incidents: number };
+    leakage_recovered: { undercharge_stopped: number; incidents: number; credits_refunded: number; credited_subscribers: number };
+    incidents_open: number;
+    incidents_by_status: Record<string, number>;
+    time_to_detect_seconds: { incidents: number; median: number | null; p95: number | null };
+  };
+  adjustments_by_status: Record<string, number>;
+  security_24h: Record<string, number>;
+}
+
+export interface SearchResult {
+  doc_id: string;
+  kind: string;
+  title: string;
+  snippet: string;
+  plan: string | null;
+  circle: string | null;
+  doc_date: string | null;
+  source_ref: string | null;
+  score: number | null;
+}
+
+export interface SearchResponse {
+  /** hybrid: キーワード+意味。keyword: 意味の検索が使えず、キーワードだけ。 */
+  mode: string;
+  results: SearchResult[];
+}
+
+export interface SearchQuery {
+  q: string;
+  kind?: string;
+  plan?: string;
+  circle?: string;
+  date_from?: string;
+  date_to?: string;
+}

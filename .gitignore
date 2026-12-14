@@ -1,0 +1,21 @@
+# 公開データの原本(約2.4GB)
+data/raw/
+# 生成物と実行時の状態
+data/generated/
+data/landing/
+data/runtime/
+.tools/
+.secrets/
+.venv/
+node_modules/
+target/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.duckdb
+*.duckdb.wal
+*.log
+*.pid
+*.sqlite
+.coverage

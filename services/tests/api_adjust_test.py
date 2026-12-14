@@ -1,0 +1,320 @@
+"""是正の承認の流れ。単発と一括、上限、本人の承認、2人目の承認、状態の移り変わり、落ちたあとの続き、取り消し。
+
+OCS は simulator/ の代役の実物(opsim.ocs)。保管庫、PostgreSQL、DuckDB も実物。
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import pytest
+
+from api_support import (BULK_MSISDNS, INCIDENT, MSISDN_7A, S3A, S7A, START_BALANCE, env, make_env)  # noqa: F401
+from racopilot.adjust import service as adjust
+from racopilot.executor import Executor, ExecutorError, OcsClient
+
+SINGLE = {"kind": "credit", "scope": "single", "sub_token": S7A, "amount": 100,
+          "reason": "refund of over-charge found by RATING_MISMATCH", "rollback_plan": "reverse the credit in OCS",
+          "evidence": [{"type": "finding", "ref": "F-7A-1", "note": "expected 10.00, charged 30.00"}]}
+BULK = {"kind": "credit", "scope": "bulk", "incident_id": INCIDENT, "amount": 50, "amount_mode": "fixed",
+        "reason": "Rs 50 to every subscriber over-charged by the PP199 tariff error",
+        "rollback_plan": "reverse each credit by its OCS credit id", "evidence": [{"type": "incident", "ref": INCIDENT}]}
+
+
+def _events(e, adjustment_id):
+    return [(r["event"], r["outcome"]) for r in e.audit() if r["object_id"] == adjustment_id]
+
+
+def _ocs_credits(e) -> list[dict]:
+    db_path = e.ocs.app.state.store.db_path
+    with sqlite3.connect(db_path) as c:
+        c.row_factory = sqlite3.Row
+        return [dict(r) for r in c.execute("SELECT * FROM credit")]
+
+
+def test_api_adjust_single_credit_full_workflow(env):
+    r = env.post("care07", "/adjustments", SINGLE)
+    assert r.status_code == 201
+    adj = r.json()
+    aid = adj["adjustment_id"]
+    assert adj["status"] == "proposed" and adj["subscriber_count"] == 1 and adj["total_amount"] == 100.0
+    assert adj["requested_by"] == "care07" and adj["missing_approvals"] == ["approver_ops|approver_finance"]
+    assert env.balance(MSISDN_7A) == START_BALANCE                      # 承認までは何も動かない
+
+    assert env.post("care07", f"/adjustments/{aid}/approve").status_code == 403     # 承認の役割が無い
+    assert env.post("analyst1", f"/adjustments/{aid}/approve").status_code == 403
+    assert env.balance(MSISDN_7A) == START_BALANCE
+
+    r = env.post("ops1", f"/adjustments/{aid}/approve", {"comment": "checked the finding"})
+    assert r.status_code == 200 and r.json()["approved_by"] == ["ops1"]
+    final = env.get("ops1", f"/adjustments/{aid}").json()       # 実行は応答のあとに走り、ここでは終わっている
+    assert final["status"] == "reconciled" and final["item_states"]["done"] == 1
+    assert final["reconciliation"]["clean"] is True and final["reconciliation"]["amount_credited"] == "100.00"
+    assert env.balance(MSISDN_7A) == START_BALANCE + 100
+    assert len(_ocs_credits(env)) == 1
+
+    events = _events(env, aid)
+    assert events == [("adjustment_proposed", "allowed"), ("access_denied", "denied"), ("access_denied", "denied"),
+                      ("approval_granted", "allowed"), ("adjustment_executed", "allowed"),
+                      ("adjustment_reconciled", "allowed")]
+    # 同じ trace id で、承認のリクエストから実行までつながる
+    spans = env.sql("SELECT name FROM trace_span WHERE trace_id = "
+                    "(SELECT trace_id FROM audit_log WHERE event='approval_granted' LIMIT 1)")
+    assert {"http.request"} <= {s["name"] for s in spans}
+    # 平文の番号は、業務の置き場のどこにも残っていない
+    assert MSISDN_7A not in env.everything_stored()
+    # 提案した本人は自分の分を見られる。他の care agent には見えない
+    assert env.get("care07", f"/adjustments/{aid}").status_code == 200
+    assert env.get("care03", f"/adjustments/{aid}").status_code == 403
+    assert env.get("care03", "/adjustments").json()["items"] == []
+    assert len(env.get("ops1", "/adjustments", status="reconciled").json()["items"]) == 1
+
+
+def test_api_adjust_limits_per_role(env):
+    assert env.post("care07", "/adjustments", {**SINGLE, "amount": 500}).status_code == 201
+    over = env.post("care07", "/adjustments", {**SINGLE, "amount": 500.01})
+    assert over.status_code == 403
+    assert env.audit("access_denied", "denied", "care07")[-1]["detail"]["reason"] == "limit_exceeded"
+    # care agent は一括も、料金の巻き戻しも提案できない
+    assert env.post("care07", "/adjustments", BULK).status_code == 403
+    assert env.audit("access_denied", "denied", "care07")[-1]["detail"]["reason"] == "no_limit_for_role"
+    assert env.post("analyst1", "/adjustments", {**SINGLE, "amount": 2000.01}).status_code == 403
+    assert env.post("analyst1", "/adjustments", {**BULK, "amount": 501}).status_code == 403
+    for user in ("partner1", "retail1", "ops1", "secadmin"):
+        assert env.post(user, "/adjustments", SINGLE).status_code == 403
+    assert env.sql("SELECT count(*) AS n FROM adjustment")[0]["n"] == 1
+
+    # 承認する側の上限: ops は単発 2000 まで、finance は 5000 まで
+    env.sql("UPDATE approval_limit SET max_per_subscriber = 5000, max_total = 5000"
+            " WHERE role = 'ra_analyst' AND action = 'propose' AND kind = 'credit' AND scope = 'single'")
+    aid = env.post("analyst1", "/adjustments", {**SINGLE, "amount": 3000}).json()["adjustment_id"]
+    r = env.post("ops1", f"/adjustments/{aid}/approve")
+    assert r.status_code == 403
+    assert env.audit("access_denied", "denied", "ops1")[-1]["detail"]["reason"] == "limit_exceeded"
+    assert env.get("ops1", f"/adjustments/{aid}").json()["status"] == "proposed"
+    assert env.post("fin1", f"/adjustments/{aid}/approve").status_code == 200
+    assert env.get("fin1", f"/adjustments/{aid}").json()["status"] == "reconciled"
+    assert env.balance(MSISDN_7A) == START_BALANCE + 3000
+
+
+def test_api_adjust_requester_cannot_self_approve(env):
+    aid = env.post("dual", "/adjustments", SINGLE).json()["adjustment_id"]      # 提案と承認の両方の役割を持つ人
+    r = env.post("dual", f"/adjustments/{aid}/approve")
+    assert r.status_code == 403
+    denied = env.audit("access_denied", "denied", "dual")[-1]
+    assert denied["detail"]["reason"] == "self_approval" and denied["object_id"] == aid
+    assert env.get("dual", f"/adjustments/{aid}").json()["status"] == "proposed"
+    assert env.balance(MSISDN_7A) == START_BALANCE and _ocs_credits(env) == []
+    assert env.post("ops1", f"/adjustments/{aid}/approve").status_code == 200
+
+
+def test_api_adjust_bulk_needs_ops_and_finance_then_executes_in_batches(env, monkeypatch):
+    monkeypatch.setattr(adjust, "BATCH_SIZE", 5)
+    r = env.post("analyst1", "/adjustments", BULK)
+    assert r.status_code == 201
+    adj = r.json()
+    aid = adj["adjustment_id"]
+    # 対象は、インシデントで取りすぎになった加入者(S7A と 12 人)。分析用の置き場から決まる
+    assert adj["subscriber_count"] == 13 and adj["total_amount"] == 650.0
+    assert adj["missing_approvals"] == ["approver_ops", "approver_finance"]
+    detail = env.get("analyst1", f"/adjustments/{aid}", items=1000).json()
+    assert len(detail["items"]) == 13 and {i["batch_no"] for i in detail["items"]} == {0, 1, 2}
+    assert any(e["type"] == "incident" for e in detail["evidence"]) and detail["rollback_plan"]
+
+    r = env.post("ops1", f"/adjustments/{aid}/approve")
+    assert r.status_code == 200 and r.json()["status"] == "proposed"
+    assert r.json()["missing_approvals"] == ["approver_finance"]
+    # 2人目が同じ役割(ops)では足りない。finance が要る
+    r = env.post("ops2", f"/adjustments/{aid}/approve")
+    assert r.status_code == 403
+    assert env.audit("access_denied", "denied", "ops2")[-1]["detail"]["reason"] == "role_already_covered"
+    assert env.post("ops1", f"/adjustments/{aid}/approve").status_code == 403           # 同じ人が2回
+    assert env.get("ops1", f"/adjustments/{aid}").json()["status"] == "proposed"
+    assert _ocs_credits(env) == [] and env.balance(BULK_MSISDNS[0]) == START_BALANCE
+
+    r = env.post("fin1", f"/adjustments/{aid}/approve")
+    assert r.status_code == 200 and r.json()["approved_by"] == ["ops1", "fin1"]
+    final = env.get("fin1", f"/adjustments/{aid}").json()
+    assert final["status"] == "reconciled" and final["item_states"] == {"pending": 0, "done": 13, "failed": 0,
+                                                                        "reversed": 0}
+    rec = final["reconciliation"]
+    assert rec["clean"] and rec["items_done"] == 13 and rec["amount_credited"] == "650.00" and rec["mismatched"] == 0
+    for m in (MSISDN_7A, *BULK_MSISDNS):
+        assert env.balance(m) == START_BALANCE + 50
+    assert len(_ocs_credits(env)) == 13
+    # インシデントも更新される
+    assert env.get("analyst1", f"/incidents/{INCIDENT}").json()["status"] == "mitigated"
+    assert [a["status"] for a in env.get("analyst1", f"/incidents/{INCIDENT}").json()["adjustments"]] == ["reconciled"]
+    m = env.get("ops1", "/ops/metrics").json()
+    assert m["revenue"]["leakage_recovered"]["credits_refunded"] == 650.0
+    assert m["revenue"]["incidents_open"] == 0 and m["adjustments"]["by_status"] == {"reconciled": 1}
+    stored = env.everything_stored()
+    assert not any(msisdn in stored for msisdn in BULK_MSISDNS)
+
+
+def test_api_adjust_overcharged_mode_credits_each_subscribers_own_amount(env):
+    aid = env.post("analyst1", "/adjustments", {**BULK, "amount": None, "amount_mode": "overcharged"}).json()
+    assert aid["total_amount"] == 260.0 and aid["subscriber_count"] == 13
+    items = env.get("analyst1", f"/adjustments/{aid['adjustment_id']}", items=100).json()["items"]
+    assert sorted({i["amount"] for i in items}) == [20.0]
+
+
+def test_api_adjust_illegal_transitions_are_rejected(env):
+    aid = env.post("analyst1", "/adjustments", SINGLE).json()["adjustment_id"]
+    r = env.post("ops1", f"/adjustments/{aid}/reverse", {"reason": "reverse before anything ran"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "illegal_transition"
+    assert env.post("ops1", f"/adjustments/{aid}/reject", {"comment": "not justified"}).status_code == 200
+    assert env.audit("approval_rejected", "allowed", "ops1")
+    for action, body in (("approve", {}), ("reject", {}), ("reverse", {"reason": "reverse a rejected one"})):
+        r = env.post("ops2", f"/adjustments/{aid}/{action}", body)
+        assert r.status_code == 409, action
+    assert env.get("ops1", f"/adjustments/{aid}").json()["status"] == "rejected"
+    assert _ocs_credits(env) == []
+    # executor は、承認されていない是正を実行しない
+    assert env.executor.run(aid) == "rejected" and _ocs_credits(env) == []
+    assert env.post("ops1", "/adjustments/00000000-0000-4000-8000-000000000000/approve").status_code == 404
+    assert env.post("ops1", "/adjustments/not-a-uuid/approve").status_code == 422
+
+    done = env.post("analyst1", "/adjustments", SINGLE).json()["adjustment_id"]
+    env.post("ops1", f"/adjustments/{done}/approve")
+    for action in ("approve", "reject"):
+        assert env.post("ops2", f"/adjustments/{done}/{action}").status_code == 409
+    # 表に無い移り方は、内部の関数でも断る
+    with pytest.raises(adjust.WorkflowError):
+        adjust.transition(None, {"status": "proposed", "adjustment_id": done}, "executed")
+    with pytest.raises(adjust.WorkflowError):
+        adjust.transition(None, {"status": "reversed", "adjustment_id": done}, "approved")
+
+
+class CrashingOcs:
+    """n 回目の補償を送ったところで、プロセスが落ちたことにする(OCS には届いたが、こちらは結果を確定していない)。"""
+
+    def __init__(self, real: OcsClient, crash_after: int):
+        self._real, self._left = real, crash_after
+
+    def credit(self, *args, **kwargs):
+        out = self._real.credit(*args, **kwargs)
+        self._left -= 1
+        if self._left <= 0:
+            raise KeyboardInterrupt("simulated crash")
+        return out
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def test_api_adjust_crash_resume_does_not_double_credit(make_env, monkeypatch):
+    monkeypatch.setattr(adjust, "BATCH_SIZE", 5)
+    e = make_env(with_executor=False)            # API は承認の通知だけを出す。実行は下で手で動かす
+    aid = e.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    e.post("ops1", f"/adjustments/{aid}/approve")
+    assert e.post("fin1", f"/adjustments/{aid}/approve").json()["status"] == "approved"
+    assert _ocs_credits(e) == []
+
+    real = OcsClient(http=e.ocs, backoff=0.0)
+    with pytest.raises(KeyboardInterrupt):
+        Executor(e.pg_dsn, e.vault.msisdns, CrashingOcs(real, crash_after=7)).run(aid)
+    # 1バッチ目(5件)は確定済み。2バッチ目は2件が OCS に届いたが、こちらでは確定していない
+    mid = e.get("ops1", f"/adjustments/{aid}").json()
+    assert mid["status"] == "approved" and mid["item_states"]["done"] == 5 and mid["item_states"]["pending"] == 8
+    assert len(_ocs_credits(e)) == 7
+
+    # OCS が「処理は済んだが、応答は失敗」を1回返しても、同じキーの送り直しで2回足されない
+    assert e.ocs.post("/faults", json={"mode": "error_after_apply", "path_prefix": "/credits", "method": "POST",
+                                       "status": 503, "count": 1}).status_code == 201
+    assert Executor(e.pg_dsn, e.vault.msisdns, real).run(aid) == "reconciled"
+    credits = _ocs_credits(e)
+    assert len(credits) == 13 and len({c["idempotency_key"] for c in credits}) == 13
+    for m in (MSISDN_7A, *BULK_MSISDNS):
+        assert e.balance(m) == START_BALANCE + 50
+    final = e.get("ops1", f"/adjustments/{aid}").json()
+    assert final["item_states"]["done"] == 13 and final["reconciliation"]["clean"] is True
+    # もう一度動かしても何も起きない
+    assert Executor(e.pg_dsn, e.vault.msisdns, real).run(aid) == "reconciled"
+    assert Executor(e.pg_dsn, e.vault.msisdns, real).resume_all() == []
+    assert len(_ocs_credits(e)) == 13 and len(e.audit("adjustment_executed")) == 1
+
+
+def test_api_adjust_ocs_outage_keeps_state_and_resumes(make_env):
+    e = make_env(with_executor=False)
+    aid = e.post("analyst1", "/adjustments", SINGLE).json()["adjustment_id"]
+    e.post("ops1", f"/adjustments/{aid}/approve")
+    e.ocs.post("/faults", json={"mode": "error", "path_prefix": "/credits", "status": 503})
+    with pytest.raises(ExecutorError):
+        e.executor.run(aid)
+    assert e.get("ops1", f"/adjustments/{aid}").json()["status"] == "approved"
+    failed = e.audit("adjustment_execution_failed", "error")
+    assert failed and failed[-1]["detail"]["resumable"] is True and MSISDN_7A not in json.dumps(failed[-1]["detail"])
+    e.ocs.delete("/faults")
+    assert e.executor.resume_all() == [(aid, "reconciled")]
+    assert e.balance(MSISDN_7A) == START_BALANCE + 100
+
+
+def test_api_adjust_reversal(env):
+    aid = env.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    env.post("ops1", f"/adjustments/{aid}/approve")
+    env.post("fin1", f"/adjustments/{aid}/approve")
+    assert env.balance(BULK_MSISDNS[3]) == START_BALANCE + 50
+
+    assert env.post("analyst1", f"/adjustments/{aid}/reverse", {"reason": "analyst may not reverse"}).status_code == 403
+    assert env.post("fin1", f"/adjustments/{aid}/reverse", {"reason": "x"}).status_code == 422
+    r = env.post("fin1", f"/adjustments/{aid}/reverse", {"reason": "credit issued for the wrong incident"})
+    assert r.status_code == 202
+    final = env.get("fin1", f"/adjustments/{aid}").json()
+    assert final["status"] == "reversed" and final["item_states"]["reversed"] == 13
+    for m in (MSISDN_7A, *BULK_MSISDNS):
+        assert env.balance(m) == START_BALANCE
+    assert all(c["status"] == "reversed" for c in _ocs_credits(env))
+    assert env.get("analyst1", f"/incidents/{INCIDENT}").json()["status"] == "open"
+    events = [e for e, _ in _events(env, aid)]
+    assert events[-2:] == ["reversal_requested", "adjustment_reversed"]
+    assert env.post("fin1", f"/adjustments/{aid}/reverse", {"reason": "reverse it a second time"}).status_code == 409
+    for m in BULK_MSISDNS:
+        assert env.balance(m) == START_BALANCE
+
+
+def test_api_adjust_tariff_rollback_and_settlement_hold(env):
+    rollback = {"kind": "tariff_rollback", "scope": "bulk", "tariff_id": "PP199", "to_version": "2",
+                "incident_id": INCIDENT, "reason": "config_version 3 triples the data rate",
+                "rollback_plan": "roll forward to version 3 again", "evidence": [{"type": "incident", "ref": INCIDENT}]}
+    assert env.post("analyst1", "/adjustments", {**rollback, "tariff_id": "NOPE"}).status_code == 404
+    assert env.post("analyst1", "/adjustments", {**rollback, "scope": "single"}).status_code == 422
+    aid = env.post("analyst1", "/adjustments", rollback).json()["adjustment_id"]
+    assert env.ocs.get("/tariff-config/PP199").json()["active_version"] == 3
+    assert env.post("fin1", f"/adjustments/{aid}/approve").json()["missing_approvals"] == ["approver_ops"]
+    assert env.ocs.get("/tariff-config/PP199").json()["active_version"] == 3       # 1人では動かない
+    env.post("ops1", f"/adjustments/{aid}/approve")
+    final = env.get("ops1", f"/adjustments/{aid}").json()
+    assert final["status"] == "reconciled" and final["reconciliation"]["actual_version"] == "2"
+    assert final["reconciliation"]["previous_version"] == "3"
+    assert env.ocs.get("/tariff-config/PP199").json()["active_version"] == 2
+    changes = env.get("analyst1", "/tariffs/changes").json()["changes"]
+    assert changes[0]["kind"] == "rollback" and changes[0]["source"] == f"adjustment:{aid}"
+    # 取り消すと、元の版に戻る
+    env.post("ops1", f"/adjustments/{aid}/reverse", {"reason": "rollback was applied to the wrong plan"})
+    assert env.get("ops1", f"/adjustments/{aid}").json()["status"] == "reversed"
+    assert env.ocs.get("/tariff-config/PP199").json()["active_version"] == 3
+
+    hold = {"kind": "settlement_hold", "scope": "single", "partner_id": "PRT01", "usage_date": "2026-12-11",
+            "reason": "partner settlement count differs from our usage", "rollback_plan": "release the hold in OCS",
+            "evidence": [{"type": "alarm", "ref": "AL-1"}]}
+    hid = env.post("analyst1", "/adjustments", hold).json()["adjustment_id"]
+    env.post("ops1", f"/adjustments/{hid}/approve")
+    assert env.get("ops1", f"/adjustments/{hid}").json()["status"] == "reconciled"
+    holds = env.ocs.get("/settlement-holds").json()
+    assert [(h["partner_id"], h["usage_date"], h["status"]) for h in holds] == [("PRT01", "2026-12-11", "held")]
+    # OCS の代役には保留を解く口が無い。取り消しは失敗として記録され、状態は reconciled のまま
+    env.post("ops1", f"/adjustments/{hid}/reverse", {"reason": "the hold is no longer needed"})
+    assert env.get("ops1", f"/adjustments/{hid}").json()["status"] == "reconciled"
+    assert env.audit("adjustment_reversed", "error")
+
+
+def test_api_adjust_unknown_subscriber_in_vault_is_reported_not_hidden(make_env):
+    """保管庫で平文に戻せない加入者がいたら、その分は failed になり、reconciled にはしない。"""
+    e = make_env(with_executor=False)
+    aid = e.post("analyst1", "/adjustments", {**SINGLE, "sub_token": S3A}).json()["adjustment_id"]
+    e.post("ops1", f"/adjustments/{aid}/approve")
+    assert Executor(e.pg_dsn, lambda tokens: {}, OcsClient(http=e.ocs, backoff=0.0)).run(aid) == "executed"
+    final = e.get("ops1", f"/adjustments/{aid}").json()
+    assert final["item_states"]["failed"] == 1 and final["reconciliation"]["clean"] is False
+    assert e.audit("adjustment_reconciled", "error") and _ocs_credits(e) == []

@@ -1,0 +1,332 @@
+package racopilot.pipeline.checks;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static racopilot.pipeline.checks.Fixtures.bd;
+import static racopilot.pipeline.checks.Fixtures.controls;
+import static racopilot.pipeline.checks.Fixtures.ev;
+import static racopilot.pipeline.checks.Fixtures.recharge;
+import static racopilot.pipeline.checks.Fixtures.voice;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
+import org.apache.flink.streaming.api.operators.co.CoBroadcastWithKeyedOperator;
+import org.apache.flink.streaming.util.KeyedBroadcastOperatorTestHarness;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import racopilot.pipeline.checks.Model.Finding;
+import racopilot.pipeline.checks.Model.FindingUpdate;
+import racopilot.pipeline.checks.Model.SubEvent;
+import racopilot.pipeline.checks.Model.TariffVersion;
+
+/** 加入者ごとの検査。Flink の演算子そのものを、テスト用の枠(harness)で1件ずつ動かす。 */
+class SubscriberChecksTest {
+    KeyedBroadcastOperatorTestHarness<String, SubEvent, TariffVersion, FindingUpdate> h;
+    int consumed;
+
+    static KeyedBroadcastOperatorTestHarness<String, SubEvent, TariffVersion, FindingUpdate> harness(ChecksSettings s)
+            throws Exception {
+        return new KeyedBroadcastOperatorTestHarness<>(
+                new CoBroadcastWithKeyedOperator<>(new SubscriberChecks(s, () -> Fixtures.NOW),
+                        List.of(SubscriberChecks.TARIFFS)),
+                SubEvent::subToken, Types.STRING, 1, 1, 0);
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        h = harness(new ChecksSettings());
+        h.open();
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        h.close();
+    }
+
+    /** 前回の呼び出しより後に出たものだけを返す。 */
+    List<FindingUpdate> fresh() {
+        List<FindingUpdate> all = h.extractOutputValues();
+        List<FindingUpdate> out = new ArrayList<>(all.subList(consumed, all.size()));
+        consumed = all.size();
+        return out;
+    }
+
+    void in(SubEvent e) throws Exception {
+        h.processElement(e, 0);
+    }
+
+    void tariff(TariffVersion t) throws Exception {
+        h.processBroadcastElement(t, 0);
+    }
+
+    // --- 料金 ---
+
+    @Test
+    void correctlyRatedUsageRaisesNothing() throws Exception {
+        tariff(Fixtures.t100());
+        in(ev(voice("R1", "2026-12-11T10:00:00Z", "125", "1.50")));
+        in(ev(Fixtures.usage("R2", "data", "zr-social", "2026-12-11T10:01:00Z", "4096", "0.00", "T100", null)));
+        assertEquals(List.of(), fresh());
+    }
+
+    @Test
+    void ratingMismatchUnratedAndInvalidZeroRating() throws Exception {
+        tariff(Fixtures.t100());
+        in(ev(voice("R1", "2026-12-11T10:00:00Z", "125", "2.00")));
+        in(ev(voice("R2", "2026-12-11T10:01:00Z", "125", null)));
+        in(ev(Fixtures.usage("R3", "data", "default", "2026-12-11T10:02:00Z", "2048", "0.00", "T100", null)));
+        List<FindingUpdate> out = fresh();
+        assertEquals(List.of("RATING_MISMATCH:open", "UNRATED_USAGE:open", "INVALID_ZERO_RATING:open"), controls(out));
+
+        Finding mismatch = out.get(0).finding;
+        assertEquals("usage", mismatch.refType);
+        assertEquals("R1", mismatch.refId);
+        assertEquals(Fixtures.SUB, mismatch.subToken);
+        assertEquals(bd("1.50"), mismatch.expected);
+        assertEquals(bd("2.00"), mismatch.actual);
+        assertEquals(bd("0.50"), mismatch.delta);
+        assertEquals("T100", mismatch.tariffId);
+        assertEquals(Fixtures.NE, mismatch.neToken);
+        assertEquals("C-118", mismatch.cellCluster);
+        assertEquals(1, out.get(0).countDelta);
+
+        Finding unrated = out.get(1).finding;
+        assertEquals(bd("1.50"), unrated.expected);
+        assertNull(unrated.actual);
+        assertEquals(bd("-1.50"), unrated.delta);
+
+        assertEquals(bd("-2.00"), out.get(2).finding.delta);
+    }
+
+    @Test
+    void usageBeforeItsTariffIsHeldThenResolvedOrReclassified() throws Exception {
+        // 料金表がまだ無い: すぐ UNRATED_USAGE を出し、記録は持っておく
+        in(ev(voice("R-OK", "2026-12-11T10:00:00Z", "125", "1.50")));
+        in(ev(voice("R-BAD", "2026-12-11T10:01:00Z", "125", "9.99")));
+        in(ev(voice("R-EMPTY", "2026-12-11T10:02:00Z", "125", null)));
+        in(ev(Fixtures.usage("R-OTHER", "voice", "local", "2026-12-11T10:03:00Z", "60", "0.50", "T999", null)));
+        List<FindingUpdate> first = fresh();
+        assertEquals(List.of("UNRATED_USAGE:open", "UNRATED_USAGE:open", "UNRATED_USAGE:open", "UNRATED_USAGE:open"),
+                controls(first));
+        assertEquals("TARIFF_NOT_IN_TABLE", first.get(0).finding.detail.get("reason"));
+        assertNull(first.get(0).finding.delta);
+
+        // 料金表が届く: 正しかったものは解消、違っていたものは RATING_MISMATCH に、空のものは金額つきに訂正
+        tariff(Fixtures.t100());
+        List<FindingUpdate> second = fresh();
+        assertEquals(4, second.size());
+        FindingUpdate okResolved = find(second, "UNRATED_USAGE", "R-OK");
+        assertEquals("resolved", okResolved.finding.detail.get("status"));
+        assertEquals(-1, okResolved.countDelta);
+        assertEquals(first.get(0).finding.findingId, okResolved.finding.findingId, "同じ finding_id で置き換える");
+        assertEquals(-1, find(second, "UNRATED_USAGE", "R-BAD").countDelta);
+        FindingUpdate mismatch = find(second, "RATING_MISMATCH", "R-BAD");
+        assertEquals(1, mismatch.countDelta);
+        assertEquals(bd("8.49"), mismatch.finding.delta);
+        FindingUpdate revised = find(second, "UNRATED_USAGE", "R-EMPTY");
+        assertEquals(0, revised.countDelta);
+        assertEquals("revised", revised.finding.detail.get("status"));
+        assertEquals(bd("-1.50"), revised.finding.delta);
+
+        // T999 は料金表に無いまま。もう一度別のタリフが届いても何も出ない。
+        tariff(Fixtures.tariff("T200", "v1", "2026-01-01", "0.70"));
+        assertEquals(List.of(), fresh());
+        // T999 が届けば解消する
+        tariff(Fixtures.tariff("T999", "v1", "2026-01-01", "0.50"));
+        assertEquals(List.of("UNRATED_USAGE:resolved"), controls(fresh()));
+    }
+
+    static FindingUpdate find(List<FindingUpdate> list, String control, String refId) {
+        return list.stream().filter(u -> u.finding.control.equals(control) && u.finding.refId.equals(refId))
+                .findFirst().orElseThrow();
+    }
+
+    // --- 再送と重複課金 ---
+
+    @Test
+    void sameRecordIdAgainIsDroppedSilently() throws Exception {
+        tariff(Fixtures.t100());
+        in(ev(voice("R1", "2026-12-11T10:00:00Z", "125", "2.00")));
+        assertEquals(1, fresh().size());
+        in(ev(voice("R1", "2026-12-11T10:00:00Z", "125", "2.00")));
+        in(ev(voice("R1", "2026-12-11T10:00:00Z", "125", "2.00")));
+        assertEquals(List.of(), fresh(), "再送はアラームにしない");
+    }
+
+    @Test
+    void duplicateChargeNeedsSameServiceStartQuantityAndDifferentRecordId() throws Exception {
+        tariff(Fixtures.t100());
+        in(ev(voice("R1", "2026-12-11T10:00:00Z", "125", "1.50")));
+        // 量が違う、開始時刻が違う、サービスが違う: 重複ではない
+        in(ev(voice("R2", "2026-12-11T10:00:00Z", "126", "1.50")));
+        in(ev(voice("R3", "2026-12-11T10:00:01Z", "125", "1.50")));
+        in(ev(Fixtures.usage("R4", "sms", "sms", "2026-12-11T10:00:00Z", "125", "12.50", "T100", null)));
+        assertEquals(List.of(), fresh());
+        // 同じ内容で record_id が違う: 重複課金
+        in(ev(voice("R5", "2026-12-11T10:00:00Z", "125", "1.50")));
+        List<FindingUpdate> out = fresh();
+        assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(out));
+        assertEquals("R5", out.get(0).finding.refId);
+        assertEquals("R1", out.get(0).finding.detail.get("first_record_id"));
+        assertEquals(bd("1.50"), out.get(0).finding.delta, "二重に取った分だけ正");
+        // 別の加入者の同じ内容は重複ではない
+        in(ev(Records.usage(Fixtures.usageJson(Fixtures.SUB2, "R6", "voice", "local", "2026-12-11T10:00:00Z", "125",
+                "1.50", "T100", null))));
+        assertEquals(List.of(), fresh());
+    }
+
+    // --- チャージ ---
+
+    @Test
+    void rechargeArithmetic() throws Exception {
+        in(recharge("RC1", "2026-12-11T09:00:00Z", "100.00", "12.50", "112.50"));
+        assertEquals(List.of(), fresh());
+        in(recharge("RC2", "2026-12-11T09:30:00Z", "100.00", "112.50", "202.50"));
+        List<FindingUpdate> out = fresh();
+        assertEquals(List.of("RECHARGE_ARITHMETIC:open"), controls(out));
+        Finding f = out.get(0).finding;
+        assertEquals("recharge", f.refType);
+        assertEquals("RC2", f.refId);
+        assertEquals(bd("212.50"), f.expected);
+        assertEquals(bd("202.50"), f.actual);
+        assertEquals(bd("10.00"), f.delta, "残高が本来より少ない = 加入者から取りすぎ");
+        assertEquals("retail", f.channel);
+        assertEquals("CIRCLE07", f.circle);
+        // 同じチャージの再送は捨てる
+        in(recharge("RC2", "2026-12-11T09:30:00Z", "100.00", "112.50", "202.50"));
+        assertEquals(List.of(), fresh());
+    }
+
+    @Test
+    void balanceContinuityHolds() throws Exception {
+        tariff(Fixtures.t100());
+        in(recharge("RC1", "2026-12-11T09:00:00Z", "100.00", "0.00", "100.00"));
+        in(ev(voice("R1", "2026-12-11T09:10:00Z", "125", "1.50")));
+        in(ev(voice("R2", "2026-12-11T09:20:00Z", "60", "0.50")));
+        // 開始時刻がチャージと同じ利用は、そのチャージより前に数える
+        in(ev(voice("R3", "2026-12-11T10:00:00Z", "60", "0.50")));
+        in(recharge("RC2", "2026-12-11T10:00:00Z", "50.00", "97.50", "147.50"));
+        assertEquals(List.of(), fresh());
+    }
+
+    @Test
+    void balanceContinuityBreaksWhenBalanceDroppedWithoutUsage() throws Exception {
+        tariff(Fixtures.t100());
+        in(recharge("RC1", "2026-12-11T09:00:00Z", "100.00", "0.00", "100.00"));
+        in(ev(voice("R1", "2026-12-11T09:10:00Z", "125", "1.50")));
+        in(recharge("RC2", "2026-12-11T10:00:00Z", "50.00", "90.00", "140.00"));
+        List<FindingUpdate> out = fresh();
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(out));
+        Finding f = out.get(0).finding;
+        assertEquals("RC2", f.refId);
+        assertEquals(bd("98.50"), f.expected);
+        assertEquals(bd("90.00"), f.actual);
+        assertEquals(bd("8.50"), f.delta, "記録のない引き落とし 8.50");
+        assertEquals("RC1", f.detail.get("previous_recharge_id"));
+        assertEquals("1.50", f.detail.get("usage_sum"));
+    }
+
+    @Test
+    void usageArrivingAfterTheRechargeRevisesThenResolvesTheFinding() throws Exception {
+        tariff(Fixtures.t100());
+        in(recharge("RC1", "2026-12-11T09:00:00Z", "100.00", "0.00", "100.00"));
+        // 2件の利用(合計 2.00)がまだ届いていないうちに、次のチャージが届く
+        in(recharge("RC2", "2026-12-11T10:00:00Z", "50.00", "98.00", "148.00"));
+        List<FindingUpdate> open = fresh();
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(open));
+        assertEquals(bd("2.00"), open.get(0).finding.delta);
+
+        in(ev(voice("R1", "2026-12-11T09:10:00Z", "125", "1.50")));
+        List<FindingUpdate> revised = fresh();
+        assertEquals(List.of("BALANCE_CONTINUITY:revised"), controls(revised));
+        assertEquals(0, revised.get(0).countDelta);
+        assertEquals(bd("2.00"), revised.get(0).prevDelta);
+        assertEquals(bd("0.50"), revised.get(0).finding.delta);
+        assertEquals(open.get(0).finding.findingId, revised.get(0).finding.findingId);
+        assertEquals(open.get(0).alarmId, revised.get(0).alarmId, "同じアラームに足し込む");
+
+        in(ev(voice("R2", "2026-12-11T09:20:00Z", "60", "0.50")));
+        List<FindingUpdate> resolved = fresh();
+        assertEquals(List.of("BALANCE_CONTINUITY:resolved"), controls(resolved));
+        assertEquals(-1, resolved.get(0).countDelta);
+        assertEquals(bd("0.50"), resolved.get(0).prevDelta);
+
+        // チャージより後の利用は、この区間に入らない
+        in(ev(voice("R3", "2026-12-11T10:30:00Z", "60", "0.50")));
+        assertEquals(List.of(), fresh());
+    }
+
+    @Test
+    void rechargeArrivingOutOfOrderIsPlacedByItsTimestamp() throws Exception {
+        in(recharge("RC1", "2026-12-11T09:00:00Z", "100.00", "0.00", "100.00"));
+        // RC3 が RC2 より先に届く。間の RC2(+50)を知らないので、いったん差が出る
+        in(recharge("RC3", "2026-12-11T11:00:00Z", "10.00", "150.00", "160.00"));
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()));
+        in(recharge("RC2", "2026-12-11T10:00:00Z", "50.00", "100.00", "150.00"));
+        assertEquals(List.of("BALANCE_CONTINUITY:resolved"), controls(fresh()));
+    }
+
+    @Test
+    void firstKnownRechargeHasNoBaseline() throws Exception {
+        in(recharge("RC1", "2026-12-11T09:00:00Z", "100.00", "37.25", "137.25"));
+        assertEquals(List.of(), fresh());
+    }
+
+    // --- 状態の保持と再開 ---
+
+    @Test
+    void stateIsPrunedByEventTimeAndBalanceSurvivesFolding() throws Exception {
+        tariff(Fixtures.t100());
+        in(recharge("RC1", "2026-12-01T09:00:00Z", "100.00", "0.00", "100.00"));
+        in(ev(voice("R1", "2026-12-01T10:00:00Z", "125", "1.50")));
+        // 8日後の記録(保持は7日)。古い確認用の記録は消えるが、課金の合計はチャージに畳まれて残る
+        for (int i = 0; i < 20; i++) {
+            in(ev(voice("N" + i, "2026-12-09T10:" + String.format("%02d", i) + ":00Z", "60", "0.50")));
+        }
+        assertEquals(List.of(), fresh());
+        in(ev(voice("N-last", "2026-12-10T12:00:00Z", "60", "0.50")));
+        // 1.50 + 20 * 0.50 + 0.50 = 12.00
+        in(recharge("RC2", "2026-12-10T13:00:00Z", "50.00", "88.00", "138.00"));
+        assertEquals(List.of(), fresh(), "畳んだあとも残高はつながる");
+        in(recharge("RC3", "2026-12-10T14:00:00Z", "50.00", "130.00", "180.00"));
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()));
+        // 保持期間より古い record_id は忘れている(同じ ID がもう一度届くと、新しい記録として検査される)
+        in(ev(voice("R1", "2026-12-01T10:00:00Z", "125", "9.00")));
+        assertEquals(true, controls(fresh()).contains("RATING_MISMATCH:open"));
+    }
+
+    @Test
+    void replayAfterRestoreDoesNotDoubleCount() throws Exception {
+        tariff(Fixtures.t100());
+        List<SubEvent> input = List.of(
+                recharge("RC1", "2026-12-11T09:00:00Z", "100.00", "0.00", "100.00"),
+                ev(voice("R1", "2026-12-11T09:10:00Z", "125", "2.00")),
+                ev(voice("R2", "2026-12-11T09:10:00Z", "125", "2.00")),
+                ev(voice("R3", "2026-12-11T09:20:00Z", "60", null)),
+                recharge("RC2", "2026-12-11T10:00:00Z", "50.00", "90.00", "150.00"));
+        for (SubEvent e : input) {
+            in(e);
+        }
+        List<String> firstRun = controls(fresh());
+        assertEquals(List.of("RATING_MISMATCH:open", "DUPLICATE_CHARGE:open", "RATING_MISMATCH:open",
+                "UNRATED_USAGE:open", "RECHARGE_ARITHMETIC:open", "BALANCE_CONTINUITY:open"), firstRun);
+
+        // チェックポイントを取り、新しい演算子に戻してから、同じ入力をもう一度流す
+        OperatorSubtaskState snapshot = h.snapshot(1L, 1L);
+        h.close();
+        h = harness(new ChecksSettings());
+        h.initializeState(snapshot);
+        h.open();
+        consumed = 0;
+        for (SubEvent e : input) {
+            in(e);
+        }
+        assertEquals(List.of(), fresh(), "戻したあとの再送では何も出ない");
+        // 料金表(ブロードキャスト状態)も戻っている
+        in(ev(voice("R9", "2026-12-11T09:30:00Z", "60", "0.50")));
+        assertEquals(List.of("BALANCE_CONTINUITY:revised"), controls(fresh()));
+    }
+}

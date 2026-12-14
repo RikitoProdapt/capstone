@@ -1,0 +1,336 @@
+package racopilot.pipeline.checks;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static racopilot.pipeline.checks.Fixtures.bd;
+import static racopilot.pipeline.checks.Fixtures.controls;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayList;
+import java.util.List;
+import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.api.java.functions.KeySelector;
+import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
+import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
+import org.apache.flink.streaming.api.operators.KeyedProcessOperator;
+import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
+import org.junit.jupiter.api.Test;
+import racopilot.pipeline.checks.Model.FileEvent;
+import racopilot.pipeline.checks.Model.Finding;
+import racopilot.pipeline.checks.Model.FindingUpdate;
+import racopilot.pipeline.checks.Model.LogEvent;
+import racopilot.pipeline.checks.Model.Reject;
+import racopilot.pipeline.checks.Model.SettleEvent;
+import racopilot.pipeline.common.Json;
+import racopilot.pipeline.common.OutRecord;
+
+/** ファイル、ログ、退けた行、精算、アラームの足し込み。Flink の演算子を harness で動かす。 */
+class OtherChecksTest {
+
+    static <I, O> KeyedOneInputStreamOperatorTestHarness<String, I, O> harness(KeyedProcessFunction<String, I, O> fn,
+            KeySelector<I, String> key) throws Exception {
+        KeyedOneInputStreamOperatorTestHarness<String, I, O> h =
+                new KeyedOneInputStreamOperatorTestHarness<>(new KeyedProcessOperator<>(fn), key, Types.STRING);
+        h.open();
+        return h;
+    }
+
+    static FileEvent header(String file, long seq, String arrivedAt) {
+        return Records.file(Fixtures.fileJson(file, "usage.csv", Fixtures.NE, seq, "HEADER", null, null, arrivedAt));
+    }
+
+    static FileEvent trailer(String file, long seq, long declared, long arrived) {
+        return Records.file(Fixtures.fileJson(file, "usage.csv", Fixtures.NE, seq, "TRAILER", declared, arrived,
+                "2026-12-11T10:05:00Z"));
+    }
+
+    // --- FILE_SEQUENCE_GAP ---
+
+    @Test
+    void sequenceGapOpensAndClearsWhenMissingFilesArrive() throws Exception {
+        var h = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
+        h.processElement(header("f1.csv", 1, "2026-12-11T10:00:00Z"), 0);
+        h.processElement(header("f2.csv", 2, "2026-12-11T10:05:00Z"), 0);
+        assertEquals(List.of(), h.extractOutputValues(), "連番どおりなら何も出ない");
+
+        h.processElement(header("f5.csv", 5, "2026-12-11T10:20:00Z"), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("FILE_SEQUENCE_GAP:open"), controls(out));
+        Finding gap = out.get(0).finding;
+        assertEquals("file", gap.refType);
+        assertEquals("f5.csv", gap.refId);
+        assertEquals(bd("3"), gap.expected);
+        assertEquals(bd("5"), gap.actual);
+        assertNull(gap.delta);
+        assertEquals("2", gap.detail.get("missing_count"));
+        assertEquals(Fixtures.NE, gap.neToken);
+
+        // 同じ HEADER の再送は無視する
+        h.processElement(header("f5.csv", 5, "2026-12-11T10:21:00Z"), 0);
+        assertEquals(1, h.extractOutputValues().size());
+
+        // 抜けていた 4 が届く: 訂正。3 も届く: 解消。
+        h.processElement(header("f4.csv", 4, "2026-12-11T10:30:00Z"), 0);
+        h.processElement(header("f3.csv", 3, "2026-12-11T10:31:00Z"), 0);
+        out = h.extractOutputValues();
+        assertEquals(List.of("FILE_SEQUENCE_GAP:open", "FILE_SEQUENCE_GAP:revised", "FILE_SEQUENCE_GAP:resolved"),
+                controls(out));
+        assertEquals("1", out.get(1).finding.detail.get("missing_count"));
+        assertEquals(-1, out.get(2).countDelta);
+        assertEquals(out.get(0).alarmId, out.get(2).alarmId, "最初と同じアラームを消す");
+        assertEquals(out.get(0).finding.findingId, out.get(2).finding.findingId);
+
+        // 続きは正常
+        h.processElement(header("f6.csv", 6, "2026-12-11T10:40:00Z"), 0);
+        assertEquals(3, h.extractOutputValues().size());
+        h.close();
+    }
+
+    @Test
+    void sequenceIsTrackedPerElementAndStream() throws Exception {
+        var h = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
+        h.processElement(header("a1.csv", 10, "2026-12-11T10:00:00Z"), 0);
+        // 別の装置、別の流れは別の連番
+        h.processElement(Records.file(Fixtures.fileJson("b7.csv", "usage.csv", "NE_OTHER", 70L, "HEADER", null, null,
+                "2026-12-11T10:01:00Z")), 0);
+        h.processElement(Records.file(Fixtures.fileJson("c3.dat", "usage.fw", Fixtures.NE, 3L, "HEADER", null, null,
+                "2026-12-11T10:02:00Z")), 0);
+        h.processElement(header("a2.csv", 11, "2026-12-11T10:03:00Z"), 0);
+        assertEquals(List.of(), h.extractOutputValues());
+        h.close();
+    }
+
+    // --- FILE_COUNT_MISMATCH ---
+
+    @Test
+    void countMismatchOnTrailer() throws Exception {
+        var h = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
+        h.processElement(trailer("f1.csv", 1, 100, 100), 0);
+        assertEquals(List.of(), h.extractOutputValues());
+        h.processElement(trailer("f2.csv", 2, 100, 97), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("FILE_COUNT_MISMATCH:open"), controls(out));
+        assertEquals("f2.csv", out.get(0).finding.refId);
+        assertEquals(bd("100"), out.get(0).finding.expected);
+        assertEquals(bd("97"), out.get(0).finding.actual);
+        assertEquals("3", out.get(0).finding.detail.get("missing_count"));
+        // 同じ TRAILER の再送は無視する
+        h.processElement(trailer("f2.csv", 2, 100, 97), 0);
+        assertEquals(1, h.extractOutputValues().size());
+        h.close();
+    }
+
+    // --- MEDIATION_IN_OUT_DIFF ---
+
+    @Test
+    void mediationInOutDiff() throws Exception {
+        var h = harness(new SmallChecks.LogChecks(new ChecksSettings(), () -> Fixtures.NOW), (LogEvent l) -> l.neToken);
+        h.processElement(Records.log(Fixtures.logJson("2026-12-11T10:00:00Z", "f1.csv", 100, 100)), 0);
+        assertEquals(List.of(), h.extractOutputValues());
+        h.processElement(Records.log(Fixtures.logJson("2026-12-11T10:05:00Z", "f2.csv", 100, 97)), 0);
+        h.processElement(Records.log(Fixtures.logJson("2026-12-11T10:05:00Z", "f2.csv", 100, 97)), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("MEDIATION_IN_OUT_DIFF:open"), controls(out), "再送は1回だけ");
+        Finding f = out.get(0).finding;
+        assertEquals("log", f.refType);
+        assertEquals("f2.csv", f.refId);
+        assertEquals(bd("100"), f.expected);
+        assertEquals(bd("97"), f.actual);
+        assertEquals("3", f.detail.get("lost"));
+        assertEquals(Fixtures.NE, f.neToken);
+        h.close();
+        // FILE_CLOSE 以外のログは検査に入らない
+        assertTrue(Records.log(Fixtures.logJson("2026-12-11T10:00:00Z", "f1.csv", 1, 2).replace("FILE_CLOSE", "PARTNER_SYNC"))
+                == Records.SKIP);
+    }
+
+    // --- PARSE_REJECT ---
+
+    @Test
+    void parseReject() throws Exception {
+        var h = harness(new SmallChecks.RejectChecks(new ChecksSettings(), () -> Fixtures.NOW),
+                (Reject r) -> r.sourceFile != null ? r.source + "|" + r.sourceFile : r.source);
+        h.processElement(Records.reject(Fixtures.rejectJson("usage.csv", "f1.csv", 7L, "BAD_FIELD_COUNT")), 0);
+        h.processElement(Records.reject(Fixtures.rejectJson("usage.csv", "f1.csv", 7L, "BAD_FIELD_COUNT")), 0);
+        h.processElement(Records.reject(Fixtures.rejectJson("usage.csv", "f1.csv", 8L, "BAD_MSISDN")), 0);
+        h.processElement(Records.reject(Fixtures.rejectJson("recharge", null, null, "BAD_JSON")), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("PARSE_REJECT:open", "PARSE_REJECT:open", "PARSE_REJECT:open"), controls(out));
+        assertEquals("usage", out.get(0).finding.refType);
+        assertEquals("f1.csv:7", out.get(0).finding.refId);
+        assertEquals("BAD_FIELD_COUNT", out.get(0).finding.detail.get("reason"));
+        assertEquals("f1.csv", out.get(0).finding.sourceFile);
+        assertEquals("recharge", out.get(2).finding.refType);
+        assertEquals(out.get(0).alarmId, out.get(1).alarmId, "同じファイルは同じアラーム");
+        h.close();
+    }
+
+    // --- SETTLEMENT_MISMATCH ---
+
+    static SettleEvent roam(String id, String start, String rated) {
+        return SettleEvent.of(Fixtures.usage(id, "roaming", "roam-voice", start, "60", rated, "T100", "P01"));
+    }
+
+    static SettleEvent line(long count, String amount) {
+        return SettleEvent.of(Records.settlement(Fixtures.settlementJson("P01", "2026-12-11", "roam-voice", count, amount)));
+    }
+
+    @Test
+    void settlementMatchesAndMismatches() throws Exception {
+        var h = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
+        h.processElement(roam("R1", "2026-12-11T01:00:00Z", "5.00"), 0);
+        h.processElement(roam("R2", "2026-12-11T23:59:59Z", "5.00"), 0);
+        // 別の日の利用は別のキー
+        h.processElement(roam("R3", "2026-12-12T00:00:00Z", "5.00"), 0);
+        assertEquals(List.of(), h.extractOutputValues(), "精算の行が来るまでは判定しない");
+
+        h.processElement(line(2, "10.00"), 0);
+        assertEquals(List.of(), h.extractOutputValues(), "件数も金額も合っている");
+
+        // 相手の行が訂正されて、件数が合わなくなった
+        h.processElement(line(3, "15.00"), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("SETTLEMENT_MISMATCH:open"), controls(out));
+        Finding f = out.get(0).finding;
+        assertEquals("settlement", f.refType);
+        assertEquals("P01|2026-12-11|roaming|roam-voice", f.refId);
+        assertEquals(bd("15.00"), f.expected);
+        assertEquals(bd("10.00"), f.actual);
+        assertEquals(bd("-5.00"), f.delta, "相手のほうが多い = こちらの取り漏れ");
+        assertEquals("2", f.detail.get("our_count"));
+        assertEquals("3", f.detail.get("partner_count"));
+        assertEquals("P01", f.partnerId);
+        assertEquals("2026-12-11T00:00:00Z", Fixtures.iso(f.eventMs));
+
+        // 同じ行の再送では何も出ない
+        h.processElement(line(3, "15.00"), 0);
+        assertEquals(1, h.extractOutputValues().size());
+
+        // 遅れていた利用が届いて合う: 解消
+        h.processElement(roam("R4", "2026-12-11T12:00:00Z", "5.00"), 0);
+        out = h.extractOutputValues();
+        assertEquals(List.of("SETTLEMENT_MISMATCH:open", "SETTLEMENT_MISMATCH:resolved"), controls(out));
+        assertEquals(bd("-5.00"), out.get(1).prevDelta);
+
+        // さらに届くと、今度はこちらが多い: もう一度開く
+        h.processElement(roam("R5", "2026-12-11T13:00:00Z", "5.00"), 0);
+        out = h.extractOutputValues();
+        assertEquals("SETTLEMENT_MISMATCH:open", controls(out).get(2));
+        assertEquals(bd("5.00"), out.get(2).finding.delta);
+        h.close();
+    }
+
+    @Test
+    void settlementCountDiffersButAmountEqual() throws Exception {
+        var h = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
+        h.processElement(roam("R1", "2026-12-11T01:00:00Z", "10.00"), 0);
+        h.processElement(line(2, "10.00"), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("SETTLEMENT_MISMATCH:open"), controls(out));
+        assertEquals(bd("0.00"), out.get(0).finding.delta);
+        h.close();
+    }
+
+    // --- アラーム ---
+
+    static FindingUpdate usageFinding(String control, String recordId, String sub, String start, String delta) {
+        Model.Usage u = Records.usage(Fixtures.usageJson(sub, recordId, "voice", "local", start, "60", "1.00", "T100", null));
+        Finding f = Findings.forUsage(control, u, Fixtures.NOW);
+        f.delta = delta == null ? null : bd(delta);
+        return Findings.opened(f);
+    }
+
+    @Test
+    void alarmAccumulatesPerControlDimsAndHour() throws Exception {
+        var h = harness(new AlarmAggregator(new ChecksSettings()), (FindingUpdate u) -> u.alarmId);
+        FindingUpdate a = usageFinding("RATING_MISMATCH", "R1", Fixtures.SUB, "2026-12-11T10:05:00Z", "0.50");
+        FindingUpdate b = usageFinding("RATING_MISMATCH", "R2", Fixtures.SUB2, "2026-12-11T10:55:00Z", "-0.20");
+        FindingUpdate c = usageFinding("RATING_MISMATCH", "R3", Fixtures.SUB, "2026-12-11T10:30:00Z", "1.00");
+        FindingUpdate nextHour = usageFinding("RATING_MISMATCH", "R4", Fixtures.SUB, "2026-12-11T11:00:00Z", "1.00");
+        FindingUpdate otherControl = usageFinding("UNRATED_USAGE", "R5", Fixtures.SUB, "2026-12-11T10:05:00Z", "-1.00");
+        assertEquals(a.alarmId, b.alarmId);
+        assertEquals(a.alarmId, c.alarmId);
+        assertTrue(!a.alarmId.equals(nextHour.alarmId) && !a.alarmId.equals(otherControl.alarmId));
+
+        for (FindingUpdate u : List.of(a, b, c, nextHour, otherControl)) {
+            h.processElement(u, 0);
+        }
+        List<OutRecord> out = h.extractOutputValues();
+        assertEquals(5, out.size(), "finding 1件ごとにアラームを出し直す");
+        JsonNode third = Json.parseOrNull(out.get(2).value);
+        assertEquals("ra.alarm", out.get(2).topic);
+        assertEquals(a.alarmId, out.get(2).key);
+        assertEquals(a.alarmId, third.get("alarm_id").asText());
+        assertEquals("definite", third.get("side").asText());
+        assertEquals("RATING_MISMATCH", third.get("control").asText());
+        assertEquals("2026-12-11T10:00:00Z", third.get("bucket_start").asText());
+        assertEquals(3, third.get("count").asLong());
+        assertTrue(out.get(2).value.contains("\"amount_over\":1.50,\"amount_under\":0.20"));
+        assertEquals(2, third.get("subscribers").asLong());
+        assertEquals("2026-12-11T10:05:00Z", third.get("first_event_time").asText());
+        assertEquals("2026-12-11T10:55:00Z", third.get("last_event_time").asText());
+        assertEquals("open", third.get("status").asText());
+        assertEquals("[\"R1\",\"R2\",\"R3\"]", third.get("sample_refs").toString());
+        assertEquals("{\"circle\":\"CIRCLE07\",\"ne_token\":\"" + Fixtures.NE
+                + "\",\"rating_group\":\"local\",\"service\":\"voice\",\"tariff_id\":\"T100\"}", third.get("dims").toString());
+        assertEquals(1, Json.parseOrNull(out.get(3).value).get("count").asLong());
+        h.close();
+    }
+
+    @Test
+    void alarmRevisionAndClearing() throws Exception {
+        var h = harness(new AlarmAggregator(new ChecksSettings()), (FindingUpdate u) -> u.alarmId);
+        FindingUpdate open = usageFinding("RATING_MISMATCH", "R1", Fixtures.SUB, "2026-12-11T10:05:00Z", "2.00");
+        h.processElement(open, 0);
+        // 訂正: 2.00 → 0.50
+        FindingUpdate revised = usageFinding("RATING_MISMATCH", "R1", Fixtures.SUB, "2026-12-11T10:05:00Z", "0.50");
+        revised.countDelta = 0;
+        revised.prevDelta = bd("2.00");
+        h.processElement(revised, 0);
+        // 解消
+        FindingUpdate resolved = usageFinding("RATING_MISMATCH", "R1", Fixtures.SUB, "2026-12-11T10:05:00Z", "0.00");
+        resolved.countDelta = -1;
+        resolved.prevDelta = bd("0.50");
+        h.processElement(resolved, 0);
+
+        List<OutRecord> out = h.extractOutputValues();
+        assertTrue(out.get(1).value.contains("\"count\":1,\"amount_over\":0.50,\"amount_under\":0.00"));
+        JsonNode last = Json.parseOrNull(out.get(2).value);
+        assertEquals(0, last.get("count").asLong());
+        assertEquals("cleared", last.get("status").asText());
+        assertTrue(out.get(2).value.contains("\"amount_over\":0.00,\"amount_under\":0.00"));
+        assertEquals("[]", last.get("sample_refs").toString());
+        h.close();
+    }
+
+    @Test
+    void alarmStateSurvivesRestoreAndKeepsFiveSamples() throws Exception {
+        var h = harness(new AlarmAggregator(new ChecksSettings()), (FindingUpdate u) -> u.alarmId);
+        List<FindingUpdate> input = new ArrayList<>();
+        for (int i = 0; i < 300; i++) {
+            input.add(usageFinding("RATING_MISMATCH", "R" + i, "98XX-CIRCLE07-SUB_" + i, "2026-12-11T10:05:00Z", "0.10"));
+        }
+        for (FindingUpdate u : input.subList(0, 200)) {
+            h.processElement(u, 0);
+        }
+        OperatorSubtaskState snapshot = h.snapshot(1L, 1L);
+        h.close();
+        h = new KeyedOneInputStreamOperatorTestHarness<>(
+                new KeyedProcessOperator<>(new AlarmAggregator(new ChecksSettings())), (FindingUpdate u) -> u.alarmId,
+                Types.STRING);
+        h.initializeState(snapshot);
+        h.open();
+        for (FindingUpdate u : input.subList(200, 300)) {
+            h.processElement(u, 0);
+        }
+        List<OutRecord> out = h.extractOutputValues();
+        JsonNode last = Json.parseOrNull(out.get(out.size() - 1).value);
+        assertEquals(300, last.get("count").asLong());
+        assertTrue(out.get(out.size() - 1).value.contains("\"amount_over\":30.00"));
+        assertEquals(5, last.get("sample_refs").size());
+        long subscribers = last.get("subscribers").asLong();
+        assertTrue(subscribers >= 285 && subscribers <= 315, "概数: " + subscribers);
+        h.close();
+    }
+}

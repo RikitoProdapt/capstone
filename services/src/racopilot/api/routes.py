@@ -1,0 +1,515 @@
+"""API の経路。docs/contracts.md 8章。形は docs/api.md に書いてある。
+
+どの経路も、最初に利用者を確かめ(`P`)、権限を判定してから動く。書き込みは `idempotent` を通す。
+"""
+
+from datetime import date, datetime, timedelta, timezone
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Request
+from fastapi.responses import JSONResponse
+from psycopg.types.json import Jsonb
+
+from racopilot import audit
+from racopilot.adjust import service as adjust
+from racopilot.adjust.scopes import incident_scopes
+from racopilot.analytics.base import MEASURES, SLICE_COLUMNS
+from racopilot.api import metrics
+from racopilot.api.core import ApiError, Deps, current_principal, idempotent
+from racopilot.api.ports import search_for
+from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, ConfirmIn,
+                                   CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
+                                   RoleIn, UnmaskIn)
+from racopilot.auth import service as auth_service
+from racopilot.auth.policy import (CIRCLE_BOUND_ROLES, ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
+                                   enforce_subscriber)
+from racopilot.copilot import tools as T
+
+SubToken = Annotated[str, Path(pattern=SUB_TOKEN_PATTERN)]
+IncidentId = Annotated[str, Path(pattern=ID_PATTERN)]
+Uuid = Annotated[str, Path(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+UserId = Annotated[str, Path(pattern=USER_PATTERN)]
+INCIDENT_STATUSES = Literal["open", "confirmed", "mitigated", "closed", "merged"]
+ADJ_STATUSES = Literal["proposed", "approved", "rejected", "executed", "reconciled", "reversed"]
+
+
+def build_router(deps: Deps) -> APIRouter:
+    r = APIRouter(prefix="/api/v1")
+
+    def principal_dep(request: Request) -> Principal:
+        return current_principal(deps, request)
+
+    P = Annotated[Principal, Depends(principal_dep)]
+
+    # ------------------------------------------------------------------ 認証
+
+    @r.post("/auth/login")
+    def login(body: LoginIn) -> dict[str, Any]:
+        try:
+            with deps.pool.connection() as conn:
+                token, expires, principal = auth_service.login(conn, deps.jwt_key, body.user_id, body.password)
+        except auth_service.AuthError as exc:
+            audit.write_now(deps.pool, actor=body.user_id, event="login", outcome="denied",
+                            detail={"reason": exc.reason})
+            raise ApiError(401, "invalid_credentials", "利用者 ID かパスワードが違う") from None
+        return {"access_token": token, "token_type": "Bearer", "expires_at": expires,
+                "user": auth_service.user_view(principal)}
+
+    @r.post("/auth/logout")
+    def logout(p: P) -> dict[str, Any]:
+        with deps.pool.connection() as conn:
+            auth_service.logout(conn, p)
+        return {"ok": True}
+
+    @r.get("/me")
+    def me(p: P) -> dict[str, Any]:
+        return auth_service.user_view(p)
+
+    # ------------------------------------------------------------------ インシデント
+
+    def _incident_summary(row: dict[str, Any]) -> dict[str, Any]:
+        causes = row["causes"] or []
+        impact = row["impact"] or {}
+        return {"incident_id": row["incident_id"], "status": row["status"], "merged_into": row["merged_into"],
+                "title": row["title"], "signature": row["signature"], "opened_at": row["opened_at"],
+                "first_alarm_at": row["first_alarm_at"], "updated_at": row["updated_at"],
+                "alarm_count": row["alarm_count"],
+                "top_cause": ({"cause": causes[0].get("cause"), "score": causes[0].get("score")} if causes else None),
+                "confirmed_cause": row["confirmed_cause"],
+                "impact": {k: impact.get(k) for k in ("subscribers", "amount_over", "amount_under", "estimated")}}
+
+    @r.get("/incidents")
+    def incidents(p: P, status: INCIDENT_STATUSES | None = None, limit: int = Query(50, ge=1, le=200),
+                  offset: int = Query(0, ge=0, le=100000)) -> dict[str, Any]:
+        enforce(p, "incident.read")
+        where, args = ("status = %s", [status]) if status else ("status <> 'merged'", [])
+        with deps.pool.connection() as conn:
+            # 不正調査のメモ(restricted_notes)は一覧では読まない
+            rows = conn.execute(
+                f"""SELECT incident_id, status, merged_into, signature, title, opened_at, first_alarm_at, updated_at,
+                           alarm_count, causes, impact, confirmed_cause FROM incident WHERE {where}
+                    ORDER BY first_alarm_at DESC, incident_id LIMIT %s OFFSET %s""",   # noqa: S608 条件の語は固定
+                (*args, limit, offset)).fetchall()
+            total = conn.execute(f"SELECT count(*) AS n FROM incident WHERE {where}", args).fetchone()["n"]  # noqa: S608
+        return {"items": [_incident_summary(x) for x in rows], "total": total, "limit": limit, "offset": offset}
+
+    @r.get("/incidents/{incident_id}")
+    def incident(p: P, incident_id: IncidentId) -> dict[str, Any]:
+        enforce(p, "incident.read", object_type="incident", object_id=incident_id)
+        with deps.pool.connection() as conn:
+            out = T.incident_view(conn, p, incident_id)
+        if out is None:
+            raise ApiError(404, "not_found", "このインシデントは無い")
+        return out
+
+    @r.put("/incidents/{incident_id}/confirm")
+    def confirm(request: Request, p: P, incident_id: IncidentId, body: ConfirmIn) -> JSONResponse:
+        enforce(p, "incident.confirm", object_type="incident", object_id=incident_id)
+
+        def run() -> tuple[int, Any]:
+            with deps.pool.connection() as conn:
+                row = conn.execute("SELECT status, signature, causes FROM incident WHERE incident_id=%s FOR UPDATE",
+                                   (incident_id,)).fetchone()
+                if not row:
+                    raise ApiError(404, "not_found", "このインシデントは無い")
+                if row["status"] == "merged":
+                    raise ApiError(409, "incident_merged", "このインシデントは別のインシデントにまとめられている")
+                causes = row["causes"] or []
+                proposed_top = str(causes[0].get("cause")) if causes else ""
+                conn.execute(
+                    """UPDATE incident SET confirmed_cause=%s, confirmed_by=%s, updated_at=now(),
+                              status = CASE WHEN status = 'open' THEN 'confirmed' ELSE status END
+                       WHERE incident_id=%s""", (body.cause, p.user_id, incident_id))
+                # 分析担当の確認を、原因の順位づけに戻す材料として残す
+                conn.execute(
+                    """INSERT INTO cause_feedback (incident_id, signature, proposed_top, confirmed, by_user)
+                       VALUES (%s,%s,%s,%s,%s)""",
+                    (incident_id, Jsonb(row["signature"]), proposed_top, body.cause, p.user_id))
+                audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_confirmed", outcome="allowed",
+                            object_type="incident", object_id=incident_id,
+                            detail={"confirmed": body.cause, "proposed_top": proposed_top,
+                                    "matched_top": proposed_top == body.cause})
+                return 200, T.incident_view(conn, p, incident_id)
+
+        return idempotent(deps, request, p, body.model_dump(), run)
+
+    @r.get("/incidents/{incident_id}/impact")
+    def impact(p: P, incident_id: IncidentId, top: int = Query(20, ge=0, le=200)) -> dict[str, Any]:
+        enforce(p, "impact.read", object_type="incident", object_id=incident_id)
+        with deps.pool.connection() as conn:
+            row = conn.execute("SELECT impact, status FROM incident WHERE incident_id=%s", (incident_id,)).fetchone()
+            if not row:
+                raise ApiError(404, "not_found", "このインシデントは無い")
+            scopes = incident_scopes(conn, incident_id)
+        live = deps.analytics.impact(scopes) if scopes else None
+        affected = deps.analytics.affected_subscribers(scopes) if scopes and top else []
+        return {"incident_id": incident_id, "status": row["status"], "stored": row["impact"] or {}, "live": live,
+                "affected_total": len(affected), "top_subscribers": affected[:top],
+                "computed_at": datetime.now(timezone.utc)}
+
+    @r.get("/ranking")
+    def ranking(p: P, measure: str | None = Query(None, pattern="^(" + "|".join(MEASURES) + ")$"),
+                column: str | None = Query(None, pattern="^(" + "|".join(SLICE_COLUMNS) + ")$"),
+                out_of_range_only: bool = False, limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
+        enforce(p, "ranking.read")
+        where, args = ["true"], []
+        if measure:
+            where.append("measure = %s"); args.append(measure)          # noqa: E702
+        if column:
+            where.append("column_name = %s"); args.append(column)       # noqa: E702
+        if out_of_range_only:
+            where.append("out_of_range")
+        with deps.pool.connection() as conn:
+            rows = conn.execute(
+                f"""SELECT measure, column_name, value, window_end, now, usual_median, usual_min, usual_max, diff,
+                           share, out_of_range, computed_at FROM ranking_entry WHERE {' AND '.join(where)}
+                    ORDER BY abs(share) DESC, abs(diff) DESC, measure, column_name, value LIMIT %s""",  # noqa: S608
+                (*args, limit)).fetchall()
+        return {"window_end": max((x["window_end"] for x in rows), default=None),
+                "computed_at": max((x["computed_at"] for x in rows), default=None), "entries": rows}
+
+    # ------------------------------------------------------------------ 加入者
+
+    def _period(date_from: date | None, date_to: date | None) -> tuple[datetime, datetime]:
+        try:
+            return T.period(deps.analytics, date_from, date_to)
+        except T.ToolInputError as exc:
+            raise ApiError(422, "validation_error", str(exc)) from None
+
+    @r.get("/subscribers/{sub_token}/bill")
+    def bill(p: P, sub_token: SubToken, date_from: date | None = None, date_to: date | None = None,
+             rows: int = Query(200, ge=0, le=1000)) -> dict[str, Any]:
+        stored = deps.analytics.subscriber_circle(sub_token)
+        enforce_subscriber(p, "subscriber.bill", sub_token, stored)
+        if stored is None:
+            raise ApiError(404, "not_found", "この加入者の記録が無い")
+        start, end = _period(date_from, date_to)
+        facts = T.bill_facts(p, deps.analytics, sub_token, start, end, detail_rows=rows)
+        facts.pop("_usage_by_id")
+        facts["circle"] = stored
+        return facts
+
+    @r.get("/subscribers/{sub_token}/recharges")
+    def recharges(p: P, sub_token: SubToken, date_from: date | None = None,
+                  date_to: date | None = None) -> dict[str, Any]:
+        """チャージの状況だけ。partner / retail には、自分の経路の分だけを返す。"""
+        enforce_subscriber(p, "subscriber.recharge", sub_token, deps.analytics.subscriber_circle(sub_token))
+        start, end = _period(date_from, date_to)
+        ctx = T.ToolContext(principal=p, pool=deps.pool, analytics=deps.analytics, search=deps.search,
+                            scope_type="subscriber", scope_id=sub_token)
+        out = T.recharge_facts(ctx, sub_token, start, end)
+        for x in [*out["recharges"], *out.get("findings", [])]:
+            x.pop("cite", None)
+        return out
+
+    @r.post("/subscribers/{sub_token}/explain")
+    def explain(request: Request, p: P, sub_token: SubToken, body: ExplainIn) -> JSONResponse:
+        stored = deps.analytics.subscriber_circle(sub_token)
+        enforce_subscriber(p, "subscriber.bill", sub_token, stored)
+        if stored is None:
+            raise ApiError(404, "not_found", "この加入者の記録が無い")
+        start, end = _period(body.date_from, body.date_to)
+
+        def run() -> tuple[int, Any]:
+            session_id = body.session_id
+            if session_id is None:
+                session_id = deps.engine.create_session(p, "subscriber", sub_token)["session_id"]
+            else:
+                sess = _session(p, session_id)
+                if sess["scope_type"] != "subscriber" or sess["scope_id"] != sub_token:
+                    raise ApiError(409, "session_scope_mismatch", "この会話は別の案件に結び付いている")
+            last_day = (end - timedelta(seconds=1)).date()
+            question = (
+                f"Explain the charges of subscriber {sub_token} from {start.date()} to {last_day}: what was "
+                "charged for which usage under which tariff, the recharges, and anything the reconciliation "
+                "controls flagged. Cite the tariff document clauses and the record ids. Recommend a resolution "
+                "if something was charged wrongly.")
+            if body.question:
+                question += "\nThe agent's question: " + body.question
+            result = deps.engine.run_turn(p, session_id, question, purpose="bill_explain").as_dict()
+            facts = T.bill_facts(p, deps.analytics, sub_token, start, end)
+            result["bill"] = {"period": facts["period"], "totals": facts["totals"],
+                              "usage_summary": facts["usage_summary"], "findings": facts["findings"][:50]}
+            return 200, result
+
+        return idempotent(deps, request, p, body.model_dump(), run)
+
+    # ------------------------------------------------------------------ 検索、料金
+
+    @r.get("/search")
+    def search(p: P, q: str = Query(min_length=2, max_length=300),
+               kind: Literal["tariff_clause", "complaint", "incident", "fraud_note"] | None = None,
+               plan: str | None = Query(None, pattern=r"^[A-Za-z0-9_.-]{1,32}$"),
+               circle: str | None = Query(None, pattern=r"^CIRCLE\d{2}$"),
+               date_from: date | None = None, date_to: date | None = None,
+               limit: int = Query(10, ge=1, le=50)) -> dict[str, Any]:
+        enforce(p, "search.read")
+        hits = deps.guard.scan(q)
+        if hits:      # 検索の語に平文の番号などを入れさせない(索引にも記録にも平文は無いので、当たらない)
+            audit.write_now(deps.pool, actor=p.user_id, roles=p.roles, event="leakage_blocked", outcome="denied",
+                            detail={"where": "search_query", "kinds": {h.kind: h.count for h in hits}})
+            raise ApiError(422, "clear_identifier_in_query", "検索の語に、マスクされていない識別子らしいものがある。トークンで指定する")
+        if date_from and date_to and date_from > date_to:
+            raise ApiError(422, "validation_error", "date_from は date_to 以前にする")
+        out = search_for(p, deps.search, deps.pool, q, kinds=[kind] if kind else None, plan=plan, circle=circle,
+                         date_from=date_from, date_to=date_to, limit=limit)
+        return {"mode": out["mode"], "results": [
+            {"doc_id": x["doc_id"], "kind": x.get("kind"), "title": x.get("title"),
+             "snippet": (x.get("body") or x.get("snippet") or "")[:400], "plan": x.get("plan"),
+             "circle": x.get("circle"), "doc_date": x.get("doc_date"), "source_ref": x.get("source_ref"),
+             "score": x.get("score")} for x in out["results"]]}
+
+    @r.get("/tariffs/changes")
+    def tariff_changes(p: P, days: int = Query(7, ge=1, le=90)) -> dict[str, Any]:
+        enforce(p, "tariff.read")
+        as_of = max(T.reference_time(deps.analytics), datetime.now(timezone.utc))
+        with deps.pool.connection() as conn:
+            rows = T.tariff_changes(conn, days, as_of)
+        return {"days": days, "as_of": as_of, "changes": rows}
+
+    # ------------------------------------------------------------------ 是正
+
+    def _after_workflow(background: BackgroundTasks, adj: dict[str, Any]) -> None:
+        """承認がそろったら(または取り消しを頼まれたら)、executor に渡す。応答は待たせない。"""
+        if deps.executor is not None and (adj["status"] == "approved" or adj["reversal_requested"]):
+            background.add_task(_run_executor, adj["adjustment_id"])
+
+    def _run_executor(adjustment_id: str) -> None:
+        try:
+            deps.executor.run(adjustment_id)
+        except Exception:  # noqa: BLE001, S110 状態は置き場にあり、executor が続きから進める。監査記録は executor が書く
+            pass
+
+    def _workflow(fn) -> tuple[int, Any]:
+        try:
+            with deps.pool.connection() as conn:
+                return fn(conn)
+        except adjust.WorkflowError as exc:
+            raise ApiError(exc.status, exc.code, exc.message) from None
+
+    @r.post("/adjustments")
+    def propose(request: Request, p: P, body: AdjustmentIn) -> JSONResponse:
+        enforce(p, "adjustment.propose")
+        proposal = adjust.Proposal(
+            kind=body.kind, scope=body.scope, reason=body.reason, rollback_plan=body.rollback_plan,
+            evidence=[e.model_dump() for e in body.evidence], sub_token=body.sub_token,
+            incident_id=body.incident_id, amount=body.amount, amount_mode=body.amount_mode,
+            tariff_id=body.tariff_id, to_version=body.to_version, partner_id=body.partner_id,
+            usage_date=body.usage_date)
+        return idempotent(deps, request, p, body.model_dump(),
+                          lambda: _workflow(lambda conn: (201, adjust.propose(conn, p, proposal, deps.analytics))))
+
+    @r.get("/adjustments")
+    def adjustments(p: P, status: ADJ_STATUSES | None = None,
+                    incident_id: str | None = Query(None, pattern=ID_PATTERN),
+                    limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100000)) -> dict[str, Any]:
+        with deps.pool.connection() as conn:
+            return {"items": adjust.list_for(conn, p, status, incident_id, limit, offset),
+                    "limit": limit, "offset": offset}
+
+    @r.get("/adjustments/{adjustment_id}")
+    def adjustment(p: P, adjustment_id: Uuid, items: int = Query(100, ge=0, le=1000)) -> dict[str, Any]:
+        return _workflow(lambda conn: (200, adjust.get_for(conn, p, adjustment_id, with_items=items)))[1]
+
+    @r.post("/adjustments/{adjustment_id}/approve")
+    def approve(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
+                body: DecisionIn) -> JSONResponse:
+        enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
+
+        def run() -> tuple[int, Any]:
+            status, adj = _workflow(lambda conn: (200, adjust.approve(conn, p, adjustment_id, body.comment)))
+            _after_workflow(background, adj)
+            return status, adj
+
+        response = idempotent(deps, request, p, body.model_dump(), run)
+        response.background = background
+        return response
+
+    @r.post("/adjustments/{adjustment_id}/reject")
+    def reject(request: Request, p: P, adjustment_id: Uuid, body: DecisionIn) -> JSONResponse:
+        enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
+        return idempotent(deps, request, p, body.model_dump(), lambda: _workflow(
+            lambda conn: (200, adjust.reject(conn, p, adjustment_id, body.comment))))
+
+    @r.post("/adjustments/{adjustment_id}/reverse")
+    def reverse(request: Request, background: BackgroundTasks, p: P, adjustment_id: Uuid,
+                body: ReverseIn) -> JSONResponse:
+        enforce(p, "adjustment.reverse", object_type="adjustment", object_id=adjustment_id)
+
+        def run() -> tuple[int, Any]:
+            status, adj = _workflow(
+                lambda conn: (202, adjust.request_reversal(conn, p, adjustment_id, body.reason)))
+            _after_workflow(background, adj)
+            return status, adj
+
+        response = idempotent(deps, request, p, body.model_dump(), run)
+        response.background = background
+        return response
+
+    # ------------------------------------------------------------------ マスクの解除
+
+    @r.post("/unmask")
+    def unmask(request: Request, p: P, body: UnmaskIn) -> JSONResponse:
+        """権限(unmask)と理由が要る。成功も失敗も、毎回、監査記録に残す。応答は置き場に残さない。"""
+        deny = {"event": "unmask"}
+        if not p.has("unmask"):
+            raise Denied("unmask", "entitlement_missing", "token", body.token, deny)
+        if SUB_TOKEN_RE.match(body.token):
+            try:
+                enforce_subscriber(p, "unmask", body.token, deps.analytics.subscriber_circle(body.token))
+            except Denied as exc:
+                raise Denied("unmask", exc.reason, "token", body.token, deny) from None
+        elif p.roles & CIRCLE_BOUND_ROLES and not p.has("incident.read"):
+            raise Denied("unmask", "token_kind_not_allowed", "token", body.token, deny)
+        if deps.vault is None:
+            raise ApiError(503, "vault_unavailable", "保管庫につながっていない")
+
+        def run() -> tuple[int, Any]:
+            found = deps.vault.unmask(body.token)
+            if found is None:
+                audit.write_now(deps.pool, actor=p.user_id, roles=p.roles, event="unmask", outcome="error",
+                                object_type="token", object_id=body.token,
+                                detail={"reason": body.reason, "result": "unknown_token"})
+                raise ApiError(404, "not_found", "このトークンは保管庫に無い")
+            # 監査記録を書けなければ、値は返さない
+            audit.write_now(deps.pool, actor=p.user_id, roles=p.roles, event="unmask", outcome="allowed",
+                            object_type="token", object_id=body.token,
+                            detail={"reason": body.reason, "kind": found.get("kind")})
+            return 200, {"token": body.token, "kind": found.get("kind"), "value": found.get("value")}
+
+        return idempotent(deps, request, p, body.model_dump(), run, store_response=False)
+
+    # ------------------------------------------------------------------ copilot
+
+    def _session(p: Principal, session_id: str) -> dict[str, Any]:
+        try:
+            return deps.engine.load_session(p, session_id)
+        except LookupError:
+            raise ApiError(404, "not_found", "この会話は無い") from None
+
+    @r.post("/copilot/sessions")
+    def copilot_session(request: Request, p: P, body: CopilotSessionIn) -> JSONResponse:
+        if body.scope_type == "subscriber" and not SUB_TOKEN_RE.match(body.scope_id):
+            raise ApiError(422, "validation_error", "scope_id は加入者のトークンにする")
+        deps.engine.authorize_scope(p, body.scope_type, body.scope_id)
+
+        def run() -> tuple[int, Any]:
+            try:
+                return 201, deps.engine.create_session(p, body.scope_type, body.scope_id)
+            except LookupError:
+                raise ApiError(404, "not_found", "このインシデントは無い") from None
+
+        return idempotent(deps, request, p, body.model_dump(), run)
+
+    @r.get("/copilot/sessions/{session_id}")
+    def copilot_history(p: P, session_id: Uuid) -> dict[str, Any]:
+        _session(p, session_id)
+        return deps.engine.history(p, session_id)
+
+    @r.post("/copilot/sessions/{session_id}/messages")
+    def copilot_message(request: Request, p: P, session_id: Uuid, body: CopilotMessageIn) -> JSONResponse:
+        _session(p, session_id)
+        return idempotent(deps, request, p, body.model_dump(),
+                          lambda: (200, deps.engine.run_turn(p, session_id, body.message).as_dict()))
+
+    # ------------------------------------------------------------------ 監査、管理、運用
+
+    @r.get("/audit")
+    def audit_list(p: P, event: str | None = Query(None, pattern=r"^[a-z_]{1,40}$"),
+                   actor: str | None = Query(None, pattern=r"^[A-Za-z0-9_.:-]{1,64}$"),
+                   outcome: Literal["allowed", "denied", "error"] | None = None,
+                   object_id: str | None = Query(None, max_length=100),
+                   trace_id: str | None = Query(None, pattern=r"^[0-9a-f]{32}$"),
+                   before_seq: int | None = Query(None, ge=1), limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+        enforce(p, "audit.read")
+        where, args = ["true"], []
+        for col, val in (("event", event), ("actor", actor), ("outcome", outcome), ("object_id", object_id),
+                         ("trace_id", trace_id)):
+            if val is not None:
+                where.append(f"{col} = %s"); args.append(val)        # noqa: E702
+        if before_seq is not None:
+            where.append("seq < %s"); args.append(before_seq)        # noqa: E702
+        with deps.pool.connection() as conn:
+            rows = conn.execute(
+                f"""SELECT seq, at, actor, actor_roles, event, outcome, object_type, object_id, detail, trace_id,
+                           row_hash FROM audit_log WHERE {' AND '.join(where)} ORDER BY seq DESC LIMIT %s""",  # noqa: S608
+                (*args, limit)).fetchall()
+        return {"items": rows, "next_before_seq": rows[-1]["seq"] if len(rows) == limit else None}
+
+    @r.get("/audit/verify")
+    def audit_verify(p: P) -> dict[str, Any]:
+        enforce(p, "audit.read")
+        with deps.pool.connection() as conn:
+            return audit.verify_chain(conn)
+
+    @r.post("/admin/users/{user_id}/roles")
+    def grant_role(request: Request, p: P, user_id: UserId, body: RoleIn) -> JSONResponse:
+        enforce(p, "role.manage", object_type="user", object_id=user_id)
+
+        def run() -> tuple[int, Any]:
+            with deps.pool.connection() as conn:
+                if not auth_service.grant_role(conn, p, user_id, body.role):
+                    raise ApiError(404, "not_found", "この利用者はいない")
+            return 200, {"user_id": user_id, "role": body.role, "granted": True}
+
+        return idempotent(deps, request, p, body.model_dump(), run)
+
+    @r.delete("/admin/users/{user_id}/roles/{role}")
+    def revoke_role(request: Request, p: P, user_id: UserId,
+                    role: Annotated[str, Path(pattern="^(" + "|".join(ROLES) + ")$")]) -> JSONResponse:
+        enforce(p, "role.manage", object_type="user", object_id=user_id)
+
+        def run() -> tuple[int, Any]:
+            with deps.pool.connection() as conn:
+                removed = auth_service.revoke_role(conn, p, user_id, role)
+            return 200, {"user_id": user_id, "role": role, "revoked": removed}
+
+        return idempotent(deps, request, p, {}, run)
+
+    @r.post("/admin/users/{user_id}/revoke-sessions")
+    def revoke_sessions(request: Request, p: P, user_id: UserId) -> JSONResponse:
+        enforce(p, "role.manage", object_type="user", object_id=user_id)
+
+        def run() -> tuple[int, Any]:
+            with deps.pool.connection() as conn:
+                return 200, {"user_id": user_id, "revoked_sessions": auth_service.revoke_sessions(conn, p, user_id)}
+
+        return idempotent(deps, request, p, {}, run)
+
+    @r.get("/ops/metrics")
+    def ops_metrics(p: P) -> dict[str, Any]:
+        enforce(p, "ops.metrics")
+        with deps.pool.connection() as conn:
+            return metrics.collect(conn)
+
+    @r.get("/ops/traces/{trace_id}")
+    def ops_trace(p: P, trace_id: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]) -> dict[str, Any]:
+        """1つの trace id の足跡(API、copilot、LLM、executor)と、同じ trace id の監査記録・LLM の呼び出し。"""
+        enforce(p, "ops.traces", object_type="trace", object_id=trace_id)
+        with deps.pool.connection() as conn:
+            spans = conn.execute(
+                """SELECT span_id, parent, name, started_at, ended_at, attrs FROM trace_span
+                   WHERE trace_id = %s ORDER BY started_at, span_id LIMIT 2000""", (trace_id,)).fetchall()
+            events = conn.execute(
+                """SELECT seq, at, actor, event, outcome, object_type, object_id FROM audit_log
+                   WHERE trace_id = %s ORDER BY seq LIMIT 500""", (trace_id,)).fetchall()
+            calls = conn.execute(
+                """SELECT call_id, at, purpose, model, input_tokens, output_tokens, cost_usd, latency_ms, outcome
+                   FROM llm_call WHERE trace_id = %s ORDER BY call_id LIMIT 500""", (trace_id,)).fetchall()
+        if not spans and not events and not calls:
+            raise ApiError(404, "not_found", "この trace id の足跡は無い")
+        out_spans = []
+        for x in spans:
+            attrs = dict(x["attrs"] or {})
+            own_id = attrs.pop("span_id", None) or str(x["span_id"])
+            duration = attrs.get("duration_ms")
+            if duration is None and x["ended_at"] is not None:
+                duration = int((x["ended_at"] - x["started_at"]).total_seconds() * 1000)
+            out_spans.append({"span_id": own_id, "parent": x["parent"], "name": x["name"],
+                              "started_at": x["started_at"], "ended_at": x["ended_at"], "duration_ms": duration,
+                              "attrs": attrs})
+        return {"trace_id": trace_id, "spans": out_spans, "audit": events,
+                "llm_calls": [{**c, "cost_usd": float(c["cost_usd"]) if c["cost_usd"] is not None else None}
+                              for c in calls]}
+
+    return r

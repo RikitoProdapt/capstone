@@ -1,0 +1,419 @@
+# API(`/api/v1`)
+
+`docs/contracts.md` 8章の実装の形。コンソール(`console/`)はこの文書だけを見て作れる。
+実装は `services/src/racopilot/api/`。起動は `uv run python -m racopilot.api`(`services/` で)。
+
+## 1. 共通の決まり
+
+### 認証
+- `POST /auth/login` で受け取った `access_token` を、以後のすべてのリクエストに `Authorization: Bearer <token>` で付ける。
+- サーバはリクエストごとに、セッション、利用者が有効か、役割を PostgreSQL で確かめ直す。役割を外すと、次のリクエストから効く。
+- トークンが無い・壊れている・期限切れ・セッションが切られている → `401 unauthenticated`。
+- 権限が無い → `403 forbidden`。本文に対象の中身は入らない(存在するかどうかも分からない)。拒否は監査記録に残る。
+
+### 書き込みと `Idempotency-Key`
+- `POST` `PUT` `DELETE` には `Idempotency-Key` ヘッダが要る(英数字と `._:-` の 8〜128 文字)。無いと `400 idempotency_key_required`。
+  例外は `POST /auth/login` と `POST /auth/logout`(付けなくてよい)。
+- 同じキー・同じ利用者・同じ経路・同じ本文 → 前の応答をそのまま返す。応答ヘッダに `Idempotency-Replayed: true` が付く。
+- 同じキーで本文が違う → `409 idempotency_key_reused`。
+- 同じキーの処理がまだ終わっていない → `409 idempotency_in_progress`。
+- 失敗した処理(4xx / 5xx)は覚えない。同じキーでやり直せる。
+- 権限の判定は、前の応答を返す前に行う。役割を外された利用者には、覚えてある応答も返さない。
+- `POST /unmask` だけは応答を覚えない(平文を置き場に残さないため)。同じキーでも毎回処理し、毎回監査記録に残る。
+
+### 足跡(trace)
+- リクエストに W3C の `traceparent` があれば、その trace id を引き継ぐ。無ければ新しく作る。
+- 応答には必ず `traceparent` と `X-Trace-Id`(32桁の16進)が付く。エラーの本文にも `trace_id` が入る。
+- 同じ trace id が、監査記録、LLM の呼び出しの記録、executor の処理に付く。
+
+### エラーの形(すべて同じ)
+```json
+{"error": {"code": "validation_error", "message": "入力の形か範囲が正しくない", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+           "fields": [{"path": "body.amount", "reason": "greater_than"}]}}
+```
+`fields` は `validation_error` のときだけ。入力された値は返さない。
+
+| HTTP | code | いつ |
+|---|---|---|
+| 400 | `idempotency_key_required` `idempotency_key_invalid` | 書き込みにキーが無い・形が違う |
+| 401 | `unauthenticated` `invalid_credentials` | ログインしていない / ログインの失敗 |
+| 403 | `forbidden` | 権限が無い(役割、担当の circle、上限、本人の承認など。理由は監査記録だけに書く) |
+| 404 | `not_found` | 対象が無い、経路が無い |
+| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` | |
+| 413 | `payload_too_large` | 本文が 64 KiB を超える |
+| 422 | `validation_error` `clear_identifier_in_query` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある |
+| 500 | `internal_error` | 中身は返さない |
+| 503 | `vault_unavailable` | 保管庫につながっていない |
+
+### そのほか
+- 本文は JSON。知らない項目があると 422。日時は ISO 8601(UTC)、日付は `YYYY-MM-DD`、金額は数値(INR)。
+- 加入者のトークンは `98XX-CIRCLE07-SUB_I4LO4P5GFFQE` の形。平文の番号を経路や検索の語に入れると 422 になる。
+- CORS: `CONSOLE_ORIGINS`(カンマ区切り。既定は `http://localhost:5173,http://127.0.0.1:5173`)だけを許す。
+- ログには、リクエストの本文も、平文の値も書かない(アクセスログは切ってあり、足跡に残るのは経路のひな型・状態・時間だけ)。
+
+### 役割と、できること
+| 役割 | できること |
+|---|---|
+| `ra_analyst` | インシデント、ランキング、影響、検索、加入者の請求(全 circle)、是正の提案、copilot |
+| `fraud_investigator` | `ra_analyst` と同じ + 不正調査のメモ(`restricted_notes`、`fraud_note` の文書) |
+| `care_agent` | 担当の circle の加入者の請求と copilot、単発の補償の提案(上限つき)、検索(タリフの条項と、担当の circle の苦情) |
+| `partner_agent` `retail_agent` | 自分の経路のチャージの状況だけ(`/subscribers/{t}/recharges`、加入者の copilot)。利用の履歴と位置は返らない |
+| `approver_ops` `approver_finance` | 是正の承認・却下・取り消し、インシデントと影響の閲覧 |
+| `security_admin` | 監査記録、役割の付け外し、セッションの切断 |
+| 個別の権限 `unmask` | `POST /unmask`(役割とは別に、利用者ごとに付ける) |
+
+## 2. 認証
+
+### `POST /auth/login`
+```json
+{"user_id": "analyst1", "password": "…"}
+```
+200:
+```json
+{"access_token": "eyJ…", "token_type": "Bearer", "expires_at": "2026-12-14T10:00:00Z",
+ "user": {"user_id": "analyst1", "display_name": "RA Analyst 1", "roles": ["ra_analyst"],
+          "entitlements": [], "circle": null, "channel": null}}
+```
+失敗は 401 `invalid_credentials`(利用者がいないのか、パスワードが違うのかは区別しない)。
+
+### `POST /auth/logout`
+本文なし。200 `{"ok": true}`。そのセッションは以後 401 になる。
+
+### `GET /me`
+200: `login` の `user` と同じ形。画面の出し分けに使う(判定そのものはサーバが行う)。
+
+## 3. インシデント
+
+### `GET /incidents?status=&limit=50&offset=0`
+`status`: `open|confirmed|mitigated|closed|merged`。省くと `merged` 以外。`limit` 1〜200。
+```json
+{"items": [{"incident_id": "INC-0001", "status": "open", "merged_into": null,
+            "title": "Data over-charge on PP199",
+            "signature": [{"column": "tariff_id", "value": "PP199"}],
+            "opened_at": "2026-12-12T06:20:00Z", "first_alarm_at": "2026-12-12T06:20:00Z",
+            "updated_at": "2026-12-12T06:40:00Z", "alarm_count": 1,
+            "top_cause": {"cause": "tariff", "score": 0.82}, "confirmed_cause": null,
+            "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "estimated": false}}],
+ "total": 1, "limit": 50, "offset": 0}
+```
+一覧には、誰に対しても不正調査のメモを入れない。
+
+### `GET /incidents/{incident_id}`
+```json
+{"incident_id": "INC-0001", "status": "open", "merged_into": null, "signature": [{"column": "tariff_id", "value": "PP199"}],
+ "title": "…", "opened_at": "…", "first_alarm_at": "…", "updated_at": "…", "alarm_count": 1,
+ "causes": [{"cause": "tariff", "score": 0.82, "evidence_score": 0.82,
+             "evidence": [{"kind": "tariff_release", "strength": 0.9, "text": "…", "alarm_ids": ["…"]}]}],
+ "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "findings": 13, "by_circle": [],
+            "estimated": false, "measured": {}, "measured_from": "findings", "estimate": null},
+ "confirmed_cause": null, "confirmed_by": null,
+ "alarms": [{"alarm_id": "…", "side": "definite", "control": "RATING_MISMATCH",
+             "dims": {"service": "data", "rating_group": "default", "tariff_id": "PP199", "circle": "CIRCLE07"},
+             "bucket_start": "2026-12-12T06:00:00Z", "count": 13, "amount_over": 260.0, "amount_under": 0.0,
+             "subscribers": 13, "first_event_time": "…", "last_event_time": "…", "first_detected_at": "…",
+             "updated_at": "…", "status": "open", "sample_refs": [], "degree": null}],
+ "adjustments": [{"adjustment_id": "…", "kind": "credit", "scope": "bulk", "status": "proposed",
+                  "subscriber_count": 13, "total_amount": 650.0, "requested_by": "analyst1", "created_at": "…"}],
+ "restricted_notes": "…"}
+```
+- `causes` と `impact` は detector が書いた形のまま(`racopilot.detector`)。`alarms` は最大 500 件。
+- `restricted_notes` は `fraud_investigator` にだけ入る。ほかの役割には項目そのものが無い。
+
+### `PUT /incidents/{incident_id}/confirm`(`ra_analyst` / `fraud_investigator`)
+```json
+{"cause": "tariff"}
+```
+200: `GET /incidents/{id}` と同じ形(`status` が `open` なら `confirmed` になり、`confirmed_cause` `confirmed_by` が入る)。
+確認は `cause_feedback` に残り、原因の順位づけに戻る。`merged` のインシデントは `409 incident_merged`。
+
+### `GET /incidents/{incident_id}/impact?top=20`
+分析用の置き場で、いまの検査結果から数え直す。LLM は使わない。
+```json
+{"incident_id": "INC-0001", "status": "open",
+ "stored": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "estimated": false},
+ "live": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "findings": 13,
+          "by_circle": [{"circle": "CIRCLE07", "subscribers": 13, "amount_over": 260.0, "amount_under": 0.0}]},
+ "affected_total": 13,
+ "top_subscribers": [{"sub_token": "98XX-CIRCLE07-SUB_…", "circle": "CIRCLE07", "findings": 1,
+                      "amount_over": 20.0, "amount_under": 0.0}],
+ "computed_at": "…"}
+```
+`stored` はインシデントに書いてある値、`live` は数え直した値(確定側のアラームが無ければ `null`)。
+`live` と `top_subscribers` の中の項目は `AnalyticsStore.impact` / `affected_subscribers` の形のまま。
+
+### `GET /ranking?measure=&column=&out_of_range_only=false&limit=50`
+```json
+{"window_end": "2026-12-12T07:00:00Z", "computed_at": "2026-12-12T07:00:00Z",
+ "entries": [{"measure": "amount", "column_name": "tariff_id", "value": "PP199", "window_end": "…",
+              "now": 390.0, "usual_median": 130.0, "usual_min": 100.0, "usual_max": 150.0, "diff": 260.0,
+              "share": 0.93, "out_of_range": true, "computed_at": "…"}]}
+```
+並びは `share` の絶対値の大きい順。`measure` と `column` は `AnalyticsStore` の `MEASURES` / `SLICE_COLUMNS` の語だけ。
+
+## 4. 加入者
+
+### `GET /subscribers/{sub_token}/bill?date_from=&date_to=&rows=200`
+期間を省くと、いちばん新しい記録の日までの7日間。期間は最長 31 日。`rows` は明細の件数(0〜1000)。
+```json
+{"sub_token": "98XX-CIRCLE07-SUB_…", "circle": "CIRCLE07",
+ "period": {"from": "2026-12-06T00:00:00+00:00", "to": "2026-12-13T00:00:00+00:00"},
+ "usage_summary": [{"service": "data", "rating_group": "default", "tariff_id": "PP199", "unit": "KB",
+                    "count": 1, "quantity": 2048.0, "amount": 30.0, "unrated": 0}],
+ "totals": {"usage_records": 3, "charged_amount": 32.4, "recharge_count": 3, "recharged_amount": 269.0,
+            "findings": 2, "overcharged": 21.2, "undercharged": 0.0},
+ "recharges": [{"recharge_id": "R-1", "ts": "…", "channel": "retail", "amount": 199.0,
+                "balance_before": 10.0, "balance_after": 209.0}],
+ "findings": [{"finding_id": "F-1", "control": "RATING_MISMATCH", "ref_type": "usage", "ref_id": "U-1",
+               "event_time": "…", "expected": 10.0, "actual": 30.0, "delta": 20.0, "tariff_id": "PP199"}],
+ "cell_clusters": [{"cell_cluster": "C-118", "count": 3}],
+ "usage": [{"record_id": "U-1", "service": "data", "rating_group": "default", "unit": "KB", "start_time": "…",
+            "quantity": 2048.0, "tariff_id": "PP199", "rated_amount": 30.0, "cell_cluster": "C-118",
+            "partner_id": null}],
+ "usage_truncated": false}
+```
+- `care_agent` は担当の circle の加入者だけ。トークンに書いてある circle と、置き場に記録されている circle の両方で確かめる。
+- `partner_agent` `retail_agent` は 403。
+- 位置は `cell_cluster` まで。セル、端末、IMSI のトークンは返さない。
+
+### `GET /subscribers/{sub_token}/recharges?date_from=&date_to=`(契約への追加)
+```json
+{"sub_token": "…", "period": {"from": "…", "to": "…"}, "total_amount": 50.0, "truncated": false,
+ "recharges": [{"recharge_id": "R-2", "ts": "…", "channel": "partner", "amount": 50.0,
+                "balance_before": 10.0, "balance_after": 60.0}],
+ "channel": "partner"}
+```
+`partner_agent` `retail_agent` には自分の経路の分だけが返り、`channel` が入る。ほかの役割には `channel` の代わりに
+`findings`(チャージについての検査結果。`bill` の `findings` と同じ形)が入る。
+
+### `POST /subscribers/{sub_token}/explain`
+```json
+{"question": "Why was Rs 30 deducted?", "date_from": "2026-12-06", "date_to": "2026-12-12", "session_id": null}
+```
+すべて省ける(`{}` でよい)。`session_id` を渡すと、その会話の続きとして答える(別の加入者の会話なら `409 session_scope_mismatch`)。
+200: 5章の「copilot の応答」に、次が加わる。
+```json
+{"bill": {"period": {}, "totals": {}, "usage_summary": [], "findings": []}}
+```
+LLM が使えないときも 200 で、`degraded: true` の決まった形の説明が返る。
+
+## 5. 検索、料金、copilot
+
+### `GET /search?q=&kind=&plan=&circle=&date_from=&date_to=&limit=10`
+`q` は 2〜300 文字。`kind`: `tariff_clause|complaint|incident|fraud_note`。
+```json
+{"mode": "hybrid",
+ "results": [{"doc_id": "tariff:PP199:v2:c3", "kind": "tariff_clause", "title": "…", "snippet": "…(400文字まで)",
+              "plan": "PP199", "circle": null, "doc_date": "2026-11-01", "source_ref": "PP199_v2.pdf p.2 §3",
+              "score": 0.71}]}
+```
+- `mode` は `racopilot.search` が返した値(`hybrid`、またはベクトルの索引が使えないときの `keyword`)。
+- `fraud_note` と `restricted` の文書は、`fraud_investigator` 以外には返らない。索引の結果を、置き場の文書で確かめ直してから返す。
+- `care_agent` には、タリフの条項と、担当の circle の苦情だけが返る。
+- `q` に平文の番号・メールアドレスなどらしいものがあると `422 clear_identifier_in_query`(監査記録に `leakage_blocked`)。
+
+### `GET /tariffs/changes?days=7`
+```json
+{"days": 7, "as_of": "…",
+ "changes": [{"change_id": 2, "tariff_id": "PP199", "kind": "config_release", "version": "3",
+              "changed_at": "…", "source": "NE_…", "detail": {}, "tariff_name": "Smart Pack 199"}]}
+```
+`kind`: `document|config_release|rollback`。新しい順。`days` は 1〜90。
+
+### `POST /copilot/sessions`
+```json
+{"scope_type": "incident", "scope_id": "INC-0001"}
+```
+`scope_type`: `incident|subscriber`。会話は1つのインシデントか、1人の加入者に結び付く。
+201:
+```json
+{"session_id": "0b0e9d4e-…", "scope_type": "incident", "scope_id": "INC-0001", "created_at": "…",
+ "llm_available": true}
+```
+
+### `POST /copilot/sessions/{session_id}/messages`
+```json
+{"message": "What is the root cause?"}
+```
+200(copilot の応答):
+```json
+{"session_id": "…", "message_id": 12,
+ "answer": "The data session was charged Rs 30.00 where the tariff gives Rs 10.00 [cite:finding:F-1].",
+ "citations": [{"id": "finding:F-1", "type": "finding", "label": "検査結果 RATING_MISMATCH",
+                "ref_id": "U-1", "sub_token": "…"},
+               {"id": "doc:tariff:PP199:v2:c3", "type": "tariff_clause", "label": "Smart Pack 199 §3 Data charges",
+                "source_ref": "PP199_v2.pdf p.2 §3", "doc_id": "tariff:PP199:v2:c3"}],
+ "degraded": false, "degraded_reason": null, "abstained": false, "blocked": false,
+ "tool_calls": [{"name": "get_usage_summary", "status": "ok"}],
+ "proposals": [], "proposal_drafts": []}
+```
+- `answer` の中の `[cite:ID]` は、必ず `citations` の `id` のどれかに対応する。対応しない引用のある回答は捨てて作り直す。
+  `citations[].type`: `usage_summary|usage|recharge|finding|tariff|tariff_clause|incident|alarm|complaint|fraud_note|tariff_change|traffic|adjustment`。
+  `id`、`type`、`label` は必ずあり、そのほかの項目(`source_ref`、`doc_id`、`ref_id` など)は種類による。
+- `abstained: true`: 根拠が足りない、または役割では答えられないので、答えを控えた(`answer` に理由)。
+- `degraded: true`: LLM を使わずに、記録から決まった形で作った答え。`answer` は「【縮退モード】」で始まる。
+  `degraded_reason`: `no_api_key`、`citation_validation_failed`、`too_many_rounds`、`too_many_tool_calls`、`max_tokens`、`deadline`、
+  または LLM の失敗の種類(`timeout`、`connection`、`http_529` など)。
+- `blocked: true`: 入力、LLM に送る文、LLM の答えのどれかに、マスクされていない識別子らしいものがあったので止めた
+  (監査記録に `leakage_blocked`)。`answer` は決まった文。
+- `tool_calls[].status`: `ok|denied|invalid_input|error`。道具の権限は、利用者の役割でサーバが判定する。
+- `proposals`: copilot が出した是正の提案(6章の是正の形。必ず `status: "proposed"`)。copilot は承認も実行もできない。
+- `proposal_drafts`: 会話に外から来た文(苦情、過去のインシデントの文、調査メモ)が入ったあとは、copilot は提案を作らず、
+  下書きだけを返す。人が内容を見て `POST /adjustments` で出す。形は `POST /adjustments` の本文と同じ。
+
+### `GET /copilot/sessions/{session_id}`(契約への追加)
+```json
+{"session_id": "…", "scope_type": "incident", "scope_id": "INC-0001", "created_at": "…",
+ "messages": [{"message_id": 11, "role": "user", "created_at": "…", "text": "…"},
+              {"message_id": 12, "role": "assistant", "created_at": "…", "text": "…", "citations": [],
+               "degraded": false, "abstained": false}]}
+```
+会話は作った本人だけが開ける。
+
+## 6. 是正
+
+状態は `proposed → approved | rejected`、`approved → executed → reconciled → reversed` だけ。ほかの移り方は `409 illegal_transition`。
+
+### `POST /adjustments`
+共通の項目: `kind`、`scope`、`reason`(10〜1000 文字)、`rollback_plan`(10〜1000 文字)、`evidence`(1〜20 件。`{"type","ref","note"}`)。
+
+| kind / scope | 要る項目 |
+|---|---|
+| `credit` / `single` | `sub_token`、`amount` |
+| `credit` / `bulk` | `incident_id`、`amount_mode`(`fixed` なら `amount` を全員に、`overcharged` なら各加入者の取りすぎた額) |
+| `tariff_rollback` / `bulk` | `tariff_id`、`to_version`、(`incident_id`) |
+| `settlement_hold` / `single` | `partner_id`、`usage_date`、(`incident_id`) |
+
+```json
+{"kind": "credit", "scope": "bulk", "incident_id": "INC-0001", "amount": 50, "amount_mode": "fixed",
+ "reason": "Rs 50 to every subscriber over-charged by the PP199 tariff error",
+ "rollback_plan": "reverse each credit by its OCS credit id",
+ "evidence": [{"type": "incident", "ref": "INC-0001", "note": ""}]}
+```
+201(是正の形):
+```json
+{"adjustment_id": "7f0c…", "kind": "credit", "scope": "bulk", "subscriber_count": 13, "total_amount": 650.0,
+ "requested_by": "analyst1", "approved_by": [], "status": "proposed", "incident_id": "INC-0001",
+ "reason": "…", "params": {"amount": "50", "amount_mode": "fixed"}, "evidence": [], "rollback_plan": "…",
+ "created_at": "…", "updated_at": "…", "executed_at": null, "reconciliation": null,
+ "approvals": [{"approver": "ops1", "role": "approver_ops", "decision": "approved", "comment": "", "decided_at": "…"}],
+ "required_approvals": ["approver_ops", "approver_finance"], "missing_approvals": ["approver_ops", "approver_finance"],
+ "item_states": {"pending": 13, "done": 0, "failed": 0, "reversed": 0},
+ "reversal_requested": false}
+```
+- 一括の補償の対象は、インシデントの確定側のアラームが指す検査結果から、分析用の置き場で決める(加入者の一覧は受け取らない)。
+- 単発の補償の `required_approvals` は `["approver_ops|approver_finance"]`(どちらか1人)。
+- 上限は `approval_limit` の表(役割 × 提案/承認 × 種類 × 単発/一括。1人あたりと合計)。行が無い組み合わせはできない。
+  上限を超える・行が無い → 403。
+- `reconciliation`(突き合わせの結果)は実行のあとに入る。補償では
+  `{"clean", "items_done", "items_failed", "amount_credited", "mismatched", …}`、巻き戻しでは `{"clean", "actual_version", "previous_version"}`。
+
+### `GET /adjustments?status=&incident_id=&limit=50&offset=0`
+`{"items": [是正の形], "limit": 50, "offset": 0}`。`care_agent` には自分が出した分だけが返る。
+
+### `GET /adjustments/{adjustment_id}?items=100`(契約への追加)
+是正の形に、`items`(0〜1000 件)が加わる。
+```json
+{"items": [{"sub_token": "…", "amount": 50.0, "batch_no": 0, "state": "done"}]}
+```
+
+### `POST /adjustments/{id}/approve` / `POST /adjustments/{id}/reject`
+```json
+{"comment": "checked the finding"}
+```
+200: 是正の形。
+- 提案した本人は承認できない(承認の役割を持っていても 403)。
+- 一括の補償と料金の巻き戻しは、`approver_ops` と `approver_finance` の、別々の2人が要る。1人目のあとは `status` は `proposed` のまま、
+  `missing_approvals` に残りの役割が入る。同じ役割の2人目、同じ人の2回目は 403。
+- 承認がそろうと `approved` になり、executor が実行する(応答を返したあと)。進み具合は `GET /adjustments/{id}` の `status` と `item_states` で見る。
+- 却下は `proposed` のものだけ。
+
+### `POST /adjustments/{id}/reverse`
+```json
+{"reason": "credit issued for the wrong incident"}
+```
+202: 是正の形(`reversal_requested: true`)。`reconciled` のものだけ。executor が OCS で取り消し、`reversed` になる。
+精算の保留(`settlement_hold`)は、OCS に保留を解く口が無いので取り消せない(失敗として監査記録に残り、`reconciled` のまま)。
+
+## 7. マスクの解除
+
+### `POST /unmask`
+```json
+{"token": "98XX-CIRCLE07-SUB_I4LO4P5GFFQE", "reason": "customer callback for dispute C-100"}
+```
+200(`Cache-Control: no-store`):
+```json
+{"token": "98XX-CIRCLE07-SUB_I4LO4P5GFFQE", "kind": "msisdn", "value": "…"}
+```
+- 個別の権限 `unmask` と、理由(10〜500 文字)が要る。`care_agent` は担当の circle の加入者のトークンだけ。
+- 成功も失敗も、毎回、監査記録に残る(`event: unmask`)。値は監査記録にも、ほかのどの置き場にも残さない。
+- 保管庫に無いトークンは 404。
+
+## 8. 監査、管理、運用
+
+### `GET /audit?event=&actor=&outcome=&object_id=&trace_id=&before_seq=&limit=100`(`security_admin`)
+```json
+{"items": [{"seq": 41, "at": "…", "actor": "care07", "actor_roles": ["care_agent"], "event": "access_denied",
+            "outcome": "denied", "object_type": "subscriber", "object_id": "…",
+            "detail": {"permission": "subscriber.bill", "reason": "other_circle", "method": "GET",
+                       "route": "/api/v1/subscribers/{sub_token}/bill"},
+            "trace_id": "…", "row_hash": "…"}],
+ "next_before_seq": null}
+```
+新しい順。続きは `before_seq=<next_before_seq>`。
+`event`: `login` `access_denied` `unmask` `leakage_blocked` `injection_blocked` `incident_confirmed` `adjustment_proposed`
+`approval_granted` `approval_rejected` `adjustment_executed` `adjustment_execution_failed` `adjustment_reconciled`
+`reversal_requested` `adjustment_reversed` `role_granted` `role_revoked` `session_revoked` `logout` など。
+
+### `GET /audit/verify`(契約への追加、`security_admin`)
+ハッシュの鎖を先頭から計算し直す。
+```json
+{"ok": true, "rows": 1204, "broken_at_seq": null, "head_hash": "…"}
+```
+
+### 役割の管理(契約への追加、`security_admin`)
+- `POST /admin/users/{user_id}/roles` 本文 `{"role": "approver_ops"}` → `{"user_id": "…", "role": "…", "granted": true}`
+- `DELETE /admin/users/{user_id}/roles/{role}` → `{"user_id": "…", "role": "…", "revoked": true}`
+- `POST /admin/users/{user_id}/revoke-sessions` → `{"user_id": "…", "revoked_sessions": 2}`
+
+### `GET /ops/metrics`
+```json
+{"generated_at": "…",
+ "pipeline": [{"component": "loader", "last_event_time": "…", "last_arrived_at": "…", "records": 1000, "errors": 2,
+               "updated_at": "…", "lag_seconds": 90.0, "idle_seconds": 12.5, "error_rate": 0.002}],
+ "api": {"window_minutes": 60, "requests": 120, "errors_5xx": 0, "denied": 4, "error_rate": 0.0,
+         "p50_ms": 18.2, "p95_ms": 240.0},
+ "llm": {"last_24h": {"calls": 10, "errors": 1, "error_rate": 0.1, "input_tokens": 52000, "output_tokens": 4100,
+                      "cost_usd": 0.29, "p50_latency_ms": 2100.0, "p95_latency_ms": 6400.0},
+         "all_time": {},
+         "by_model": [{"model": "claude-opus-5-5", "calls": 10, "input_tokens": 52000, "output_tokens": 4100,
+                       "cost_usd": 0.29}],
+         "copilot_turns_24h": 6, "degraded_turns_24h": 1},
+ "revenue": {"revenue_at_risk": {"undercharged": 0.0, "overcharged": 260.0, "total": 260.0, "incidents": 1},
+             "leakage_recovered": {"undercharge_stopped": 0.0, "incidents": 0, "credits_refunded": 650.0,
+                                   "credited_subscribers": 13},
+             "incidents_open": 1, "incidents_by_status": {"open": 1},
+             "time_to_detect_seconds": {"incidents": 1, "median": 600.0, "p95": 600.0}},
+ "adjustments": {"by_status": {"reconciled": 1}},
+ "security_24h": {"access_denied:denied": 4, "login": 12, "unmask": 1, "leakage_blocked:denied": 0}}
+```
+- `lag_seconds`: 出来事の時刻から、届くまで。`idle_seconds`: その部品が最後に進んでから、いままで。
+- `revenue_at_risk`: 開いている(`open` `confirmed`)インシデントの、取り漏れと取りすぎの合計。
+- `leakage_recovered`: 手当ての済んだ(`mitigated` `closed`)インシデントの取り漏れと、突き合わせまで済んだ補償の額。
+- `time_to_detect_seconds`: アラームの最初の出来事の時刻から、インシデントを開くまで。
+- `all_time` は `last_24h` と同じ形。`security_24h` のキーは `event`(許可)または `event:outcome`。
+
+## 9. 環境変数
+
+`racopilot.config.Settings` の項目(`PG_DSN`、`VAULT_PG_DSN`、`ANALYTICS_URL`、`QDRANT_URL`、`JWT_KEY_FILE`、`MASK_KEY_FILE`、
+`VAULT_KEY_FILE`、`ANTHROPIC_API_KEY`、`OCS_URL`)のほかに、次を読む。
+
+| 変数 | 既定 | 意味 |
+|---|---|---|
+| `API_HOST` `API_PORT` | `127.0.0.1` `8080` | 待ち受け |
+| `API_PG_POOL` | `16` | PostgreSQL の接続の上限 |
+| `CONSOLE_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | CORS で許す origin |
+| `EXECUTOR_MODE` | `inline` | `inline`: API のプロセスの中で実行する。`external`: 通知だけ出し、`python -m racopilot.executor` が実行する |
+| `COPILOT_MODEL` `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `claude-opus-5-5` `medium` `30` | copilot の LLM |
+| `DEMO_USERS_FILE` | `.secrets/demo-users.json` | `python -m racopilot.auth.seed` がデモ用の利用者のパスワードを書く先(コミットしない、表示しない) |
+
+`ANTHROPIC_API_KEY` が無いとき、copilot は縮退モードで動く(ほかの API は変わらない)。

@@ -1,0 +1,223 @@
+// API を呼ぶ唯一の場所。エラーの扱い、認証トークン、Idempotency-Key をここに集める。
+// トークンはメモリだけに持つ(localStorage などに書かない)。console には何も出さない。
+
+export type ApiErrorKind =
+  | 'unauthorized'
+  | 'forbidden'
+  | 'not_found'
+  | 'validation'
+  | 'conflict'
+  | 'rate_limited'
+  | 'unavailable'
+  | 'server'
+  | 'network';
+
+const MESSAGES: Record<ApiErrorKind, string> = {
+  unauthorized: 'セッションが切れました。もう一度ログインしてください。',
+  forbidden: '権限がありません',
+  not_found: '見つかりません',
+  validation: '入力を確かめてください',
+  conflict: '状態が変わっています。読み込み直してください。',
+  rate_limited: '混み合っています。少し待ってからやり直してください。',
+  unavailable: 'いまは使えません。少し待ってからやり直してください。',
+  server: 'サーバーで問題が起きました',
+  network: 'サーバーに届きません',
+};
+
+export class ApiError extends Error {
+  readonly kind: ApiErrorKind;
+  readonly status: number;
+  readonly traceId: string | null;
+  /** サーバーが付けた分類(self_approval、illegal_transition など)。 */
+  readonly code: string | null;
+
+  constructor(kind: ApiErrorKind, status: number, message?: string, traceId: string | null = null, code: string | null = null) {
+    super(message ?? MESSAGES[kind]);
+    this.name = 'ApiError';
+    this.kind = kind;
+    this.status = status;
+    this.traceId = traceId;
+    this.code = code;
+  }
+}
+
+export type Transport = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface ClientOptions {
+  baseUrl: string;
+  transport?: Transport;
+  newKey?: () => string;
+}
+
+export interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  query?: Record<string, string | number | boolean | null | undefined>;
+  body?: unknown;
+  /** 同じ操作をやり直すときに同じキーを渡す。渡さなければ書き込みごとに新しく作る。 */
+  idempotencyKey?: string;
+  signal?: AbortSignal;
+}
+
+export function kindForStatus(status: number): ApiErrorKind {
+  if (status === 401) return 'unauthorized';
+  if (status === 403) return 'forbidden';
+  if (status === 404) return 'not_found';
+  if (status === 409) return 'conflict';
+  if (status === 400 || status === 422) return 'validation';
+  if (status === 413) return 'validation';
+  if (status === 429) return 'rate_limited';
+  if (status === 503) return 'unavailable';
+  return 'server';
+}
+
+interface ErrorInfo {
+  message?: string;
+  code?: string;
+  traceId?: string;
+}
+
+/**
+ * エラーの本文から、人に見せる短い文を取り出す。403/404/500 では使わない。
+ * サーバーの形は {"error": {"code", "message", "trace_id", "fields": [{"path", "reason"}]}}。入力の値は入っていない。
+ */
+function errorInfo(body: unknown): ErrorInfo {
+  if (!body || typeof body !== 'object') return {};
+  const err = (body as Record<string, unknown>).error;
+  if (!err || typeof err !== 'object') return {};
+  const e = err as Record<string, unknown>;
+  let message = typeof e.message === 'string' ? e.message : undefined;
+  if (Array.isArray(e.fields) && e.fields.length) {
+    const parts = e.fields
+      .map((f) => {
+        if (!f || typeof f !== 'object') return null;
+        const o = f as Record<string, unknown>;
+        const path = typeof o.path === 'string' ? o.path.replace(/^body\./, '') : '';
+        return path ? `${path}(${typeof o.reason === 'string' ? o.reason : 'invalid'})` : null;
+      })
+      .filter((x): x is string => x !== null);
+    if (parts.length) message = `${message ?? MESSAGES.validation}: ${parts.slice(0, 4).join('、')}`;
+  }
+  return {
+    message,
+    code: typeof e.code === 'string' ? e.code : undefined,
+    traceId: typeof e.trace_id === 'string' ? e.trace_id : undefined,
+  };
+}
+
+export interface WithMeta<T> {
+  data: T;
+  /** 応答の X-Trace-Id。運用の画面で足跡をたどるのに使う。 */
+  traceId: string | null;
+}
+
+export class ApiClient {
+  private token: string | null = null;
+  private readonly baseUrl: string;
+  private readonly transport: Transport;
+  private readonly newKey: () => string;
+  private degradedListeners = new Set<(d: boolean) => void>();
+  private reachListeners = new Set<(ok: boolean) => void>();
+  /** 401 を受けたときに呼ぶ。ログイン画面へ戻すのに使う。 */
+  onUnauthorized: (() => void) | null = null;
+
+  constructor(opts: ClientOptions) {
+    this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
+    this.transport = opts.transport ?? ((url, init) => fetch(url, init));
+    this.newKey = opts.newKey ?? (() => crypto.randomUUID());
+  }
+
+  setToken(token: string | null): void {
+    this.token = token;
+  }
+
+  hasToken(): boolean {
+    return this.token !== null;
+  }
+
+  /** 応答が縮退モード(degraded: true)だったかどうかを知らせる。 */
+  onDegraded(fn: (d: boolean) => void): () => void {
+    this.degradedListeners.add(fn);
+    return () => this.degradedListeners.delete(fn);
+  }
+
+  /** サーバーに届いているかどうかを知らせる。 */
+  onReachability(fn: (ok: boolean) => void): () => void {
+    this.reachListeners.add(fn);
+    return () => this.reachListeners.delete(fn);
+  }
+
+  async request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+    return (await this.requestMeta<T>(path, opts)).data;
+  }
+
+  async requestMeta<T>(path: string, opts: RequestOptions = {}): Promise<WithMeta<T>> {
+    const method = opts.method ?? 'GET';
+    const url = new URL(this.baseUrl + path, typeof location !== 'undefined' ? location.origin : 'http://localhost');
+    for (const [k, v] of Object.entries(opts.query ?? {})) {
+      if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+    }
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    if (method !== 'GET') {
+      headers['Idempotency-Key'] = opts.idempotencyKey ?? this.newKey();
+      headers['Content-Type'] = 'application/json';
+    }
+
+    let res: Response;
+    try {
+      res = await this.transport(url.toString(), {
+        method,
+        headers,
+        body: method === 'GET' ? undefined : JSON.stringify(opts.body ?? {}),
+        signal: opts.signal,
+      });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') throw e;
+      this.reachListeners.forEach((fn) => fn(false));
+      throw new ApiError('network', 0);
+    }
+    this.reachListeners.forEach((fn) => fn(true));
+
+    let body: unknown = null;
+    if (res.status !== 204) {
+      const text = await res.text();
+      if (text) {
+        try {
+          body = JSON.parse(text);
+        } catch {
+          body = null;
+        }
+      }
+    }
+
+    const headerTrace = res.headers.get('X-Trace-Id');
+    if (!res.ok) {
+      const kind = kindForStatus(res.status);
+      const info = errorInfo(body);
+      const traceId = headerTrace ?? info.traceId ?? null;
+      const code = info.code ?? null;
+      if (kind === 'unauthorized') {
+        // ログインの失敗そのものは画面に返す。それ以外の 401 はセッション切れ(役割を外された場合も含む)。
+        if (path !== '/auth/login') {
+          this.token = null;
+          this.onUnauthorized?.();
+        }
+        throw new ApiError(kind, res.status, path === '/auth/login' ? 'ユーザー ID かパスワードが違います' : undefined, traceId, code);
+      }
+      // 403・404・500 は、対象が在るかどうかや中身を漏らさないために、決まった文だけを出す。
+      if (kind === 'forbidden' || kind === 'not_found' || kind === 'server') throw new ApiError(kind, res.status, undefined, traceId, code);
+      throw new ApiError(kind, res.status, info.message, traceId, code);
+    }
+
+    if (body && typeof body === 'object' && 'degraded' in body) {
+      const d = (body as { degraded?: unknown }).degraded === true;
+      this.degradedListeners.forEach((fn) => fn(d));
+    }
+    return { data: body as T, traceId: headerTrace };
+  }
+}
+
+export function messageFor(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  return '予期しない問題が起きました';
+}

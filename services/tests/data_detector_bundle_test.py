@@ -1,0 +1,345 @@
+"""アラームをまとめる、原因の順位、影響の試験。アラームは loader を通して入れる(置き場は実物)。"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import psycopg
+import pytest
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from racopilot.detector import on_alarms_changed
+from racopilot.detector.bundling import Shares, group_alarms, log_binomial_tail
+from racopilot.loader import Message, apply_batch
+
+H10 = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+WALL = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+
+# ふだんの通信量(件数)。装置10台、タリフ10種類は均等。data が半分。
+USUAL = {
+    "ne_token": {f"NE_{i}": 100 for i in range(10)},
+    "tariff_id": {f"T{i}": 100 for i in range(10)},
+    "service": {"data": 500, "voice": 300, "sms": 150, "roaming": 50},
+    "rating_group": {"default": 400, "zr-social": 100, "local": 200, "std": 100, "sms": 150, "roam-data": 30,
+                     "roam-voice": 20},
+    "circle": {f"CIRCLE0{i}": 200 for i in range(1, 6)},
+    "cell_cluster": {f"C-{i}": 20 for i in range(50)},
+    "partner_id": {"": 950, "P1": 25, "P2": 25},
+    "format": {"csv": 500, "fw": 500},
+}
+
+
+@pytest.fixture
+def pg(pg_dsn):
+    with psycopg.connect(pg_dsn) as conn, conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO ranking_entry (measure, column_name, value, window_end, now, usual_median, usual_min, "
+            "usual_max, diff, share, out_of_range, computed_at) VALUES ('count', %s, %s, %s, %s, %s, %s, %s, 0, 0, "
+            "false, %s)", [(c, v, H10, n, n, n, n, H10) for c, values in USUAL.items() for v, n in values.items()])
+    return pg_dsn
+
+
+_n = 0
+
+
+def alarm(control, dims, *, hour=0, side="definite", detected=None, degree=None, count=5, over=0.0, under=0.0,
+          subscribers=5, alarm_id=None):
+    global _n
+    _n += 1
+    bucket = H10 + timedelta(hours=hour)
+    detected = detected or bucket + timedelta(minutes=5, seconds=_n)
+    return dict(alarm_id=alarm_id or f"AL-{_n:04d}", side=side, control=control, dims=dims,
+                bucket_start=bucket.isoformat(), count=count, amount_over=over, amount_under=under,
+                subscribers=subscribers, first_event_time=(bucket + timedelta(minutes=1)).isoformat(),
+                last_event_time=(bucket + timedelta(minutes=50)).isoformat(),
+                first_detected_at=detected.isoformat(), updated_at=detected.isoformat(), status="open",
+                sample_refs=[], degree=degree)
+
+
+def degree(measure, path, now, lo, hi, *, direction="drop", missing=0.0, amount=0.0, subs=0.0, observations=2):
+    return {"measure": measure, "now": now, "usual_median": (lo + hi) / 2, "usual_min": lo, "usual_max": hi,
+            "share": 1.0, "path": [{"column": c, "value": v} for c, v in path], "observations": observations,
+            "direction": direction, "estimate": {"missing_records": missing, "missing_amount": amount,
+                                                 "subscribers": subs}}
+
+
+def finding(i, control, dims, sub, delta, hour=0):
+    full = dict(service=None, rating_group=None, tariff_id=None, ne_token=None, circle=None, cell_cluster=None,
+                partner_id=None, source_file=None)
+    full.update(dims)
+    at = H10 + timedelta(hours=hour, minutes=10)
+    return dict(finding_id=f"F-{control}-{i}", control=control, ref_type="usage", ref_id=f"R{i}", sub_token=sub,
+                dims=full, event_time=at.isoformat(), expected=1.0, actual=1.0 + (delta or 0), delta=delta, detail={},
+                detected_at=(at + timedelta(seconds=5)).isoformat())
+
+
+def send(analytics, pg, alarms, findings=()):
+    messages = [Message("ra.alarm", a) for a in alarms] + [Message("ra.finding", f) for f in findings]
+    apply_batch(messages, analytics, pg)
+    return on_alarms_changed(analytics, pg, now=WALL)
+
+
+def incidents(pg):
+    with psycopg.connect(pg, row_factory=dict_row) as conn:
+        out = conn.execute("SELECT * FROM incident ORDER BY opened_at, incident_id").fetchall()
+        for inc in out:
+            inc["alarms"] = [r["alarm_id"] for r in conn.execute(
+                "SELECT alarm_id FROM alarm WHERE incident_id = %s ORDER BY alarm_id", (inc["incident_id"],))]
+    return out
+
+
+def kinds(cause):
+    return {e["kind"] for e in cause["evidence"]}
+
+
+# --- 4つの原因の種類 ---
+
+def tariff_case():
+    alarms, findings = [], []
+    for i in range(12):
+        dims = dict(service="data", rating_group="default", tariff_id="T7", ne_token=f"NE_{i % 6}",
+                    circle=f"CIRCLE0{i % 4 + 1}", cell_cluster=f"C-{i}")
+        alarms.append(alarm("RATING_MISMATCH", dims, hour=i % 2, over=7.5))
+        findings += [finding(f"t{i}-{j}", "RATING_MISMATCH", dims, f"SUB-T-{i}-{j}", 1.5, hour=i % 2) for j in range(5)]
+    return alarms, findings
+
+
+def test_tariff_cause(analytics, pg):
+    with psycopg.connect(pg) as conn:
+        conn.execute("INSERT INTO tariff_change (tariff_id, kind, version, changed_at, source) VALUES "
+                     "('T7', 'config_release', '18', %s, 'NE_CHG'), ('T2', 'config_release', '4', %s, 'NE_CHG')",
+                     (H10 - timedelta(minutes=30), H10 - timedelta(minutes=30)))
+    send(analytics, pg, *tariff_case())
+    (inc,) = incidents(pg)
+    assert inc["alarm_count"] == 12 and inc["signature"][0] == {"column": "tariff_id", "value": "T7"}
+    assert {"column": "service", "value": "data"} in inc["signature"]           # 全員が持ち、偶然では説明できない
+    assert "tariff_id=T7" in inc["title"] and "RATING_MISMATCH" in inc["title"]
+    causes = inc["causes"]
+    assert [c["cause"] for c in causes][0] == "tariff" and causes[0]["score"] > 0.9
+    assert kinds(causes[0]) == {"rating_controls", "one_tariff", "across_elements", "recent_change"}
+    assert all(c["score"] < 0.2 for c in causes[1:])
+    change = next(e for e in causes[0]["evidence"] if e["kind"] == "recent_change")
+    assert "config_release" in change["text"] and "18" in change["text"] and change["strength"] > 0.99
+    assert all(e["strength"] > 0 and e["text"] for c in causes for e in c["evidence"])
+    impact = inc["impact"]
+    assert impact["subscribers"] == 60 and impact["findings"] == 60 and impact["amount_over"] == 90.0
+    assert impact["amount_under"] == 0 and impact["estimated"] is False and impact["estimate"] is None
+    assert sum(c["subscribers"] for c in impact["by_circle"]) == 60 and len(impact["by_circle"]) == 4
+
+
+def mediation_case():
+    ne = "NE_3"
+    alarms = [alarm("FILE_SEQUENCE_GAP", dict(ne_token=ne, source_file=f"USG_x_{i}.csv"), count=1) for i in range(2)]
+    alarms += [alarm("FILE_COUNT_MISMATCH", dict(ne_token=ne, source_file=f"USG_x_{i}.csv"), count=1) for i in range(2)]
+    alarms.append(alarm("MEDIATION_IN_OUT_DIFF", dict(ne_token=ne, source_file="USG_x_1.csv"), count=1))
+    alarms.append(alarm("VOLUME_SHIFT", dict(ne_token=ne), side="degree", count=80, under=40.0,
+                        degree=degree("count", [("ne_token", ne)], 20, 90, 110, missing=80, amount=40.0, subs=30)))
+    alarms.append(alarm("VOLUME_SHIFT", dict(ne_token=ne, service="data"), side="degree", count=70, under=40.0,
+                        degree=degree("quantity", [("ne_token", ne), ("service", "data")], 5e4, 4e5, 5e5, missing=70,
+                                      amount=40.0, subs=25)))
+    return alarms, []
+
+
+def test_mediation_cause_and_estimated_impact(analytics, pg):
+    send(analytics, pg, *mediation_case())
+    (inc,) = incidents(pg)
+    assert inc["alarm_count"] == 7 and inc["signature"] == [{"column": "ne_token", "value": "NE_3"}]
+    causes = inc["causes"]
+    assert causes[0]["cause"] == "mediation" and causes[0]["score"] == 1.0
+    assert kinds(causes[0]) == {"mediation_controls", "one_element", "across_tariffs", "volume_shift_on_element"}
+    assert all(c["score"] == 0 and c["evidence"] == [] for c in causes[1:])
+    impact = inc["impact"]
+    # 記録が無いので数えられない。「ふだん − いま」の見積もり。重なる2つの場所は足さずに大きいほう
+    assert impact["estimated"] is True and impact["measured"]["findings"] == 0
+    assert impact["estimate"]["missing_records"] == 80 and impact["amount_under"] == 40.0
+    assert impact["subscribers"] == 30 and len(impact["estimate"]["slices"]) == 2
+
+
+def partner_case():
+    alarms, findings = [], []
+    for i in range(3):
+        dims = dict(partner_id="P1", service="roaming", rating_group="roam-data", source_file=f"STL_P1_{i}.csv")
+        alarms.append(alarm("SETTLEMENT_MISMATCH", dims, under=120.0, count=1, subscribers=0))
+        findings.append(finding(f"p{i}", "SETTLEMENT_MISMATCH", dims, None, -120.0))
+    for i in range(4):
+        dims = dict(partner_id="P1", service="roaming", rating_group="roam-data", tariff_id=f"T{i}",
+                    ne_token=f"NE_{i}", circle=f"CIRCLE0{i + 1}")
+        alarms.append(alarm("UNRATED_USAGE", dims))
+        findings += [finding(f"u{i}-{j}", "UNRATED_USAGE", dims, f"SUB-P-{i}-{j}", None) for j in range(3)]
+    return alarms, findings
+
+
+def test_partner_cause(analytics, pg):
+    analytics.insert("log_event", [dict(event_id="L1", ts=H10 - timedelta(hours=2), ne_token="NE_CHG", net_token="NET_X",
+                                        level="ERROR", component="charging", event="PARTNER_SYNC",
+                                        attrs={"partner": "P1", "status": "failed"}, message="sync failed",
+                                        arrived_at=H10 - timedelta(hours=2))])
+    send(analytics, pg, *partner_case())
+    (inc,) = incidents(pg)
+    assert inc["alarm_count"] == 7 and inc["signature"][0] == {"column": "partner_id", "value": "P1"}
+    causes = inc["causes"]
+    assert causes[0]["cause"] == "partner" and causes[0]["score"] == 1.0
+    assert kinds(causes[0]) == {"partner_controls", "roaming", "one_partner", "partner_shift"}
+    assert "PARTNER_SYNC" in next(e["text"] for e in causes[0]["evidence"] if e["kind"] == "partner_shift")
+    assert causes[1]["score"] < 0.3
+    assert "rating_controls" not in kinds(next(c for c in causes if c["cause"] == "tariff"))   # ローミングの未課金は料金設定の根拠にしない
+    impact = inc["impact"]
+    assert impact["amount_under"] == 360.0 and impact["amount_over"] == 0 and impact["subscribers"] == 12
+    assert impact["findings"] == 15
+
+
+def fraud_case():
+    alarms, findings = [], []
+    for i in range(4):
+        dims = dict(service="data", rating_group="zr-social", tariff_id=f"T{i % 3}", ne_token=f"NE_{i % 2}",
+                    circle="CIRCLE03", cell_cluster="C-7")
+        alarms.append(alarm("INVALID_ZERO_RATING", dims, under=50.0, subscribers=2, count=10))
+        findings += [finding(f"z{i}-{j}", "INVALID_ZERO_RATING", dims, f"SUB-F-{j % 2}", -5.0) for j in range(10)]
+    for i in range(2):
+        dims = dict(circle="CIRCLE03", cell_cluster="C-7")
+        alarms.append(alarm("BALANCE_CONTINUITY", dims, subscribers=1, count=3))
+        findings += [finding(f"b{i}-{j}", "BALANCE_CONTINUITY", dims, "SUB-F-0", None) for j in range(3)]
+    path = [("cell_cluster", "C-7"), ("rating_group", "zr-social")]
+    alarms.append(alarm("VOLUME_SHIFT", dict(path), side="degree",
+                        degree=degree("quantity", path, 9e6, 1e6, 2e6, direction="rise")))
+    return alarms, findings
+
+
+def test_fraud_cause(analytics, pg):
+    send(analytics, pg, *fraud_case())
+    (inc,) = incidents(pg)
+    assert inc["alarm_count"] == 7 and inc["signature"][0] == {"column": "cell_cluster", "value": "C-7"}
+    causes = inc["causes"]
+    assert causes[0]["cause"] == "fraud" and causes[0]["score"] > 0.7
+    assert kinds(causes[0]) == {"fraud_controls", "few_subscribers", "one_cell_cluster", "zero_rating_or_cluster_rise"}
+    few = next(e for e in causes[0]["evidence"] if e["kind"] == "few_subscribers")
+    assert few["strength"] > 0.5 and "2 人" in few["text"]
+    assert causes[1]["score"] < causes[0]["score"] - 0.2
+    impact = inc["impact"]
+    assert impact["subscribers"] == 2 and impact["amount_under"] == 200.0 and impact["estimated"] is False
+
+
+# --- まとめ方 ---
+
+def test_first_alarm_opens_incident_and_id_stays_while_it_is_refined(analytics, pg):
+    t_alarms, t_findings = tariff_case()
+    first = t_alarms[0]
+    (incident_id,) = send(analytics, pg, [first], t_findings)
+    (inc,) = incidents(pg)
+    # 1件目から存在する。開いた時刻は最初のアラームを検知した時刻。共通点はまだ、そのアラーム自身の場所
+    assert inc["incident_id"] == incident_id and inc["alarm_count"] == 1 and inc["status"] == "open"
+    assert inc["opened_at"] == datetime.fromisoformat(first["first_detected_at"])
+    assert inc["signature"][0]["column"] == "cell_cluster"                      # ふだんの割合が最も小さいもの
+    assert inc["impact"]["subscribers"] == 5
+
+    send(analytics, pg, t_alarms[1:6])
+    (inc,) = incidents(pg)
+    assert inc["incident_id"] == incident_id and inc["alarm_count"] == 6        # 同じ ID のまま育つ
+    assert inc["signature"][0] == {"column": "tariff_id", "value": "T7"}
+    assert inc["opened_at"] == datetime.fromisoformat(first["first_detected_at"])
+    assert inc["causes"][0]["cause"] == "tariff"
+
+    # 同じ時間帯に、別の場所(装置 NE_3)で別のことが起きる → 別のインシデント。元の ID は変わらない
+    m_alarms, _ = mediation_case()
+    send(analytics, pg, t_alarms[6:] + m_alarms)
+    both = incidents(pg)
+    assert len(both) == 2
+    tariff = next(i for i in both if i["incident_id"] == incident_id)
+    other = next(i for i in both if i["incident_id"] != incident_id)
+    assert tariff["alarm_count"] == 12 and tariff["causes"][0]["cause"] == "tariff"
+    assert other["alarm_count"] == 7 and other["causes"][0]["cause"] == "mediation"
+    assert other["signature"] == [{"column": "ne_token", "value": "NE_3"}]
+    assert set(other["alarms"]) == {a["alarm_id"] for a in m_alarms}             # 確定側と程度側が同じインシデント
+
+    # 何も変わっていなければ、まとめ直しても何も書き換えない
+    assert on_alarms_changed(analytics, pg, now=WALL + timedelta(hours=1)) == []
+
+
+def test_common_value_with_large_traffic_share_is_not_a_common_point(analytics, pg):
+    """2件とも service=data(通信の半分)というだけでは、まとめない。"""
+    a = alarm("RATING_MISMATCH", dict(service="data", tariff_id="T1", ne_token="NE_1", cell_cluster="C-1"))
+    b = alarm("DUPLICATE_CHARGE", dict(service="data", tariff_id="T2", ne_token="NE_2", cell_cluster="C-2"))
+    send(analytics, pg, [a, b])
+    assert [i["alarm_count"] for i in incidents(pg)] == [1, 1]
+    # 同じ装置(通信の1割)なら、2件でもまとめる
+    c = alarm("FILE_SEQUENCE_GAP", dict(ne_token="NE_1"))
+    send(analytics, pg, [c])
+    by_count = sorted(incidents(pg), key=lambda i: i["alarm_count"])
+    assert [i["alarm_count"] for i in by_count] == [1, 2]
+    assert set(by_count[1]["alarms"]) == {a["alarm_id"], c["alarm_id"]}
+    assert by_count[1]["signature"][0] == {"column": "ne_token", "value": "NE_1"}
+
+
+def test_alarms_far_apart_in_time_are_separate_incidents(analytics, pg):
+    dims = dict(tariff_id="T7", service="data")
+    early = [alarm("RATING_MISMATCH", dims, hour=-48) for _ in range(3)]
+    late = [alarm("RATING_MISMATCH", dims, hour=h) for h in (0, 1, 2)]          # 隣り合う時間帯はつながる
+    send(analytics, pg, early + late)
+    found = incidents(pg)
+    assert sorted(i["alarm_count"] for i in found) == [3, 3]
+    assert {tuple(i["alarms"]) for i in found} == {tuple(sorted(a["alarm_id"] for a in early)),
+                                                   tuple(sorted(a["alarm_id"] for a in late))}
+
+
+def test_analyst_feedback_moves_the_order_for_similar_signatures(analytics, pg):
+    dims = dict(tariff_id="T7", ne_token="NE_3", service="data")
+    alarms = [alarm("RATING_MISMATCH", dims, hour=h % 2) for h in range(4)] + [alarm("DUPLICATE_CHARGE", dims)]
+    send(analytics, pg, alarms)
+    (inc,) = incidents(pg)
+    before = {c["cause"]: c for c in inc["causes"]}
+    assert inc["causes"][0]["cause"] == "tariff" and inc["causes"][1]["cause"] == "mediation"
+
+    with psycopg.connect(pg) as conn:      # 似た共通点(同じカラムの組)の過去2件は、どちらも mediation と確認された
+        for i in range(2):
+            conn.execute("INSERT INTO cause_feedback (incident_id, signature, proposed_top, confirmed, by_user) "
+                         "VALUES (%s, %s, 'tariff', 'mediation', 'analyst1')",
+                         (f"INC-OLD-{i}", Jsonb([{"column": p["column"], "value": "other"} for p in inc["signature"]])))
+        conn.execute("UPDATE alarm SET updated_at = updated_at")       # アラームは変えない
+    apply_batch([Message("ra.alarm", alarm("DUPLICATE_CHARGE", dims, hour=1))], analytics, pg)
+    on_alarms_changed(analytics, pg, now=WALL)
+    (inc,) = incidents(pg)
+    after = {c["cause"]: c for c in inc["causes"]}
+    assert inc["causes"][0]["cause"] == "mediation"
+    assert "feedback" in kinds(after["mediation"]) and "feedback" not in kinds(after["tariff"])
+    assert after["tariff"]["evidence_score"] > after["mediation"]["evidence_score"]     # 根拠そのものの点は別に残す
+    assert before["tariff"]["score"] > before["mediation"]["score"]
+
+
+def test_closed_incidents_and_analyst_fields_are_left_alone(analytics, pg):
+    alarms, findings = tariff_case()
+    (incident_id,) = send(analytics, pg, alarms[:6], findings)
+    with psycopg.connect(pg) as conn:
+        conn.execute("UPDATE incident SET status = 'confirmed', confirmed_cause = 'tariff', confirmed_by = 'analyst1' "
+                     "WHERE incident_id = %s", (incident_id,))
+    send(analytics, pg, alarms[6:9])
+    (inc,) = incidents(pg)
+    assert (inc["status"], inc["confirmed_cause"], inc["alarm_count"]) == ("confirmed", "tariff", 9)
+    with psycopg.connect(pg) as conn:
+        conn.execute("UPDATE incident SET status = 'closed' WHERE incident_id = %s", (incident_id,))
+    send(analytics, pg, alarms[9:])
+    found = {i["incident_id"]: i for i in incidents(pg)}
+    assert found[incident_id]["alarm_count"] == 9 and found[incident_id]["status"] == "closed"
+    assert len(found) == 2 and sum(i["alarm_count"] for i in found.values()) == 12
+
+
+def test_works_without_analytics_store(pg, analytics):
+    """分析用の置き場が無くても、アラームに載っている数で影響を出す(概数)。"""
+    alarms, _ = tariff_case()
+    apply_batch([Message("ra.alarm", a) for a in alarms], analytics, pg)
+    on_alarms_changed(None, pg, now=WALL)
+    (inc,) = incidents(pg)
+    assert inc["impact"]["measured_from"] == "alarms" and inc["impact"]["amount_over"] == 90.0
+    assert inc["causes"][0]["cause"] == "tariff"
+
+
+def test_surprise_measure():
+    import math
+    assert log_binomial_tail(0, 5, 0.3) == 0.0
+    assert math.exp(log_binomial_tail(2, 2, 0.5)) == pytest.approx(0.25)
+    assert math.exp(log_binomial_tail(1, 3, 0.1)) == pytest.approx(1 - 0.9 ** 3)
+    assert log_binomial_tail(200, 200, 0.1) < -400
+    shares = Shares([dict(column_name="service", value="data", usual_median=500),
+                     dict(column_name="service", value="voice", usual_median=500)], [])
+    assert shares.share(("service", "data")) == 0.5
+    assert shares.share(("service", "never-seen")) == pytest.approx(0.001)       # 初めて見る値は1件分
+    assert group_alarms([], shares) == []
