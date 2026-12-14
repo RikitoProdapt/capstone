@@ -102,8 +102,8 @@ h(domain, value) = BASE32( HMAC_SHA256(key, domain + 0x1F + value) ) の先頭12
   拾い、1行ずつ `op.usage.csv` `op.usage.fw` `op.settlement` に入れる。Kafka の記録の時刻はファイルの時刻。送り終えた
   ファイルは消す(中身は Kafka にある)。名前の分からないファイルは送らず、`data/runtime/rejected/` に移して残す。
 - **チャージとログは1件ずつ流れてくる。** チャージの仕組みと各装置が、`op.recharge` `op.log` に直接流す。
-- 事業者側の代役は2つ: 過去の14日を再生する `opsim.emit` と、その続きを「いま」で作り続ける `opsim.live`
-  (`docs/live-operator.md`)。どちらも上の届き方で届ける。
+- 事業者側の代役は送り手 `opsim-engine`(Azure Container Apps)。過去の14日を偽の時計で作って届け、その続きを「いま」で
+  作り続ける(`docs/live-operator.md`)。どちらも上の届き方で届ける(ファイルは受ける側の SFTP の受け口に置く)。
 
 ### 4.1 Kafka `op.*`
 
@@ -203,7 +203,7 @@ partner_id(null 可), ne_token, source_file, file_seq, line_no, format("csv"|"fw
 
 **`eval.label`** 評価だけが読む。検知の側は読まない。2種類の書き手がいる。
 - 取り込み(キー `record_id`): `record_id, gt_incident_id`。ラベルの付いた記録1件ごと。
-- 通信会社の代わり `opsim.live`(キーは障害の ID かファイル名): `injection_id, event("start"|"stop"|"file"), …`。
+- 通信会社の代わり `opsim-engine live`(キーは障害の ID かファイル名): `injection_id, event("start"|"stop"|"file"), …`。
   起こした障害、止めた障害、その障害が当たったファイル(`docs/live-operator.md`)。
 
 **`ra.tariff`**(キー `tariff_id`、docintake が出す。圧縮トピック)

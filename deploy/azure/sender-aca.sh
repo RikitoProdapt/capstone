@@ -146,7 +146,7 @@ print(json.dumps({
     ],
     "volumes": [
         {"name": "state", "storageType": "AzureFile", "storageName": "opsim-state"},
-        {"name": "data", "storageType": "AzureFile", "storageName": "opsim-data"},
+        {"name": "data", "storageType": "AzureFile", "storageName": "opsim-data-rw"},
         {"name": "secrets", "storageType": "Secret", "secrets": [
             {"secretRef": "sftp-key", "path": "sftp-key"}, {"secretRef": "known-hosts", "path": "known_hosts"}]},
     ],
@@ -242,9 +242,10 @@ create)
   "$ARM" PUT "$ENV?$APPV" "{\"location\":\"$LOC\",\"properties\":{\"vnetConfiguration\":{\"infrastructureSubnetId\":\"/subscriptions/$SUB$SUBNET\",\"internal\":true},\"workloadProfiles\":[{\"name\":\"Consumption\",\"workloadProfileType\":\"Consumption\"}],\"infrastructureResourceGroup\":\"opsim-env-infra\"}}" >/dev/null
   wait_ok "$ENV" "$APPV" 180
   KEY=$("$ARM" POST "$ST/listKeys?$STV" | python3 -c 'import json,sys; print(json.load(sys.stdin)["keys"][0]["value"])')
-  for pair in opsim-state:ReadWrite opsim-data:ReadWrite opsim-build:ReadWrite; do
-    "$ARM" PUT "$ENV/storages/${pair%%:*}?$APPV" "$(printf '{"properties":{"azureFile":{"accountName":"%s","accountKey":"%s","shareName":"%s","accessMode":"%s"}}}' \
-      "$ST_NAME" "$KEY" "${pair%%:*}" "${pair##*:}")" >/dev/null
+  # 環境に登録する名前 → 共有。opsim-data は、過去づくりのジョブが書くので読み書き(登録の後から変えられないので名前を別にした)
+  for pair in opsim-state:opsim-state opsim-data-rw:opsim-data opsim-build:opsim-build; do
+    "$ARM" PUT "$ENV/storages/${pair%%:*}?$APPV" "$(printf '{"properties":{"azureFile":{"accountName":"%s","accountKey":"%s","shareName":"%s","accessMode":"ReadWrite"}}}' \
+      "$ST_NAME" "$KEY" "${pair##*:}")" >/dev/null
   done
   echo "作った: 環境 opsim-env、レジストリ $ACR_NAME.azurecr.io、共有 $ST_NAME/{opsim-state,opsim-data,opsim-build}、金庫 $KV_NAME"
   ;;

@@ -1,12 +1,16 @@
 # simulator(事業者側の代役)
 
-通信事業者が持っているはずのものを代わりに作るコンポーネント。Python パッケージ `opsim`。
+通信事業者が持っているはずのものを代わりに作るコンポーネント。送り手は Rust の `opsim-engine`(`engine/`)、
+1回だけ作るものと OCS の代役は Python パッケージ `opsim`。
 
-- 平文のデータセット(過去の14日)を作る(`opsim.generate`)。送り手(`opsim.live`)を偽の時計で14日ぶん回して作るので、
-  過去と「いま」が同じ仕組み・同じ量の1本の流れになる
-- それを出来事の時刻の順に届ける(`opsim.emit`)。利用記録と精算はファイルで受け取る側の inbox に置き、チャージとログは Kafka に流す(`docs/contracts.md` 4.0)
+- 送り手(`opsim-engine`): 利用記録、課金、残高、装置のファイル、チャージ、ログ、精算、障害。過去の14日を偽の時計で作り
+  (`history`)、その続きを壁時計の「いま」で作り続ける(`live`)ので、過去と「いま」が同じ仕組み・同じ量の1本の流れになる。
+  利用記録と精算はファイルで受け取る側の inbox(SFTP か手元のディレクトリ)に置き、チャージとログは Kafka に流す
+  (`docs/contracts.md` 4.0)。`docs/live-operator.md`
+- データセットを作る(`opsim.generate`): 世界(加入者の型、セル、装置、相手先、タリフ)とインシデントの段取りを `world.json` に
+  書き、送り手に過去を作らせ、その控えから苦情、正解の表、OCS の初期状態を作る
 - 課金システム(OCS)の代わりをする(`opsim.ocs`)
-- その続きを、壁時計の「いま」で作り続ける(`opsim.live`)。デモ中に障害を起こす(`opsim.inject`)。`docs/live-operator.md`
+- デモ中に障害を起こす(`opsim.inject`)
 
 ここは平文を扱う場所。作ったものは `data/generated/` と `data/landing/` に置く(どちらも git には入れない)。
 書式は `docs/contracts.md` の 4 章に従う。
@@ -16,40 +20,26 @@
 `simulator/` の中で実行する。相対パスはリポジトリの根から解釈するので、どこで実行しても同じ場所に出る。
 
 ```
+(cd engine && cargo build --release)                                                 # 送り手(初回は数分)
 uv sync
 uv run python -m opsim.generate --seed 7 --out data/generated                       # 全量(山で毎秒 50 件)
-uv run python -m opsim.generate --seed 7 --out <dir> --scale 0.2 --peak-rate 0.3    # 縮小版(テスト用、10秒ほど)
-uv run pytest                                                                        # 約8分
+uv run python -m opsim.generate --seed 7 --out <dir> --scale 0.2 --peak-rate 0.3    # 縮小版(テスト用、数秒)
+uv run python -m opsim.generate --subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000 \
+    --inbox <受け口> --kafka <Kafka> --max-backlog 2000                              # 本番の量。手元に残さず受け取る側に直接届ける
+uv run pytest                                                                        # 約1分
 ```
+
+- `--phase prepare | history | finish` で段ごとに流せる(受け取る側に台帳とタリフを先に取り込ませるため。`deploy/azure/rebuild.sh`)。
+- 送り手の場所は `OPSIM_ENGINE`(既定 `simulator/engine/target/release/opsim-engine`)。
 
 - 同じ種と同じ設定からは同じバイト列ができる(PDF も含む)。
 - 量は `--peak-rate`(週でいちばん多い時間の毎秒の利用記録の件数)。送り手は manifest のこの値で続けるので、
   過去と「いま」の量がそろう。全量を作る時間とディスクは下の表。
-- 終わりの状態を `live_state.json` に残す(連番、残高、精算の途中、期間の終わりの時刻)。送り手はその続きから作る。
+- 終わりの状態を `live_state.json` と `live_state.bin`(加入者ごとの残高と最後に使った時刻)に残す。送り手はその続きから作る。
 - 初回だけ、ミラノの公開データ(7ファイル、約2.4GB)を1行ずつ流して集計し、
   `data/derived/milano_pattern.json`(約450KB、100区画 × 週168時間 × 3種)に残す。約15秒。2回目からは集計だけを読む。
 - 作り直すと `usage/` `settlement/` `complaints/` `tariffs/` `ref/` と OCS の状態(`ocs_state.sqlite`)は消して作り直す。
   VM で作り直したら、OCS の代役の状態(volume `ocs`)と送り手の状態(`data/runtime/live`)も空にする(古い世界の続きのため)。
-
-送出:
-
-```
-uv run python -m opsim.emit --bootstrap localhost:9092 --max                 # 待たずに全部
-uv run python -m opsim.emit --bootstrap localhost:9092 --speed 3600          # 1秒で1時間ぶん(既定)
-uv run python -m opsim.emit --until 2026-12-10                               # ふだんの10日だけ
-uv run python -m opsim.emit --from 2026-12-10 --speed 600                    # 続きの4日
-uv run python -m opsim.emit --dry-run data/generated/messages.jsonl --max    # Kafka なし。送るはずのメッセージを書く
-```
-
-- 利用ファイルは `created_utc` の時刻に、inbox(`--inbox`、既定 `data/runtime/inbox`)の `usage/<装置>/` に置く。
-  精算ファイルは利用日の翌日 02:00 UTC に `settlement/` に置く。隠した名前で書いてから付け替え、ファイルの時刻を
-  その時刻にする。拾って `op.usage.*` `op.settlement` に入れるのは受け取る側の collector(`racopilot.collector`)。
-- チャージ(`op.recharge`、キー msisdn)とログ(`op.log`、キー ホスト名)は Kafka に流す。無ければトピックを作る
-  (`--partitions`、既定3)。ヘッダ `line_no`(1始まり)。記録の時刻は出来事の時刻。
-- プロデューサは冪等(`enable.idempotence`、`acks=all`)。
-- `--dry-run` は Kafka に送らずメッセージを書く(1行: `{"topic","key","headers":{"line_no"},"value","event_time"}`)。ファイルは inbox に置く。
-- データセットは流しながら読む(全部をメモリに載せない)。チャージとログのファイルは時刻の順に並んでいる。
-- `--topic-prefix` は試験用(ほかの人のトピックを汚さないため)。
 
 OCS の代役:
 
@@ -57,7 +47,7 @@ OCS の代役:
 uv run uvicorn opsim.ocs:app --port 8090
 ```
 
-- 状態は SQLite(`OPSIM_OCS_DB`、既定 `data/generated/ocs_state.sqlite`)。初期状態は `OPSIM_DATA_DIR`(既定 `data/generated`)の `ocs_seed.json`。
+- 状態は SQLite(`OPSIM_OCS_DB`、既定 `data/generated/ocs_state.sqlite`)。初期状態は `OPSIM_DATA_DIR`(既定 `data/generated`)の `ocs_seed.json`(料金設定の版の履歴)と、そこから指す `ocs_subscribers.csv`(加入者ごとの残高。本番の人数でも1行ずつ読む)。
 - 残高は期間の終わりの残高。料金設定は版の履歴を持ち、**インシデント1の悪い版が有効なまま**始まる。
 
 | | |
@@ -80,18 +70,14 @@ uv run uvicorn opsim.ocs:app --port 8090
 通信会社の代わり(続きを「いま」で作り続ける)と、障害:
 
 ```
-uv run python -m opsim.live --bootstrap localhost:9092 --ocs http://localhost:8090 --peak-rate 50
-uv run python -m opsim.live --dry-run out.jsonl --duration 60                    # Kafka なし
-uv run python -m opsim.inject start fraud                                         # 起こす(種類か、場面の名前)
-uv run python -m opsim.inject stop all
+engine/target/release/opsim-engine live --world ../data/generated/world.json --init ../data/generated --state /tmp/s \
+    --inbox ../data/runtime/inbox --kafka localhost:9092 --ocs http://localhost:8090      # --dry-run out.jsonl で Kafka なし
+uv run python -m opsim.inject --state /tmp/s start fraud                          # 起こす(種類か、場面の名前)
+uv run python -m opsim.inject --state /tmp/s stop all
 uv run python -m opsim.inject report --bootstrap localhost:9092                   # 何分で見つかったか
-uv run python -m opsim.live --workers 4 --inbox sftp://opsim@10.0.0.4:2222/inbox --inbox-key ~/.ssh/sender ...   # 別の VM から SFTP で置く
 ```
 
-中身、届け方(利用記録と精算はファイルで inbox に置く)、障害の種類、`eval.label` に書くもの、別の VM で送る手順、
-本番の量(加入者 5,000 万人、装置の写し、複数のプロセス)は `docs/live-operator.md`。
-過去14日を本番の量で作るときは `opsim.generate --subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000`。
-悪い料金リリースの訓練(以前の `opsim.drill`)は `opsim.inject start tariff` に置き換えた。
+中身、届け方、障害の種類、`eval.label` に書くもの、Azure(Container Apps)での動かし方、量の変え方は `docs/live-operator.md`。
 
 ## 何ができるか
 
@@ -213,5 +199,4 @@ complaints{by_incident{INC-GT-1|3|4: [complaint_id]}, prompt_injection[], double
 - インシデントごとに、材料があり、ラベルと正解ファイルが合うこと。縮小版でも 100 件以上
 - PDF から pypdf で料金表と条項が読めること
 - OCS の冪等、取り消し、巻き戻し、障害の注入、再起動後の状態
-- 通信会社の代わり(`test_live.py`): データセットの終わりから切れ目なく続くこと、連番と残高が続きになること、文書どおりの料金、1日の波、起こし直し、精算、障害9種類、料金の誤りと巻き戻し、何分で見つかったかの数え方、測定用の並べ方
-- 送出(`--dry-run`、`--from` `--until`)。Kafka が動いていれば実物にも流して読み戻す(`KAFKA_BOOTSTRAP`、既定 `localhost:9092`。無ければ飛ばす)
+- 送り手(`test_live.py`、`opsim-engine live` を時計を速めて動かす): データセットの終わりから切れ目なく続くこと、連番と残高が続きになること、文書どおりの料金、起こし直し、障害(未課金、不正、欠落、読み直し、量の増加)とラベル、OCS の料金の誤りと人の巻き戻し、止める時に開いたファイルを置くこと
