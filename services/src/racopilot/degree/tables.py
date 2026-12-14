@@ -18,6 +18,8 @@
 
 ## 置き場
 - 利用記録: `usage_part`(部品)だけを読む。生の記録は読まない。
+- どの表も `FINAL` で読む。部品は鍵で置き換えて冪等を守るので、置き換える前の版や「消した」印が裏で
+  まとめ直される前に読んでも、鍵ごとに最新の版の1行だけを数える。
 - チャージ・ログ・ファイル・精算: 量が少ないので、生の記録(同じ ID を畳んだもの)から直接数える。
 """
 from __future__ import annotations
@@ -41,7 +43,7 @@ class Watch:
     axes: tuple[tuple[str, str], ...]   # (軸の名前, 式)
     measures: tuple[tuple[str, str], ...]   # (見るものの名前, 集計の式)
     where: str = "1"
-    parts: bool = False                 # 部品の表(すでに FINAL で読む・合わせる形)か
+    parts: bool = False                 # 部品の表(軸と軸の値を行に持つ)か
 
     def describe(self) -> dict[str, Any]:
         return {"watch": self.name, "axes": [a for a, _ in self.axes], "measures": [m for m, _ in self.measures]}
@@ -87,8 +89,7 @@ def _lit(t: datetime) -> str:
 
 
 def _earliest(client: Any, w: Watch) -> datetime | None:
-    final = "" if w.parts else " FINAL"
-    row = client.query(f"SELECT min({w.time}) FROM {w.table}{final} WHERE {w.where}").result_rows
+    row = client.query(f"SELECT min({w.time}) FROM {w.table} FINAL WHERE {w.where}").result_rows
     value = row[0][0] if row else None
     if value is None or value.year < 1971:
         return None
@@ -110,7 +111,6 @@ def _series(client: Any, w: Watch, end: datetime, width: timedelta, as_of: datet
         cond = f"({w.time} >= {_lit(s)} AND {w.time} < {_lit(e)})"
         ranges.append(cond)
         cases += [cond, str(k)]
-    final = "" if w.parts else " FINAL"
     k_expr = f"multiIf({', '.join(cases)}, -1)"
     period_ms = int(period.total_seconds() * 1000)
     measures = ", ".join(f"{expr} AS m_{name}" for name, expr in w.measures)
@@ -123,7 +123,7 @@ def _series(client: Any, w: Watch, end: datetime, width: timedelta, as_of: datet
     col_val = "col, val" if w.parts else "kv.1 AS col, kv.2 AS val"
     sql = f"""
         SELECT k, {col_val}, {measures}
-        FROM (SELECT *, {k_expr} AS k FROM {w.table}{final}
+        FROM (SELECT *, {k_expr} AS k FROM {w.table} FINAL
               WHERE {w.where}{axis_where} AND ({' OR '.join(ranges)})){source}
         WHERE k >= 0 AND {w.arrival} <= {_lit(as_of)} - toIntervalMillisecond(k * {period_ms})
         GROUP BY k, col, val"""

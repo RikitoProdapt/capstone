@@ -88,3 +88,24 @@ def test_width_longer_than_the_basis_is_refused(traffic):
     out = traffic.degree_tables(end=LAST + timedelta(hours=12), width=timedelta(days=2), watch="usage",
                                 measure="records", axis="all")
     assert out["bases"] == ["week"]
+
+
+def test_tables_count_each_record_once_before_the_store_merges(analytics):
+    """同じ記録を、同じファイルで入れ直し、別のファイル名で再送しても、表の「いま」は1件ずつ数える。
+    部品の古い版・消した印が裏でまとめ直される前(merge が止まっている間)でも同じ。"""
+    rng = random.Random(1)
+    client = analytics._client
+    client.command("SYSTEM STOP MERGES usage_part")
+    t = LAST + timedelta(hours=9)
+    first = [_usage(rng, i, "NE0", "NE0_a", i, t, t + timedelta(minutes=20)) for i in range(1, 6)]
+    analytics.insert("usage", first)
+    parts.rebuild_files(client, ["NE0_a"])
+    analytics.insert("usage", first)                                   # 同じファイルの入れ直し
+    parts.rebuild_files(client, ["NE0_a"])
+    resent = [dict(r, source_file="NE0_b", arrived_at=r["arrived_at"] + timedelta(minutes=5)) for r in first[:2]]
+    analytics.insert("usage", resent)                                  # 2件を別のファイル名で再送
+    parts.rebuild_files(client, ["NE0_b"])
+    end = t + timedelta(hours=1)
+    out = analytics.degree_tables(end=end, width=timedelta(hours=1), as_of=end, watch="usage",
+                                  measure="records", axis="all")
+    assert _rows(out, "records", "all")[0]["now"] == 5
