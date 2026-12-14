@@ -95,6 +95,9 @@ CREATE TABLE IF NOT EXISTS alarm (
     sample_refs        jsonb NOT NULL DEFAULT '[]',
     incident_id        text
 );
+-- 程度側のアラームを作らなくなった(docs/contracts.md 5.2)。前の版で作った表から外す
+ALTER TABLE alarm DROP COLUMN IF EXISTS side;
+ALTER TABLE alarm DROP COLUMN IF EXISTS degree;
 CREATE INDEX IF NOT EXISTS alarm_incident_idx ON alarm (incident_id);
 CREATE INDEX IF NOT EXISTS alarm_open_idx ON alarm (status, bucket_start);
 

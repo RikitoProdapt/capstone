@@ -29,7 +29,6 @@ def scopes_of(alarms: Sequence[dict[str, Any]]) -> list[Scope]:
     return [scope_of(a) for a in alarms]
 
 
-
 def lines_of(lines: Sequence[dict[str, Any]], sums: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """精算の行の差額のうち、記録1件ずつの finding で説明がつかない分。
 

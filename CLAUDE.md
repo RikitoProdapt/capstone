@@ -15,8 +15,7 @@ CLAUDE.md は、本人の承認なしに書き換えない。変える前に、�
 返答は常に日本語で書く。途中で英語に切り替えない。
 
 ## 並行して作業するとき
-- 1つのスレッドは1つの枝で書く。`main` へは各自で取り込んで push してよい。
-- 取り込むときは、先に `origin/main` を自分の枝に merge する。衝突したら、相手の変更の意図を消さずに解く。`main` を force push しない。push 済みの枝を rebase しない。
+- コンテナの中で枝を切って作業する。枝は push しない。終わったら `main` に取り込んで push する(push の前に `git pull --rebase origin main`)。`main` を force push しない。
 
 ## 資料
 - `references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`:課題文の英語原文。

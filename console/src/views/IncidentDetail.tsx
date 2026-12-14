@@ -173,13 +173,12 @@ function ImpactBlock({ inc }: { inc: IncidentDetail }) {
       </dl>
       {im.estimated && im.estimate && (
         <p className="dim small">
-          推定を含みます。検査結果から数えた分は 取りすぎ {formatAmount(im.measured?.amount_over)}・取り漏れ {formatAmount(im.measured?.amount_under)}。
-          精算の行の差額のうち、こちらの記録で説明がつかない分(届いていない記録の分。見積もり)は 取りすぎ {formatAmount(im.estimate.amount_over)}・取り漏れ{' '}
-          {formatAmount(im.estimate.amount_under)}
-          {im.estimate.missing_records > 0 && `・記録 ${formatCount(im.estimate.missing_records)} 件`}。加入者数は数えた分だけです。
+          推定を含みます。検査結果から数えた分は 加入者 {formatCount(im.measured?.subscribers)}・取り漏れ {formatAmount(im.measured?.amount_under)}。
+          精算の行の差額のうち、記録の検査結果で説明がつかない分(相手先は数えているが、こちらに記録が無い分)を見積もりとして足しています:
+          取り漏れ {formatAmount(im.estimate.amount_under)}・取りすぎ {formatAmount(im.estimate.amount_over)}
+          {im.estimate.missing_records > 0 && `・記録 ${formatCount(im.estimate.missing_records)} 件`}。
         </p>
       )}
-      {im.estimated && !im.estimate && <p className="dim small">推定を含みます。是正の対象は、提案の時点で記録から数え直します。</p>}
       {live && (
         <p className="dim small">
           いま記録から数え直した値: 加入者 {formatCount(live.subscribers)}・取りすぎ {formatAmount(live.amount_over)}・取り漏れ {formatAmount(live.amount_under)}
@@ -268,6 +267,7 @@ function Alarms({ alarms }: { alarms: Alarm[] }) {
       <h2 id="h-alarms">アラーム</h2>
       {alarms.length === 0 && <Empty>このインシデントに結び付いたアラームはありません。</Empty>}
       {alarms.length > 0 && (
+        <>
           <table className="rows">
             <thead>
               <tr>
@@ -301,6 +301,7 @@ function Alarms({ alarms }: { alarms: Alarm[] }) {
               ))}
             </tbody>
           </table>
+        </>
       )}
     </section>
   );

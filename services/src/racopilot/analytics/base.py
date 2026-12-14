@@ -21,10 +21,11 @@ TABLES: dict[str, str] = {
     "log_event": "event_id",         # ne_token + ts + event + ハッシュ
 }
 
-# 利用の記録を切って数えるカラム(確定側のまとめ、copilot の集計の道具)
+# 利用記録の集計(usage_summary)で切れるカラム
 SLICE_COLUMNS: tuple[str, ...] = (
     "service", "rating_group", "circle", "cell_cluster", "tariff_id", "ne_token", "partner_id", "format",
 )
+
 
 @dataclass(frozen=True)
 class Scope:

@@ -191,8 +191,8 @@ def test_partner_cause(analytics, pg):
     assert inc["alarm_count"] == 7 and inc["signature"][0] == {"column": "partner_id", "value": "P1"}
     causes = inc["causes"]
     assert causes[0]["cause"] == "partner" and causes[0]["score"] == 1.0
-    assert kinds(causes[0]) == {"partner_controls", "roaming", "one_partner", "partner_sync_failure"}
-    assert "PARTNER_SYNC" in next(e["text"] for e in causes[0]["evidence"] if e["kind"] == "partner_sync_failure")
+    assert kinds(causes[0]) == {"partner_controls", "roaming", "one_partner", "partner_sync_failed"}
+    assert "PARTNER_SYNC" in next(e["text"] for e in causes[0]["evidence"] if e["kind"] == "partner_sync_failed")
     assert causes[1]["score"] < 0.3
     assert "rating_controls" not in kinds(next(c for c in causes if c["cause"] == "tariff"))   # ローミングの未課金は料金設定の根拠にしない
     impact = inc["impact"]

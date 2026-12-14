@@ -29,8 +29,7 @@
    どのグループにも入らなかったアラームは、自分の場所(dims)がグループの場所の中にあれば、そのグループに入る
    (複数あれば、割合のいちばん小さい場所)。
    時間が離れていても、開いているアラームが同じ場所を指すなら同じインシデントになる。時間の近さは条件にしない。
-6. **残り**: 検査ごとに1つ
-   (どの値にも偏っていない = その検査が全体で通信量なりに出ている)。signature は全員が共有する値(無ければ空)。
+6. **残り**: 検査ごとに1つ(どの値にも偏っていない = その検査が全体で通信量なりに出ている)。signature は全員が共有する値(無ければ空)。
 
 control は 2 の「どのアラームを一緒に数えるか」にだけ使い、場所(signature)には入れない。
 
@@ -271,7 +270,7 @@ def group_alarms(alarms: Sequence[dict[str, Any]], background: Background) -> li
 
     def join(groups: Sequence[Group]) -> None:
         """後から見つかったグループ。場所が既にあるグループの場所の中にあれば、そこに入れる。無ければ新しいグループ。
-        既にあるグループの場所は広げない(先に決まった場所を、後から来た数件のアラームで広げない)。"""
+        既にあるグループの場所は広げない(検査ごとに決まった場所を、検査をまたいだ数件のアラームで広げない)。"""
         for place, members in groups:
             fits = [g for g in found if g[0] and background.within(place, g[0])]
             if fits:
@@ -288,7 +287,7 @@ def group_alarms(alarms: Sequence[dict[str, Any]], background: Background) -> li
     groups, leftover = places_of(attach(leftover), background, log_m)
     join(groups)
     loose = attach(leftover)
-    # 残りは検査ごと
+    # 残り。検査ごと
     rest_groups: dict[str, list[dict[str, Any]]] = {}
     for alarm in loose:
         rest_groups.setdefault(alarm["control"], []).append(alarm)

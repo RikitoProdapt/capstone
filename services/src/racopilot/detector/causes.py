@@ -167,7 +167,7 @@ def partner_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | N
         failed = [e for e in events if (e.get("attrs") or {}).get("partner") == who
                   and str((e.get("attrs") or {}).get("status", "")).lower() not in ("ok", "success", "")]
     if failed:
-        out.append(_item("partner_sync_failure", 1.0, f"partner_id={who} の同期の失敗(PARTNER_SYNC)がログに {len(failed)} 件"))
+        out.append(_item("partner_sync_failed", 1.0, f"partner_id={who} の同期の失敗(PARTNER_SYNC)がログに {len(failed)} 件"))
     return out
 
 

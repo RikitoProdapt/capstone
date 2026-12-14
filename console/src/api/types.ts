@@ -65,7 +65,7 @@ export interface Impact {
   /** 検査結果から数えた分。 */
   measured: { subscribers: number; amount_over: number; amount_under: number; findings: number } | null;
   /** 見積もりの分。estimated のときだけ。 */
-  estimate: { amount_over: number; amount_under: number; missing_records: number; basis: string } | null;
+  estimate: { amount_under: number; amount_over: number; missing_records: number; basis: string } | null;
 }
 
 export type IncidentStatus = 'open' | 'confirmed' | 'mitigated' | 'closed' | 'merged';

@@ -208,8 +208,8 @@ alarm_id, control, dims{…}, bucket_start,
 count, amount_over, amount_under, subscribers(概数), first_event_time, last_event_time,
 first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 ```
-アラームを作るのは確定側の検査だけ(程度側はアラームを作らない。5.2)。
 `alarm_id` は `control + dims + bucket_start(1時間)` のハッシュ。同じ場所・同じ時間帯の finding は1つのアラームに足し込む。
+アラームを作るのは確定側(Flink)だけ。程度側はアラームを作らない(5.2)。
 
 ### 5.1 確定側の検査(control)
 
