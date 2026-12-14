@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from decimal import Decimal
 from dataclasses import dataclass
 from typing import Any, Iterable
 
@@ -129,13 +130,17 @@ def strings_of(obj: Any, _depth: int = 0) -> Iterable[str]:
     elif isinstance(plain, (list, tuple)):
         for v in plain:
             yield from strings_of(v, _depth + 1)
-    elif plain is not None and not isinstance(plain, bool):
-        yield str(plain)                     # 数値。10桁以上の整数は番号かもしれない
+    # 数値(int、float)は見ない。識別子は取り込みの時点でトークン(文字列)になり、ストアに数値のまま入ることは無い。
+    # ツールの結果の数値は量・件数・金額で、本番の規模では 10 桁を超えるのがふつう(1日の利用は約 15 億件。不正の
+    # 通信量は KB で 11 桁)。数値を番号とみなすと、正しい集計の答えを止めてしまう。redact_obj も数値には触れない。
+    # 文字列は、JSON に見えても生のまま見る(LLM が文に書いた "[9820012345]" を通さないため)。
 
 
 def to_plain(obj: Any) -> Any:
     if obj is None or isinstance(obj, (str, int, float, bool)):
         return obj
+    if isinstance(obj, Decimal):          # ストアの金額・量。数値として扱う(文字列にしない)
+        return float(obj)
     if isinstance(obj, dict):
         return {str(k): to_plain(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple, set)):

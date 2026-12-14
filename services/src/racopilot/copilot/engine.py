@@ -17,6 +17,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -101,6 +102,9 @@ Working style
 subscriber session about that one subscriber. The server has already called the scope's main tools for this \
 message (the incident's status, or the subscriber's usage summary and recharge history for the default \
 period); their results are in the conversation. Call them again only for a different period or another id.
+- Write figures of five or more digits with thousands separators (64,424,509,440 KB) or in a larger unit \
+(about 60 TB). An unbroken run of ten or more digits looks like a phone or SIM number, and the server \
+withholds any answer that contains one.
 - Keep answers compact: a direct answer, the supporting figures with citations, then a recommended next \
 step when one follows from the evidence."""
 
@@ -363,7 +367,7 @@ class CopilotEngine:
             span["status"] = status
         result.tool_calls.append({"name": name, "status": status, **({"opening": True} if opening else {})})
         return {"type": "tool_result", "tool_use_id": getattr(block, "id", ""),
-                "content": json.dumps(payload, ensure_ascii=False, default=str),
+                "content": json.dumps(payload, ensure_ascii=False, default=_json_default),
                 **({"is_error": True} if status != "ok" else {})}
 
     @staticmethod
@@ -484,6 +488,13 @@ class CopilotEngine:
                          (json.dumps({"upto": fold[-1]["message_id"], "text": text}, ensure_ascii=False), session_id))
 
 
+def _json_default(v: Any) -> Any:
+    """ツールの結果を JSON にする。Decimal(ストアの金額・量)は数値のまま渡す(文字列にすると、検査で番号に見える)。"""
+    if isinstance(v, Decimal):
+        return float(v)
+    return str(v)
+
+
 def _scannable(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """送る文のうち、検査する部分。LLM が返した考えの跡(reasoning)は、LLM の側で暗号化された塊で、
     こちらの記録に由来しないので外す。それ以外(発言、ツールの入力、ツールの結果)は全部見る。"""
@@ -491,10 +502,21 @@ def _scannable(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for m in messages:
         content = m.get("content")
         if isinstance(content, list):
-            content = [b for b in content
+            content = [_opened(b) for b in content
                        if (b.get("type") if isinstance(b, dict) else getattr(b, "type", None)) != "reasoning"]
         out.append({"role": m.get("role"), "content": content})
     return out
+
+
+def _opened(block: Any) -> Any:
+    """ツールの結果は、サーバが JSON にした物なので、開いた形で検査に渡す。文字列の項目は全部見て、数値の項目
+    (量・件数・金額)は見ない(guard.strings_of)。JSON の文字のまま見ると、数値まで番号に見える。"""
+    if isinstance(block, dict) and block.get("type") == "tool_result" and isinstance(block.get("content"), str):
+        try:
+            return {**block, "content": json.loads(block["content"])}
+        except ValueError:
+            return block
+    return block
 
 
 def adjust_errors():

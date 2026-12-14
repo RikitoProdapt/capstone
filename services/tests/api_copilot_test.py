@@ -326,6 +326,23 @@ def test_api_guard_does_not_flag_tokens_ids_and_amounts():
     assert guard.scan_obj(clean) == [] and guard.scan_obj([json.dumps(clean)]) == []
 
 
+def test_api_guard_lets_large_measures_through_but_not_long_digit_runs_in_text():
+    """本番の規模の集計(10 桁を超える量・件数)は止めない。文の中の 10 桁以上の数字の並びは、番号として止める。"""
+    from decimal import Decimal
+    from racopilot.copilot.engine import _json_default, _scannable
+    from racopilot.copilot.guard import OutboundGuard
+    guard = OutboundGuard()
+    rows = {"rows": [{"cell_cluster": "C-118", "rating_group": "zr-social", "count": 1_500_000_000,
+                      "quantity": 64_424_509_440.0, "amount": Decimal("12345678901.50")}]}
+    tool_result = {"role": "user", "content": [{"type": "tool_result", "content": json.dumps(rows, default=_json_default)}]}
+    assert guard.scan_obj(rows) == [] and guard.scan_obj(_scannable([tool_result])) == []
+    assert guard.scan_obj([text_block("C-118 carried 64,424,509,440 KB [cite:traffic:x]")]) == []
+    assert guard.scan_obj([text_block("C-118 carried 64424509440 KB")])          # 区切りの無い並びは止める
+    leaky = {"role": "user", "content": [{"type": "tool_result", "content": json.dumps({"note": "call 9820012345"})}]}
+    assert guard.scan_obj(_scannable([leaky]))                                  # 結果の文字列の中の番号は止める
+    assert guard.scan_obj([text_block("[9820012345]")])                          # JSON に見える文でも止める
+
+
 def test_api_copilot_guard_blocks_identifier_on_its_own_line(make_env):
     """レビューで見つかった形: 改行のすぐあとの番号。ツールの結果でも、モデルの回答でも止める。"""
     search = reply(tool_block("search_documents", {"query": "balance dropped download", "kind": "complaint",
