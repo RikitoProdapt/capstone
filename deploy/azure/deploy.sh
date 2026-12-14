@@ -5,8 +5,8 @@
 #
 # - 載せるのは GitHub に push 済みのコミットだけ。VM が deploy key で GitHub から取る(作業途中のファイルは載らない)。
 # - VM への指示は az vm run-command で送る(SSH は使わない)。
-#   az にログインしていなければ、サービスプリンシパル(この VM に run-command を送ることだけを許した Azure の
-#   アカウント)で入る。AZURE_CLIENT_ID、AZURE_TENANT_ID、AZURE_CLIENT_SECRET を環境に置く(クラウドの環境の設定。
+#   az にログインしていなければ、サービスプリンシパル(example-rg の共同作成者の、人ではない Azure の
+#   アカウント)で入る。AZURE_CLIENT_ID、AZURE_TENANT_ID、AZURE_CLIENT_SECRET を環境に置く(クラウドの環境の変数。
 #   秘密は本人が入れる)。作り方は deploy/azure/README.md。
 # - VM の上でしていること(作り直し、引き継ぐ物、DEPLOYED_COMMIT、データを消さないこと)は vm-deploy.sh に書いた。
 #   流すのは、載せるコミットの中の vm-deploy.sh。
