@@ -201,13 +201,12 @@ event_time, expected, actual, delta, detail{…}, detected_at
 
 **`ra.alarm`**(キー `alarm_id`。同じ ID の後の値が前の値を置き換える)
 ```
-alarm_id, side("definite"|"degree"), control, dims{…}, bucket_start,
+alarm_id, control, dims{…}, bucket_start,
 count, amount_over, amount_under, subscribers(概数), first_event_time, last_event_time,
-first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで],
-degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,value}], direction("drop"|"rise"), observations, estimate{…}}(degree のときだけ)
+first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 ```
-確定側の `alarm_id` は `control + dims + bucket_start(1時間)` のハッシュ。同じ場所・同じ時間帯の finding は1つのアラームに足し込む。
-作るのは確定側だけで、`side` はいまは常に `"definite"`。`degree{…}` は古い程度側のアラーム(`VOLUME_SHIFT`)の欄で、いまは作る部品が無い(5.2)。
+`alarm_id` は `control + dims + bucket_start(1時間)` のハッシュ。同じ場所・同じ時間帯の finding は1つのアラームに足し込む。
+アラームを作るのは確定側(Flink)だけ。程度側はアラームを作らない(5.2)。
 
 ### 5.1 確定側の検査(control)
 

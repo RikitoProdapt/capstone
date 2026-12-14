@@ -146,7 +146,6 @@ export const CONTROL_LABEL: Record<string, string> = {
   MEDIATION_IN_OUT_DIFF: '中継の入出力差',
   SETTLEMENT_MISMATCH: '精算の不一致',
   PARSE_REJECT: '解釈できない行',
-  VOLUME_SHIFT: '量の変化',
 };
 export const controlLabel = (c: string): string => CONTROL_LABEL[c] ?? c;
 

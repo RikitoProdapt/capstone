@@ -21,19 +21,10 @@ TABLES: dict[str, str] = {
     "log_event": "event_id",         # ne_token + ts + event + ハッシュ
 }
 
-# 程度側で切るカラム(設定。増やせる)
+# 利用記録の集計(usage_summary)で切れるカラム
 SLICE_COLUMNS: tuple[str, ...] = (
     "service", "rating_group", "circle", "cell_cluster", "tariff_id", "ne_token", "partner_id", "format",
 )
-MEASURES: tuple[str, ...] = ("count", "quantity", "amount", "lag")
-
-
-@dataclass(frozen=True)
-class SliceValue:
-    """1つのカラムの1つの値について、いまと過去の各日の同じ時刻帯の値。"""
-    value: str
-    now: float
-    history: tuple[float, ...]      # 過去の日ごと。古い順
 
 
 @dataclass(frozen=True)
@@ -53,19 +44,8 @@ class AnalyticsStore(ABC):
     def insert(self, table: str, rows: Sequence[Row]) -> int:
         """行を入れる。同じ ID が既にあれば入れない(または後で1件に畳まれる)。入れた件数を返す。"""
 
-    # --- 程度側 ---
     @abstractmethod
     def latest_usage_time(self) -> datetime | None: ...
-
-    @abstractmethod
-    def slice_values(self, measure: str, column: str, window_end: datetime, window_hours: float,
-                     path: Sequence[tuple[str, str]] = ()) -> list[SliceValue]:
-        """path(カラム=値 の絞り込み)の中で、column の値ごとに measure を出す。
-        now は (window_end - window_hours, window_end]、history は過去の各日の同じ時刻帯。"""
-
-    @abstractmethod
-    def slice_total(self, measure: str, window_end: datetime, window_hours: float,
-                    path: Sequence[tuple[str, str]] = ()) -> SliceValue: ...
 
     # --- 明細 ---
     @abstractmethod

@@ -19,10 +19,9 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
-from .base import SLICE_COLUMNS, TABLES, AnalyticsStore, Row, Scope, SliceValue
+from .base import SLICE_COLUMNS, TABLES, AnalyticsStore, Row, Scope
 
 SCHEMA_DIR = Path(__file__).resolve().parents[4] / "store" / "analytics"
-DAY = 86400
 
 # 表 -> [(列, 型)]。型: s 文字列, n 数, i 整数, t 時刻, d 日付, j JSON
 COLUMNS: dict[str, list[tuple[str, str]]] = {
@@ -50,7 +49,6 @@ COLUMNS: dict[str, list[tuple[str, str]]] = {
 FINDING_DIMS = ("service", "rating_group", "tariff_id", "ne_token", "circle", "cell_cluster", "partner_id",
                 "source_file")
 # detector が中で使う、足し合わせられる測りもの(lag は lag_sum / count で出す)
-INTERNAL_MEASURES = ("count", "quantity", "amount", "lag", "lag_sum", "subscribers")
 
 
 def to_utc_naive(value: Any) -> datetime | None:
@@ -151,10 +149,7 @@ def _num(value: Any) -> float:
 
 
 class SqlAnalyticsStore(AnalyticsStore):
-    """問い合わせの本体。`max_history_days` は「ふだん」に使う日数の上限(None は、あるだけ全部)。"""
-
-    def __init__(self, max_history_days: int | None = None):
-        self.max_history_days = max_history_days
+    """問い合わせの本体。"""
 
     # --- 方言 ---
     @abstractmethod
@@ -181,10 +176,6 @@ class SqlAnalyticsStore(AnalyticsStore):
         rows = self._run(f"SELECT max(start_time) AS t FROM {self._table('usage')}")
         return _out(rows[0]["t"]) if rows and rows[0]["t"] is not None else None
 
-    def earliest_usage_time(self) -> datetime | None:
-        rows = self._run(f"SELECT min(start_time) AS t FROM {self._table('usage')}")
-        return _out(rows[0]["t"]) if rows and rows[0]["t"] is not None else None
-
     @staticmethod
     def _column(name: str) -> str:
         if name not in SLICE_COLUMNS:
@@ -197,121 +188,6 @@ class SqlAnalyticsStore(AnalyticsStore):
             sql += f" AND coalesce({self._column(column)}, '') = ?"
             params.append(value)
         return sql, params
-
-    def history_days(self, window_end: datetime, window_hours: float) -> int:
-        """「ふだん」に使える日数。その日の同じ時刻帯が、データのある範囲にまるごと入っている日だけを数える。"""
-        earliest = self.earliest_usage_time()
-        if earliest is None:
-            return 0
-        span = (to_utc_naive(window_end) - to_utc_naive(earliest)).total_seconds() - window_hours * 3600
-        days = max(0, int(span // DAY))
-        return min(days, self.max_history_days) if self.max_history_days else days
-
-    def _windows(self, column: str | None, window_end: datetime, window_hours: float,
-                 path: Sequence[tuple[str, str]],
-                 exclude: Sequence[Sequence[tuple[str, str]]] = ()) -> tuple[int, dict[str, dict[int, Row]]]:
-        """値 -> 何日前か(0 がいま)-> 集計。1回の問い合わせで、すべての測りものを取る。"""
-        end = to_utc_naive(window_end)
-        days = self.history_days(end, window_hours)
-        width = int(round(window_hours * 3600))
-        lower = end - timedelta(seconds=days * DAY + width)
-        path_sql, path_params = self._path_sql(path)
-        for other in exclude:               # 「path の中で、other のどれにも当たらない記録」
-            other_sql, other_params = self._path_sql(other)
-            if other_sql:
-                path_sql += f" AND NOT ({other_sql[5:]})"
-                path_params += other_params
-        value_sql = f"coalesce({self._column(column)}, '')" if column else "''"
-        sql = f"""
-            SELECT value, k, count(*) AS n, sum(quantity) AS quantity, sum(amount) AS amount,
-                   sum(lag_s) AS lag_sum, count(DISTINCT sub_token) AS subscribers
-            FROM (
-                SELECT {value_sql} AS value, sub_token, quantity, coalesce(rated_amount, 0) AS amount,
-                       date_diff('second', start_time, arrived_at) AS lag_s,
-                       CAST(floor(date_diff('second', start_time, ?) / 86400) AS BIGINT) AS k,
-                       date_diff('second', start_time, ?) % 86400 AS within
-                FROM {self._table('usage')}
-                WHERE start_time <= ? AND start_time > ?{path_sql}
-            ) u
-            WHERE within < ?
-            GROUP BY value, k
-        """
-        out: dict[str, dict[int, Row]] = {}
-        for row in self._run(sql, [end, end, end, lower, *path_params, width]):
-            out.setdefault(row["value"], {})[int(row["k"])] = row
-        return days, out
-
-    def usage_cube(self, window_end: datetime, window_hours: float,
-                   columns: Sequence[str]) -> tuple[int, list[Row]]:
-        """(過去の日数, 行)。行は、切るカラムすべての値の組み合わせ × 何日前か(k。0 がいま)ごとの
-        件数 n・量 quantity・金額 amount・遅れの合計 lag_sum。detector はこれを1回だけ取り、後は手元で切る。
-        `*_sq` は記録ごとの値の2乗の合計、`*_nz` は値が 0 でない記録の件数(少ない記録の合計がどれだけ
-        ぶれるかを見積もるのに使う)。`*_max` は記録1件の最大(1件だけで合計が動いていないかを見るのに使う)。"""
-        end = to_utc_naive(window_end)
-        days = self.history_days(end, window_hours)
-        width = int(round(window_hours * 3600))
-        lower = end - timedelta(seconds=days * DAY + width)
-        names = [self._column(c) for c in columns]
-        inner = "".join(f"coalesce({c}, '') AS {c}, " for c in names)
-        outer = "".join(f"{c}, " for c in names)
-        sql = f"""
-            SELECT {outer}k, count(*) AS n, sum(quantity) AS quantity, sum(amount) AS amount, sum(lag_s) AS lag_sum,
-                   sum(quantity * quantity) AS quantity_sq, sum(amount * amount) AS amount_sq,
-                   sum(lag_s * lag_s) AS lag_sq,
-                   sum(CASE WHEN quantity <> 0 THEN 1 ELSE 0 END) AS quantity_nz,
-                   sum(CASE WHEN amount <> 0 THEN 1 ELSE 0 END) AS amount_nz,
-                   max(quantity) AS quantity_max, max(amount) AS amount_max
-            FROM (
-                SELECT {inner}CAST(quantity AS DOUBLE) AS quantity, CAST(coalesce(rated_amount, 0) AS DOUBLE) AS amount,
-                       CAST(date_diff('second', start_time, arrived_at) AS DOUBLE) AS lag_s,
-                       CAST(floor(date_diff('second', start_time, ?) / 86400) AS BIGINT) AS k,
-                       date_diff('second', start_time, ?) % 86400 AS within
-                FROM {self._table('usage')}
-                WHERE start_time <= ? AND start_time > ?
-            ) u
-            WHERE within < ?
-            GROUP BY {outer}k
-        """
-        return days, self._run(sql, [end, end, end, lower, width])
-
-    @staticmethod
-    def _measure(row: Row | None, measure: str) -> float:
-        if row is None:
-            return 0.0
-        if measure == "count":
-            return _num(row["n"])
-        if measure == "lag":
-            return _num(row["lag_sum"]) / _num(row["n"]) if row["n"] else 0.0
-        return _num(row[measure])
-
-    def _series(self, value: str, by_day: dict[int, Row], days: int, measure: str) -> SliceValue:
-        history = tuple(self._measure(by_day.get(k), measure) for k in range(days, 0, -1))
-        return SliceValue(value=value, now=self._measure(by_day.get(0), measure), history=history)
-
-    def slice_all(self, column: str, window_end: datetime, window_hours: float,
-                  path: Sequence[tuple[str, str]] = ()) -> dict[str, list[SliceValue]]:
-        """測りもの -> 値ごとの SliceValue。`slice_values` をまとめて1回で取る版。"""
-        days, data = self._windows(column, window_end, window_hours, path)
-        return {m: [self._series(v, by_day, days, m) for v, by_day in sorted(data.items())]
-                for m in INTERNAL_MEASURES}
-
-    def total_all(self, window_end: datetime, window_hours: float, path: Sequence[tuple[str, str]] = (),
-                  exclude: Sequence[Sequence[tuple[str, str]]] = ()) -> dict[str, SliceValue]:
-        """path の中の合計。`exclude` に場所の並びを渡すと、それらに当たる記録を除いた残りの合計。"""
-        days, data = self._windows(None, window_end, window_hours, path, exclude)
-        return {m: self._series("", data.get("", {}), days, m) for m in INTERNAL_MEASURES}
-
-    def slice_values(self, measure: str, column: str, window_end: datetime, window_hours: float,
-                     path: Sequence[tuple[str, str]] = ()) -> list[SliceValue]:
-        if measure not in INTERNAL_MEASURES:
-            raise ValueError("知らない測りもの")
-        return self.slice_all(column, window_end, window_hours, path)[measure]
-
-    def slice_total(self, measure: str, window_end: datetime, window_hours: float,
-                    path: Sequence[tuple[str, str]] = ()) -> SliceValue:
-        if measure not in INTERNAL_MEASURES:
-            raise ValueError("知らない測りもの")
-        return self.total_all(window_end, window_hours, path)[measure]
 
     # --- 明細(start <= 時刻 < end) ---
     def _for_subscriber(self, table: str, time_column: str, sub_token: str, start: datetime,

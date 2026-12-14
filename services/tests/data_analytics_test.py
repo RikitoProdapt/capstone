@@ -27,36 +27,6 @@ def test_insert_dedupes(analytics):
     assert analytics.latest_usage_time() == T0
 
 
-def test_slice_values_uses_same_time_of_day_of_previous_days(analytics):
-    rows, n = [], 0
-    # 3日前から昨日まで: 同じ時刻帯に 4, 6, 8 件。別の時刻帯の記録は数えない。
-    for days_ago, count in ((3, 4), (2, 6), (1, 8), (0, 5)):
-        for j in range(count):
-            n += 1
-            rows.append(usage(n, T0 - timedelta(days=days_ago, minutes=1 + j),
-                              service="voice" if j % 2 else "data"))
-        n += 1
-        rows.append(usage(n, T0 - timedelta(days=days_ago, hours=5)))     # 窓の外
-    n += 1
-    rows.append(usage(n, T0))                                              # 窓の端(T ちょうど)は入る
-    n += 1
-    rows.append(usage(n, T0 - timedelta(hours=1)))                         # T-1時間ちょうどは入らない
-    analytics.insert("usage", rows)
-
-    total = analytics.slice_total("count", T0, 1.0)
-    assert total.now == 6 and total.history == (4.0, 6.0, 8.0)
-    by = {v.value: v for v in analytics.slice_values("count", "service", T0, 1.0)}
-    assert by["data"].now == 4 and by["data"].history == (2.0, 3.0, 4.0)
-    assert by["voice"].now == 2 and by["voice"].history == (2.0, 3.0, 4.0)
-    assert analytics.slice_total("quantity", T0, 1.0).now == 600
-    assert analytics.slice_total("amount", T0, 1.0).now == 9.0
-    assert analytics.slice_total("lag", T0, 1.0).now == 30
-    inside = analytics.slice_values("count", "tariff_id", T0, 1.0, path=[("service", "voice")])
-    assert [(v.value, v.now) for v in inside] == [("PP199", 2.0)]
-    nulls = {v.value: v.now for v in analytics.slice_values("count", "partner_id", T0, 1.0)}
-    assert nulls == {"": 6.0}                                              # null は空文字の値として切る
-
-
 def test_impact_and_subscriber_views(analytics):
     def finding(i, sub, delta, control="RATING_MISMATCH", tariff="PP199", minutes=0, circle="CIRCLE07"):
         return dict(finding_id=f"F{i}", control=control, ref_type="usage", ref_id=f"R{i}", sub_token=sub,

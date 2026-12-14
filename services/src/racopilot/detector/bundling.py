@@ -27,11 +27,9 @@
    もう一度 2〜4 を行う。そのうえで、同じ場所になったグループは、検査が違っても1つにする(例: 相手先 AREX1 の
    `UNRATED_USAGE` と `SETTLEMENT_MISMATCH`。場所が同じかどうかの決め方は `_merge_same_place`)。
    どのグループにも入らなかったアラームは、自分の場所(dims)がグループの場所の中にあれば、そのグループに入る
-   (複数あれば、割合のいちばん小さい場所)。程度側のアラームは、それ自体が特定済みの場所なので、先にこの判定を行い、
-   確定側のグループに入らなかったものだけ、程度側どうしで 2〜4 を行う。
+   (複数あれば、割合のいちばん小さい場所)。
    時間が離れていても、開いているアラームが同じ場所を指すなら同じインシデントになる。時間の近さは条件にしない。
-6. **残り**: 程度側(場所を特定済み)は、場所がまったく同じものどうしで1つ。確定側は、検査ごとに1つ
-   (どの値にも偏っていない = その検査が全体で通信量なりに出ている)。signature は全員が共有する値(無ければ空)。
+6. **残り**: 検査ごとに1つ(どの値にも偏っていない = その検査が全体で通信量なりに出ている)。signature は全員が共有する値(無ければ空)。
 
 control は 2 の「どのアラームを一緒に数えるか」にだけ使い、場所(signature)には入れない。
 
@@ -97,11 +95,7 @@ def pairs_of(alarm: dict[str, Any]) -> list[Pair]:
 
 def interval(alarm: dict[str, Any]) -> tuple[datetime, datetime]:
     start = aware(alarm["bucket_start"])
-    end = start + BUCKET
-    if alarm["side"] == "degree":
-        start = min(start, aware(alarm.get("first_event_time")) or start)
-        end = max(end, aware(alarm.get("last_event_time")) or end)
-    return start, end
+    return start, start + BUCKET
 
 
 class Background:
@@ -261,7 +255,6 @@ def group_alarms(alarms: Sequence[dict[str, Any]], background: Background) -> li
     log_m = math.log(max(1, len(tested)))
     found: list[Group] = []
     leftover: list[dict[str, Any]] = []
-    degree: list[dict[str, Any]] = []
 
     def attach(pool: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         """自分の場所がグループの場所の中にあるアラームを、そのグループに入れる。入らなかったものを返す。"""
@@ -277,7 +270,7 @@ def group_alarms(alarms: Sequence[dict[str, Any]], background: Background) -> li
 
     def join(groups: Sequence[Group]) -> None:
         """後から見つかったグループ。場所が既にあるグループの場所の中にあれば、そこに入れる。無ければ新しいグループ。
-        既にあるグループの場所は広げない(確定側のアラームで決まった場所を、数件の程度側のアラームで広げない)。"""
+        既にあるグループの場所は広げない(検査ごとに決まった場所を、検査をまたいだ数件のアラームで広げない)。"""
         for place, members in groups:
             fits = [g for g in found if g[0] and background.within(place, g[0])]
             if fits:
@@ -286,27 +279,18 @@ def group_alarms(alarms: Sequence[dict[str, Any]], background: Background) -> li
                 found.append((place, members))
 
     for control in sorted(by_control):
-        if all(a["side"] == "degree" for a in by_control[control]):
-            degree += by_control[control]
-            continue
         groups, rest = places_of(by_control[control], background, log_m)
         found += groups
         leftover += rest
     found = _merge_same_place(found, background)
-    # 程度側のアラームは、それ自体が特定済みの場所。確定側のグループの場所の中にあれば、その裏づけとして入れる。
-    # 入らなかったものは、程度側どうしで集まりを見る
-    groups, rest = places_of(attach(degree), background, log_m)
-    leftover += rest
-    join(groups)
     # 検査ごとには集まりが見えなかったアラームを、検査をまたいで一緒に見る(違う検査が1件ずつ同じ装置で鳴った、など)
     groups, leftover = places_of(attach(leftover), background, log_m)
     join(groups)
     loose = attach(leftover)
-    # 残り。程度側は場所がまったく同じものどうし、確定側は検査ごと
-    rest_groups: dict[tuple, list[dict[str, Any]]] = {}
+    # 残り。検査ごと
+    rest_groups: dict[str, list[dict[str, Any]]] = {}
     for alarm in loose:
-        key = ("degree", tuple(pairs_of(alarm))) if alarm["side"] == "degree" else ("definite", alarm["control"])
-        rest_groups.setdefault(key, []).append(alarm)
+        rest_groups.setdefault(alarm["control"], []).append(alarm)
     for members in rest_groups.values():
         shared = set(pairs_of(members[0]))
         for alarm in members[1:]:

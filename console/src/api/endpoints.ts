@@ -77,7 +77,7 @@ export function normalizeImpact(v: unknown): Impact {
       return { circle: str(ro.circle), subscribers: num(ro.subscribers), amount_over: num(ro.amount_over), amount_under: num(ro.amount_under) };
     }),
     measured: m && { subscribers: num(m.subscribers), amount_over: num(m.amount_over), amount_under: num(m.amount_under), findings: num(m.findings) },
-    estimate: e && { subscribers: num(e.subscribers), amount_under: num(e.amount_under), missing_records: num(e.missing_records), basis: str(e.basis) },
+    estimate: e && { amount_under: num(e.amount_under), amount_over: num(e.amount_over), missing_records: num(e.missing_records), basis: str(e.basis) },
   };
 }
 
@@ -107,10 +107,8 @@ export function normalizeIncident(v: unknown): Incident {
 
 export function normalizeAlarm(v: unknown): Alarm {
   const o = obj(v);
-  const d = o.degree ? obj(o.degree) : null;
   return {
     alarm_id: str(o.alarm_id),
-    side: o.side === 'degree' ? 'degree' : 'definite',
     control: str(o.control),
     dims: obj(o.dims) as Alarm['dims'],
     bucket_start: str(o.bucket_start),
@@ -124,16 +122,6 @@ export function normalizeAlarm(v: unknown): Alarm {
     updated_at: str(o.updated_at),
     status: o.status === 'cleared' ? 'cleared' : 'open',
     sample_refs: arr(o.sample_refs).map((r) => (typeof r === 'string' ? r : str(obj(r).ref_id ?? obj(r).id))),
-    degree: d && {
-      measure: str(d.measure),
-      now: num(d.now),
-      usual_median: num(d.usual_median),
-      usual_min: num(d.usual_min),
-      usual_max: num(d.usual_max),
-      share: num(d.share),
-      path: pairs(d.path),
-      observations: num(d.observations, 1),
-    },
   };
 }
 

@@ -65,7 +65,7 @@ export interface Impact {
   /** 検査結果から数えた分。 */
   measured: { subscribers: number; amount_over: number; amount_under: number; findings: number } | null;
   /** 見積もりの分。estimated のときだけ。 */
-  estimate: { subscribers: number; amount_under: number; missing_records: number; basis: string } | null;
+  estimate: { amount_under: number; amount_over: number; missing_records: number; basis: string } | null;
 }
 
 export type IncidentStatus = 'open' | 'confirmed' | 'mitigated' | 'closed' | 'merged';
@@ -86,20 +86,8 @@ export interface Incident {
   confirmed_by: string | null;
 }
 
-export interface DegreeDetail {
-  measure: string;
-  now: number;
-  usual_median: number;
-  usual_min: number;
-  usual_max: number;
-  share: number;
-  path: DimPair[];
-  observations: number;
-}
-
 export interface Alarm {
   alarm_id: string;
-  side: 'definite' | 'degree';
   control: string;
   dims: Record<string, string | null>;
   bucket_start: string;
@@ -113,7 +101,6 @@ export interface Alarm {
   updated_at: string;
   status: 'open' | 'cleared';
   sample_refs: string[];
-  degree: DegreeDetail | null;
 }
 
 export interface LinkedAdjustment {
