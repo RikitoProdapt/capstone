@@ -73,9 +73,8 @@ def tool_block(name: str, tool_input: dict[str, Any], tool_id: str | None = None
 def reply(*blocks: SimpleNamespace, stop: str | None = None) -> SimpleNamespace:
     if stop is None:
         stop = "tool_use" if any(b.type == "tool_use" for b in blocks) else "end_turn"
-    return SimpleNamespace(content=list(blocks), stop_reason=stop, model="claude-opus-5-5",
-                           usage=SimpleNamespace(input_tokens=1000, output_tokens=200,
-                                                 cache_creation_input_tokens=0, cache_read_input_tokens=500))
+    return SimpleNamespace(content=list(blocks), stop_reason=stop, model="gpt-6.1-sol",
+                           usage=SimpleNamespace(input_tokens=1500, cached_input_tokens=500, output_tokens=200))
 
 
 def tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -89,7 +88,7 @@ def tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 class FakeLLM:
     """台本どおりに返す。台本の要素は、応答、例外、または messages を受けて応答を作る関数。"""
-    model = "claude-opus-5-5"
+    model = "gpt-6.1-sol"
 
     def __init__(self, script: list[Any]):
         self.script = list(script)
@@ -325,7 +324,7 @@ def make_env(pg_dsn, vault_dsn, analytics, tmp_path):
         executor = Executor(pg_dsn, vault.msisdns, OcsClient(http=ocs, backoff=0.0))
         settings = Settings(kafka_bootstrap="", pg_dsn=pg_dsn, vault_pg_dsn=vault_dsn, analytics_url="",
                             qdrant_url="local:///:memory:", mask_key_file=None, vault_key_file=None,
-                            jwt_key_file=str(key_file), landing_dir="", ref_dir="", anthropic_api_key=None,
+                            jwt_key_file=str(key_file), landing_dir="", ref_dir="", openai_api_key=None,
                             ocs_url="")
         search = open_search(pg_dsn, "local:///:memory:", HashingEmbedder())
         app = create_app(settings, analytics=analytics, search=search, vault=vault, llm=llm,

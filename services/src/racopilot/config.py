@@ -62,7 +62,7 @@ class Settings:
     jwt_key_file: str | None
     landing_dir: str
     ref_dir: str
-    anthropic_api_key: str | None
+    openai_api_key: str | None                   # 無ければ copilot は縮退モード
     ocs_url: str
     vault_url: str | None = None                 # 公開 API が保管庫のサービスを呼ぶ先(設定されていれば、API は保管庫を直接開かない)
     vault_service_token_file: str | None = None  # 保管庫のサービス用の資格情報のファイル
@@ -80,7 +80,7 @@ class Settings:
             jwt_key_file=_env("JWT_KEY_FILE"),
             landing_dir=_env("LANDING_DIR", "data/landing"),
             ref_dir=_env("REF_DIR", "data/landing/ref"),
-            anthropic_api_key=_env("ANTHROPIC_API_KEY") or _secret_file("ANTHROPIC_API_KEY"),
+            openai_api_key=_env("OPENAI_API_KEY") or _secret_file("OPENAI_API_KEY"),
             ocs_url=_env("OCS_URL", "http://localhost:8090"),
             vault_url=_env("VAULT_URL"),
             vault_service_token_file=_env("VAULT_SERVICE_TOKEN_FILE"),

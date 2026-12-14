@@ -497,7 +497,7 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
  "llm": {"last_24h": {"calls": 10, "errors": 1, "error_rate": 0.1, "input_tokens": 52000, "output_tokens": 4100,
                       "cost_usd": 0.29, "p50_latency_ms": 2100.0, "p95_latency_ms": 6400.0},
          "all_time": {},
-         "by_model": [{"model": "claude-opus-5-5", "calls": 10, "input_tokens": 52000, "output_tokens": 4100,
+         "by_model": [{"model": "gpt-6.1-sol", "calls": 10, "input_tokens": 52000, "output_tokens": 4100,
                        "cost_usd": 0.29}],
          "copilot_turns_24h": 6, "degraded_turns_24h": 1},
  "revenue": {"revenue_at_risk": {"undercharged": 0.0, "overcharged": 260.0, "total": 260.0, "incidents": 1},
@@ -528,7 +528,7 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
             "duration_ms": 398, "attrs": {}}],
  "audit": [{"seq": 41, "at": "…", "actor": "care07", "event": "access_denied", "outcome": "denied",
             "object_type": "subscriber", "object_id": "…"}],
- "llm_calls": [{"call_id": 7, "at": "…", "purpose": "copilot_chat", "model": "claude-opus-5-5",
+ "llm_calls": [{"call_id": 7, "at": "…", "purpose": "copilot_chat", "model": "gpt-6.1-sol",
                 "input_tokens": 5200, "output_tokens": 410, "cost_usd": 0.029, "latency_ms": 2100,
                 "outcome": "end_turn"}]}
 ```
@@ -543,17 +543,17 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
 ## 9. 環境変数
 
 `racopilot.config.Settings` の項目(`PG_DSN`、`VAULT_PG_DSN`、`ANALYTICS_URL`、`QDRANT_URL`、`JWT_KEY_FILE`、`MASK_KEY_FILE`、
-`VAULT_KEY_FILE`、`VAULT_URL`、`VAULT_SERVICE_TOKEN_FILE`、`ANTHROPIC_API_KEY`、`OCS_URL`)のほかに、次を読む。
+`VAULT_KEY_FILE`、`VAULT_URL`、`VAULT_SERVICE_TOKEN_FILE`、`OPENAI_API_KEY`、`OCS_URL`)のほかに、次を読む。
 
 | 変数 | 既定 | 意味 |
 |---|---|---|
 | `API_HOST` `API_PORT` | `127.0.0.1` `8080` | 待ち受け |
 | `API_PG_POOL` | `16` | PostgreSQL の接続の上限 |
 | `CONSOLE_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | CORS で許す origin |
-| `COPILOT_MODEL` `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `claude-opus-5-5` `medium` `30` | copilot の LLM |
+| `COPILOT_MODEL` `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `gpt-6.1-sol` `low` `30` | copilot の LLM(OpenAI の Responses API) |
 | `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | なし | 保管庫のサービス(`python -m racopilot.vault`)の URL と、サービス用の資格情報のファイル。API は保管庫をこのサービス経由でしか使わない(`VAULT_URL` が無ければ保管庫なしで、`/unmask` は 503)。是正の実行は API の中では動かさず、承認の通知を受けた `python -m racopilot.executor` がする |
 | `VAULT_HOST` `VAULT_PORT` | `127.0.0.1` `8091` | 保管庫のサービスの待ち受け(コンテナでは `VAULT_HOST=0.0.0.0`) |
 | `AUDIT_ANCHOR_EVERY` | `50` | 監査記録の何行ごとに、先頭の `seq` とハッシュをログ(`racopilot.audit.anchor`)に出すか |
 | `DEMO_USERS_FILE` | `.secrets/demo-users.json` | `python -m racopilot.auth.seed` がデモ用の利用者のパスワードを書く先(コミットしない、表示しない) |
 
-`ANTHROPIC_API_KEY` が無いとき、copilot は縮退モードで動く(ほかの API は変わらない)。
+`OPENAI_API_KEY` が無いとき、copilot は縮退モードで動く(ほかの API は変わらない)。
