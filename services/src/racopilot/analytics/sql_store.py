@@ -159,6 +159,10 @@ class SqlAnalyticsStore(AnalyticsStore):
     def _table(self, name: str) -> str:
         return name
 
+    def _table_as(self, name: str, alias: str) -> str:
+        """別名を付けた表。ClickHouse は別名を FINAL の前に書く。"""
+        return f"{self._table(name)} {alias}"
+
     def close(self) -> None:  # noqa: B027
         pass
 
@@ -424,7 +428,7 @@ class SqlAnalyticsStore(AnalyticsStore):
                  ("settlement", "settlement_line", "t.source_file = f.source_file"),
                  ("file", "file_event", "t.source_file = f.source_file"))
         sql = " UNION ALL ".join(
-            f"SELECT min(t.arrived_at) AS first_at FROM {found} JOIN {self._table(table)} t ON {on} "
+            f"SELECT min(t.arrived_at) AS first_at FROM {found} JOIN {self._table_as(table, 't')} ON {on} "
             f"WHERE f.ref_type = '{ref_type}'" for ref_type, table, on in joins)
         rows = self._run(f"SELECT min(first_at) AS first_at FROM ({sql}) x", list(params) * len(joins))
         return rows[0]["first_at"] if rows and rows[0]["first_at"] is not None else None
@@ -441,7 +445,7 @@ class SqlAnalyticsStore(AnalyticsStore):
         if not total["findings"]:
             return empty
         by_circle = self._run(f"SELECT coalesce(circle, '') AS circle, {self._IMPACT} FROM {table} WHERE {where} "
-                              f"GROUP BY coalesce(circle, '') ORDER BY amount_over DESC, circle", params)
+                              f"GROUP BY 1 ORDER BY amount_over DESC, 1", params)
 
         def fix(row: Row) -> Row:
             return {**row, "subscribers": int(row["subscribers"]), "findings": int(row["findings"]),
@@ -468,8 +472,11 @@ class SqlAnalyticsStore(AnalyticsStore):
         columns = [self._column(c) for c in group_by]
         path_sql, path_params = self._path_sql(path)
         select = "".join(f"coalesce({c}, '') AS {c}, " for c in columns)
-        group = (" GROUP BY " + ", ".join(f"coalesce({c}, '')" for c in columns)) if columns else ""
-        order = (" ORDER BY " + ", ".join(columns)) if columns else ""
+        # GROUP BY と ORDER BY は位置で書く。別名が列と同じ名前なので、名前で書くと ClickHouse では
+        # 別名と列のどちらに読まれても、集計していない列を指すことになって通らない
+        positions = ", ".join(str(i) for i in range(1, len(columns) + 1))
+        group = f" GROUP BY {positions}" if columns else ""
+        order = f" ORDER BY {positions}" if columns else ""
         rows = self._run(
             f"SELECT {select}count(*) AS count, sum(quantity) AS quantity, sum(coalesce(rated_amount, 0)) AS amount, "
             f"count(DISTINCT sub_token) AS subscribers FROM {self._table('usage')} "

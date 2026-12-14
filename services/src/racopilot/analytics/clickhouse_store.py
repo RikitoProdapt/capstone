@@ -3,12 +3,14 @@
 【未検証】この PC には ClickHouse が無いので、このファイルは一度も動かしていない。
 問い合わせは sql_store.py の共通のもの(DuckDB で確かめたもの)をそのまま使い、違いは次だけにしてある。
 - 読むときは `FINAL` を付けて、同じ ID の行を1件に畳む(ReplacingMergeTree)。
-- `?` の引数は clickhouse-connect の `%(pN)s` に書き換える。
+- `?` の引数は clickhouse-connect の `%(pN)s` に書き換える。日時は `toDateTime64(…, 6, 'UTC')` で包む。
+- 別名が列と同じ名前でも列として読ませる(`prefer_column_name_to_alias`)。
 - finding は同じ finding_id で出し直される。`version` の大きい行が残る(ReplacingMergeTree(version) と FINAL)。
 - 挿入は重複を除かずに送る。同じ ID は ClickHouse が後で畳む。返す件数は送った件数。
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Sequence
 from urllib.parse import urlparse
 
@@ -24,7 +26,13 @@ class ClickHouseStore(SqlAnalyticsStore):
         u = urlparse(url)
         self._client = clickhouse_connect.get_client(
             host=u.hostname or "localhost", port=u.port or 8123, username=u.username or "default",
-            password=u.password or "", database=(u.path or "/default").lstrip("/") or "default")
+            password=u.password or "", database=(u.path or "/default").lstrip("/") or "default",
+            # 共通の問い合わせは別名に列と同じ名前を付ける(coalesce(circle, '') AS circle)。ClickHouse は既定で
+            # WHERE の中の名前も別名の側に読むので、集計の別名が WHERE に入って通らない。列の名前を先に読ませる
+            # インシデントの範囲はアラームごとの条件の OR で、数百件のアラームなら既定の上限(文の長さ 256KB、
+            # 構文木 5 万要素)を超える
+            settings={"prefer_column_name_to_alias": 1, "max_query_size": 16 * 1024 * 1024,
+                      "max_ast_elements": 2_000_000, "max_expanded_ast_elements": 2_000_000})
 
     def close(self) -> None:
         self._client.close()
@@ -39,14 +47,33 @@ class ClickHouseStore(SqlAnalyticsStore):
     def _table(self, name: str) -> str:
         return f"{name} FINAL"
 
+    def _table_as(self, name: str, alias: str) -> str:
+        return f"{name} AS {alias} FINAL"
+
     def _run(self, sql: str, params: Sequence[Any] = ()) -> list[Row]:
         parts = sql.split("?")
         if len(parts) - 1 != len(params):
             raise ValueError("引数の数が合わない")
+        if not params:
+            return self._rows(self._client.query(sql))
+        # clickhouse-connect は引数を % で埋め込むので、SQL の中の % (剰余) は %% にしておく
+        parts = [part.replace("%", "%%") for part in parts]
+        values: dict[str, Any] = {}
         text = parts[0]
-        for i, part in enumerate(parts[1:]):
-            text += f"%(p{i})s" + part
-        result = self._client.query(text, parameters={f"p{i}": v for i, v in enumerate(params)})
+        for i, (part, value) in enumerate(zip(parts[1:], params)):
+            if isinstance(value, datetime):
+                # clickhouse-connect は日時を秒までの文字列にする(小数を落とし、型も String になる)ので、自分で書く
+                if value.tzinfo is not None:
+                    value = value.astimezone(timezone.utc).replace(tzinfo=None)
+                text += f"toDateTime64(%(p{i})s, 6, 'UTC')" + part
+                value = value.strftime("%Y-%m-%d %H:%M:%S.%f")
+            else:
+                text += f"%(p{i})s" + part
+            values[f"p{i}"] = value
+        return self._rows(self._client.query(text, parameters=values))
+
+    @staticmethod
+    def _rows(result: Any) -> list[Row]:
         return [dict(zip(result.column_names, row)) for row in result.result_rows]
 
     def insert(self, table: str, rows: Sequence[Row]) -> int:
