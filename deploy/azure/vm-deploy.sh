@@ -40,7 +40,7 @@ mv capstone-v2.new capstone-v2
 echo "$SHA" > capstone-v2/DEPLOYED_COMMIT
 
 cd capstone-v2
-bash deploy/secrets.sh     # 足りない鍵だけを作る(ある鍵は作り直さない)。版が要る鍵を増やした時のため、毎回流す
+bash deploy/secrets.sh     # 足りない鍵だけを作る(ある鍵は作り直さない)。要る鍵が増えた時のため、毎回流す
 C="docker compose -f deploy/compose.yaml"
 if ! { $C build "$@" && $C up -d "$@"; } > ~/deploy.log 2>&1; then
   tail -40 ~/deploy.log >&2
