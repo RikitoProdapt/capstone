@@ -553,7 +553,9 @@ class Operator:
             for idx in inj.targets["subscriber_idx"]:
                 sub = self.subs[idx]
                 key = f"{inj.id}/{idx}"
-                self.fraud_carry[key] = self.fraud_carry.get(key, 0.0) + inj.params["per_hour"] * (t1 - t0) / 3600
+                if key not in self.fraud_carry:  # 回線ごとに積み始めをばらす(全部の回線の1回目が同じ頃にならないように)
+                    self.fraud_carry[key] = self.rng.random()
+                self.fraud_carry[key] += inj.params["per_hour"] * (t1 - t0) / 3600
                 while self.fraud_carry[key] >= 1:
                     self.fraud_carry[key] -= 1
                     start = self.rng.randint(int(t0), int(t1))
@@ -1024,7 +1026,7 @@ class Operator:
             if cluster not in self.world.cluster_cells:
                 raise ValueError(f"クラスタ {cluster} がない")
             n = int(p.setdefault("lines", 8))
-            p.setdefault("per_hour", 6.0)
+            p.setdefault("per_hour", 12.0)
             taken = {
                 idx for i in self.injections.values() if i.kind == "fraud" and i is not inj
                 for idx in i.targets.get("subscriber_idx", [])

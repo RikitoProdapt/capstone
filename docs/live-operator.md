@@ -59,7 +59,7 @@ $I report                            # 起こしてから何分で見つかっ�
 | `drop` | 装置が記録を落とす。ファイルごと消えることもある(連番だけ進み、`COLLECT_TIMEOUT` のログ) | なし(届かないので付けようがない) | `--element`(4サークルのゲートウェイ)`--fraction`(0.9)`--lost-files`(0.1)`--stage`(both) |
 | `duplicate` | 収集のやり直しで、直近のファイル(`--lookback-minutes`、60分)と、止めるまでに閉じるファイルが、新しい連番と record_id でもう一度届く。残高からも2回引かれる | 写しの記録 | `--element`(音声の装置1台とゲートウェイ1台) |
 | `partner-gap` | 相手先との同期が止まり、そのローミングは未課金で届く(7割に `RATING_ERROR`)。一部は届かず、翌日の精算と合わない | 未課金の記録 | `--partner`(いちばん多い相手先)`--missing`(0.15)`--no-unrated` |
-| `fraud` | クラスタの回線が zr-social を1回あたり数 GB 流す。zero-rated でないタリフの回線も 0 円 | 不正の記録 | `--cluster`(C-118)`--lines`(8。うち5は zero-rated でないタリフ)`--per-hour`(6) |
+| `fraud` | クラスタの回線が zr-social を1回あたり数 GB 流す。zero-rated でないタリフの回線も 0 円 | 不正の記録 | `--cluster`(C-118)`--lines`(8。うち5は zero-rated でないタリフ)`--per-hour`(12) |
 | `delay` | 装置のファイルが遅れて届く(作られた時刻は元のまま) | なし | `--element` `--minutes-late`(30) |
 | `stall` | 装置のファイルが届かなくなる。止めると溜まっていた分がまとめて届く | なし | `--element`(`all` で全部) |
 | `surge` | 量が何倍かになる | 増えた分 | `--element` `--service` `--circle` `--factor`(3) |
