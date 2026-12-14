@@ -262,6 +262,16 @@ services:
       PG_PASSWORD_FILE: /run/secrets/pg_password
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
 
+  degree-refresh:   # 程度側のキャッシュの見回り。取り込みとは別に、新しく入った行の区切りを作り直す
+    <<: *services
+    networks: [masked]
+    depends_on:
+      clickhouse: { condition: service_healthy }
+    command: python -m racopilot.degree.refresh
+    environment:
+      ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
+      DEGREE_REFRESH_SECONDS: "60"
+
   api:
     <<: *services
     networks: [masked]

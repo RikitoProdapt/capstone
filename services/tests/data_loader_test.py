@@ -102,9 +102,8 @@ def test_same_batch_twice_changes_nothing(analytics, pg_dsn):
     with psycopg.connect(pg_dsn) as conn:
         pg_before = [conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("alarm", "tariff_change")]
         alarm_before = conn.execute("SELECT count, updated_at, status FROM alarm").fetchone()
-    parts_before = _parts(analytics)
     again = apply_batch(batch(), analytics, pg_dsn)
-    assert counts(analytics) == before and _parts(analytics) == parts_before
+    assert counts(analytics) == before
     assert again.alarm_ids == [] and again.tariff_changes == 0
     with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
         assert pg_before == [conn.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"] for t in ("alarm", "tariff_change")]
@@ -149,40 +148,9 @@ def test_bundling_is_called_once_for_a_backlog(analytics, pg_dsn):
     detection = Detection(analytics, pg_dsn, lambda s, p: calls.append("alarms"))
     first = apply_batch([Message("ra.usage", usage(i)) for i in (1, 2)], analytics, pg_dsn)
     detection.note(first)
-    assert detection.due(caught_up=True) is False                      # 利用記録だけでは呼ばない(程度側は束の中)
+    assert detection.due(caught_up=True) is False                      # 利用記録だけでは呼ばない(程度側は別のプロセス)
     second = apply_batch([Message("ra.alarm", alarm(1, "2026-12-10T10:01:05Z"))], analytics, pg_dsn)
     detection.note(second, ingest_seconds=60.0)
     assert detection.due(caught_up=False) is False and detection.due(caught_up=True) is True
     detection.run()
     assert calls == ["alarms"] and detection.runs == 1 and detection.due(caught_up=True) is False
-
-
-def _parts(analytics) -> list[tuple]:
-    return analytics._client.query(
-        "SELECT col, val, source_file, sum(records), sum(quantity) FROM usage_part FINAL "
-        "GROUP BY col, val, source_file HAVING sum(records) > 0 ORDER BY col, val, source_file").result_rows
-
-
-def test_degree_parts_follow_the_raw_records_however_often_they_arrive(analytics, pg_dsn):
-    """程度側の部品は、同じ記録が何度、どの順で、どのファイル名で届いても、生の記録を1回ずつ数えた値になる。"""
-    apply_batch([Message("ra.usage", usage(i)) for i in range(1, 6)], analytics, pg_dsn)
-    once = _parts(analytics)
-    assert ("all", "", "USG_a_20261210_000001.csv", 5, 5 * 2048.0) in once
-    assert ("ne_token", "NE_A", "USG_a_20261210_000001.csv", 5, 5 * 2048.0) in once
-    # 同じ束を、順を変えて、2回に分けてもう一度読む(取り込みの係の再起動、流し直し)
-    apply_batch([Message("ra.usage", usage(i)) for i in (5, 3, 1)], analytics, pg_dsn)
-    apply_batch([Message("ra.usage", usage(i)) for i in (4, 2)], analytics, pg_dsn)
-    assert _parts(analytics) == once
-    # 事業者が R2 と R3 を別のファイル名で送り直す: 後に届いた方のファイルに数え直し、合計は変わらない
-    resent = [dict(usage(i), source_file="USG_a_20261210_000001_R.csv", arrived_at="2026-12-10T11:00:00Z")
-              for i in (2, 3)]
-    apply_batch([Message("ra.usage", r) for r in resent], analytics, pg_dsn)
-    after = {(c, v, f): (n, q) for c, v, f, n, q in _parts(analytics) if c == "all"}
-    assert after == {("all", "", "USG_a_20261210_000001.csv"): (3, 3 * 2048.0),
-                     ("all", "", "USG_a_20261210_000001_R.csv"): (2, 2 * 2048.0)}
-    # 全部作り直しても同じ
-    from racopilot.degree import parts
-
-    before = _parts(analytics)
-    parts.rebuild_all(analytics._client)
-    assert _parts(analytics) == before

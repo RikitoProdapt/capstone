@@ -2,7 +2,7 @@
 -- ReplacingMergeTree。並び(ORDER BY)の鍵が同じ行は、後で1件に畳まれる。読む側は FINAL を付ける。
 -- 起きた時刻を持つ記録(usage、recharge、log_event)は「起きた時刻, ID」で並べる。程度側の表も調査も、時刻の範囲で
 -- 引くので、ID で並べると毎回全体を読む。同じ ID は同じ記録の再送で、起きた時刻も同じなので、畳まれ方は ID だけの
--- 時と変わらない。ID で1件を引く問い合わせのために、ID に索引を付ける(下)。
+-- 時と変わらない。
 -- file_event と settlement_line は ID で並べる。鍵に時刻を入れると、再送で届いた時刻が変わり、畳まれなくなる。
 -- finding は同じ finding_id で出し直される(open → revised → resolved)。version の大きい行が残る。
 -- 文は「;」で区切る。racopilot.analytics.clickhouse_store が1文ずつ流す。
@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS usage (
     file_seq      Nullable(Int64),
     line_no       Nullable(Int64),
     format        Nullable(String),
-    arrived_at    DateTime64(3, 'UTC')
+    arrived_at    DateTime64(3, 'UTC'),
+    loaded_at     DateTime64(3, 'UTC') DEFAULT now64(3, 'UTC')    -- 置き場に入った時刻(程度側のキャッシュの見回りが使う)
 ) ENGINE = ReplacingMergeTree(arrived_at) ORDER BY (start_time, record_id);
 
 CREATE TABLE IF NOT EXISTS recharge (
@@ -106,23 +107,27 @@ CREATE TABLE IF NOT EXISTS log_event (
     arrived_at  DateTime64(3, 'UTC')
 ) ENGINE = ReplacingMergeTree(arrived_at) ORDER BY (ts, event_id);
 
--- 時刻で並べた表を、ID やファイルで引くための索引(程度側の部品の作り直し、確定側の明細の突き合わせ)。
-ALTER TABLE usage ADD INDEX IF NOT EXISTS ix_source_file source_file TYPE bloom_filter GRANULARITY 1;
-ALTER TABLE usage ADD INDEX IF NOT EXISTS ix_record_id record_id TYPE bloom_filter GRANULARITY 1;
-ALTER TABLE recharge ADD INDEX IF NOT EXISTS ix_recharge_id recharge_id TYPE bloom_filter GRANULARITY 1;
+-- 程度側のキャッシュの見回りが、前回より後に入った行だけを読むための索引。
+ALTER TABLE usage ADD INDEX IF NOT EXISTS ix_loaded_at loaded_at TYPE minmax GRANULARITY 1;
 
--- 程度側の部品: 利用記録を (1分, 軸, 軸の値, ファイル) ごとに数えたもの。racopilot.degree.parts が
--- 生の記録から作り直して置き換える(足し込みはしない)。版の大きい行が残り、is_deleted = 1 の行は FINAL で消える。
-CREATE TABLE IF NOT EXISTS usage_part (
-    minute       DateTime('UTC'),
-    col          LowCardinality(String),
-    val          String,
-    source_file  String,
-    records      UInt64,
-    quantity     Float64,
-    lag_seconds  Float64,
-    arrived      DateTime64(3, 'UTC'),
-    subscribers  AggregateFunction(uniq, String),
-    version      UInt64,
-    is_deleted   UInt8
-) ENGINE = ReplacingMergeTree(version, is_deleted) ORDER BY (minute, col, val, source_file);
+-- 程度側のキャッシュ: 利用記録を (起きた時刻の区切り, 届いた時刻の区切り, 軸, 軸の値) ごとに数えたもの。
+-- racopilot.degree.cache が、区切りごとに生の記録から数え直して置き換える(足し込みはしない)。
+-- 版の大きい行が残り、is_deleted = 1 の行は FINAL で消える。区切りの幅は racopilot.degree.cache.BUCKET_SECONDS。
+CREATE TABLE IF NOT EXISTS usage_bucket (
+    bucket          DateTime('UTC'),
+    arrived_bucket  DateTime('UTC'),
+    col             LowCardinality(String),
+    val             String,
+    records         UInt64,
+    quantity        Float64,
+    lag_seconds     Float64,
+    subscribers     AggregateFunction(uniq, String),
+    version         UInt64,
+    is_deleted      UInt8
+) ENGINE = ReplacingMergeTree(version, is_deleted) ORDER BY (bucket, col, val, arrived_bucket);
+
+-- 程度側のキャッシュの見回りが、どこまで見たか(置き場に入った時刻)。
+CREATE TABLE IF NOT EXISTS degree_mark (
+    name  String,
+    at    DateTime64(3, 'UTC')
+) ENGINE = ReplacingMergeTree(at) ORDER BY name;

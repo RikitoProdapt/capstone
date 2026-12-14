@@ -19,8 +19,8 @@
 マスク済みだけが流れる場所
   ├─ Kafka ra.*
   ├─ pipeline/checks(Flink) …… 到着時の検査 → ra.finding、ra.alarm
-  ├─ racopilot.loader …………… ra.* → 分析用の置き場、程度側の部品の作り直し
-  ├─ racopilot.degree ………… 程度側の部品と表(問い合わせの時に作る)
+  ├─ racopilot.loader …………… ra.* → 分析用の置き場
+  ├─ racopilot.degree ………… 程度側のキャッシュの見回りと、表(問い合わせの時に作る)
   ├─ racopilot.detector ………… アラームをまとめる、影響
   ├─ racopilot.api ……………… 画面と copilot の API
   └─ console/ ………………… 画面
@@ -235,19 +235,23 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 エージェントが問い合わせて見る(`GET /degree/tables`、copilot の道具 `get_degree_tables`。同じものを読む)。
 
 **持ち方(ClickHouse)**
-- 生の記録(`usage` など)を持つ。調査で、どの切り口・どの幅でも引ける。
-- 利用の記録は、計算のキャッシュとして部品 `usage_part` も持つ。鍵は (1分, 軸, 軸の値, ファイル)。1分は持ち方の
-  細かさで、比べる幅ではない。幅は問い合わせる側が決める。
-- 部品は、生の記録からファイルごとに作り直して置き換える(`racopilot.degree.parts`)。足し込みはしない。同じ記録
-  ID の行は、(届いた時刻, ファイル, 行番号) の最も大きい行の持ち主のファイルにだけ数える。版はファイルの記録から
-  決まり、新しい版が残る。持ち主が移って無くなった鍵は「消した」印で置き換える。読む側は `FINAL` で読む。
+- 生の記録(`usage` など)を持つ。調査で、どの切り口・どの幅でも引ける。起きた時刻を持つ記録は「起きた時刻, ID」で並べる。
+- 利用の記録は、計算結果のキャッシュ `usage_bucket` も持つ(`racopilot.degree.cache`)。鍵は (起きた時刻の区切り,
+  届いた時刻の区切り, 軸, 軸の値)。区切りの幅は `BUCKET_SECONDS`(いまは 60 秒)。比べる幅ではなく、持ち方の細かさ。
+  幅は問い合わせる側が決める。区切りの幅を変えたら、キャッシュを全部作り直す(`rebuild_all`)。
+- キャッシュは区切りごとに、生の記録のその範囲を、同じ ID を1件に畳んで(`FINAL`)数え直し、置き換える。足し込みは
+  しない。同じ ID は同じ記録の再送で、起きた時刻も同じ(5.1)なので、必ず同じ区切りで1件に畳まれる。版は作り直しを
+  始めた時刻で、新しい版が残る。数え直して無くなった鍵は「消した」印で置き換える。読む側は `FINAL` で読む。
+- どの区切りを作り直すか: 見回り(`python -m racopilot.degree.refresh`、取り込みとは別のプロセス)が、生の記録の
+  `loaded_at`(置き場に入った時刻)が前回の見回りより後の行の区切りを作り直す。入れ直した行も入った時刻は新しいので
+  拾える。見回りの間隔(`DEGREE_REFRESH_SECONDS`)は、キャッシュがどれだけ遅れて新しくなってよいかの値で、検知の線
+  ではない。
 - 冪等: 届け方は「少なくとも1回」でよい(事業者の再送、取り込みの係の再起動、Kafka の流し直し)。書き込みは鍵で
-  置き換えるだけ。部品はいつでも生の記録から作り直せる(`rebuild_all`。部品と生の記録の照合は `check_against_raw`)。
-  ClickHouse の書き込みで動く集計(Incremental Materialized View)は使わない(同じ記録が別のかたまりで2回入ると、
-  二重に足すため)。
-- 部品が持つ値: 件数、利用量、届くまでの時間の合計、届いた最も遅い時刻、加入者の数(`uniq` の概算)。課金額と
-  未課金の割合は持たない(確定側が1件ごとに見る)。
-- チャージ・ログ・ファイル・精算は部品を作らず、生の記録(`FINAL`)から直接数える。
+  置き換えるだけ。キャッシュはいつでも生の記録から作り直せる(照合は `check_against_raw`)。ClickHouse の書き込みで
+  動く集計(Incremental Materialized View)は使わない(同じ記録が別のかたまりで2回入ると、二重に足すため)。
+- キャッシュが持つ値: 件数、利用量、届くまでの時間の合計、加入者の数(`uniq` の概算)。課金額と未課金の割合は
+  持たない(確定側が1件ごとに見る)。
+- チャージ・ログ・ファイル・精算はキャッシュを作らず、生の記録(`FINAL`)から直接数える。
 
 **表(`racopilot.degree.tables`)**
 - 問い合わせる側が決めるもの: 終わり `end`、幅 `width`、時点 `as_of`(既定は `end`)、比べ方 `bases`
@@ -260,7 +264,7 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 
 | 見るもの | 読む表 | 軸 | 値 |
 |---|---|---|---|
-| `usage` | `usage_part` | all, ne_token, partner_id, cell_cluster, service, circle | 件数、利用量、加入者の数、届くまでの平均時間 |
+| `usage` | `usage_bucket` | all, ne_token, partner_id, cell_cluster, service, circle | 件数、利用量、加入者の数、届くまでの平均時間 |
 | `files` | `file_event`(HEADER) | all, ne_token, stream, partner_id | ファイル数、申告件数 |
 | `recharge` | `recharge` | all, channel, circle | 件数、金額、加入者の数 |
 | `log` | `log_event` | all, ne_token, level, ne_token×level, event, component | 件数 |
@@ -273,8 +277,7 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 - 並べる順: `rank_by` の比べ方の `|z|` の大きい順(`beyond` が先頭)。
 
 **決まっていないこと**(`docs/to-confirm.md`): 見張りのエージェントの間隔と権限、表を見ておかしいと判断した時に
-何を作るか(`ra.alarm` の `side = "degree"` の受け口は残っているが、いま作る係は無い)、部品を作り直す契機、苦情を
-見るものに入れる方法。
+何を作るか(`ra.alarm` の `side = "degree"` の受け口は残っているが、いま作る係は無い)、苦情を見るものに入れる方法。
 
 ### 5.3 インシデント(確定側のアラームのまとめ)
 
@@ -287,7 +290,7 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 
 - 業務の置き場: `store/postgres/schema.sql`
 - 保管庫: `store/postgres/vault.sql`
-- 分析用の置き場: `store/analytics/clickhouse.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。程度側の部品 `usage_part` もここに置く(5.2)。
+- 分析用の置き場: `store/analytics/clickhouse.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。程度側のキャッシュ `usage_bucket` もここに置く(5.2)。
 
 ## 7. 役割と権限
 

@@ -36,11 +36,11 @@ class ClickHouseStore(SqlAnalyticsStore):
         self._client.close()
 
     # --- 程度側(racopilot.degree) ---
-    def rebuild_usage_parts(self, files: Sequence[str]) -> dict[str, int]:
-        """利用記録のファイルの部品を、生の記録から作り直して置き換える(冪等)。"""
-        from ..degree import parts
+    def degree_refresh(self) -> dict[str, Any]:
+        """程度側のキャッシュの見回り。新しく入った行の区切りを、生の記録から作り直す(冪等)。"""
+        from ..degree import cache
 
-        return parts.rebuild_files(self._client, files)
+        return cache.refresh(self._client)
 
     def degree_tables(self, **kwargs: Any) -> dict[str, Any]:
         """見るもの × 軸 ごとに、過去と比べて並べた表。引数は racopilot.degree.tables.tables と同じ。"""

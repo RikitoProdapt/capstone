@@ -17,8 +17,9 @@
 並べる順は `rank_by`(比べ方)の離れ方の大きい順。過去が2回未満の比べ方では、物差しを出さない。
 
 ## 置き場
-- 利用記録: `usage_part`(部品)だけを読む。生の記録は読まない。
-- どの表も `FINAL` で読む。部品は鍵で置き換えて冪等を守るので、置き換える前の版や「消した」印が裏で
+- 利用記録: キャッシュ `usage_bucket`(`cache`)だけを読む。生の記録は読まない。幅の端と「届いていた分」は、
+  キャッシュの区切り(`cache.BUCKET_SECONDS`)に丸まる。いまと過去に同じ丸め方を当てるので、比べ方は崩れない。
+- どの表も `FINAL` で読む。キャッシュは鍵で置き換えて冪等を守るので、置き換える前の版や「消した」印が裏で
   まとめ直される前に読んでも、鍵ごとに最新の版の1行だけを数える。
 - チャージ・ログ・ファイル・精算: 量が少ないので、生の記録(同じ ID を畳んだもの)から直接数える。
 """
@@ -30,6 +31,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from . import cache
 
 BASES = {"day": timedelta(days=1), "week": timedelta(days=7)}
 
@@ -43,20 +46,18 @@ class Watch:
     axes: tuple[tuple[str, str], ...]   # (軸の名前, 式)
     measures: tuple[tuple[str, str], ...]   # (見るものの名前, 集計の式)
     where: str = "1"
-    parts: bool = False                 # 部品の表(軸と軸の値を行に持つ)か
+    cached: bool = False                # キャッシュの表(軸と軸の値を行に持つ)か
 
     def describe(self) -> dict[str, Any]:
         return {"watch": self.name, "axes": [a for a, _ in self.axes], "measures": [m for m, _ in self.measures]}
 
 
-_USAGE_AXES = ("all", "ne_token", "partner_id", "cell_cluster", "service", "circle")
-
 WATCHES: tuple[Watch, ...] = (
-    Watch("usage", "usage_part", "minute", "arrived",
-          tuple((a, a) for a in _USAGE_AXES),
+    Watch("usage", "usage_bucket", "bucket", "arrived_bucket",
+          tuple((a, a) for a in ("all", *cache.AXES)),
           (("records", "sum(records)"), ("quantity", "sum(quantity)"), ("subscribers", "uniqMerge(subscribers)"),
            ("lag_seconds", "if(sum(records) = 0, NULL, sum(lag_seconds) / sum(records))")),
-          parts=True),
+          cached=True),
     Watch("files", "file_event", "arrived_at", "arrived_at",
           (("all", "''"), ("ne_token", "ifNull(ne_token, '')"), ("stream", "ifNull(stream, '')"),
            ("partner_id", "ifNull(partner_id, '')")),
@@ -114,13 +115,13 @@ def _series(client: Any, w: Watch, end: datetime, width: timedelta, as_of: datet
     k_expr = f"multiIf({', '.join(cases)}, -1)"
     period_ms = int(period.total_seconds() * 1000)
     measures = ", ".join(f"{expr} AS m_{name}" for name, expr in w.measures)
-    if w.parts:         # 部品は、軸と軸の値をすでに行に持つ
+    if w.cached:        # キャッシュは、軸と軸の値をすでに行に持つ
         cols = ", ".join(f"'{name}'" for name, _ in w.axes)
         source, axis_where = "", f" AND col IN ({cols})"
     else:
         pairs = ", ".join(f"('{name}', toString({expr}))" for name, expr in w.axes)
         source, axis_where = f" ARRAY JOIN [{pairs}] AS kv", ""
-    col_val = "col, val" if w.parts else "kv.1 AS col, kv.2 AS val"
+    col_val = "col, val" if w.cached else "kv.1 AS col, kv.2 AS val"
     sql = f"""
         SELECT k, {col_val}, {measures}
         FROM (SELECT *, {k_expr} AS k FROM {w.table} FINAL

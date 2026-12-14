@@ -42,8 +42,8 @@ def default_hook() -> Hook:
 class Detection:
     """アラームが変わったことを覚えておき、「まとめる」をまとめて呼ぶ。
 
-    程度側はここでは動かない。程度側の部品は `apply_batch` の中で、届いた束ごとに作り直す(冪等)。
-    順位表は持たず、見る人か見張りのエージェントが問い合わせた時に部品から作る(`racopilot.degree`)。
+    程度側はここでは動かない。程度側のキャッシュは別のプロセスが見回って作り直し(`racopilot.degree.refresh`)、
+    表は見る人か見張りのエージェントが問い合わせた時に作る(`racopilot.degree.tables`)。
     """
 
     def __init__(self, store: AnalyticsStore, pg_dsn: str, on_alarms: Hook | None):

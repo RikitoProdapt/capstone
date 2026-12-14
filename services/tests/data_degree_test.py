@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from racopilot.degree import parts
+from racopilot.degree import cache
 
 D0 = datetime(2026, 11, 2, tzinfo=timezone.utc)          # 月曜
 LAST = D0 + timedelta(days=21)                           # 月曜
@@ -41,7 +41,7 @@ def traffic(analytics):
                                        t + timedelta(minutes=15 + delay)))
         t += timedelta(minutes=15)
     analytics.insert("usage", rows)
-    parts.rebuild_all(analytics._client)
+    cache.refresh(analytics._client)
     return analytics
 
 
@@ -90,22 +90,53 @@ def test_width_longer_than_the_basis_is_refused(traffic):
     assert out["bases"] == ["week"]
 
 
-def test_tables_count_each_record_once_before_the_store_merges(analytics):
-    """同じ記録を、同じファイルで入れ直し、別のファイル名で再送しても、表の「いま」は1件ずつ数える。
-    部品の古い版・消した印が裏でまとめ直される前(merge が止まっている間)でも同じ。"""
+def _cached(client) -> list[tuple]:
+    return client.query(
+        "SELECT bucket, arrived_bucket, col, val, records, quantity FROM usage_bucket FINAL "
+        "ORDER BY bucket, arrived_bucket, col, val").result_rows
+
+
+def test_cache_counts_each_record_once_however_often_it_arrives(analytics):
+    """同じ記録を入れ直しても、順を変えても、別のファイル名で再送しても、Kafka を流し直しても、キャッシュは生の記録を
+    1回ずつ数えた値になる。置き場が裏でまとめ直す前(merge を止めた状態)でも同じ。"""
     rng = random.Random(1)
     client = analytics._client
-    client.command("SYSTEM STOP MERGES usage_part")
+    client.command("SYSTEM STOP MERGES usage")
+    client.command("SYSTEM STOP MERGES usage_bucket")
     t = LAST + timedelta(hours=9)
     first = [_usage(rng, i, "NE0", "NE0_a", i, t, t + timedelta(minutes=20)) for i in range(1, 6)]
     analytics.insert("usage", first)
-    parts.rebuild_files(client, ["NE0_a"])
-    analytics.insert("usage", first)                                   # 同じファイルの入れ直し
-    parts.rebuild_files(client, ["NE0_a"])
+    cache.refresh(client)
+    once = _cached(client)
+    analytics.insert("usage", list(reversed(first)))                   # 取り込みの係の読み直し(順も違う)
+    cache.refresh(client)
+    assert _cached(client) == once
     resent = [dict(r, source_file="NE0_b", arrived_at=r["arrived_at"] + timedelta(minutes=5)) for r in first[:2]]
-    analytics.insert("usage", resent)                                  # 2件を別のファイル名で再送
-    parts.rebuild_files(client, ["NE0_b"])
+    analytics.insert("usage", resent)                                  # 2件を別のファイル名で、後から再送
+    cache.refresh(client)
     end = t + timedelta(hours=1)
     out = analytics.degree_tables(end=end, width=timedelta(hours=1), as_of=end, watch="usage",
                                   measure="records", axis="all")
     assert _rows(out, "records", "all")[0]["now"] == 5
+    assert cache.check_against_raw(client, t, end) == []
+    before = _cached(client)
+    assert cache.rebuild_all(client) > 0 and _cached(client) == before   # 全部作り直しても同じ
+
+
+def test_refresh_rebuilds_only_the_buckets_that_received_rows(analytics, monkeypatch):
+    """見回りは、前回より後に置き場に入った行の区切りだけを作り直す。遅れて届いた古い時刻の記録の区切りも拾う。"""
+    monkeypatch.setattr(cache, "OVERLAP", timedelta(0))
+    rng = random.Random(2)
+    client = analytics._client
+    t = LAST + timedelta(hours=9)
+    analytics.insert("usage", [_usage(rng, i, "NE0", "NE0_a", i, t + timedelta(minutes=i), t + timedelta(minutes=30))
+                               for i in range(1, 4)])
+    assert cache.refresh(client)["buckets"] >= 3
+    assert cache.refresh(client)["buckets"] == 0                        # 何も入っていなければ何もしない
+    late = _usage(rng, 99, "NE3", "NE3_old", 1, t - timedelta(hours=5), t + timedelta(hours=1))
+    late["start_time"] = t - timedelta(hours=5)                         # 5時間前に起きた記録が、いま届く
+    analytics.insert("usage", [late])
+    out = cache.refresh(client)
+    assert out["buckets"] == 1
+    bucket = client.query("SELECT DISTINCT bucket FROM usage_bucket FINAL WHERE val = 'NE3'").result_rows
+    assert [b[0].replace(tzinfo=timezone.utc) for b in bucket] == [t - timedelta(hours=5)]

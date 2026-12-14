@@ -12,7 +12,7 @@ import json
 import sys
 import time
 from collections import Counter
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 
 import psycopg
@@ -20,7 +20,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from racopilot.loader.core import apply_batch
-from racopilot.degree import parts
+from racopilot.degree import cache
 from racopilot.loader.kafka_loop import Detection, default_hook
 from racopilot.loader.record import DEFAULT_PATH, replay
 
@@ -155,9 +155,11 @@ def test_real_stream_gives_one_open_incident_per_cause(analytics, pg_dsn, capsys
             for item in cause["evidence"]:
                 assert len(item["alarm_ids"]) == min(5, item["alarm_count"]) and "e+" not in item["text"]
     assert max(i["alarm_count"] for c in matched["INC-GT-4"]["causes"] for i in c["evidence"]) == 273
-    # 程度側の部品: 束ごとに作り直した結果は、生の記録を1回ずつ数えた値と同じ
+    # 程度側のキャッシュ: 見回りで作った結果は、生の記録を1回ずつ数えた値と同じ
+    cache.refresh(analytics._client)
     span = analytics._client.query("SELECT min(start_time), max(start_time) FROM usage FINAL").result_rows[0]
-    assert parts.check_against_raw(analytics._client, span[0], span[1] + timedelta(seconds=1)) == []
+    start = span[0].replace(tzinfo=timezone.utc).replace(second=0, microsecond=0)
+    assert cache.check_against_raw(analytics._client, start, span[1].replace(tzinfo=timezone.utc) + timedelta(minutes=1)) == []
 
     # 正解に無い、開いているインシデント
     others = [i for i in incidents if i["incident_id"] not in explained]

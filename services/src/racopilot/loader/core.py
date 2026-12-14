@@ -58,7 +58,6 @@ class BatchResult:
     errors: dict[str, int] = field(default_factory=dict)        # 流れ -> 読めなかった件数
     alarm_ids: list[str] = field(default_factory=list)
     tariff_changes: int = 0
-    usage_files: set[str] = field(default_factory=set)          # 入った利用記録のファイル(程度側の部品を作り直す)
 
 
 def _decode(value: Any) -> dict[str, Any] | None:
@@ -206,8 +205,6 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
                     if row is not None:
                         _aware(row.get(_TIMES[message.topic][0]))      # 時刻として読めることを確かめる
                         rows[message.topic].append(row)
-                        if message.topic == "ra.usage" and row.get("source_file"):
-                            result.usage_files.add(str(row["source_file"]))
                         if message.topic == "ra.log":
                             release = tariff_release(row)
                             if release is not None:
@@ -223,10 +220,6 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
     for topic, table in TOPIC_TABLE.items():
         if rows[topic]:
             result.inserted[table] = store.insert(table, rows[topic])
-    if result.usage_files:
-        # 程度側の部品を、生の記録から作り直して置き換える(足し込みではないので、同じ束をもう一度読んでも同じ)。
-        # 失敗したら例外のまま上げ、オフセットを進めない(次に読み直した時に作り直す)。
-        store.rebuild_usage_parts(sorted(result.usage_files))
 
     with psycopg.connect(pg_dsn) as conn, conn.cursor() as cur:
         if alarms:      # 1件ずつ往復しない。まとめて送り、実際に変わった行の ID だけ受け取る
