@@ -178,3 +178,71 @@ def test_files_show_unfinished_files_and_a_backlog_arriving(analytics):
     transfer = _rows(out, "transfer_seconds", "ne_token")
     assert transfer[0]["value"] == "NE0" and transfer[0]["now"] == 3 * 3600 + 300
     assert transfer[0]["week"]["median"] == 300 and transfer[0]["week"]["beyond"]
+
+
+def _load(analytics, rows: list[dict]) -> None:
+    analytics.insert("usage", rows)
+    cache.refresh(analytics._client)
+
+
+def test_d2_late_element_looks_short_until_it_arrives_then_late(analytics):
+    """D2: NE4 のふだんの遅れは5分。最後の日の 9:00〜10:00 の分だけ、3時間遅れて届く。
+    10:30 の時点で見ると、届いていないので少なく見える(止まったのと同じ見え方)。13:30 の時点で同じ1時間を見直すと、
+    件数はふだんどおりに戻り、届くまでの時間だけが外れる。遅れか欠けかは、時点を変えて見直して分かる。"""
+    rng, rows, n = random.Random(3), [], 0
+    for day in range(15):
+        t0 = LAST - timedelta(days=14 - day) + timedelta(hours=9)
+        for j in range(12):
+            n += 1
+            t = t0 + timedelta(minutes=5 * j)
+            delay = timedelta(hours=3) if day == 14 else timedelta(minutes=5)
+            rows.append(dict(_usage(rng, n, "NE4", f"NE4_{t:%Y%m%d%H%M}", 1, t, t + delay), start_time=t))
+    _load(analytics, rows)
+    end = LAST + timedelta(hours=10)
+    early = analytics.degree_tables(end=end, width=timedelta(hours=1), as_of=end + timedelta(minutes=30), watch="usage",
+                                    measure="records", axis="ne_token")
+    short = _rows(early, "records", "ne_token")[0]
+    assert short["now"] == 0 and short["day"]["median"] == 12
+    later = analytics.degree_tables(end=end, width=timedelta(hours=1), as_of=end + timedelta(hours=3, minutes=30),
+                                    watch="usage", axis="ne_token")
+    assert _rows(later, "records", "ne_token")[0]["now"] == 12 and _rows(later, "records", "ne_token")[0]["day"]["z"] == 0
+    lag = _rows(later, "lag_seconds", "ne_token")[0]
+    assert lag["now"] == 3 * 3600 and lag["day"]["median"] == 300 and lag["day"]["beyond"]
+
+
+def test_d6_slow_decline_shows_on_daily_width(analytics):
+    """D6: NE5 の1日の件数が、毎日少しずつ減る(1時間ごとでは偶然と区別しにくい)。幅を1日にして前の週の同じ曜日と
+    比べると、いまは過去のどの週より少ない。"""
+    rng, rows, n = random.Random(4), [], 0
+    for day in range(29):
+        t0 = LAST - timedelta(days=28 - day)
+        for j in range(100 - day):
+            n += 1
+            t = t0 + timedelta(hours=10, seconds=20 * j)
+            rows.append(dict(_usage(rng, n, "NE5", f"NE5_{t0:%Y%m%d}", j + 1, t, t + timedelta(minutes=5)), start_time=t))
+    _load(analytics, rows)
+    end = LAST + timedelta(days=1)
+    out = analytics.degree_tables(end=end, width=timedelta(days=1), watch="usage", measure="records", axis="ne_token")
+    row = _rows(out, "records", "ne_token")[0]
+    assert out["bases"] == ["day", "week"] and row["now"] == 72
+    # 過去は、置き場にある一番古いデータまでの3週(4週前の同じ日は、その日の 10:00 からしかないので入らない)
+    assert sorted(row["week"]["past"]) == [79.0, 86.0, 93.0]
+    assert row["week"]["pct"] == 0 and row["week"]["z"] < 0
+
+
+def test_d8_a_file_arriving_after_the_hour_was_judged_changes_that_hour(analytics):
+    """D8: ある1時間を見た後で、その1時間のファイルが届く。キャッシュは見回りでその区切りを数え直し、表は問い合わせの
+    たびに作るので、同じ1時間をもう一度見ると、届いた分が入っている。"""
+    rng = random.Random(5)
+    t = LAST + timedelta(hours=9)
+    _load(analytics, [_usage(rng, i, "NE6", "NE6_a", i, t + timedelta(minutes=i), t + timedelta(minutes=70))
+                      for i in range(1, 6)])
+    end, later = t + timedelta(hours=1), t + timedelta(hours=5)
+    first = analytics.degree_tables(end=end, width=timedelta(hours=1), as_of=later, watch="usage",
+                                    measure="records", axis="all")
+    assert _rows(first, "records", "all")[0]["now"] == 5
+    _load(analytics, [_usage(rng, i, "NE6", "NE6_b", i, t + timedelta(minutes=i), t + timedelta(hours=4))
+                      for i in range(6, 9)])
+    again = analytics.degree_tables(end=end, width=timedelta(hours=1), as_of=later, watch="usage",
+                                    measure="records", axis="all")
+    assert _rows(again, "records", "all")[0]["now"] == 8
