@@ -42,8 +42,13 @@ echo "$SHA" > capstone-v2/DEPLOYED_COMMIT
 cd capstone-v2
 bash deploy/secrets.sh     # 足りない鍵だけを作る(ある鍵は作り直さない)。要る鍵が増えた時のため、毎回流す
 C="docker compose -f deploy/compose.yaml"
-# 作るのは、1回流す部品(profile jobs: seed、docintake、emit)のイメージも含めて全部。含めないと、それらだけ古いコードのまま残る
-if ! { $C --profile jobs build "$@" && $C up -d "$@"; } > ~/deploy.log 2>&1; then
+# 作るのは、1回流す部品(profile jobs: seed、docintake、emit)と通信会社の代わり(profile live)のイメージも含めて全部。
+# 含めないと、それらだけ古いコードのまま残る。
+# 起こすのは、ふだんの部品と、live は一度起こしたもの(状態 data/runtime/live が残っているもの)だけ。まだなら起こさない
+# (過去の14日を emit で流し終える前に起こすと、連番が前後するため。deploy/compose.yaml の冒頭)。
+UP=(up -d)
+if [ -e data/runtime/live/state.json ]; then UP=(--profile live up -d); fi
+if ! { $C --profile jobs --profile live build "$@" && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
   tail -40 ~/deploy.log >&2
   exit 1
 fi

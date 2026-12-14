@@ -70,7 +70,6 @@ def build_logs(
     el = {e.kind: [x for x in world.elements if x.kind == e.kind] for e in world.elements}
     charging = el["charging"]
     cfg = el["config-release"][0]
-    mediation = [e for e in world.elements if e.fmt]
 
     def add(t: int, ne, level: str, comp: str, event: str, attrs: dict, msg: str) -> None:
         out.append((t, log_line(ts(t), ne.host, ne.ip, level, comp, event, attrs, msg)))
@@ -125,13 +124,43 @@ def build_logs(
             "collector restarted from stale checkpoint, re-reading files already delivered")
 
     # そのほかの行。IP、ホスト名、加入者番号、セル、資格情報が混ざる。
-    subs = world.subscribers
-    cells = world.cells
-    hosts = [e.host for e in world.elements] + [f"sftp-01.del.{DOMAIN}", f"kyc-db-02.mum.{DOMAIN}", f"bill-arch-01.blr.{DOMAIN}"]
-    ips = world.peer_ips
-    all_ne = world.elements
+    noise = Noise(world, secrets)
+    n_noise = max(target - len(out), int(target * 0.12))
+    for _ in range(n_noise):
+        t = rng.randrange(ctx.win_start, ctx.win_end)
+        out.append((t, noise.line(rng, t)))
 
-    def noise(t: int) -> None:
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+class Noise:
+    """ふだんのログの行(心拍、キュー、ディスク、再接続、残高照会の遅れ、資格情報の混ざった行など)。
+
+    IP、ホスト名、加入者番号、セル、資格情報が混ざる。データセットの作成と、生きた送出(`opsim.live`)の両方が使う。
+    """
+
+    def __init__(self, world: World, secrets: dict, subscribers=None):
+        self.charging = [x for x in world.elements if x.kind == "charging"]
+        self.cfg = next(x for x in world.elements if x.kind == "config-release")
+        self.mediation = [e for e in world.elements if e.fmt]
+        self.subs = world.subscribers if subscribers is None else subscribers
+        self.cells = world.cells
+        self.hosts = [e.host for e in world.elements] + [
+            f"sftp-01.del.{DOMAIN}", f"kyc-db-02.mum.{DOMAIN}", f"bill-arch-01.blr.{DOMAIN}"
+        ]
+        self.ips = world.peer_ips
+        self.all_ne = world.elements
+        self.secrets = secrets
+
+    def line(self, rng: random.Random, t: int) -> str:
+        charging, cfg, mediation, subs, cells = self.charging, self.cfg, self.mediation, self.subs, self.cells
+        hosts, ips, all_ne, secrets = self.hosts, self.ips, self.all_ne, self.secrets
+        out: list[str] = []
+
+        def add(_t: int, ne, level: str, comp: str, event: str, attrs: dict, msg: str) -> None:
+            out.append(log_line(ts(_t), ne.host, ne.ip, level, comp, event, attrs, msg))
+
         k = rng.random()
         if k < 0.30:
             ne = rng.choice(all_ne)
@@ -183,10 +212,4 @@ def build_logs(
             s = rng.choice(subs)
             add(t, ne, "INFO", "charging", "SELFCARE_SESSION", {"channel": "app"},
                 f"session opened token={rng.choice(secrets['tokens'])} for {s.msisdn} from {rng.choice(ips)}")
-
-    n_noise = max(target - len(out), int(target * 0.12))
-    for _ in range(n_noise):
-        noise(rng.randrange(ctx.win_start, ctx.win_end))
-
-    out.sort(key=lambda x: x[0])
-    return out
+        return out[0]

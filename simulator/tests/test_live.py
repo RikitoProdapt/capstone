@@ -1,0 +1,451 @@
+"""ずっと動く送り手(opsim.live)と、障害の指示(opsim.inject)。
+
+時計は偽物を使い、Kafka の代わりにメッセージを手元に貯める。確かめるのは送ったメッセージだけ。
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+
+from opsim import formats as fmt
+from opsim import inject
+from opsim.common import resolve, to_epoch, to_paise
+from opsim.live import Operator, load_world
+from opsim.ocs import create_app
+
+T0 = to_epoch("2026-12-15T10:00:00Z")
+
+
+class ListSink:
+    def __init__(self):
+        self.msgs: list[dict] = []
+        self.errors = 0
+        self.sent = 0
+
+    def send(self, when, topic, key, line_no, value):
+        self.msgs.append({"when": when, "topic": topic, "key": key, "line_no": line_no, "value": value})
+        self.sent += 1
+
+    def close(self):
+        pass
+
+
+class Clock:
+    def __init__(self, t):
+        self.t = float(t)
+
+    def __call__(self):
+        return self.t
+
+
+class Run:
+    """送り手1つと、送ったものを読み戻す道具。"""
+
+    def __init__(self, small, tmp_path, ocs=None, state=True, **kw):
+        self.small = small
+        self.world, self.pattern, self.manifest, self.ocs_seed, self.gt = load_world(
+            small.out, resolve("data/raw"), resolve("data/derived")
+        )
+        self.sink = ListSink()
+        self.clock = Clock(T0)
+        self.state = tmp_path / "state" if state else None
+        self.ocs = ocs
+        self.kw = {"peak_rate": 20.0, "seed": 1, **kw}
+        self.op = self.make()
+
+    def make(self):
+        return Operator(self.world, self.pattern, self.manifest, self.ocs_seed, self.gt, self.sink,
+                        state_dir=self.state, data_dir=self.small.out, ocs=self.ocs, clock=self.clock, **self.kw)
+
+    def advance(self, seconds, step=5):
+        end = self.clock.t + seconds
+        while self.clock.t < end:
+            self.clock.t = min(end, self.clock.t + step)
+            self.op.step(self.clock.t)
+
+    def inject(self, kind, auto_stop=None, **params):
+        item = inject.start(self.state, kind, params, auto_stop, now=int(self.clock.t))
+        self.advance(1, step=1)
+        st = self.op.injections[item["id"]]
+        assert st.status == "active", st.error
+        return item["id"]
+
+    def stop(self, inj_id):
+        inject.stop(self.state, inj_id)
+        self.advance(1, step=1)
+
+    # ---- 読み戻し
+
+    def files(self) -> list[dict]:
+        by = defaultdict(list)
+        for m in self.sink.msgs:
+            if m["topic"] in ("op.usage.csv", "op.usage.fw"):
+                by[m["key"]].append(m)
+        out = []
+        for name, ms in by.items():
+            kind = "csv" if name.endswith(".csv") else "fw"
+            parsed = [fmt.parse_usage_line(m["value"], kind) for m in sorted(ms, key=lambda m: m["line_no"])]
+            assert parsed[0][0] == "HEADER" and parsed[-1][0] == "TRAILER", name
+            assert [m["line_no"] for m in sorted(ms, key=lambda m: m["line_no"])] == list(range(1, len(ms) + 1))
+            out.append({"name": name, "header": parsed[0][1], "trailer": parsed[-1][1],
+                        "records": [p[1] for p in parsed[1:-1]], "arrived": ms[0]["when"]})
+        return out
+
+    def logs(self, event=None) -> list[dict]:
+        out = [fmt.parse_log_line(m["value"]) for m in self.sink.msgs if m["topic"] == "op.log"]
+        return [x for x in out if event is None or x["event"] == event]
+
+    def labels(self) -> list[dict]:
+        return [json.loads(m["value"]) for m in self.sink.msgs if m["topic"] == "eval.label"]
+
+    def recharges(self) -> list[dict]:
+        return [json.loads(m["value"], parse_float=Decimal) for m in self.sink.msgs if m["topic"] == "op.recharge"]
+
+
+def msisdn10(s: str) -> str:
+    d = "".join(c for c in s if c.isdigit())
+    return d[2:] if len(d) == 12 and d.startswith("91") else d
+
+
+@pytest.fixture()
+def run(small, tmp_path):
+    return Run(small, tmp_path)
+
+
+# ---------------------------------------------------------------- ふだん
+
+
+def test_files_continue_the_dataset_and_rate_by_the_document(run, small):
+    run.advance(2 * 3600)
+    run.op.drain()
+    files = run.files()
+    assert len(files) > 20
+    generated_ids = {r["record_id"] for r in small.records}
+    seen_ids = set()
+    by_host = defaultdict(list)
+    for f in files:
+        h, t = f["header"], f["trailer"]
+        assert t["record_count"] == len(f["records"])                      # 締めの行の件数 = 届いた行
+        assert to_epoch(h["created_utc"]) <= f["arrived"]                  # 作られてから届く
+        by_host[h["ne_host"]].append(h["seq"])
+        for r in f["records"]:
+            assert r["record_id"] not in generated_ids and r["record_id"] not in seen_ids
+            seen_ids.add(r["record_id"])
+            assert r["gt_incident_id"] == ""
+            assert Decimal(r["rated_amount"]) == small.expected_amount(r)  # OCS なしなら文書どおり
+            assert T0 - 60 <= to_epoch(r["start_time"]) <= T0 + 2 * 3600
+    for host, seqs in by_host.items():
+        label = host.split(".")[0]
+        first = small.manifest["elements"][label]["last_seq"] + 1
+        assert sorted(seqs) == list(range(first, first + len(seqs))), host  # 連番はデータセットの続きで、飛ばない
+    closes = {x["attrs"]["file"]: x for x in run.logs("FILE_CLOSE")}
+    for f in files:
+        c = closes[f["name"]]
+        assert c["attrs"]["records_in"] == c["attrs"]["records_out"] == str(len(f["records"]))
+    assert len(run.logs()) > len(files)  # ふだんの雑音も出る
+
+
+def test_balance_continues_from_the_ocs_seed(run, small):
+    run.advance(3 * 3600)
+    run.op.drain()  # 開いたままのファイル(引いた分)も届ける
+    events = defaultdict(list)
+    for f in run.files():
+        for r in f["records"]:
+            if r["rated_amount"]:
+                events[msisdn10(r["msisdn"])].append((to_epoch(r["start_time"]), 1, to_paise(r["rated_amount"])))
+    for c in run.recharges():
+        events[c["msisdn"]].append((to_epoch(c["timestamp"]), 0, c))
+    checked = 0
+    for m, evs in events.items():
+        bal = to_paise(run.ocs_seed["subscribers"][m]["balance"])
+        for _, kind, v in sorted(evs, key=lambda e: (e[0], e[1])):
+            if kind == 1:
+                bal -= v
+                continue
+            assert to_paise(str(v["balance_before"])) == bal, m
+            assert to_paise(str(v["balance_before"])) + to_paise(str(v["amount"])) == to_paise(str(v["balance_after"]))
+            bal = to_paise(str(v["balance_after"]))
+            checked += 1
+    assert checked > 50
+
+
+def test_volume_follows_the_daily_wave(run):
+    lo_t = hi_t = None
+    for h in range(24):
+        t = T0 + h * 3600
+        lv = run.op.mixer.level(t)
+        lo_t = t if lo_t is None or lv < run.op.mixer.level(lo_t) else lo_t
+        hi_t = t if hi_t is None or lv > run.op.mixer.level(hi_t) else hi_t
+    counts = {}
+    for name, t in sorted((("lo", lo_t), ("hi", hi_t)), key=lambda x: x[1]):  # 時計は戻さない
+        run.clock.t = t
+        run.op.gen_until = None
+        before = run.op.records
+        run.advance(1800)
+        counts[name] = run.op.records - before
+    ratio = run.op.mixer.level(hi_t) / run.op.mixer.level(lo_t)
+    assert counts["hi"] > counts["lo"] * ratio * 0.6
+    expected = 20.0 * run.op.mixer.level(hi_t) * 1800
+    assert abs(counts["hi"] - expected) < expected * 0.1
+    assert run.op.skipped < 0.02 * run.op.records  # 使ったばかりの人しか引けなかった分は少ない
+
+
+def test_restart_continues_numbering_and_balances(small, tmp_path):
+    a = Run(small, tmp_path)
+    a.advance(1800)
+    a.op.drain()
+    a.op.save_state()
+    seq = dict(a.op.seq)
+    bal = dict(a.op.balance)
+    b = Run(small, tmp_path)
+    b.clock.t = a.clock.t
+    assert b.op.seq == seq and b.op.balance == bal
+    b.advance(1800)
+    first = {}
+    for f in b.files():
+        lab = f["header"]["ne_host"].split(".")[0]
+        first[lab] = min(first.get(lab, 10**9), f["header"]["seq"])
+    for lab, s in first.items():
+        assert s == seq[lab] + 1
+
+
+def test_settlement_arrives_next_day_at_two(small, tmp_path):
+    r = Run(small, tmp_path, peak_rate=3.0)
+    r.clock.t = to_epoch("2026-12-15T00:00:00Z")
+    r.advance(26 * 3600 + 120, step=30)
+    stl = [m for m in r.sink.msgs if m["topic"] == "op.settlement"]
+    assert stl
+    assert all(m["when"] >= to_epoch("2026-12-16T02:00:00Z") for m in stl)
+    days = {fmt.parse_settlement_line(m["value"])[1].get("usage_date") for m in stl if m["value"].startswith("#HDR")}
+    assert days == {"2026-12-15"}
+    # 相手先が数えた件数 = こちらに届いた件数(障害がなければ合う)
+    ours = defaultdict(int)
+    for f in r.files():
+        for rec in f["records"]:
+            if rec["partner_id"] and rec["start_time"].startswith("2026-12-15"):
+                ours[(rec["partner_id"], rec["rating_group"])] += 1
+    theirs = {}
+    for m in stl:
+        kind, d = fmt.parse_settlement_line(m["value"])
+        if kind == "LINE":
+            theirs[(d["partner_id"], d["rating_group"])] = d["record_count"]
+    assert theirs == dict(ours)
+
+
+# ---------------------------------------------------------------- 障害
+
+
+def test_drop_both_lost_files_and_labels(run):
+    iid = run.inject("drop", element="med-gw-01", fraction=0.9, lost_files=0.3)
+    run.advance(2 * 3600)
+    run.stop(iid)
+    run.advance(3600)
+    gw = [f for f in run.files() if f["header"]["ne_host"].startswith("med-gw-01.")]
+    short = [f for f in gw if f["trailer"]["record_count"] > len(f["records"])]
+    assert short                                                           # 件数の差(C2)
+    diffs = [x for x in run.logs("FILE_CLOSE") if x["attrs"]["records_in"] != x["attrs"]["records_out"]]
+    assert diffs                                                           # 入出の差(C3)
+    assert run.logs("COLLECT_TIMEOUT")                                      # ファイルごと消えた(C1)
+    seqs = sorted(f["header"]["seq"] for f in gw)
+    assert seqs[-1] - seqs[0] + 1 > len(seqs)                              # 連番が飛ぶ
+    lab = run.labels()
+    start = [x for x in lab if x.get("event") == "start"][0]
+    stop = [x for x in lab if x.get("event") == "stop"][0]
+    files = {x["source_file"] for x in lab if x.get("event") == "file"}
+    assert start["targets"] == {"element": "med-gw-01"} and stop["counts"]["records_absent"] > 0
+    assert {f["name"] for f in short} <= files
+    # 止めた後は戻る
+    later = [f for f in gw if to_epoch(f["header"]["created_utc"]) > to_epoch(stop["at"]) + 700]
+    assert later and all(f["trailer"]["record_count"] == len(f["records"]) for f in later)
+
+
+@pytest.mark.parametrize("stage,trailer_short,inout_diff", [("mediation", False, True), ("transit", True, False)])
+def test_drop_stage_shows_only_one_control(run, stage, trailer_short, inout_diff):
+    run.inject("drop", element="med-gw-02", fraction=0.5, lost_files=0.0, stage=stage)
+    run.advance(3600)
+    gw = [f for f in run.files() if f["header"]["ne_host"].startswith("med-gw-02.")]
+    assert any(f["trailer"]["record_count"] > len(f["records"]) for f in gw) == trailer_short
+    closes = [x for x in run.logs("FILE_CLOSE") if x["host"].startswith("med-gw-02.")]
+    assert any(x["attrs"]["records_in"] != x["attrs"]["records_out"] for x in closes) == inout_diff
+
+
+def test_duplicate_reprocesses_recent_and_new_files(run):
+    run.advance(1800)
+    iid = run.inject("duplicate", element="med-gw-03", lookback_minutes=30)
+    run.advance(1800)
+    recs = [(f, r) for f in run.files() if f["header"]["ne_host"].startswith("med-gw-03.") for r in f["records"]]
+    copies = [r for _, r in recs if r["gt_incident_id"] == iid]
+    assert copies
+    originals = {(r["msisdn"], r["start_time"], r["quantity"]): r["record_id"] for _, r in recs if not r["gt_incident_id"]}
+    for c in copies:
+        assert originals[(c["msisdn"], c["start_time"], c["quantity"])] != c["record_id"]  # 同じ利用、新しい record_id
+    assert run.logs("REPROCESS_START")
+
+
+def test_partner_gap_unrated_missing_and_settlement(small, tmp_path):
+    r = Run(small, tmp_path, peak_rate=5.0)
+    r.clock.t = to_epoch("2026-12-15T00:00:00Z")
+    iid = r.inject("partner-gap", partner="SGPX2", missing=0.3)
+    r.advance(26 * 3600 + 120, step=30)
+    roam = [rec for f in r.files() for rec in f["records"] if rec["partner_id"] == "SGPX2"]
+    assert roam and all(rec["rated_amount"] == "" and rec["gt_incident_id"] == iid for rec in roam)
+    assert any(x["attrs"]["status"] == "FAILED" for x in r.logs("PARTNER_SYNC"))
+    assert r.logs("RATING_ERROR")
+    lines = [fmt.parse_settlement_line(m["value"]) for m in r.sink.msgs if m["topic"] == "op.settlement"]
+    theirs = sum(d["record_count"] for k, d in lines if k == "LINE" and d["partner_id"] == "SGPX2")
+    ours = sum(1 for rec in roam if rec["start_time"].startswith("2026-12-15"))
+    assert theirs > ours                                                   # 届かなかった分が精算にだけある
+    assert any(x.get("source_file", "").startswith("STL_SGPX2_20261215") for x in r.labels())
+
+
+def test_fraud_zero_rates_heavy_social_use(run, small):
+    iid = run.inject("fraud", per_hour=20)
+    run.advance(3600)
+    recs = [r for f in run.files() for r in f["records"] if r["gt_incident_id"] == iid]
+    assert len(recs) > 50
+    assert all(r["rating_group"] == "zr-social" and Decimal(r["rated_amount"]) == 0 for r in recs)
+    assert all(int(r["quantity"]) >= 500_000 for r in recs)
+    cells = {c for c, v in small.cells.items() if v["cell_cluster"] == "C-118"}
+    assert {r["cell_id"] for r in recs} <= cells
+    assert any(small.expected_amount(r) > 0 for r in recs)                 # zero-rated でないタリフの回線もある
+
+
+def test_stall_holds_then_backlog_arrives(run):
+    iid = run.inject("stall", element="med-msc-01")
+    t_start = run.clock.t
+    run.advance(3 * 3600)
+    held = [f for f in run.files() if f["header"]["ne_host"].startswith("med-msc-01.")]
+    assert not [f for f in held if f["arrived"] > t_start + 120]           # 止まっている間は届かない
+    run.stop(iid)
+    run.advance(60)
+    msc = [f for f in run.files() if f["header"]["ne_host"].startswith("med-msc-01.")]
+    burst = [f for f in msc if f["arrived"] >= run.clock.t - 61]
+    assert len(burst) >= 2
+    assert max(f["arrived"] - to_epoch(f["header"]["created_utc"]) for f in burst) > 2 * 3600  # 溜まっていた分(D7)
+    assert [x for x in run.labels() if x.get("event") == "stop"][0]["counts"]["files_held"] >= 2
+
+
+def test_delay_and_surge_and_decline(run):
+    run.inject("delay", element="med-gw-04", minutes=45)
+    run.inject("surge", element="med-smsc-01", factor=4)
+    run.inject("decline", element="med-gw-05", per_hour=0.5)
+    run.advance(4 * 3600)
+    late = [f for f in run.files() if f["header"]["ne_host"].startswith("med-gw-04.")]
+    assert late and all(f["arrived"] - to_epoch(f["header"]["created_utc"]) >= 45 * 60 for f in late)
+    counts = {i.kind: i.counts for i in run.op.injections.values()}
+    assert counts["surge"]["records_labelled"] > 0
+    assert counts["decline"]["records_absent"] > 0
+    per_hour = defaultdict(int)
+    for f in run.files():
+        if f["header"]["ne_host"].startswith("med-gw-05."):
+            for r in f["records"]:
+                per_hour[(to_epoch(r["start_time"]) - T0) // 3600] += 1
+    assert per_hour[3] < per_hour[0]                                       # だんだん減る
+
+
+def test_tariff_release_overcharges_until_rollback(small, tmp_path):
+    seed = small.out / "ocs_seed.json"
+    with TestClient(create_app(tmp_path / "ocs.sqlite", seed)) as ocs:
+        r = Run(small, tmp_path, ocs=ocs)
+        gt1 = small.incident(1)["dims"]["tariff_id"]
+        r.advance(1800)
+        # データセットのインシデント1の悪い版は、巻き戻されるまで効いている
+        over1 = [x for f in r.files() for x in f["records"] if x["tariff_id"] == gt1 and x["rating_group"] == "roam-data"]
+        assert all(x["gt_incident_id"] == "INC-GT-1" for x in over1)
+        iid = r.inject("tariff", rating_group="default", factor=2.0)
+        tid = r.op.injections[iid].targets["tariff_id"]
+        assert tid != gt1
+        rel = [x for x in r.logs("TARIFF_RELEASE") if x["attrs"]["tariff"] == tid]
+        assert rel and rel[-1]["attrs"]["config_version"] == str(r.op.injections[iid].targets["bad_version"])
+        r.advance(1800)
+        recs = [x for f in r.files() for x in f["records"] if x["tariff_id"] == tid and x["rating_group"] == "default"]
+        bad = [x for x in recs if x["gt_incident_id"] == iid]
+        assert bad and all(Decimal(x["rated_amount"]) == 2 * small.expected_amount(x) for x in bad)
+        # 巻き戻すのは人(是正)。送り手は版が戻ったのを見て、その障害を止まったことにする
+        good = r.op.injections[iid].targets["good_version"]
+        ocs.post(f"/tariff-config/{tid}/rollback", json={"to_version": good}).raise_for_status()
+        r.advance(20)
+        assert r.op.injections[iid].status == "stopped"
+        stop = [x for x in r.labels() if x.get("event") == "stop"][0]
+        assert stop["rolled_back_by_system"] is True and stop["counts"]["amount_over"] > 0
+        n = len(r.sink.msgs)
+        r.advance(1800)
+        after = [json.loads(json.dumps(m)) for m in r.sink.msgs[n:]]
+        for m in after:
+            if m["topic"] == "op.usage.csv" and not m["value"].startswith("#"):
+                rec = fmt.parse_csv_line(m["value"])[1]
+                if rec["tariff_id"] == tid and to_epoch(rec["start_time"]) > to_epoch(stop["at"]) + 20:
+                    assert rec["gt_incident_id"] == ""
+
+
+def test_stop_command_and_auto_stop(run):
+    a = run.inject("surge", element="med-gw-01", factor=2)
+    b = run.inject("stall", auto_stop=10, element="med-roam-01")
+    run.stop(a)
+    run.advance(11 * 60)
+    assert run.op.injections[a].status == "stopped" and run.op.injections[b].status == "stopped"
+    st = inject.statuses(run.state)
+    assert st[a][0]["status"] == "stopped"
+
+
+def test_failed_injection_is_reported(run):
+    item = inject.start(run.state, "tariff", {}, None, now=int(run.clock.t))  # OCS が無い
+    run.advance(2, step=1)
+    assert run.op.injections[item["id"]].status == "failed"
+    assert "OCS" in inject.statuses(run.state)[item["id"]][0]["error"]
+
+
+def test_scenario_names_map_to_kinds():
+    assert inject.SCENARIOS["D7"] == ("stall", {}, 60.0)
+    assert inject.SCENARIOS["C4"][1]["unrated"] is False
+    assert set(k for k, _, _ in inject.SCENARIOS.values()) <= set(inject.KINDS)
+
+
+# ---------------------------------------------------------------- 何分で見つかったか
+
+
+def test_detection_report_matches_records_and_files():
+    labels = [
+        {"injection_id": "INJ-0001", "event": "start", "kind": "fraud", "at": "2026-12-15T10:00:00Z"},
+        {"record_id": "G1261215000000007", "gt_incident_id": "INJ-0001"},
+        {"injection_id": "INJ-0002", "event": "start", "kind": "drop", "at": "2026-12-15T10:00:00Z"},
+        {"injection_id": "INJ-0002", "event": "file", "source_file": "USG_med-gw-01_20261215_000123.csv"},
+        {"injection_id": "INJ-0003", "event": "start", "kind": "stall", "at": "2026-12-15T10:00:00Z"},
+        {"injection_id": "INJ-0001", "event": "stop", "kind": "fraud", "at": "2026-12-15T11:00:00Z", "counts": {}},
+    ]
+    findings = [
+        {"control": "INVALID_ZERO_RATING", "ref_id": "G1261215000000007", "detected_at": "2026-12-15T10:07:30.120Z"},
+        {"control": "FILE_COUNT_MISMATCH", "ref_id": "USG_med-gw-01_20261215_000123.csv#TRL",
+         "detected_at": "2026-12-15T10:12:00Z"},
+        {"control": "RATING_MISMATCH", "ref_id": "OTHER", "detected_at": "2026-12-15T10:01:00Z"},
+    ]
+    rows = {r["injection_id"]: r for r in inject.detection_report(labels, findings)}
+    assert rows["INJ-0001"]["minutes_to_detect"] == 7.5 and rows["INJ-0001"]["first_control"] == "INVALID_ZERO_RATING"
+    assert rows["INJ-0002"]["minutes_to_detect"] == 12.0
+    assert rows["INJ-0003"]["minutes_to_detect"] is None and "程度側" in rows["INJ-0003"]["note"]
+
+
+# ---------------------------------------------------------------- 測定用
+
+
+def test_max_batch_with_population_and_suffix(small, tmp_path):
+    r = Run(small, tmp_path, state=False, population=20000, suffix="b1", file_records=500)
+    for _ in range(10):
+        r.clock.t += 1
+        r.op.step(r.clock.t, batch=2000)
+    r.op.drain()
+    files = r.files()
+    assert sum(len(f["records"]) for f in files) == r.op.records
+    assert r.op.records + r.op.skipped == 20000 and r.op.skipped < 2000
+    hosts = {f["header"]["ne_host"] for f in files}
+    assert all("-b1." in h for h in hosts)
+    ids = [x["record_id"] for f in files for x in f["records"]]
+    assert len(ids) == len(set(ids)) and all(len(i) <= 20 for i in ids)
+    assert all(f["header"]["seq"] >= 1 for f in files)
+    known = set(r.ocs_seed["subscribers"])
+    assert any(msisdn10(x["msisdn"]) not in known for f in files for x in f["records"])  # 増やした加入者
