@@ -81,9 +81,11 @@ def seed_users(conn, secrets_path: str | Path) -> dict[str, str]:
 
 
 def main() -> int:
-    dsn = os.environ.get("PG_DSN")
+    from racopilot.config import Settings
+
+    dsn = Settings.from_env().pg_dsn     # PG_DSN、無ければ PG_HOST + PG_PASSWORD_FILE
     if not dsn:
-        print("PG_DSN が設定されていない", file=sys.stderr)
+        print("PG_DSN も PG_HOST も設定されていない", file=sys.stderr)
         return 2
     out = Path(os.environ.get("DEMO_USERS_FILE", db.REPO_ROOT / ".secrets" / "demo-users.json"))
     with db.transaction(dsn) as conn:
