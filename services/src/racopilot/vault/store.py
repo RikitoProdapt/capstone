@@ -122,9 +122,14 @@ class Vault:
                     rows)
 
     def get_kyc(self, sub_token: str) -> dict[str, Any] | None:
+        return self.get_kyc_many([sub_token]).get(sub_token)
+
+    def get_kyc_many(self, sub_tokens: list[str]) -> dict[str, dict[str, Any]]:
+        """sub_token -> KYC。無いものは返さない。まとめて1回で読む(1件ずつ接続を開くと、件数の分だけ遅い)。"""
+        wanted = sorted({t for t in sub_tokens if t})
+        if not wanted:
+            return {}
         with psycopg.connect(self._dsn) as conn:
-            row = conn.execute("SELECT nonce, ciphertext FROM subscriber_kyc WHERE sub_token = %s",
-                               (sub_token,)).fetchone()
-        if row is None:
-            return None
-        return json.loads(self._open(f"kyc|{sub_token}", row[0], row[1]))
+            rows = conn.execute("SELECT sub_token, nonce, ciphertext FROM subscriber_kyc WHERE sub_token = ANY(%s)",
+                                (wanted,)).fetchall()
+        return {token: json.loads(self._open(f"kyc|{token}", nonce, ciphertext)) for token, nonce, ciphertext in rows}

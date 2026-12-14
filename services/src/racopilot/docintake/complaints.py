@@ -88,11 +88,20 @@ def _exact(text: str, value: str | None, replacement: str) -> str:
     return re.sub(pattern, replacement, text, flags=re.I)
 
 
-def mask_complaint(path: Path, masker: Masker, vault: Vault | None, vocabulary: set[str]) -> Complaint:
-    raw = path.read_text(encoding="utf-8", errors="replace")
-    headers, body = parse_headers(raw)
-    sub_token = masker.msisdn(headers.get("msisdn", ""))
-    kyc: dict[str, Any] = (vault.get_kyc(sub_token) if vault is not None and sub_token else None) or {}
+def read_complaint(path: Path, masker: Masker) -> tuple[dict[str, str], str, str | None]:
+    """ファイルを読み、(ヘッダ, 本文, sub_token) に分ける。"""
+    headers, body = parse_headers(path.read_text(encoding="utf-8", errors="replace"))
+    return headers, body, masker.msisdn(headers.get("msisdn", ""))
+
+
+def mask_complaint(path: Path, masker: Masker, vault: Vault | None, vocabulary: set[str], *,
+                   parsed: tuple[dict[str, str], str, str | None] | None = None,
+                   kyc: dict[str, Any] | None = None) -> Complaint:
+    """苦情1件をマスクする。`parsed` と `kyc` は、まとめて取り込むときに先に読んでおいたもの
+    (無ければここで読む。そのときは保管庫に1件ぶん問い合わせる)。"""
+    headers, body, sub_token = parsed if parsed is not None else read_complaint(path, masker)
+    if kyc is None:
+        kyc = (vault.get_kyc(sub_token) if vault is not None and sub_token else None) or {}
 
     def clean(text: str) -> str:
         text = _exact(text, kyc.get("address"), REMOVED)

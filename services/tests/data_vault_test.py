@@ -82,3 +82,14 @@ def test_http_requires_service_credential(vault: Vault):
     headers = {"Authorization": f"Bearer {SERVICE}"}
     assert client.post("/unmask", json={"token": "NE_NOPE"}, headers=headers).status_code == 404
     assert client.post("/unmask", json={"token": "x'; DROP TABLE token_map;--"}, headers=headers).status_code == 422
+
+
+def test_kyc_for_many_subscribers_in_one_read(vault_dsn):
+    vault = Vault(vault_dsn, KEY, Masker(MASK_KEY, {"9820": "CIRCLE07"}))
+    first, second = vault.register("msisdn", "9820012345"), vault.register("msisdn", "9820054321")
+    vault.put_kyc(first, {"name": "Rahul Sharma", "address": "12 MG Road, Mumbai", "account_no": "ACCT-0099-XYZ"})
+    vault.put_kyc(second, {"name": "Asha Rao", "address": "4 Park St", "account_no": "ACCT-1"})
+    many = vault.get_kyc_many([first, second, first, "98XX-CIRCLE01-SUB_NOTTHERE", ""])
+    assert set(many) == {first, second} and many[first] == vault.get_kyc(first)
+    assert many[second]["name"] == "Asha Rao" and vault.get_kyc_many([]) == {}
+

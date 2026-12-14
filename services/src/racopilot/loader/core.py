@@ -58,6 +58,7 @@ class BatchResult:
     errors: dict[str, int] = field(default_factory=dict)        # 流れ -> 読めなかった件数
     alarm_ids: list[str] = field(default_factory=list)
     tariff_changes: int = 0
+    usage_hours: set[datetime] = field(default_factory=set)     # 入った利用記録の start_time の、1時間の区切り
 
     @property
     def usage_arrived(self) -> bool:
@@ -209,6 +210,8 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
                     if row is not None:
                         _aware(row.get(_TIMES[message.topic][0]))      # 時刻として読めることを確かめる
                         rows[message.topic].append(row)
+                        if message.topic == "ra.usage":
+                            result.usage_hours.add(_aware(row["start_time"]).replace(minute=0, second=0, microsecond=0))
                         if message.topic == "ra.log":
                             release = tariff_release(row)
                             if release is not None:
@@ -226,10 +229,12 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
             result.inserted[table] = store.insert(table, rows[topic])
 
     with psycopg.connect(pg_dsn) as conn, conn.cursor() as cur:
-        for params in alarms.values():
-            cur.execute(_ALARM_UPSERT, params)
-            if cur.rowcount:
-                result.alarm_ids.append(params["alarm_id"])
+        if alarms:      # 1件ずつ往復しない。まとめて送り、実際に変わった行の ID だけ受け取る
+            cur.executemany(_ALARM_UPSERT + " RETURNING alarm_id", list(alarms.values()), returning=True)
+            while True:
+                result.alarm_ids += [r[0] for r in cur.fetchall()]
+                if not cur.nextset():
+                    break
         for release in releases:
             cur.execute(
                 "INSERT INTO tariff_change (tariff_id, kind, version, changed_at, source, detail) "

@@ -102,7 +102,8 @@ CREATE INDEX IF NOT EXISTS alarm_open_idx ON alarm (status, bucket_start);
 
 CREATE TABLE IF NOT EXISTS incident (
     incident_id        text PRIMARY KEY,
-    status             text NOT NULL CHECK (status IN ('open','confirmed','mitigated','closed','merged')),
+    -- cleared = 開いているアラームが1件も無くなった(検知が付ける。アラームが戻れば open に戻る)
+    status             text NOT NULL CHECK (status IN ('open','confirmed','mitigated','closed','merged','cleared')),
     merged_into        text,
     signature          jsonb NOT NULL,       -- アラームの共通点 [{column, value}]
     title              text NOT NULL,
@@ -116,6 +117,10 @@ CREATE TABLE IF NOT EXISTS incident (
     confirmed_by       text,
     restricted_notes   text                  -- 不正調査のメモ。fraud_investigator だけ
 );
+-- 既にある置き場にも cleared を許す(この表を作った後に足した状態)
+ALTER TABLE incident DROP CONSTRAINT IF EXISTS incident_status_check;
+ALTER TABLE incident ADD CONSTRAINT incident_status_check
+    CHECK (status IN ('open','confirmed','mitigated','closed','merged','cleared'));
 
 CREATE TABLE IF NOT EXISTS adjustment (
     adjustment_id    uuid PRIMARY KEY,

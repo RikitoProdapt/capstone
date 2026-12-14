@@ -29,25 +29,8 @@ def scopes_of(alarms: Sequence[dict[str, Any]]) -> list[Scope]:
     return [scope_of(a) for a in alarms if a["side"] == "definite"]
 
 
-def estimate_of(alarms: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """程度側のアラーム(記録が減っている場所)の見積もりを、重ならないように足す。
-
-    同じ場所を複数の測りものが指していれば1回だけ数える。場所どうしが同じ (カラム, 値) を1つでも共有していれば、
-    記録が重なっているかもしれないので、足さずに大きいほうを取る(例: 「装置 X の data」と「装置 X の default」)。
-    共有が無い場所どうしは足す。重なりを正確には数えられないので、見積もりは少なめに出る側に倒してある。
-    """
-    by_path: dict[tuple, dict[str, float]] = {}
-    for alarm in alarms:
-        degree = alarm.get("degree") or {}
-        if alarm["side"] != "degree" or degree.get("direction") != "drop":
-            continue
-        est = degree.get("estimate") or {}
-        path = tuple(sorted((p["column"], p["value"]) for p in degree.get("path") or []))
-        slot = by_path.setdefault(path, {"missing_records": 0.0, "amount_under": 0.0, "subscribers": 0.0})
-        slot["missing_records"] = max(slot["missing_records"], float(est.get("missing_records") or 0))
-        slot["amount_under"] = max(slot["amount_under"], float(est.get("missing_amount") or 0))
-        slot["subscribers"] = max(slot["subscribers"], float(est.get("subscribers") or 0))
-    # 共有のある場所をつないで組にする
+def _linked_max(by_path: dict[tuple, dict[str, float]]) -> dict[str, float]:
+    """1つの区切りの中で、場所ごとの見積もりを重ならないように足す。"""
     groups: list[list[tuple]] = []
     for path in sorted(by_path):
         linked = [g for g in groups if any(not path or not other or set(path) & set(other) for other in g)]
@@ -57,8 +40,47 @@ def estimate_of(alarms: Sequence[dict[str, Any]]) -> dict[str, Any]:
     for group in groups:
         for key in totals:
             totals[key] += max(by_path[p][key] for p in group)
+    return totals
+
+
+def estimate_of(alarms: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """程度側のアラーム(記録が減っている場所)の見積もりを、重ならないように足す。
+
+    程度側のアラームは「場所 × 1時間の区切り」で1件。区切りどうしは時間が重ならないので、件数と金額は区切りを
+    またいで足す(加入者数は同じ人が続けて出るので、区切りの中の最大を取る)。1つの区切りの中では、
+    同じ場所を複数の測りものが指していれば1回だけ数える。場所どうしが同じ (カラム, 値) を1つでも共有していれば、
+    記録が重なっているかもしれないので、足さずに大きいほうを取る(例: 「装置 X の data」と「装置 X の default」)。
+    共有が無い場所どうしは足す。重なりを正確には数えられないので、見積もりは少なめに出る側に倒してある。
+    """
+    by_bucket: dict[Any, dict[tuple, dict[str, float]]] = {}
+    for alarm in alarms:
+        degree = alarm.get("degree") or {}
+        if alarm["side"] != "degree" or degree.get("direction") != "drop":
+            continue
+        est = degree.get("estimate") or {}
+        path = tuple(sorted((p["column"], p["value"]) for p in degree.get("path") or []))
+        slot = by_bucket.setdefault(aware(alarm["bucket_start"]), {}).setdefault(
+            path, {"missing_records": 0.0, "amount_under": 0.0, "subscribers": 0.0})
+        slot["missing_records"] = max(slot["missing_records"], float(est.get("missing_records") or 0))
+        slot["amount_under"] = max(slot["amount_under"], float(est.get("missing_amount") or 0))
+        slot["subscribers"] = max(slot["subscribers"], float(est.get("subscribers") or 0))
+    totals = {"missing_records": 0.0, "amount_under": 0.0, "subscribers": 0.0}
+    by_path: dict[tuple, dict[str, float]] = {}
+    for bucket in sorted(by_bucket):
+        part = _linked_max(by_bucket[bucket])
+        totals["missing_records"] += part["missing_records"]
+        totals["amount_under"] += part["amount_under"]
+        totals["subscribers"] = max(totals["subscribers"], part["subscribers"])
+        for path, s in by_bucket[bucket].items():
+            slot = by_path.setdefault(path, {"missing_records": 0.0, "amount_under": 0.0, "subscribers": 0.0,
+                                             "hours": 0})
+            slot["missing_records"] += s["missing_records"]
+            slot["amount_under"] += s["amount_under"]
+            slot["subscribers"] = max(slot["subscribers"], s["subscribers"])
+            slot["hours"] += 1
     slices = [{"path": [{"column": c, "value": v} for c, v in path], "missing_records": round(s["missing_records"]),
-               "amount_under": round(s["amount_under"], 2), "subscribers": round(s["subscribers"])}
+               "amount_under": round(s["amount_under"], 2), "subscribers": round(s["subscribers"]),
+               "hours": s["hours"]}
               for path, s in sorted(by_path.items())]
     return {"missing_records": round(totals["missing_records"]), "amount_under": round(totals["amount_under"], 2),
             "subscribers": round(totals["subscribers"]), "basis": "usual_median - now", "slices": slices}

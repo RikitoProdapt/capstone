@@ -211,7 +211,7 @@ event_time, expected, actual, delta, detail{…}, detected_at
 alarm_id, side("definite"|"degree"), control, dims{…}, bucket_start,
 count, amount_over, amount_under, subscribers(概数), first_event_time, last_event_time,
 first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで],
-degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,value}], observations}(degree のときだけ)
+degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,value}], direction("drop"|"rise"), observations, estimate{…}}(degree のときだけ)
 ```
 確定側の `alarm_id` は `control + dims + bucket_start(1時間)` のハッシュ。同じ場所・同じ時間帯の finding は1つのアラームに足し込む。
 
@@ -243,7 +243,10 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 - **切るカラム**: `service` `rating_group` `circle` `cell_cluster` `tariff_id` `ne_token` `partner_id` `format`。この一覧は設定で、増やせる。
 - **順位表**: カラムの値ごとに `差 = いま − ふだんの中央値`。全体の差に占める割合の大きい順。線は引かない。
 - **場所の特定**: 1カラムで切り、「その値を除くと残りがふだんの範囲に戻る」値に絞る。絞った中で別のカラムについて繰り返す。そういう値がなくなったら止める。
-- **アラーム**: 特定した場所が、その場所自身の過去の範囲(最小〜最大)の外にあるとき `control = VOLUME_SHIFT` で出す。同じ場所が続けて特定されたら `observations` を増やす。
+- **アラーム**: 特定した場所が、その場所自身の過去の範囲(最小〜最大)の外にあり、かつ、その外れ方が偶然では説明がつかないとき `control = VOLUME_SHIFT` で出す。「偶然では説明がつかない」は、その場所の過去から見て同じかそれ以上の外れ方が偶然に起きる確率 P に、調べた場所の数 × 過去の期間に入る評価の回数を掛けた数が 1 に満たないこと(過去と同じ長さの期間、同じ数の場所を見続けても、偶然では1回も起きないはずの外れ方)。件数が少ない場所は P が小さくならないので出ない。件数の下限のような、人が合わせる数は置かない。遅れは、ふだんより遅いときだけ出す。
+- **アラームの単位**: 確定側と同じく、測るもの × 場所 × 1時間の区切りで1件(`bucket_start` が区切り)。同じ区切りを評価し直したら同じアラームを書き換え、特定されなくなったら `cleared` にする(遅れて届いた記録で埋まった)。`observations` は、同じ測るもの・同じ場所が何区切り続けて特定されているか。件数が減った場所は `degree.estimate{missing_records, missing_amount, subscribers}` に、その区切りの「ふだん − いま」を載せる。
+- **評価する時間帯**: いまの時間帯のほか、記録が届いた過去の区切りと、その区切りを過去として比べている後の日の同じ時刻の区切り、前回の評価から通り過ぎた区切り。記録がどんな順で届いても、届き終われば同じアラームになる。
+- **インシデントの状態**: インシデントの件数、題、影響、原因の順位は、開いているアラームだけから作る。開いているアラームが無くなった `open` のインシデントは `cleared` にする(行とアラームの履歴は残る。一覧の「開いている」からは外れる)。同じアラームがまた開けば `open` に戻る。
 
 ## 6. 置き場
 

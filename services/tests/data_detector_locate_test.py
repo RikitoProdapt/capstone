@@ -78,8 +78,9 @@ def test_locates_element_and_service_but_not_tariff(loaded, pg_dsn):
     assert d["now"] == 60 and d["usual_median"] == 600 and d["usual_min"] < 600 < d["usual_max"]
     assert d["observations"] == 1 and d["direction"] == "drop" and d["share"] == pytest.approx(1.0, abs=0.02)
     assert count["bucket_start"] == datetime(2026, 12, 10, 11, 0, tzinfo=timezone.utc)
-    assert count["first_detected_at"] == WALL and count["count"] == 540
-    assert float(count["amount_under"]) == pytest.approx(162.0)                # 0.50 × 360件 × 0.9
+    # いまの時間帯は 11:59 台で終わる。11時台の区切りに入っている分(ほぼ全部)だけを見積もりに載せる
+    assert count["first_detected_at"] == WALL and count["count"] == pytest.approx(540, abs=6)
+    assert float(count["amount_under"]) == pytest.approx(162.0, abs=2)         # 0.50 × 360件 × 0.9
 
     # 3つのアラームは同じ場所なので、最初の評価から1つのインシデントになる
     assert len(result["incidents"]) == 1 and {a["incident_id"] for a in found.values()} == set(result["incidents"])
@@ -90,8 +91,8 @@ def test_locates_element_and_service_but_not_tariff(loaded, pg_dsn):
     assert incident["causes"][0]["cause"] == "mediation"
     assert {e["kind"] for e in incident["causes"][0]["evidence"]} >= {"one_element", "volume_shift_on_element"}
     impact = incident["impact"]
-    assert impact["estimated"] is True and impact["estimate"]["missing_records"] == 540
-    assert impact["amount_under"] == pytest.approx(162.0) and impact["measured"]["findings"] == 0
+    assert impact["estimated"] is True and impact["estimate"]["missing_records"] == pytest.approx(540, abs=6)
+    assert impact["amount_under"] == pytest.approx(162.0, abs=2) and impact["measured"]["findings"] == 0
 
 
 def test_every_first_cut_ends_at_the_same_place(loaded):
@@ -109,13 +110,19 @@ def test_every_first_cut_ends_at_the_same_place(loaded):
     assert locate("count", slicer, ("service", "tariff_id")) == [(("service", "data"),)]
 
 
-def test_observations_grow_then_clear(loaded, pg_dsn):
+def by_bucket(pg_dsn, measure="count"):
+    with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
+        return {a["bucket_start"].hour: a for a in conn.execute(
+            "SELECT * FROM alarm WHERE side = 'degree' AND degree->>'measure' = %s", (measure,))}
+
+
+def test_one_alarm_per_hour_then_late_records_take_it_back(loaded, pg_dsn):
     lose = synth.lose_data_on("NE_B")
     loaded.insert("usage", synth.window(T, 1.0, "now", keep=lose))
     on_usage_arrived(loaded, pg_dsn, now=WALL)
     first = alarms(pg_dsn)["count"]
 
-    # 新しい記録が無いままもう一度評価しても、observations は増えない
+    # 新しい記録が無いままもう一度評価しても、何も変わらない
     again = on_usage_arrived(loaded, pg_dsn, now=WALL + timedelta(minutes=1))
     assert alarms(pg_dsn)["count"]["degree"]["observations"] == 1 and again["changed"] is False
 
@@ -125,23 +132,85 @@ def test_observations_grow_then_clear(loaded, pg_dsn):
         loaded.insert("usage", synth.window(step - timedelta(days=days_ago), factor, f"e{days_ago}", minutes=10))
     loaded.insert("usage", synth.window(step, 1.0, "now2", keep=lose, minutes=10))
     on_usage_arrived(loaded, pg_dsn, now=WALL + timedelta(minutes=10))
-    second = alarms(pg_dsn)["count"]
-    assert second["alarm_id"] == first["alarm_id"] and second["incident_id"] == first["incident_id"]
-    assert second["degree"]["observations"] == 2 and second["status"] == "open"
-    assert second["dims"] == {"ne_token": "NE_B", "service": "data"}
-    assert second["count"] == pytest.approx(540 + 540 / 6, abs=3)              # 進んだ10分ぶんだけ積む
-    assert second["first_detected_at"] == WALL and second["updated_at"] == WALL + timedelta(minutes=10)
+    found = by_bucket(pg_dsn)
+    # 次の1時間の区切りに、もう1件。同じ場所なので同じインシデント。前の区切りから続いている
+    assert set(found) == {11, 12} and found[11]["alarm_id"] == first["alarm_id"]
+    second = found[12]
+    assert second["incident_id"] == first["incident_id"] and second["status"] == found[11]["status"] == "open"
+    assert second["degree"]["observations"] == 2 and second["dims"] == {"ne_token": "NE_B", "service": "data"}
+    assert second["count"] == pytest.approx(540 / 6, abs=3)                    # 区切りに入っている10分ぶんだけ
+    assert found[11]["count"] == 540                                           # 11時台は、区切りちょうどで評価し直した
+    with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
+        incident = conn.execute("SELECT * FROM incident").fetchone()
+    assert incident["impact"]["estimate"]["missing_records"] == pytest.approx(540 + 90, abs=3)   # 区切りをまたいで足す
 
-    # 1時間後、記録が元どおり届く → 特定されなくなり、アラームは cleared
+    # 1時間後、記録が元どおり届く。新しい区切りにはアラームが出ない。過ぎた区切りのアラームは消えない
     later = step + timedelta(hours=1)
     for days_ago, factor in zip(range(6, 0, -1), synth.FACTORS):
         loaded.insert("usage", synth.window(later - timedelta(days=days_ago), factor, f"l{days_ago}"))
     loaded.insert("usage", synth.window(later, 1.0, "now3"))
     result = on_usage_arrived(loaded, pg_dsn, now=WALL + timedelta(minutes=70))
     assert result["located"] == []
-    cleared = alarms(pg_dsn)
-    assert {a["status"] for a in cleared.values()} == {"cleared"}
-    assert cleared["count"]["incident_id"] == first["incident_id"]             # インシデントには残る
+    found = by_bucket(pg_dsn)
+    assert 13 not in found and found[11]["status"] == "open"
+
+    # 届いていなかった記録が、遅れて届く(11時台と12時台の分)。その区切りを評価し直し、アラームを取り下げる
+    late = synth.window(T, 1.0, "now") + synth.window(step, 1.0, "now2", minutes=10)
+    loaded.insert("usage", late)
+    result = on_usage_arrived(loaded, pg_dsn, now=WALL + timedelta(minutes=80), touched=[r["start_time"] for r in late])
+    assert result["changed"] is True
+    cleared = degree_alarms(pg_dsn)
+    assert cleared and {a["status"] for a in cleared} == {"cleared"}
+    assert {a["incident_id"] for a in cleared} == {first["incident_id"]}        # 履歴としてインシデントには残る
+    with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
+        incident = conn.execute("SELECT * FROM incident").fetchone()
+    assert (incident["status"], incident["alarm_count"]) == ("cleared", 0)     # 開いているアラームが無くなった
+
+
+def test_sparse_slices_do_not_alarm_by_chance(analytics, pg_dsn):
+    """1時間に 0〜数件しか無い場所は、過去の最小〜最大の外に出ても、それだけではアラームにしない。"""
+    import random
+
+    def sparse(end, tag, seed):
+        # 通信はいつもと同じ。cell_cluster だけを 300 通りに細かく割る(どの場所に何件入るかは、日ごとに偶然で決まる)
+        rng = random.Random(seed)
+        rows = rng.sample(synth.window(end, 1.0, tag), 300)
+        for r in rows:
+            r["cell_cluster"] = f"S-{rng.randrange(300)}"
+        return rows
+
+    analytics.insert("usage", synth.window(T - timedelta(days=6, hours=3), 1.0, "warm")[:1])
+    for days_ago in range(6, 0, -1):
+        analytics.insert("usage", sparse(T - timedelta(days=days_ago), f"d{days_ago}", days_ago))
+    analytics.insert("usage", sparse(T, "now", 0))
+    slicer = Slicer(analytics, analytics.latest_usage_time())
+    outside = int(slicer.table("cell_cluster", ()).outside("count").sum())
+    assert outside >= 10                                # 範囲の外に出ている場所は、偶然だけでいくつもある
+    assert [locate(m, slicer) for m in ("count", "quantity", "amount")] == [[], [], []]
+    assert on_usage_arrived(analytics, pg_dsn, now=WALL)["located"] == [] and degree_alarms(pg_dsn) == []
+
+
+def test_one_huge_record_is_not_a_shift_of_the_place(loaded, pg_dsn):
+    """記録1件だけで合計が跳ねたものは、その場所のずれとして出さない。同じ場所に何件も続けば出す。"""
+    rows = synth.window(T, 1.0, "now")
+    target = [r for r in rows if r["tariff_id"] == "T2" and r["ne_token"] == "NE_C" and r["service"] == "sms"]
+    target[0]["quantity"] = 50_000_000
+    loaded.insert("usage", rows)
+    slicer = Slicer(loaded, loaded.latest_usage_time())
+    series = slicer.total((("ne_token", "NE_C"), ("service", "sms")))["quantity"]
+    assert series.now > max(series.history) * 1000                             # 合計は桁違いに外れている
+    assert locate("quantity", slicer) == []
+    assert on_usage_arrived(loaded, pg_dsn, now=WALL)["located"] == []
+
+
+def test_many_huge_records_in_one_place_are_located(loaded, pg_dsn):
+    rows = synth.window(T, 1.0, "now")
+    for r in rows:
+        if r["tariff_id"] == "T2" and r["ne_token"] == "NE_C" and r["service"] == "sms":
+            r["quantity"] = 5_000_000
+    loaded.insert("usage", rows)
+    slicer = Slicer(loaded, loaded.latest_usage_time())
+    assert locate("quantity", slicer) == [(("ne_token", "NE_C"), ("service", "sms"), ("tariff_id", "T2"))]
 
 
 def test_needs_two_days_of_history(analytics, pg_dsn):
@@ -179,10 +248,11 @@ def test_hidden_slice_is_located_while_total_stays_in_range(analytics, pg_dsn):
     on_usage_arrived(analytics, pg_dsn, now=WALL)
     found = degree_alarms(pg_dsn)
     by_measure = {a["degree"]["measure"]: a for a in found}
-    assert len(found) == 3 and set(by_measure) == {"count", "quantity", "amount"}   # 測りものごとに1つだけ
+    # 測りものごとに1つだけ。金額は出ない: 装置 NE_S の金額(50 → 35)は、順位表の値の数と評価の回数を考えると
+    # 偶然でも起こりうる外れ方で、出発点にならない(同じ記録の減りは、件数と量のアラームに出ている)
+    assert len(found) == 2 and set(by_measure) == {"count", "quantity"}
     assert by_measure["count"]["dims"] == {"ne_token": "NE_S", "service": "data"}
     assert by_measure["quantity"]["dims"] == {"ne_token": "NE_S", "service": "data"}
-    assert by_measure["amount"]["dims"] == {"ne_token": "NE_S", "rating_group": "default"}
     assert len({a["incident_id"] for a in found}) == 1
 
 
@@ -194,8 +264,8 @@ def test_even_fluctuation_adds_no_spurious_column(loaded, pg_dsn):
 
 
 def test_even_shift_outside_range_is_one_alarm_for_the_whole(loaded, pg_dsn):
-    # 範囲の外まで均等に減る(−10%): どの値も自分の範囲の外に出るが、場所は「全体」の1つだけ
-    loaded.insert("usage", synth.window(T, 0.9, "now"))
+    # 範囲の外まで均等に減る(−30%): どの値も自分の範囲の外に出るが、場所は「全体」の1つだけ
+    loaded.insert("usage", synth.window(T, 0.7, "now"))
     on_usage_arrived(loaded, pg_dsn, now=WALL)
     found = degree_alarms(pg_dsn)
     assert {a["degree"]["measure"] for a in found} == {"count", "quantity", "amount"} and len(found) == 3

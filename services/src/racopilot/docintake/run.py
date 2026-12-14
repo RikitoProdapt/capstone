@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 from ..masking import Masker
 from ..vault import Vault
-from .complaints import Complaint, mask_complaint
+from .complaints import Complaint, mask_complaint, read_complaint
 from .publisher import Publisher
 from .subscribers import load_subscribers, name_vocabulary
 from .tariffs import TariffDoc, TariffRejected, parse_tariff_pdf, rates_as_text
@@ -116,21 +116,22 @@ def store_complaints(pg_dsn: str, complaints: list[Complaint]) -> None:
 
 def load_complaints(folder: Path, masker: Masker, vault: Vault, pg_dsn: str, vocabulary: set[str],
                     report: IntakeReport) -> None:
-    batch: list[Complaint] = []
     files = sorted(p for p in folder.iterdir() if p.suffix.lower() in (".txt", ".eml")) if folder.is_dir() else []
-    for path in files:
-        try:
-            batch.append(mask_complaint(path, masker, vault, vocabulary))
-        except OSError:
-            report.rejected.append((path.name, "unreadable"))
-            log.warning("complaint rejected: file=%s reason=unreadable", path.name)
-            continue
-        report.complaints += 1
-        if len(batch) >= 500:
+    for at in range(0, len(files), 500):
+        # 500 件ずつ。保管庫の KYC は束ごとに1回で読む(1件ずつ読むと、接続を開く時間が件数の分だけかかる)
+        parsed = []
+        for path in files[at:at + 500]:
+            try:
+                parsed.append((path, read_complaint(path, masker)))
+            except OSError:
+                report.rejected.append((path.name, "unreadable"))
+                log.warning("complaint rejected: file=%s reason=unreadable", path.name)
+        kyc = vault.get_kyc_many([p[2] for _, p in parsed if p[2]])
+        batch = [mask_complaint(path, masker, vault, vocabulary, parsed=p, kyc=kyc.get(p[2] or "", {}))
+                 for path, p in parsed]
+        report.complaints += len(batch)
+        if batch:
             store_complaints(pg_dsn, batch)
-            batch = []
-    if batch:
-        store_complaints(pg_dsn, batch)
 
 
 def run_intake(landing_dir: str | Path, *, masker: Masker, vault: Vault, pg_dsn: str, publisher: Publisher,

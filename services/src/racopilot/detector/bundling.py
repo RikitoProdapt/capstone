@@ -2,40 +2,57 @@
 
 ## 考え方
 
-アラームが同じ値(例: `tariff_id=PP199`、`ne_token=NE_X`)を共有していても、その値がふだんの通信の大半を
+アラームが同じ値(例: `tariff_id=TRF-023`、`ne_token=NE_X`)を共有していても、その値がふだんの通信の大半を
 占めているなら(例: `service=data`)、共有は偶然でも起きる。共通点と呼ぶのは、
 **その値のふだんの通信量の割合では説明がつかないほど、アラームがその値に集まっているとき**だけにする。
 
-1. **時間でつなぐ**: アラームの時間帯(確定側は1時間の区切り、程度側は最初の窓〜最後の評価)が重なるか接している
-   ものを、鎖のようにつないで1つのまとまりにする。離れた時間のアラームは別のインシデントになる。
-2. **意外さを測る**: まとまりの中のアラーム n 件のうち k 件が値 v を持つとする。v のふだんの割合を p
-   (順位表 `ranking_entry` の件数の「ふだんの中央値」から出す)として、「アラームが通信量に比例してばらまかれた」
-   と仮定したときに k 件以上が v に当たる確率 P = P(Bin(n, p) ≥ k) を計算する。P が小さいほど意外。
-3. **偶然で説明できるものは共通点にしない**: まとまりに出てくる (カラム, 値) の組が M 種類あるとき、
-   P × M < 1(偶然でここまで重なる組が1つでも出る見込みが1未満)のものだけを共通点の候補にする。
-   人が合わせる数字は無い。割合の大きい値(`service=data` など)は、ほとんど全部のアラームが持っていても、
-   件数が少ないうちは候補にならない。
-4. **最も意外な共通点から順に取る**: 候補のうち P が最小の組を選び、その値を持つアラームを1つのグループにする。
-   残りのアラームについて 2〜4 を繰り返す。どの組にも入らないアラームは、場所がまったく同じものどうし
-   (場所を持たない「全体」のアラームどうしを含む)でグループにし、それ以外は1件だけのグループになる。
-5. **共通点の一覧(signature)**: 選んだ組に、グループの全員が持ち、かつ 3 の条件を満たす組を足す。
-   1件だけのグループは、そのアラーム自身の場所(ふだんの割合の小さい順)を signature にする。
+1. **比べる相手(ふだんの割合)**: 開いているアラームが出ている期間の利用記録を、切るカラムの組み合わせごとに数える
+   (`Background`)。値 v の割合 p は「その期間の記録のうち v を持つ割合」。場所(値の組)を決めた後の割合は、
+   その場所の中での割合。アラームの dims に何の項目が入っていても同じように扱う(項目の名前を決め打ちにしない)。
+   利用記録に無い項目(`channel`、`stream` など)は、ふだんの割合が分からないので、意外さの判定には使わない
+   (全員が同じ値を持つときに signature に載るだけ。6 を参照)。
+2. **意外さを測る**: 検査(control)ごとに見る。その検査の開いているアラームのうち、あるカラムを持つものが n 件、
+   そのうち値 v を持つものが k 件のとき、「アラームが通信量に比例してばらまかれた」と仮定して k 件以上が v に当たる
+   確率 P = P(Bin(n, p) ≥ k) を計算する。P が小さいほど意外。検査ごとに見るのは、検査によってアラームの出る数が
+   桁で違い、混ぜると数の多い検査が少ない検査の集まりを薄めてしまうから。
+3. **偶然で説明できるものは共通点にしない**: 開いているアラーム全体に出てくる (検査, カラム, 値) の組が M 種類ある
+   とき、P × M < 1(偶然でここまで集まる組が1つでも出る見込みが1未満)のものだけを共通点の候補にする。
+   人が合わせる数字は無い。
+4. **最も意外な共通点から順に取る**: 候補のうち P が最小の値を選び、その検査のアラームのうちその値を持つものを
+   1つのグループにする。続けて、グループの**全員が持っていて**、その場所の中の割合では説明がつかない値(3 と同じ
+   判定)を、場所に足す(例: `tariff_id=TRF-023` の全員が `rating_group=roam-data`)。足しても場所が変わらない
+   値(その場所なら必ずその値。例: ローミングの相手先なら必ず `service=roaming`)は場所から外す。
+   残りのアラームについて繰り返す。
+5. **検査をまたいでつなぐのは、場所が同じときだけ**: 検査ごとには集まりが見えなかったアラームは、検査をまたいで
+   もう一度 2〜4 を行う。そのうえで、同じ場所になったグループは、検査が違っても1つにする(例: 相手先 AREX1 の
+   `UNRATED_USAGE` と `SETTLEMENT_MISMATCH`。場所が同じかどうかの決め方は `_merge_same_place`)。
+   どのグループにも入らなかったアラームは、自分の場所(dims)がグループの場所の中にあれば、そのグループに入る
+   (複数あれば、割合のいちばん小さい場所)。程度側のアラームは、それ自体が特定済みの場所なので、先にこの判定を行い、
+   確定側のグループに入らなかったものだけ、程度側どうしで 2〜4 を行う。
+   時間が離れていても、開いているアラームが同じ場所を指すなら同じインシデントになる。時間の近さは条件にしない。
+6. **残り**: 程度側(場所を特定済み)は、場所がまったく同じものどうしで1つ。確定側は、検査ごとに1つ
+   (どの値にも偏っていない = その検査が全体で通信量なりに出ている)。signature は全員が共有する値(無ければ空)。
 
-control(検査の種類)と確定側・程度側の別は、まとめる条件に使わない。同じ場所・同じ時間帯の確定側と程度側は
-同じインシデントに入る。`source_file` のような、通信量の割合を持たない項目も使わない(根拠には使う)。
+control は 2 の「どのアラームを一緒に数えるか」にだけ使い、場所(signature)には入れない。
 
-## インシデントの ID を保つ
+## 既知の限界
 
-インシデントは最初の1件のアラームから作る(`opened_at` = そのアラームを検知した時刻)。アラームが増えるたびに
-グループを作り直すが、ID は作り直さない: グループは、メンバーが今いちばん多く属しているインシデントを引き継ぐ
-(大きいグループから先に選ぶ)。引き継ぎ先が無いグループだけが新しい ID を取る。
-メンバーが全員ほかへ移ったインシデントは、`merged`(`merged_into` = 移った先)にする。
-分析担当が閉じたインシデント(closed、merged)には触らない。確認の内容(confirmed_cause など)は書き換えない。
+- 同じ検査の2つの別の原因が、どちらも同じ広い値(例: `service=roaming`)の中にあり、広い値のほうが意外なときは、
+  1つのインシデントになる(4 は全員が持つ値しか場所に足さない)。
+- 数えるのはアラーム(場所 × 1時間)の件数で、記録の件数ではない。通信が濃くて同じ場所に毎時間アラームが出る
+  ときは、通信量の小さい値が実際より多く見える。
 
-## ふだんの割合が分からないとき
+## インシデントの状態と ID
 
-順位表にまだその値が無いとき(検知が1度も動いていない、初めて見る値)は、p を「順位表のそのカラムの1件分」
-または「アラームに出てくるそのカラムの値の種類数で等分」と置く。初めて見る値は p が小さくなり、意外として扱われる。
+- 数えるのも、場所・題・影響・原因を作るのも、**開いているアラームだけ**から。消えた(cleared)アラームは
+  `incident_id` を残す(履歴)が、件数にも影響にも入れない。
+- 開いているアラームが1件も無くなったインシデントは `cleared` にする(行と、最後に書いた題・影響・原因は残る)。
+  分析担当が確認済み(confirmed、mitigated)のものは状態を変えず、件数だけ 0 にする。
+  属していたアラームがまた開いたら、同じ ID で `open` に戻る。
+- ID は作り直さない: グループは、メンバーが今いちばん多く属しているインシデントを引き継ぐ(大きいグループから
+  先に選ぶ)。引き継ぎ先が無いグループだけが新しい ID を取る(`opened_at` = 最初のアラームを検知した時刻)。
+  開いているアラームが全部ほかへ移ったインシデントは `merged`(`merged_into` = 移った先)にする。
+- 分析担当が閉じたインシデント(closed、merged)には触らない。確認の内容(confirmed_cause など)は書き換えない。
 """
 from __future__ import annotations
 
@@ -55,7 +72,9 @@ from .pgutil import aware, pg_conn, rows, utc_now
 
 log = logging.getLogger(__name__)
 ACTIVE = ("open", "confirmed", "mitigated")
+LIVE = (*ACTIVE, "cleared")         # 作り直しの対象。cleared は、アラームが戻れば open に戻る
 Pair = tuple[str, str]
+Group = tuple[list[Pair], list[dict[str, Any]]]
 
 
 def log_binomial_tail(k: int, n: int, p: float) -> float:
@@ -70,32 +89,10 @@ def log_binomial_tail(k: int, n: int, p: float) -> float:
     return min(0.0, top + math.log(sum(math.exp(v - top) for v in logs)))
 
 
-class Shares:
-    """値のふだんの通信量の割合。順位表(件数のふだんの中央値)から出す。"""
-
-    def __init__(self, ranking: Sequence[dict[str, Any]], alarms: Sequence[dict[str, Any]]):
-        self._usual: dict[str, dict[str, float]] = {}
-        for r in ranking:
-            self._usual.setdefault(r["column_name"], {})[r["value"]] = max(0.0, float(r["usual_median"]))
-        self._seen: dict[str, set[str]] = {}
-        for a in alarms:
-            for column, value in pairs_of(a):
-                self._seen.setdefault(column, set()).add(value)
-
-    def share(self, pair: Pair) -> float:
-        column, value = pair
-        usual = self._usual.get(column)
-        total = sum(usual.values()) if usual else 0.0
-        if total > 0:
-            # 順位表に無い値、ふだん 0 の値は「1件分」とみなす(0 にすると確率が計算できない)
-            return min(1.0, max(usual.get(value, 0.0), 1.0) / max(total, 1.0))
-        return 1.0 / max(2, len(self._seen.get(column, ())))
-
-
 def pairs_of(alarm: dict[str, Any]) -> list[Pair]:
-    """まとめるのに使う (カラム, 値)。通信量の割合が定義できるカラムだけ。"""
+    """アラームの場所 (カラム, 値)。dims に入っている項目をそのまま使う。"""
     dims = alarm.get("dims") or {}
-    return [(c, str(dims[c])) for c in SLICE_COLUMNS if dims.get(c) not in (None, "")]
+    return sorted((str(c), str(v)) for c, v in dims.items() if v not in (None, ""))
 
 
 def interval(alarm: dict[str, Any]) -> tuple[datetime, datetime]:
@@ -107,59 +104,215 @@ def interval(alarm: dict[str, Any]) -> tuple[datetime, datetime]:
     return start, end
 
 
-def time_components(alarms: Sequence[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-    """時間帯が重なるか接しているアラームをつなぐ。"""
-    ordered = sorted(alarms, key=lambda a: (interval(a)[0], a["alarm_id"]))
-    out: list[list[dict[str, Any]]] = []
-    reach: datetime | None = None
-    for alarm in ordered:
-        start, end = interval(alarm)
-        if reach is None or start > reach:
-            out.append([])
-            reach = end
-        out[-1].append(alarm)
-        reach = max(reach, end)
+class Background:
+    """ふだんの通信量の割合。アラームが出ている期間の利用記録の件数から出す。
+
+    `cells` は、切るカラムの組み合わせごとの件数(`AnalyticsStore.usage_summary` の行)。空のとき(分析用の置き場が
+    無い、記録が無い)は、どのカラムも「アラームに出てくる値の種類数で等分」になる。
+    """
+
+    def __init__(self, cells: Sequence[dict[str, Any]], alarms: Sequence[dict[str, Any]],
+                 columns: Sequence[str] = SLICE_COLUMNS):
+        import numpy as np
+
+        self._np = np
+        self._columns = tuple(columns) if cells else ()
+        self._codes: dict[str, Any] = {}
+        self._index: dict[str, dict[str, int]] = {}
+        for column in self._columns:
+            index: dict[str, int] = {}
+            self._codes[column] = np.array([index.setdefault(str(r[column]), len(index)) for r in cells], dtype=np.int64)
+            self._index[column] = index
+        self._count = np.array([float(r["count"]) for r in cells], dtype=np.float64)
+        self._seen: dict[str, set[str]] = {}
+        for alarm in alarms:
+            for column, value in pairs_of(alarm):
+                self._seen.setdefault(column, set()).add(value)
+        self._volumes: dict[tuple, float] = {}
+
+    def volume(self, place: Sequence[Pair]) -> float:
+        """その場所の記録の件数。利用記録に無い項目は無視する。"""
+        key = tuple(sorted(p for p in place if p[0] in self._columns))
+        if key not in self._volumes:
+            np = self._np
+            mask = np.ones(len(self._count), dtype=bool)
+            for column, value in key:
+                code = self._index[column].get(value)
+                mask &= (self._codes[column] == code) if code is not None else False
+            self._volumes[key] = float(self._count[mask].sum())
+        return self._volumes[key]
+
+    def share(self, pair: Pair, given: Sequence[Pair] = ()) -> float:
+        """`given` の場所の中で、`pair` の値が占める割合。記録が無い値は「1件分」とみなす(0 にすると確率が出ない)。"""
+        if pair[0] not in self._columns:
+            # 利用記録に無い項目は、ふだんの割合が分からない。記録があるのに割合が出せない項目(channel など)を
+            # 等分と置くと、もともと偏っている項目がそれだけで「意外」に見えるので、意外さの判定には使わない。
+            # 利用記録が1件も無いとき(置き場が無い)だけ、アラームに出てくる値の種類数で等分する。
+            return 1.0 if self._columns else 1.0 / max(2, len(self._seen.get(pair[0], ())))
+        inside = self.volume(given)
+        if inside <= 0:
+            return 1.0
+        return min(1.0, max(self.volume([*given, pair]), 1.0) / inside)
+
+    def within(self, narrow: Sequence[Pair], broad: Sequence[Pair]) -> bool:
+        """`narrow` の場所が、`broad` の場所にまるごと入っているか。"""
+        missing = [p for p in broad if p not in narrow]
+        if not missing:
+            return True
+        if any(p[0] not in self._columns for p in missing):
+            return False
+        inside = self.volume(narrow)
+        return inside > 0 and self.volume([*narrow, *missing]) == inside
+
+    def canonical(self, place: Sequence[Pair]) -> list[Pair]:
+        """外しても場所が変わらない値を、割合の大きい(大ざっぱな)ものから外す。残りを割合の小さい順に並べる。"""
+        kept = list(dict.fromkeys(place))
+        for pair in sorted(kept, key=lambda p: (-self.share(p), p)):
+            if pair[0] not in self._columns or len(kept) == 1:
+                continue
+            without = [p for p in kept if p != pair]
+            if self.volume(kept) > 0 and self.volume(without) == self.volume(kept):
+                kept = without
+        return sorted(kept, key=lambda p: (self.share(p), p))
+
+
+def _best(pool: Sequence[dict[str, Any]], place: Sequence[Pair], background: Background, log_m: float,
+          need_all: bool) -> tuple[float, Pair] | None:
+    """`pool` の中で、偶然では説明できない集まり方をしている値のうち、最も意外なもの。"""
+    used = {c for c, _ in place}
+    counts: Counter = Counter()
+    have: Counter = Counter()
+    for alarm in pool:
+        for column, value in pairs_of(alarm):
+            if column not in used:
+                counts[(column, value)] += 1
+                have[column] += 1
+    best: tuple[float, int, Pair] | None = None
+    for pair, k in counts.items():
+        n = have[pair[0]]
+        if k < 2 or (need_all and k < len(pool)):
+            continue
+        log_p = log_binomial_tail(k, n, background.share(pair, place))
+        if log_p + log_m < 0 and (best is None or (log_p, -k, pair) < best):
+            best = (log_p, -k, pair)
+    return (best[0], best[2]) if best else None
+
+
+def _has(alarm: dict[str, Any], place: Sequence[Pair]) -> bool:
+    own = set(pairs_of(alarm))
+    return all(p in own for p in place)
+
+
+def places_of(pool: Sequence[dict[str, Any]], background: Background, log_m: float) -> tuple[list[Group], list[dict]]:
+    """1つの検査のアラームを、共通点でグループに分ける。([(場所, メンバー)], 残り)"""
+    remaining = list(pool)
+    groups: list[Group] = []
+    while len(remaining) >= 2:
+        first = _best(remaining, (), background, log_m, need_all=False)
+        if first is None:
+            break
+        place = [first[1]]
+        members = [a for a in remaining if _has(a, place)]
+        while True:
+            more = _best(members, place, background, log_m, need_all=True)
+            if more is None:
+                break
+            place.append(more[1])
+        place = background.canonical(place)
+        members = [a for a in remaining if _has(a, place)]
+        taken = {a["alarm_id"] for a in members}
+        remaining = [a for a in remaining if a["alarm_id"] not in taken]
+        groups.append((place, members))
+    return groups, remaining
+
+
+def _merge_same_place(groups: list[Group], background: Background) -> list[Group]:
+    """同じ場所を指すグループを1つにする。
+
+    場所がまったく同じもののほか、狭いほうの場所が広いほうの場所に含まれていて、広いほうのアラームがその狭い場所と
+    食い違わない(狭い場所のカラムを持っていないか、同じ値を持つ)ときも1つにする。検査によって dims に入っている
+    項目が違うので、同じ場所が、細かく言えるグループと大ざっぱにしか言えないグループに分かれるため
+    (例: `INVALID_ZERO_RATING` は「cell_cluster=C-7 かつ zr-social」、`BALANCE_CONTINUITY` は「cell_cluster=C-7」)。
+    1つにした後の場所は、広いほう(全員が持つほう)。
+    """
+    out: list[Group] = []
+    for place, members in sorted(groups, key=lambda g: (-background.volume(g[0]), len(g[0]), sorted(g[0]))):
+        target = None
+        for broad in out:       # 広い場所から先に並んでいる
+            if not background.within(place, broad[0]):
+                continue
+            extra = dict(p for p in place if p not in broad[0])
+            if all(dict(pairs_of(a)).get(c, v) == v for a in broad[1] for c, v in extra.items()):
+                target = broad
+                break
+        if target is None:
+            out.append((list(place), list(members)))
+        else:
+            target[1].extend(members)
     return out
 
 
-def _candidates(alarms: Sequence[dict[str, Any]], shares: Shares, need_all: bool = False) -> list[tuple[float, Pair, int]]:
-    """偶然では説明できない共通点を、意外な順に返す。[(log P, 組, k)]"""
-    n = len(alarms)
-    counts: Counter = Counter(p for a in alarms for p in pairs_of(a))
-    if not counts:
-        return []
-    log_m = math.log(len(counts))
-    found = []
-    for pair, k in counts.items():
-        if k < 2 or (need_all and k < n):
+def group_alarms(alarms: Sequence[dict[str, Any]], background: Background) -> list[Group]:
+    """開いているアラームをグループに分ける。[(signature, メンバー)]"""
+    by_control: dict[str, list[dict[str, Any]]] = {}
+    for alarm in alarms:
+        by_control.setdefault(alarm["control"], []).append(alarm)
+    tested = {(a["control"], p) for a in alarms for p in pairs_of(a)}
+    log_m = math.log(max(1, len(tested)))
+    found: list[Group] = []
+    leftover: list[dict[str, Any]] = []
+    degree: list[dict[str, Any]] = []
+
+    def attach(pool: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        """自分の場所がグループの場所の中にあるアラームを、そのグループに入れる。入らなかったものを返す。"""
+        rest = []
+        for alarm in pool:
+            own = pairs_of(alarm)
+            fits = [g for g in found if g[0] and own and background.within(own, g[0])]
+            if fits:
+                min(fits, key=lambda g: (background.volume(g[0]), sorted(g[0])))[1].append(alarm)
+            else:
+                rest.append(alarm)
+        return rest
+
+    def join(groups: Sequence[Group]) -> None:
+        """後から見つかったグループ。場所が既にあるグループの場所の中にあれば、そこに入れる。無ければ新しいグループ。
+        既にあるグループの場所は広げない(確定側のアラームで決まった場所を、数件の程度側のアラームで広げない)。"""
+        for place, members in groups:
+            fits = [g for g in found if g[0] and background.within(place, g[0])]
+            if fits:
+                min(fits, key=lambda g: (background.volume(g[0]), sorted(g[0])))[1].extend(members)
+            else:
+                found.append((place, members))
+
+    for control in sorted(by_control):
+        if all(a["side"] == "degree" for a in by_control[control]):
+            degree += by_control[control]
             continue
-        log_p = log_binomial_tail(k, n, shares.share(pair))
-        if log_p + log_m < 0:
-            found.append((log_p, pair, k))
-    found.sort(key=lambda f: (f[0], -f[2], f[1]))
+        groups, rest = places_of(by_control[control], background, log_m)
+        found += groups
+        leftover += rest
+    found = _merge_same_place(found, background)
+    # 程度側のアラームは、それ自体が特定済みの場所。確定側のグループの場所の中にあれば、その裏づけとして入れる。
+    # 入らなかったものは、程度側どうしで集まりを見る
+    groups, rest = places_of(attach(degree), background, log_m)
+    leftover += rest
+    join(groups)
+    # 検査ごとには集まりが見えなかったアラームを、検査をまたいで一緒に見る(違う検査が1件ずつ同じ装置で鳴った、など)
+    groups, leftover = places_of(attach(leftover), background, log_m)
+    join(groups)
+    loose = attach(leftover)
+    # 残り。程度側は場所がまったく同じものどうし、確定側は検査ごと
+    rest_groups: dict[tuple, list[dict[str, Any]]] = {}
+    for alarm in loose:
+        key = ("degree", tuple(pairs_of(alarm))) if alarm["side"] == "degree" else ("definite", alarm["control"])
+        rest_groups.setdefault(key, []).append(alarm)
+    for members in rest_groups.values():
+        shared = set(pairs_of(members[0]))
+        for alarm in members[1:]:
+            shared &= set(pairs_of(alarm))
+        found.append((sorted(shared, key=lambda p: (background.share(p), p)), members))
     return found
-
-
-def group_alarms(alarms: Sequence[dict[str, Any]], shares: Shares) -> list[tuple[list[Pair], list[dict[str, Any]]]]:
-    """1つの時間のまとまりを、共通点でグループに分ける。[(signature, メンバー)]"""
-    remaining = list(alarms)
-    groups: list[tuple[list[Pair], list[dict[str, Any]]]] = []
-    while remaining:
-        found = _candidates(remaining, shares)
-        if not found:
-            break
-        _, pair, _ = found[0]
-        members = [a for a in remaining if pair in pairs_of(a)]
-        remaining = [a for a in remaining if pair not in pairs_of(a)]
-        signature = [pair] + [p for _, p, _ in _candidates(members, shares, need_all=True) if p != pair]
-        groups.append((signature, members))
-    # 共通点でまとまらなかったもの。場所がまったく同じ(「全体」どうしを含む)なら同じグループ、あとは1件ずつ
-    same_place: dict[tuple, list[dict[str, Any]]] = {}
-    for alarm in remaining:
-        same_place.setdefault(tuple(sorted(pairs_of(alarm))), []).append(alarm)
-    for place, members in same_place.items():
-        groups.append((sorted(place, key=lambda p: (shares.share(p), p)), members))
-    return groups
 
 
 def _new_id(members: Sequence[dict[str, Any]], taken: set[str]) -> str:
@@ -181,33 +334,38 @@ def _title(signature: Sequence[Pair], members: Sequence[dict[str, Any]]) -> str:
     return f"{where}: {top}{more}(アラーム {len(members)} 件)"
 
 
+def _background(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any]]) -> Background:
+    cells: list[dict[str, Any]] = []
+    if store is not None and alarms:
+        spans = [interval(a) for a in alarms]
+        cells = store.usage_summary(min(s for s, _ in spans), max(e for _, e in spans), SLICE_COLUMNS)
+    return Background(cells, alarms)
+
+
 def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None = None) -> list[str]:
     """アラームをインシデントにまとめ直し、原因の順位と影響を書く。触ったインシデントの ID を返す。"""
     now = now or utc_now()
     with pg_conn(pg) as conn:
         conn.execute("SELECT pg_advisory_xact_lock(727002)")       # 同時に2つ動かさない
-        active = {r["incident_id"]: r for r in rows(
-            conn, "SELECT * FROM incident WHERE status = ANY(%s) FOR UPDATE", (list(ACTIVE),))}
-        alarms = rows(conn, "SELECT * FROM alarm WHERE status = 'open' OR incident_id = ANY(%s) ORDER BY alarm_id",
-                      (list(active),))
+        live = {r["incident_id"]: r for r in rows(
+            conn, "SELECT * FROM incident WHERE status = ANY(%s) FOR UPDATE", (list(LIVE),))}
+        fixed = {r["incident_id"] for r in rows(conn, "SELECT incident_id FROM incident WHERE status <> ALL(%s)",
+                                                (list(LIVE),))}
         # 閉じたインシデントに属したままの開いたアラームは、そのインシデントのもの。作り直さない
-        alarms = [a for a in alarms if a["incident_id"] is None or a["incident_id"] in active]
-        if not alarms:
+        alarms = [a for a in rows(conn, "SELECT * FROM alarm WHERE status = 'open' ORDER BY alarm_id")
+                  if a["incident_id"] not in fixed]
+        if not alarms and not any(r["alarm_count"] or r["status"] == "open" for r in live.values()):
             return []
-        shares = Shares(rows(conn, "SELECT column_name, value, usual_median FROM ranking_entry WHERE measure = 'count'"),
-                        alarms)
-        groups: list[tuple[list[Pair], list[dict[str, Any]]]] = []
-        for component in time_components(alarms):
-            groups += group_alarms(component, shares)
+        groups = group_alarms(alarms, _background(store, alarms)) if alarms else []
 
         # グループ → インシデント。大きいグループから、メンバーが今いちばん多く属しているインシデントを引き継ぐ
         groups.sort(key=lambda g: (-len(g[1]), min(a["alarm_id"] for a in g[1])))
-        taken = {r["incident_id"] for r in rows(conn, "SELECT incident_id FROM incident")}
+        taken = set(live) | fixed
         claimed: dict[str, int] = {}
         assigned: list[str] = []
         for index, (_, members) in enumerate(groups):
-            votes = Counter(a["incident_id"] for a in members if a["incident_id"] in active)
-            choice = next((i for i, _ in sorted(votes.items(), key=lambda kv: (-kv[1], active[kv[0]]["opened_at"], kv[0]))
+            votes = Counter(a["incident_id"] for a in members if a["incident_id"] in live)
+            choice = next((i for i, _ in sorted(votes.items(), key=lambda kv: (-kv[1], live[kv[0]]["opened_at"], kv[0]))
                            if i not in claimed), None)
             if choice is None:
                 choice = _new_id(members, taken)
@@ -217,26 +375,28 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
 
         touched: list[str] = []
         moved_to: dict[str, Counter] = {}
+        moves: list[tuple[str, str]] = []
         for (signature, members), incident_id in zip(groups, assigned):
             for a in members:
                 if a["incident_id"] != incident_id:
                     if a["incident_id"]:
                         moved_to.setdefault(a["incident_id"], Counter())[incident_id] += 1
-                    conn.execute("UPDATE alarm SET incident_id = %s WHERE alarm_id = %s", (incident_id, a["alarm_id"]))
+                    moves.append((incident_id, a["alarm_id"]))
             signature_json = [{"column": c, "value": v} for c, v in signature]
             causes = rank_causes(members, signature_json, conn, store)
             impact = incident_impact(store, members)
             opened = min(aware(a["first_detected_at"]) for a in members)
             first_alarm = min(aware(a.get("first_event_time") or a["bucket_start"]) for a in members)
-            previous = active.get(incident_id)
+            previous = live.get(incident_id)
             fresh = (signature_json, len(members), causes, impact)
-            if previous is not None and fresh == (previous["signature"], previous["alarm_count"], previous["causes"],
-                                                  previous["impact"]):
+            if previous is not None and previous["status"] != "cleared" and fresh == (
+                    previous["signature"], previous["alarm_count"], previous["causes"], previous["impact"]):
                 continue
             conn.execute(
                 "INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at, "
                 "alarm_count, causes, impact) VALUES (%s, 'open', %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (incident_id) DO UPDATE SET signature = EXCLUDED.signature, title = EXCLUDED.title, "
+                "status = CASE WHEN incident.status = 'cleared' THEN 'open' ELSE incident.status END, "
                 "opened_at = LEAST(incident.opened_at, EXCLUDED.opened_at), "
                 "first_alarm_at = LEAST(incident.first_alarm_at, EXCLUDED.first_alarm_at), "
                 "updated_at = EXCLUDED.updated_at, alarm_count = EXCLUDED.alarm_count, causes = EXCLUDED.causes, "
@@ -244,19 +404,29 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
                 (incident_id, Jsonb(signature_json), _title(signature, members), opened, first_alarm, now,
                  len(members), Jsonb(causes), Jsonb(impact)))
             touched.append(incident_id)
-        # メンバーが全員ほかへ移ったインシデント
-        for incident_id, row in active.items():
+        if moves:
+            with conn.cursor() as cur:
+                cur.executemany("UPDATE alarm SET incident_id = %s WHERE alarm_id = %s", moves)
+        # 開いているアラームが無くなったインシデント
+        for incident_id, row in live.items():
             if incident_id in claimed:
                 continue
             target = moved_to.get(incident_id)
-            if not target:
+            if target:      # 全部ほかへ移った
+                into = sorted(target.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+                if row["status"] in ("open", "cleared"):
+                    conn.execute("UPDATE incident SET status = 'merged', merged_into = %s, alarm_count = 0, "
+                                 "updated_at = %s WHERE incident_id = %s", (into, now, incident_id))
+                else:       # 分析担当が確認済みのものは状態を変えない。行き先だけ記す
+                    conn.execute("UPDATE incident SET merged_into = %s, alarm_count = 0, updated_at = %s "
+                                 "WHERE incident_id = %s", (into, now, incident_id))
+            elif row["status"] == "open":       # アラームが全部消えた
+                conn.execute("UPDATE incident SET status = 'cleared', alarm_count = 0, updated_at = %s "
+                             "WHERE incident_id = %s", (now, incident_id))
+            elif row["alarm_count"]:            # 確認済み・対処済みは状態を変えず、件数だけ合わせる
+                conn.execute("UPDATE incident SET alarm_count = 0, updated_at = %s WHERE incident_id = %s",
+                             (now, incident_id))
+            else:
                 continue
-            into = sorted(target.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-            if row["status"] == "open":
-                conn.execute("UPDATE incident SET status = 'merged', merged_into = %s, alarm_count = 0, updated_at = %s "
-                             "WHERE incident_id = %s", (into, now, incident_id))
-            else:   # 分析担当が確認済みのものは状態を変えない。行き先だけ記す
-                conn.execute("UPDATE incident SET merged_into = %s, alarm_count = 0, updated_at = %s "
-                             "WHERE incident_id = %s", (into, now, incident_id))
             touched.append(incident_id)
     return touched

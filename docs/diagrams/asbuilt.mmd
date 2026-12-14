@@ -1,0 +1,53 @@
+flowchart TB
+  subgraph OP["事業者側(代役)"]
+    SIM["記録の送り出し<br/>使用・チャージ・ログ・精算"]
+    LAND["置かれるファイル<br/>加入者台帳・料金表PDF・苦情"]
+    OCS["課金システム"]
+  end
+
+  subgraph CLEAR["平文を扱う区画"]
+    INTAKE["取り込み(Flink)<br/>形式を読む・マスクする"]
+    DOC["文書の取り込み(Python)<br/>マスクする・料金表を読む"]
+    VAULT["保管庫<br/>トークンと平文の対応"]
+    EXEC["是正の実行<br/>承認済みだけ"]
+  end
+
+  K1[["Kafka op.*<br/>平文"]]
+  K2[["Kafka ra.*<br/>マスク済み"]]
+
+  subgraph MASKED["マスク済みだけを扱う区画"]
+    CHECKS["検査(Flink)<br/>白黒がつく側<br/>11種類"]
+    LOADER["置き場への取り込み"]
+    CH[("分析の置き場<br/>ClickHouse")]
+    PG[("業務の置き場<br/>PostgreSQL")]
+    QD[("意味の検索<br/>Qdrant")]
+    DET["検知(Python)<br/>ふだんとの差の順位表<br/>場所の特定<br/>まとめてインシデントに<br/>原因の候補・影響"]
+    API["API<br/>権限・承認・監査"]
+    COP["説明(Claude API)<br/>道具を呼ぶ・出典を付ける"]
+    UI["画面"]
+  end
+
+  SIM --> K1 --> INTAKE --> K2
+  LAND --> DOC
+  DOC -->|料金表| K2
+  DOC -->|マスク済みの文書| PG
+  DOC --> QD
+  INTAKE -. 対応を預ける .-> VAULT
+  DOC -. 対応を預ける .-> VAULT
+  K2 --> CHECKS -->|検知とアラーム| K2
+  K2 --> LOADER --> CH
+  LOADER -->|アラーム| PG
+  LOADER -->|届くたびに呼ぶ| DET
+  DET --> CH
+  DET -->|インシデント| PG
+  API --> PG
+  API --> CH
+  API --> QD
+  API --> COP
+  UI --> API
+  API -. 平文に戻す(監査つき) .-> VAULT
+  API -->|承認済みの是正| PG
+  PG -->|通知| EXEC
+  EXEC -. 電話番号を引く .-> VAULT
+  EXEC --> OCS
+  OCS -->|直った後の記録| SIM

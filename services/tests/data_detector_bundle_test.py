@@ -9,7 +9,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from racopilot.detector import on_alarms_changed
-from racopilot.detector.bundling import Shares, group_alarms, log_binomial_tail
+from racopilot.detector.bundling import Background, group_alarms, log_binomial_tail
 from racopilot.loader import Message, apply_batch
 
 H10 = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
@@ -29,13 +29,39 @@ USUAL = {
 }
 
 
+USAGE_HOURS = (-48, 0, 1, 2)          # 試験のアラームが出る時間帯。どの時間帯にも同じ通信を置く
+
+
+def usual_usage():
+    """ふだんの通信。USUAL の割合どおりの利用記録を、時間帯ごとに 1000 件。
+
+    カラムごとに値を割合の数だけ並べ、決まった種の乱数で混ぜる(毎回同じ並び。カラムどうしは無関係になる)。
+    """
+    import random
+
+    lists = {}
+    for seed, (c, values) in enumerate(USUAL.items()):
+        lists[c] = [v for v, n in values.items() for _ in range(n)]
+        random.Random(seed).shuffle(lists[c])
+    rows = []
+    for hour in USAGE_HOURS:
+        for i in range(1000):
+            at = H10 + timedelta(hours=hour, seconds=3 * i + 1)
+            cell = {c: lists[c][i] for c in USUAL}
+            if cell["cell_cluster"] == "C-7":       # cell_cluster は1つの circle の中にある(実際の網と同じ)
+                cell["circle"] = "CIRCLE03"
+            rows.append(dict(
+                record_id=f"U{hour}-{i}", sub_token=f"98XX-{cell['circle']}-SUB_U{i % 200:09d}", imsi_token="IMSI_X",
+                imei_token="IMEI_X", unit="KB", start_time=at, quantity=100, cell_token="CELL_X", rated_amount=0.5,
+                source_file="USG_usual.csv", file_seq=1, line_no=i, arrived_at=at + timedelta(seconds=30),
+                **{**cell, "partner_id": cell["partner_id"] or None}))
+    return rows
+
+
 @pytest.fixture
-def pg(pg_dsn):
-    with psycopg.connect(pg_dsn) as conn, conn.cursor() as cur:
-        cur.executemany(
-            "INSERT INTO ranking_entry (measure, column_name, value, window_end, now, usual_median, usual_min, "
-            "usual_max, diff, share, out_of_range, computed_at) VALUES ('count', %s, %s, %s, %s, %s, %s, %s, 0, 0, "
-            "false, %s)", [(c, v, H10, n, n, n, n, H10) for c, values in USUAL.items() for v, n in values.items()])
+def pg(pg_dsn, analytics):
+    """業務の置き場。分析用の置き場(同じ試験の `analytics`)に、ふだんの通信を入れておく。"""
+    analytics.insert("usage", usual_usage())
     return pg_dsn
 
 
@@ -270,15 +296,78 @@ def test_common_value_with_large_traffic_share_is_not_a_common_point(analytics, 
     assert by_count[1]["signature"][0] == {"column": "ne_token", "value": "NE_1"}
 
 
-def test_alarms_far_apart_in_time_are_separate_incidents(analytics, pg):
-    dims = dict(tariff_id="T7", service="data")
-    early = [alarm("RATING_MISMATCH", dims, hour=-48) for _ in range(3)]
-    late = [alarm("RATING_MISMATCH", dims, hour=h) for h in (0, 1, 2)]          # 隣り合う時間帯はつながる
-    send(analytics, pg, early + late)
+def test_same_place_joins_over_days_and_other_dims_do_not_split_it(analytics, pg):
+    """全員が tariff_id=T7 かつ rating_group=default。circle、装置、相手先はばらばらで、2日前のものもある。"""
+    alarms = [alarm("RATING_MISMATCH", dict(service="data", rating_group="default", tariff_id="T7",
+                                            ne_token=f"NE_{i % 7}", circle=f"CIRCLE0{i % 5 + 1}",
+                                            partner_id=("P1", "P2")[i % 2]), hour=(-48, 0, 1, 2)[i % 4])
+              for i in range(40)]
+    # 別の検査が、同じ circle のあちこちで鳴っている(circle には偏っていない)
+    noise = [alarm("BALANCE_CONTINUITY", dict(circle=f"CIRCLE0{i % 5 + 1}", channel=("wallet", "retail")[i % 2]),
+                   hour=(-48, 0, 1, 2)[i % 4]) for i in range(20)]
+    send(analytics, pg, alarms + noise)
+    by_title = {i["title"].split(":")[0]: i for i in incidents(pg)}
+    assert len(by_title) == 2
+    tariff = next(i for i in by_title.values() if "RATING_MISMATCH" in i["title"])
+    assert tariff["alarm_count"] == 40 and set(tariff["alarms"]) == {a["alarm_id"] for a in alarms}
+    assert tariff["signature"][0] == {"column": "tariff_id", "value": "T7"}
+    assert {p["column"] for p in tariff["signature"]} == {"tariff_id", "rating_group", "service"}
+    # 偏りの無い検査は、検査ごとに1つ。circle ごとに分けない。割合の分からない項目(channel)でも分けない
+    other = next(i for i in by_title.values() if "BALANCE_CONTINUITY" in i["title"])
+    assert other["alarm_count"] == 20 and other["signature"] == [] and "場所の共通点なし" in other["title"]
+
+
+def test_two_elements_are_two_places(analytics, pg):
+    """同じ検査が2台の装置で鳴る。circle もタリフもばらばら → 装置ごとに1つ。"""
+    alarms = [alarm("DUPLICATE_CHARGE", dict(service=("data", "voice")[i % 2], tariff_id=f"T{i % 10}",
+                                             ne_token=("NE_4", "NE_8")[i % 3 == 0], circle=f"CIRCLE0{i % 5 + 1}"))
+              for i in range(60)]
+    send(analytics, pg, alarms)
     found = incidents(pg)
-    assert sorted(i["alarm_count"] for i in found) == [3, 3]
-    assert {tuple(i["alarms"]) for i in found} == {tuple(sorted(a["alarm_id"] for a in early)),
-                                                   tuple(sorted(a["alarm_id"] for a in late))}
+    assert sorted(i["signature"][0]["value"] for i in found) == ["NE_4", "NE_8"]
+    assert all(i["signature"] == [{"column": "ne_token", "value": i["signature"][0]["value"]}] for i in found)
+    assert sum(i["alarm_count"] for i in found) == 60
+
+
+def test_incident_follows_its_open_alarms(analytics, pg):
+    """数えるのは開いているアラームだけ。全部消えたら cleared。戻ってきたら同じ ID で open に戻る。"""
+    alarms, findings = tariff_case()
+    (incident_id,) = send(analytics, pg, alarms, findings)
+    (inc,) = incidents(pg)
+    assert inc["alarm_count"] == 12 and inc["impact"]["findings"] == 60
+
+    def restate(subset, status, minutes):
+        out = []
+        for a in subset:
+            at = (datetime.fromisoformat(a["updated_at"]) + timedelta(minutes=minutes)).isoformat()
+            out.append({**a, "status": status, "updated_at": at, "count": 0 if status == "cleared" else a["count"]})
+        return out
+
+    # 8 件が取り下げられる: 件数・題・影響は、残った 4 件から
+    send(analytics, pg, restate(alarms[4:], "cleared", 1))
+    (inc,) = incidents(pg)
+    assert (inc["incident_id"], inc["status"], inc["alarm_count"]) == (incident_id, "open", 4)
+    assert "アラーム 4 件" in inc["title"] and inc["impact"]["findings"] == 20
+    assert len(inc["alarms"]) == 12                                              # 消えたアラームも履歴として残る
+
+    # 残りも取り下げられる: 開いている一覧から外れる(行は残る)
+    touched = send(analytics, pg, restate(alarms[:4], "cleared", 2))
+    (inc,) = incidents(pg)
+    assert touched == [incident_id] and (inc["status"], inc["alarm_count"]) == ("cleared", 0)
+    assert inc["signature"][0] == {"column": "tariff_id", "value": "T7"} and inc["impact"]["findings"] == 20
+    assert on_alarms_changed(analytics, pg, now=WALL) == []                      # もう一度まとめても変わらない
+
+    # 同じアラームがまた開く: 同じ ID で open に戻る
+    send(analytics, pg, restate(alarms[:6], "open", 3))
+    (inc,) = incidents(pg)
+    assert (inc["incident_id"], inc["status"], inc["alarm_count"]) == (incident_id, "open", 6)
+
+    # 分析担当が確認済みのものは、アラームが全部消えても状態を変えない(件数だけ 0)
+    with psycopg.connect(pg) as conn:
+        conn.execute("UPDATE incident SET status = 'confirmed' WHERE incident_id = %s", (incident_id,))
+    send(analytics, pg, restate(alarms[:6], "cleared", 4))
+    (inc,) = incidents(pg)
+    assert (inc["status"], inc["alarm_count"]) == ("confirmed", 0)
 
 
 def test_analyst_feedback_moves_the_order_for_similar_signatures(analytics, pg):
@@ -338,8 +427,15 @@ def test_surprise_measure():
     assert math.exp(log_binomial_tail(2, 2, 0.5)) == pytest.approx(0.25)
     assert math.exp(log_binomial_tail(1, 3, 0.1)) == pytest.approx(1 - 0.9 ** 3)
     assert log_binomial_tail(200, 200, 0.1) < -400
-    shares = Shares([dict(column_name="service", value="data", usual_median=500),
-                     dict(column_name="service", value="voice", usual_median=500)], [])
-    assert shares.share(("service", "data")) == 0.5
-    assert shares.share(("service", "never-seen")) == pytest.approx(0.001)       # 初めて見る値は1件分
-    assert group_alarms([], shares) == []
+    cells = [dict(service="data", ne_token="NE_1", count=400), dict(service="data", ne_token="NE_2", count=100),
+             dict(service="voice", ne_token="NE_2", count=500)]
+    background = Background(cells, [], columns=("service", "ne_token"))
+    assert background.share(("service", "data")) == 0.5
+    assert background.share(("ne_token", "NE_1"), [("service", "data")]) == 0.8     # 場所の中での割合
+    assert background.share(("service", "never-seen")) == pytest.approx(0.001)      # 初めて見る値は1件分
+    assert background.share(("channel", "wallet")) == 1.0                           # 割合の分からない項目は使わない
+    # NE_1 なら必ず data。data を外しても場所は変わらない
+    assert background.canonical([("service", "data"), ("ne_token", "NE_1")]) == [("ne_token", "NE_1")]
+    assert background.within([("ne_token", "NE_1")], [("service", "data")])
+    assert not background.within([("ne_token", "NE_2")], [("service", "data")])
+    assert group_alarms([], background) == []

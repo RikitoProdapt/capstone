@@ -236,7 +236,9 @@ class SqlAnalyticsStore(AnalyticsStore):
     def usage_cube(self, window_end: datetime, window_hours: float,
                    columns: Sequence[str]) -> tuple[int, list[Row]]:
         """(過去の日数, 行)。行は、切るカラムすべての値の組み合わせ × 何日前か(k。0 がいま)ごとの
-        件数 n・量 quantity・金額 amount・遅れの合計 lag_sum。detector はこれを1回だけ取り、後は手元で切る。"""
+        件数 n・量 quantity・金額 amount・遅れの合計 lag_sum。detector はこれを1回だけ取り、後は手元で切る。
+        `*_sq` は記録ごとの値の2乗の合計、`*_nz` は値が 0 でない記録の件数(少ない記録の合計がどれだけ
+        ぶれるかを見積もるのに使う)。`*_max` は記録1件の最大(1件だけで合計が動いていないかを見るのに使う)。"""
         end = to_utc_naive(window_end)
         days = self.history_days(end, window_hours)
         width = int(round(window_hours * 3600))
@@ -245,10 +247,15 @@ class SqlAnalyticsStore(AnalyticsStore):
         inner = "".join(f"coalesce({c}, '') AS {c}, " for c in names)
         outer = "".join(f"{c}, " for c in names)
         sql = f"""
-            SELECT {outer}k, count(*) AS n, sum(quantity) AS quantity, sum(amount) AS amount, sum(lag_s) AS lag_sum
+            SELECT {outer}k, count(*) AS n, sum(quantity) AS quantity, sum(amount) AS amount, sum(lag_s) AS lag_sum,
+                   sum(quantity * quantity) AS quantity_sq, sum(amount * amount) AS amount_sq,
+                   sum(lag_s * lag_s) AS lag_sq,
+                   sum(CASE WHEN quantity <> 0 THEN 1 ELSE 0 END) AS quantity_nz,
+                   sum(CASE WHEN amount <> 0 THEN 1 ELSE 0 END) AS amount_nz,
+                   max(quantity) AS quantity_max, max(amount) AS amount_max
             FROM (
-                SELECT {inner}quantity, coalesce(rated_amount, 0) AS amount,
-                       date_diff('second', start_time, arrived_at) AS lag_s,
+                SELECT {inner}CAST(quantity AS DOUBLE) AS quantity, CAST(coalesce(rated_amount, 0) AS DOUBLE) AS amount,
+                       CAST(date_diff('second', start_time, arrived_at) AS DOUBLE) AS lag_s,
                        CAST(floor(date_diff('second', start_time, ?) / 86400) AS BIGINT) AS k,
                        date_diff('second', start_time, ?) % 86400 AS within
                 FROM {self._table('usage')}

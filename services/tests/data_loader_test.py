@@ -7,7 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from racopilot.loader import Message, apply_batch
-from racopilot.loader.kafka_loop import after_batch
+from racopilot.loader.kafka_loop import Detection, after_batch
 
 SUB = "98XX-CIRCLE07-SUB_I4LO4P5GFFQE"
 DIMS = dict(service="data", rating_group="default", tariff_id="PP199", ne_token="NE_A", circle="CIRCLE07",
@@ -138,3 +138,34 @@ def test_hooks_follow_arrivals_and_do_not_stop_ingestion(analytics, pg_dsn):
         raise RuntimeError("detector broke")
 
     after_batch(result, analytics, pg_dsn, boom, boom)                  # 検知が落ちても例外を外に出さない
+
+
+def test_detection_is_called_once_for_a_backlog_and_gets_the_touched_hours(analytics, pg_dsn):
+    """たまった分を取り込んでいる間は、検知を束ごとには呼ばない。追いついたら1回。届いた記録の時間帯を渡す。"""
+    calls = []
+
+    def on_usage(store, pg, *, touched=None):
+        calls.append(("usage", sorted(t.isoformat() for t in touched)))
+        return {"changed": False}
+
+    detection = Detection(analytics, pg_dsn, on_usage, lambda s, p: calls.append(("alarms",)))
+    assert detection.due(caught_up=True) is False                      # 何も届いていなければ呼ばない
+    first = apply_batch([Message("ra.usage", usage(i)) for i in (1, 2)], analytics, pg_dsn)
+    assert {t.isoformat() for t in first.usage_hours} == {"2026-12-10T10:00:00+00:00"}
+    detection.note(first, ingest_seconds=0.5)
+    detection.last_seconds = 2.0                                        # 前の検知は、取り込みより長くかかった
+    assert detection.due(caught_up=False) is False                      # まだたまっている: 取り込みを先に進める
+    late = dict(usage(3), start_time="2026-12-09T07:15:00Z")
+    second = apply_batch([Message("ra.usage", late), Message("ra.alarm", alarm(1, "2026-12-10T10:01:05Z"))],
+                         analytics, pg_dsn)
+    detection.note(second, ingest_seconds=0.5)
+    assert detection.due(caught_up=False) is False and detection.due(caught_up=True) is True
+    detection.run()
+    assert calls == [("usage", ["2026-12-09T07:00:00+00:00", "2026-12-10T10:00:00+00:00"]), ("alarms",)]
+    assert detection.runs == 1 and detection.due(caught_up=True) is False
+    # 取り込みに使った時間が前の検知の時間を超えたら、たまっていても1回呼ぶ(検知が取り込みの半分を超えて食わない)
+    third = apply_batch([Message("ra.usage", usage(4))], analytics, pg_dsn)
+    detection.last_seconds = 2.0
+    detection.note(third, ingest_seconds=2.5)
+    assert detection.due(caught_up=False) is True
+
