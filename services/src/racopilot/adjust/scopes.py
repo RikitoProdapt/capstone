@@ -10,9 +10,9 @@ from racopilot.detector.impact import scopes_of
 
 
 def incident_scopes(conn, incident_id: str) -> list[Scope]:
-    """確定側のアラーム1つにつき1つの範囲。程度側(VOLUME_SHIFT)は検査結果を持たないので入らない。"""
+    """アラーム1つにつき1つの範囲。"""
     rows = conn.execute(
-        """SELECT side, control, dims, bucket_start FROM alarm
-           WHERE incident_id = %s AND side = 'definite' ORDER BY bucket_start, alarm_id""",
+        """SELECT control, dims, bucket_start FROM alarm
+           WHERE incident_id = %s ORDER BY bucket_start, alarm_id""",
         (incident_id,)).fetchall()
     return scopes_of(rows)

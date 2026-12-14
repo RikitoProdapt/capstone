@@ -8,9 +8,12 @@
 | 種類 | 見え方(強さの測り方) |
 |---|---|
 | tariff | 料金の検査が占める割合 / 1つの tariff_id が占める割合 / そのタリフのアラームが装置にまたがる度合い(1 − 最大の装置の割合)/ そのタリフの変更が直前にある(7日前までを見て、近いほど強い) |
-| mediation | ファイル・中継の検査が占める割合 / 1つの装置が占める割合 / その装置のアラームが1つのタリフに偏らない度合い / その装置で量か遅れのずれが特定されている |
-| partner | 精算・ローミング未課金の検査が占める割合 / 1つの partner_id が占める割合 / ローミングが占める割合 / その相手の量のずれ、または同期の失敗のログ |
-| fraud | 残高・zero-rating の検査が占める割合 / 少数の加入者への偏り(finding の加入者別の集中度)/ 1つの cell_cluster が占める割合 / zero-rating か cell_cluster での量の増加 |
+| mediation | ファイル・中継の検査が占める割合 / 1つの装置が占める割合 / その装置のアラームが1つのタリフに偏らない度合い / (量か遅れのずれ。未測定) |
+| partner | 精算・ローミング未課金の検査が占める割合 / 1つの partner_id が占める割合 / ローミングが占める割合 / その相手の同期の失敗のログ |
+| fraud | 残高・zero-rating の検査が占める割合 / 少数の加入者への偏り(finding の加入者別の集中度)/ 1つの cell_cluster が占める割合 / (量の増加。未測定) |
+
+量のずれは、以前は程度側のアラームから読んでいた。程度側がアラームを作らなくなったので、いまは測っていない
+(0 として平均に入る)。程度側の表から読むかは `docs/to-confirm.md`。
 
 「直前」の 7日は、API の `/tariffs/changes?days=7` と同じ見る幅で、合否の線ではない(7日以内なら近いほど強く、外は 0)。
 
@@ -43,10 +46,6 @@ def _is_roaming(alarm: dict[str, Any]) -> bool:
     return d.get("service") == "roaming" or str(d.get("rating_group") or "").startswith("roam-") or bool(d.get("partner_id"))
 
 
-def _degree(alarm: dict[str, Any]) -> dict[str, Any]:
-    return alarm.get("degree") or {}
-
-
 def _top(alarms: Sequence[dict[str, Any]], column: str) -> tuple[str | None, int]:
     counts = Counter(_dims(a)[column] for a in alarms if _dims(a).get(column) not in (None, ""))
     if not counts:
@@ -63,21 +62,6 @@ def _item(kind: str, strength: float, text: str, alarms: Sequence[dict[str, Any]
     """根拠1つ。`alarm_count` は根拠になったアラームの数、`alarm_ids` はそのうちの見本(5件まで)。"""
     return {"kind": kind, "strength": round(max(0.0, min(1.0, strength)), 4), "text": text,
             "alarm_count": len(alarms), "alarm_ids": _refs(alarms)}
-
-
-_MEASURE_NAMES = {"count": "件数", "quantity": "利用量", "amount": "金額", "lag": "遅れ"}
-
-
-def _plain(measure: str | None, value: Any) -> str:
-    """測りものの値を、指数表記を使わずに単位つきで書く。利用量の単位は記録の unit(data は KB、voice は秒)。"""
-    number = float(value or 0)
-    if measure == "count":
-        return f"{number:,.0f} 件"
-    if measure == "amount":
-        return f"{number:,.2f}(金額)"
-    if measure == "lag":
-        return f"{number:,.1f} 秒"
-    return f"{number:,.0f}(利用量)"
 
 
 def _share(part: Sequence[Any], whole: Sequence[Any]) -> float:
@@ -101,8 +85,7 @@ def _controls_text(alarms: Sequence[dict[str, Any]]) -> str:
 
 def tariff_evidence(alarms: Sequence[dict[str, Any]], conn: Any) -> list[dict[str, Any]]:
     out = []
-    rating = [a for a in alarms if (a["control"] in RATING and not (a["control"] == "UNRATED_USAGE" and _is_roaming(a)))
-              or (a["control"] == "VOLUME_SHIFT" and _degree(a).get("measure") == "amount" and _dims(a).get("tariff_id"))]
+    rating = [a for a in alarms if a["control"] in RATING and not (a["control"] == "UNRATED_USAGE" and _is_roaming(a))]
     if rating:
         out.append(_item("rating_controls", _share(rating, alarms),
                          f"料金の検査がアラーム {len(alarms)} 件のうち {len(rating)} 件({_controls_text(rating)})", rating))
@@ -138,9 +121,7 @@ def _hours(gap: timedelta) -> str:
 
 def mediation_evidence(alarms: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
-    shifts = [a for a in alarms if a["control"] == "VOLUME_SHIFT" and _dims(a).get("ne_token")
-              and _degree(a).get("measure") in ("count", "quantity", "lag")]
-    mediation = [a for a in alarms if a["control"] in MEDIATION] + shifts
+    mediation = [a for a in alarms if a["control"] in MEDIATION]
     if mediation:
         out.append(_item("mediation_controls", _share(mediation, alarms),
                          f"ファイル・中継の検査がアラーム {len(alarms)} 件のうち {len(mediation)} 件({_controls_text(mediation)})",
@@ -158,22 +139,13 @@ def mediation_evidence(alarms: Sequence[dict[str, Any]]) -> list[dict[str, Any]]
         out.append(_item("across_tariffs", spread,
                          f"ne_token={element} のアラーム {len(on_element)} 件は1つのタリフに偏っていない"
                          f"(タリフを持たないもの {without} 件、タリフは {len(tariffs)} 種類)", on_element))
-    here = [a for a in shifts if _dims(a).get("ne_token") == element]
-    if here:
-        d = _degree(here[0])
-        m = d.get("measure")
-        out.append(_item("volume_shift_on_element", 1.0,
-                         f"ne_token={element} で{_MEASURE_NAMES.get(m, m)}のずれを特定(いま {_plain(m, d.get('now'))}、"
-                         f"ふだん {_plain(m, d.get('usual_min'))} 〜 {_plain(m, d.get('usual_max'))}、"
-                         f"1時間の区切り {len(here)} 個)", here))
     return out
 
 
 def partner_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | None) -> list[dict[str, Any]]:
     out = []
-    shifts = [a for a in alarms if a["control"] == "VOLUME_SHIFT" and _dims(a).get("partner_id")]
     partner = [a for a in alarms if a["control"] == "SETTLEMENT_MISMATCH"
-               or (a["control"] == "UNRATED_USAGE" and _is_roaming(a))] + shifts
+               or (a["control"] == "UNRATED_USAGE" and _is_roaming(a))]
     if partner:
         out.append(_item("partner_controls", _share(partner, alarms),
                          f"精算・ローミング未課金の検査がアラーム {len(alarms)} 件のうち {len(partner)} 件"
@@ -187,7 +159,6 @@ def partner_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | N
         return out
     on_partner = [a for a in alarms if _dims(a).get("partner_id") == who]
     out.append(_item("one_partner", n / len(alarms), f"partner_id={who} がアラーム {len(alarms)} 件のうち {n} 件", on_partner))
-    here = [a for a in shifts if _dims(a).get("partner_id") == who]
     failed = []
     first, last = _first_event(alarms), _last_event(alarms)
     if store is not None and first is not None:
@@ -197,12 +168,8 @@ def partner_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | N
             events = []
         failed = [e for e in events if (e.get("attrs") or {}).get("partner") == who
                   and str((e.get("attrs") or {}).get("status", "")).lower() not in ("ok", "success", "")]
-    if here:
-        d = _degree(here[0])
-        out.append(_item("partner_shift", 1.0, f"partner_id={who} で {d.get('measure')} のずれを特定(観測 "
-                                               f"{d.get('observations')} 回)", here))
-    elif failed:
-        out.append(_item("partner_shift", 1.0, f"partner_id={who} の同期の失敗(PARTNER_SYNC)がログに {len(failed)} 件"))
+    if failed:
+        out.append(_item("partner_sync_failed", 1.0, f"partner_id={who} の同期の失敗(PARTNER_SYNC)がログに {len(failed)} 件"))
     return out
 
 
@@ -213,7 +180,7 @@ def fraud_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | Non
         out.append(_item("fraud_controls", _share(fraud, alarms),
                          f"残高・zero-rating の検査がアラーム {len(alarms)} 件のうち {len(fraud)} 件({_controls_text(fraud)})",
                          fraud))
-    definite = [a for a in alarms if a["side"] == "definite"]
+    definite = alarms
     concentration, detail = 0.0, ""
     if store is not None and definite:
         subs = store.affected_subscribers(scopes_of(definite))
@@ -235,15 +202,6 @@ def fraud_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | Non
         on_cluster = [a for a in alarms if _dims(a).get("cell_cluster") == cluster]
         out.append(_item("one_cell_cluster", n / len(alarms),
                          f"cell_cluster={cluster} がアラーム {len(alarms)} 件のうち {n} 件", on_cluster))
-    rises = [a for a in alarms if a["control"] == "VOLUME_SHIFT" and _degree(a).get("direction") == "rise"
-             and (_dims(a).get("cell_cluster") or str(_dims(a).get("rating_group") or "").startswith("zr-"))]
-    if rises:
-        d = _degree(rises[0])
-        m = d.get("measure")
-        where = "、".join(f"{p['column']}={p['value']}" for p in d.get("path") or [])
-        out.append(_item("zero_rating_or_cluster_rise", 1.0,
-                         f"{where} で{_MEASURE_NAMES.get(m, m)}が増加(いま {_plain(m, d.get('now'))}、"
-                         f"ふだんの最大 {_plain(m, d.get('usual_max'))}、1時間の区切り {len(rises)} 個)", rises))
     return out
 
 

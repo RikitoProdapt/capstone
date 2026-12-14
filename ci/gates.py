@@ -27,7 +27,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MVN = ROOT / ".tools" / "apache-maven-3.9.16" / "bin" / ("mvn.cmd" if os.name == "nt" else "mvn")
 
 
 @dataclass
@@ -61,10 +60,6 @@ class Summary:
     reason: str = ""
 
 
-def mvn() -> str:
-    return str(MVN) if MVN.exists() else "mvn"
-
-
 def uv(*args: str) -> list[str]:
     return ["uv", "run", *args]
 
@@ -72,7 +67,7 @@ def uv(*args: str) -> list[str]:
 GATES: dict[str, list[Check]] = {
     # 課題文: 料金の突き合わせ、アラームのまとめ、影響の計算、調整の流れの、単体と結合のテスト
     "functional": [
-        Check("pipeline (rating reconciliation, controls, intake)", "pipeline", [mvn(), "-q", "-B", "test"],
+        Check("pipeline (rating reconciliation, controls, intake)", "pipeline", ["mvn", "-q", "-B", "test"],
               slow=True, minimum="rating reconciliation"),
         Check("detector (locate, bundle, causes, impact)", "services",
               uv("pytest", "-q", "tests", "-k", "data_detector or data_analytics or data_loader"),
@@ -100,7 +95,7 @@ GATES: dict[str, list[Check]] = {
         Check("leakage: three sinks (prompts, index, logs)", "services",
               uv("pytest", "-q", "tests", "-k", "leak"), minimum="subscriber data leakage tests"),
         Check("leakage: intake output", "pipeline",
-              [mvn(), "-q", "-B", "test", "-pl", "intake,masking", "-am"], slow=True,
+              ["mvn", "-q", "-B", "test", "-pl", "intake,masking", "-am"], slow=True,
               minimum="subscriber data leakage tests"),
         Check("access control negative tests", "services", uv("pytest", "-q", "tests/api_auth_test.py",
                                                               "tests/api_vault_test.py"),
@@ -135,7 +130,7 @@ def run_check(gate: str, check: Check, log_dir: Path, quick: bool) -> Result:
         return Result(gate, check.name, "skipped", 0.0, log.name, check.minimum)
     exe = shutil.which(check.cmd[0]) or check.cmd[0]
     started = time.monotonic()
-    env = {**os.environ, "PYTHONUTF8": "1", "CI": "1"}
+    env = {**os.environ, "CI": "1"}
     with log.open("w", encoding="utf-8", errors="replace") as fh:
         fh.write(f"$ {' '.join(check.cmd)}   (cwd: {check.cwd})\n\n")
         fh.flush()
@@ -151,7 +146,6 @@ def run_check(gate: str, check: Check, log_dir: Path, quick: bool) -> Result:
 
 
 def main() -> int:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--only", choices=list(GATES), help="1つの関門だけ回す(上げない)")
     ap.add_argument("--quick", action="store_true", help="遅い検査を省く(上げない)")

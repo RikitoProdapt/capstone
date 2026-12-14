@@ -201,12 +201,12 @@ event_time, expected, actual, delta, detail{…}, detected_at
 
 **`ra.alarm`**(キー `alarm_id`。同じ ID の後の値が前の値を置き換える)
 ```
-alarm_id, side("definite"|"degree"), control, dims{…}, bucket_start,
+alarm_id, control, dims{…}, bucket_start,
 count, amount_over, amount_under, subscribers(概数), first_event_time, last_event_time,
-first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで],
-degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,value}], direction("drop"|"rise"), observations, estimate{…}}(degree のときだけ)
+first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 ```
-確定側の `alarm_id` は `control + dims + bucket_start(1時間)` のハッシュ。同じ場所・同じ時間帯の finding は1つのアラームに足し込む。
+`alarm_id` は `control + dims + bucket_start(1時間)` のハッシュ。同じ場所・同じ時間帯の finding は1つのアラームに足し込む。
+アラームを作るのは確定側(Flink)だけ。程度側はアラームを作らない(5.2)。
 
 ### 5.1 確定側の検査(control)
 
@@ -228,18 +228,16 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 
 ### 5.2 程度側
 
-きっかけは利用記録の到着。`detector` が分析用の置き場に問い合わせる。
+確定側で白黒がつかないもの(届かない・遅れる、急に増える・減る、ゆっくり減る)を、軸の値ごとに過去と比べて並べる。線は引かない。アラームは作らない(表を見た人か見張りのエージェントが判断する。何を作るかは未決。`docs/to-confirm.md`)。
 
-- **いま**: 届いた中で最も新しい `start_time` を T として、(T−1時間, T]。
-- **ふだん**: 過去の各日の同じ時刻帯。中央値、最小、最大。
-- **測るもの**: 件数、量、金額、遅れ(`arrived_at − start_time`)。
-- **切るカラム**: `service` `rating_group` `circle` `cell_cluster` `tariff_id` `ne_token` `partner_id` `format`。この一覧は設定で、増やせる。
-- **順位表**: カラムの値ごとに `差 = いま − ふだんの中央値`。差の絶対値の大きい順。線は引かない。`share` は、その値の差の絶対値が、同じカラムの値の差の絶対値の合計に占める割合(0〜1。同じカラムの中で足すと 1。増減が打ち消し合っても 100% を超えない。向きは差の符号で見る)。
-- **場所の特定**: 1カラムで切り、「その値を除くと残りがふだんの範囲に戻る」値に絞る。絞った中で別のカラムについて繰り返す。そういう値がなくなったら止める。
-- **アラーム**: 特定した場所が、その場所自身の過去の範囲(最小〜最大)の外にあり、かつ、その外れ方が偶然では説明がつかないとき `control = VOLUME_SHIFT` で出す。「偶然では説明がつかない」は、その場所の過去から見て同じかそれ以上の外れ方が偶然に起きる確率 P に、調べた場所の数 × 過去の期間に入る評価の回数を掛けた数が 1 に満たないこと(過去と同じ長さの期間、同じ数の場所を見続けても、偶然では1回も起きないはずの外れ方)。件数が少ない場所は P が小さくならないので出ない。件数の下限のような、人が合わせる数は置かない。遅れは、ふだんより遅いときだけ出す。
-- **アラームの単位**: 確定側と同じく、測るもの × 場所 × 1時間の区切りで1件(`bucket_start` が区切り)。同じ区切りを評価し直したら同じアラームを書き換え、特定されなくなったら `cleared` にする(遅れて届いた記録で埋まった)。`observations` は、同じ測るもの・同じ場所が何区切り続けて特定されているか。件数が減った場所は `degree.estimate{missing_records, missing_amount, subscribers}` に、その区切りの「ふだん − いま」を載せる。
-- **評価する時間帯**: いまの時間帯のほか、記録が届いた過去の区切りと、その区切りを過去として比べている後の日の同じ時刻の区切り、前回の評価から通り過ぎた区切り。記録がどんな順で届いても、届き終われば同じアラームになる。
-- **アラームの続き**: 隣の区切り(直前・直後)でアラームになっている場所は、その場所が自分の過去の範囲の外にある間、続きとしてアラームにする(場所を探し直すのではないので、探すときの掛け算は要らない)。ずれの始まりと終わりの区切りを拾うため。
+- **持ち方**: 生の記録(同じ ID は1件)が元。利用記録はファイルごとの部品 `usage_part`(1分 × 軸 × 軸の値 × ファイル)にして、ファイルごとに生の記録から作り直して置き換える(足し込みはしない)。ほかの記録は量が少ないので、生の記録から直接数える。
+- **表は持たない**: 問い合わせの時に、問い合わせる側が決めた幅で作る(`racopilot.degree.tables`、API `GET /degree/tables`、copilot の道具 `get_degree_tables`)。見るもの・軸・物差し・比べ方は `GET /degree/watches`。
+- **比べ方**: いまの幅 `[end − width, end)` を、前の日・前の週の同じ曜日の同じ幅と比べる。どちらも「同じだけ前の時点までに届いていた分」どうし(ふだん遅れて届く装置を、いまだけ少なく見せない)。過去の回数は置き場にある分の全部。
+- **届いた時刻**: Kafka の記録の時刻(事業者側で着地した時刻)。Flink が処理した時刻ではない。
+- **物差し**と返す形は `docs/api.md` の `GET /degree/tables`。
+
+### 5.3 アラームとインシデント
+
 - **インシデントの状態**: インシデントの件数、題、影響、原因の順位は、開いているアラームだけから作る。開いているアラームが無くなった `open` のインシデントは `cleared` にする(行とアラームの履歴は残る。一覧の「開いている」からは外れる)。そのとき題・影響・原因は「開いているアラームなし」を表す値に書き換え、消える前の姿は `last_open{title, alarm_count, impact, causes, cleared_at}` に残す。同じアラームがまた開けば `open` に戻る。
 - **影響を1回だけ数える**: 精算の行(相手先 × 日 × サービス × rating_group)の finding と、その行に入る記録1件ずつの finding は同じお金を指すので、記録1件ずつの finding をそのまま数え(`measured`)、行の差額からは同じ行の記録の finding の合計を引いた残りだけを足す。残りは届いていない記録の分で、数えられないので見積もり(`estimated: true`、`estimate.lines`)として出す。
 - **検知までの時間**: `incident.first_arrival_at`(finding が指す記録のうち最も早く届いたものの `arrived_at`)から `incident.opened_at`(最初のアラームを検知した時刻)まで。
@@ -249,7 +247,7 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 
 - 業務の置き場: `store/postgres/schema.sql`
 - 保管庫: `store/postgres/vault.sql`
-- 分析用の置き場: `store/analytics/clickhouse.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。
+- 分析用の置き場: `store/analytics/clickhouse.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。程度側の部品 `usage_part`(5.2)もここに置く。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。
 
 ## 7. 役割と権限
 

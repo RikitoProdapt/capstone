@@ -118,11 +118,11 @@
  "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "findings": 13, "by_circle": [],
             "estimated": false, "measured": {}, "measured_from": "findings", "estimate": null},
  "confirmed_cause": null, "confirmed_by": null,
- "alarms": [{"alarm_id": "…", "side": "definite", "control": "RATING_MISMATCH",
+ "alarms": [{"alarm_id": "…", "control": "RATING_MISMATCH",
              "dims": {"service": "data", "rating_group": "default", "tariff_id": "PP199", "circle": "CIRCLE07"},
              "bucket_start": "2026-12-12T06:00:00Z", "count": 13, "amount_over": 260.0, "amount_under": 0.0,
              "subscribers": 13, "first_event_time": "…", "last_event_time": "…", "first_detected_at": "…",
-             "updated_at": "…", "status": "open", "sample_refs": [], "degree": null}],
+             "updated_at": "…", "status": "open", "sample_refs": []}],
  "adjustments": [{"adjustment_id": "…", "kind": "credit", "scope": "bulk", "status": "proposed",
                   "subscriber_count": 13, "total_amount": 650.0, "requested_by": "analyst1", "created_at": "…"}],
  "restricted_notes": "…"}

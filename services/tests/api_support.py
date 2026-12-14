@@ -1,4 +1,4 @@
-"""API のテストで共有する道具。実物で組む(PostgreSQL は pgserver、分析用の置き場は ClickHouse、保管庫、検索、OCS の代役)。
+"""API のテストで共有する道具。実物で組む(PostgreSQL は `TEST_POSTGRES_URL` の先、分析用の置き場は ClickHouse、保管庫、検索、OCS の代役)。
 
 偽物にするのは LLM だけ(台本どおりに返す `FakeLLM`)。LLM に何を送ったかは `FakeLLM.requests` に残る。
 """
@@ -276,10 +276,10 @@ def seed_postgres(dsn: str) -> None:
              Jsonb({"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "estimated": False}),
              f"Restricted: {FRAUD_SECRET}"))
         conn.execute(
-            """INSERT INTO alarm (alarm_id, side, control, dims, bucket_start, count, amount_over, amount_under,
+            """INSERT INTO alarm (alarm_id, control, dims, bucket_start, count, amount_over, amount_under,
                                   subscribers, first_event_time, last_event_time, first_detected_at, updated_at,
                                   status, incident_id)
-               VALUES ('AL-1', 'definite', 'RATING_MISMATCH', %s, %s, 13, 260, 0, 13, %s, %s, %s, %s, 'open', %s)""",
+               VALUES ('AL-1', 'RATING_MISMATCH', %s, %s, 13, 260, 0, 13, %s, %s, %s, %s, 'open', %s)""",
             (Jsonb(dims), T0, T0 + timedelta(minutes=10), T0 + timedelta(minutes=26), T0 + timedelta(minutes=20),
              T0 + timedelta(minutes=40), INCIDENT))
         conn.execute("INSERT INTO pipeline_progress (component, last_event_time, last_arrived_at, records, errors)"

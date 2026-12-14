@@ -572,10 +572,10 @@ def test_api_incident_list_shows_open_work_by_impact(env):
     assert m["revenue_at_risk"]["incidents"] == 4 and m["revenue_at_risk"]["undercharged"] == 900.0 + 10.0 + 50000.0
     assert m["incidents_by_status"]["cleared"] == 1
     # 検知までの時間も、cleared と merged を母集団に入れない
-    env.sql("""INSERT INTO alarm (alarm_id, side, control, dims, bucket_start, count, amount_over, amount_under,
+    env.sql("""INSERT INTO alarm (alarm_id, control, dims, bucket_start, count, amount_over, amount_under,
                                   subscribers, first_event_time, last_event_time, first_detected_at, updated_at,
                                   status, incident_id)
-               SELECT 'AL-C', side, control, dims, bucket_start, count, amount_over, amount_under, subscribers,
+               SELECT 'AL-C', control, dims, bucket_start, count, amount_over, amount_under, subscribers,
                       now() - interval '9 days', last_event_time, first_detected_at, updated_at, status, 'INC-CLEARED'
                FROM alarm WHERE alarm_id = 'AL-1'""")
     detect = env.get("ops1", "/ops/metrics").json()["revenue"]["time_to_detect_seconds"]

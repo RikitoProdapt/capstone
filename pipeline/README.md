@@ -27,8 +27,8 @@ pipeline/
 
 ```bash
 cd pipeline
-../.tools/apache-maven-3.9.16/bin/mvn -q test       # 全テスト
-../.tools/apache-maven-3.9.16/bin/mvn -q package    # jar を作る
+mvn -q test       # 全テスト
+mvn -q package    # jar を作る
 ```
 
 - クラスタに投入する jar: `intake/target/intake-0.1.0-job.jar`(入口 `racopilot.pipeline.intake.IntakeJob`)、

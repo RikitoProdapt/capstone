@@ -134,7 +134,6 @@ public class AlarmAggregator extends KeyedProcessFunction<String, FindingUpdate,
     static String toJson(String alarmId, AlarmState a) {
         ObjectNode n = Json.object();
         n.put("alarm_id", alarmId);
-        n.put("side", "definite");
         n.put("control", a.control);
         ObjectNode d = n.putObject("dims");
         for (Map.Entry<String, String> e : new TreeMap<>(a.dims).entrySet()) {

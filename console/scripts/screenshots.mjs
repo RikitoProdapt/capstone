@@ -1,22 +1,24 @@
 // 合成データのモードで各画面を開き、screenshots/ に画像を残す。console のエラーがあれば失敗にする。
-// 前提: `npm run dev:fixtures` が 5173 で動いていること。ブラウザは Edge(無ければ Chrome)を使う。
+// 前提: `npm run dev:fixtures` が 5173 で動いていること。ブラウザは CHROME_PATH があればそれ(クラウドでは
+// /opt/pw-browsers/chromium)、無ければ Edge、Chrome の順に探す。
 import { chromium } from 'playwright-core';
 import { mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.CONSOLE_URL ?? 'http://localhost:5173';
-const OUT = new URL('../screenshots/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+const OUT = fileURLToPath(new URL('../screenshots/', import.meta.url));
 mkdirSync(OUT, { recursive: true });
 
 let browser;
-for (const channel of ['msedge', 'chrome']) {
+for (const opts of process.env.CHROME_PATH ? [{ executablePath: process.env.CHROME_PATH }] : [{ channel: 'msedge' }, { channel: 'chrome' }]) {
   try {
-    browser = await chromium.launch({ channel });
+    browser = await chromium.launch(opts);
     break;
   } catch {
     /* 次を試す */
   }
 }
-if (!browser) throw new Error('Edge も Chrome も起動できません');
+if (!browser) throw new Error('ブラウザを起動できません(CHROME_PATH、Edge、Chrome)');
 
 const problems = [];
 async function session(user, { width = 1440, height = 900, query = '', reducedMotion = 'no-preference' } = {}) {
@@ -75,8 +77,9 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.shot('09-incident-propose');
 
   await s.go('#/ranking');
-  await s.page.getByRole('heading', { name: '金額' }).waitFor();
-  await s.shot('10-ranking');
+  await s.page.getByRole('heading', { name: '程度側の表' }).waitFor();
+  await s.page.locator('table.ranking').first().waitFor();
+  await s.shot('10-degree');
 
   await s.go('#/approvals');
   await s.page.getByRole('heading', { name: /残高の補償/ }).first().waitFor();
@@ -186,8 +189,9 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   const overflow = await s.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (overflow > 0) problems.push(`1024px で横にはみ出す: ${overflow}px`);
   await s.go('#/ranking');
-  await s.page.getByRole('heading', { name: '金額' }).waitFor();
-  await s.shot('27-ranking-1024');
+  await s.page.getByRole('heading', { name: '程度側の表' }).waitFor();
+  await s.page.locator('table.ranking').first().waitFor();
+  await s.shot('27-degree-1024');
   await s.go('#/approvals');
   await s.page.getByRole('heading', { name: /残高の補償/ }).first().waitFor();
   await s.shot('28-approvals-1024');

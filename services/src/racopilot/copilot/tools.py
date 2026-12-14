@@ -394,8 +394,8 @@ def incident_view(conn, principal: Principal, incident_id: str) -> dict[str, Any
     if not row:
         return None
     alarms = conn.execute(
-        """SELECT alarm_id, side, control, dims, bucket_start, count, amount_over, amount_under, subscribers,
-                  first_event_time, last_event_time, first_detected_at, updated_at, status, sample_refs, degree
+        """SELECT alarm_id, control, dims, bucket_start, count, amount_over, amount_under, subscribers,
+                  first_event_time, last_event_time, first_detected_at, updated_at, status, sample_refs
            FROM alarm WHERE incident_id=%s ORDER BY bucket_start, alarm_id LIMIT 500""", (incident_id,)).fetchall()
     adjustments = conn.execute(
         """SELECT adjustment_id, kind, scope, status, subscriber_count, total_amount, requested_by, created_at
