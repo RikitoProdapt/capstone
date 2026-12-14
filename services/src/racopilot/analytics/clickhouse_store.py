@@ -18,8 +18,7 @@ from .sql_store import SCHEMA_DIR, SqlAnalyticsStore, prepare_rows
 
 
 class ClickHouseStore(SqlAnalyticsStore):
-    def __init__(self, url: str, max_history_days: int | None = None):
-        super().__init__(max_history_days)
+    def __init__(self, url: str):
         import clickhouse_connect
 
         u = urlparse(url)
