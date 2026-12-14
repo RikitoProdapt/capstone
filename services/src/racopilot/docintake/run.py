@@ -1,7 +1,7 @@
 """landing/ の取り込み(clear zone)。`python -m racopilot.docintake` で1回流す。何度流しても同じ結果になる。
 
 順番: 加入者台帳 → タリフ PDF → 苦情 → 検索の索引。
-業務の置き場、Kafka、検索の索引に出すのはマスク済みの値だけ。ログにはファイル名と件数と理由の符号だけを書く。
+業務のストア、Kafka、検索の索引に出すのはマスク済みの値だけ。ログにはファイル名と件数と理由の符号だけを書く。
 """
 from __future__ import annotations
 
@@ -118,7 +118,7 @@ def load_complaints(folder: Path, masker: Masker, vault: Vault, pg_dsn: str, voc
                     report: IntakeReport) -> None:
     files = sorted(p for p in folder.iterdir() if p.suffix.lower() in (".txt", ".eml")) if folder.is_dir() else []
     for at in range(0, len(files), 500):
-        # 500 件ずつ。保管庫の KYC は束ごとに1回で読む(1件ずつ読むと、接続を開く時間が件数の分だけかかる)
+        # 500 件ずつ。保管庫の KYC はバッチごとに1回で読む(1件ずつ読むと、接続を開く時間が件数の分だけかかる)
         parsed = []
         for path in files[at:at + 500]:
             try:

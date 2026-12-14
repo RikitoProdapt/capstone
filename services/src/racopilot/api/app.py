@@ -110,7 +110,7 @@ class RequestContextMiddleware:
 def _default_search(settings: Settings, pool) -> Any:
     """`racopilot.search` の検索(キーワード+意味)。検索はこの1つだけ。
 
-    ベクトルの索引(Qdrant)を開けないときは、同じ部品をキーワードだけで動かす(応答の `mode` が `keyword` になる)。
+    ベクトルの索引(Qdrant)を開けないときは、同じコンポーネントをキーワードだけで動かす(応答の `mode` が `keyword` になる)。
     埋め込みの模型(fastembed)が読めないときは起動しない(壊れた像を、キーワードだけの検索で隠さない)。
     """
     from racopilot.search import FastEmbedEmbedder, open_search
@@ -123,7 +123,7 @@ def _default_search(settings: Settings, pool) -> Any:
 
 
 def _default_vault(settings: Settings) -> Any | None:
-    """保管庫への口。保管庫のサービス(VAULT_URL)を HTTP で呼ぶ。API は保管庫の接続先も鍵も持たない。
+    """保管庫のクライアント。保管庫のサービス(VAULT_URL)を HTTP で呼ぶ。API は保管庫の接続先も鍵も持たない。
 
     VAULT_URL が無ければ保管庫なし(/unmask は 503)。
     """
@@ -136,12 +136,12 @@ def _default_vault(settings: Settings) -> Any | None:
 def create_app(settings: Settings, *, analytics: Any = None, search: Any = None, vault: Any = _AUTO,
                llm: Any = _AUTO, guard: OutboundGuard | None = None,
                jwt_key: bytes | None = None, cors_origins: list[str] | None = None) -> FastAPI:
-    """`settings` から部品を開く。引数で渡した部品は、それを使う(テストや、別の組み立て用)。
+    """`settings` からコンポーネントを開く。引数で渡したコンポーネントは、それを使う(テストや、別の組み立て用)。
 
     - `llm`: 渡さなければ OPENAI_API_KEY から作る。鍵が無ければ copilot は縮退モード。
     - `vault`: 渡さなければ `_default_vault`(VAULT_URL のサービスを HTTP で呼ぶ)。
 
-    是正の実行は API の中では動かさない。承認がそろうと置き場が通知(NOTIFY)を出し、
+    是正の実行は API の中では動かさない。承認がそろうとストアが通知(NOTIFY)を出し、
     別プロセスの executor(`python -m racopilot.executor`)が実行する。
     """
     pool = db.open_pool(settings.pg_dsn, min_size=1, max_size=int(os.environ.get("API_PG_POOL", "16")))

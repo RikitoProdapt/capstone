@@ -1,4 +1,4 @@
-"""テストで共有する fixture。実物で確かめる(PostgreSQL と、分析用の置き場の ClickHouse)。
+"""テストで共有する fixture。実物で確かめる(PostgreSQL と、分析用のストアの ClickHouse)。
 
 - PostgreSQL の場所は `TEST_POSTGRES_URL`(データベースを作れる利用者で、例 `postgresql://ra:…@localhost:5432/postgres`)。
   無ければ、使うテストは飛ばす。

@@ -11,7 +11,7 @@ import racopilot.pipeline.common.KafkaMsg;
 import racopilot.pipeline.common.Topics;
 
 /**
- * intake ジョブの入口。clear zone で動かす。
+ * intake ジョブのエントリポイント。clear zone で動かす。
  * 環境変数: KAFKA_BOOTSTRAP, MASK_KEY_FILE, REF_DIR, PIPELINE_PARALLELISM, CHECKPOINT_DIR,
  * CHECKPOINT_INTERVAL_MS, STATE_BACKEND。
  */

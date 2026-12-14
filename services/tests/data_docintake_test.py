@@ -1,4 +1,4 @@
-"""docintake の試験。landing/ の平文を入れて、業務の置き場・Kafka に出るもの・検索の索引に平文が残らないことを確かめる。"""
+"""docintake の試験。landing/ の平文を入れて、業務のストア・Kafka に出るもの・検索の索引に平文が残らないことを確かめる。"""
 from __future__ import annotations
 
 import json
@@ -140,7 +140,7 @@ def test_intake_end_to_end_without_leaks(landing, parts, pg_dsn, vault_dsn, capl
         odd = conn.execute("SELECT * FROM document WHERE kind = 'complaint' AND sub_token IS NULL").fetchone()
         assert odd["doc_id"].startswith("complaint:F-") and "70XX-CIRCLE11-SUB_" in odd["body"]
 
-    # 出ていくものに平文が無い: 業務の置き場、Kafka に出したもの、ログ
+    # 出ていくものに平文が無い: 業務のストア、Kafka に出したもの、ログ
     assert_no_clear(everything_in(pg_dsn, ["document", "subscriber_profile", "tariff", "tariff_change"]), "PostgreSQL")
     assert_no_clear(json.dumps(publisher.messages), "ra.tariff")
     assert_no_clear(caplog.text, "ログ")

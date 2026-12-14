@@ -8,7 +8,7 @@
 世界は manifest の種と倍率から `build_world` で作り直すので、データセットと同じもの。
 
 届け方は本物に合わせる(`docs/contracts.md` 4章):
-- 利用記録と精算は、ファイルとして受け取る側の受け口(`--inbox`)に置く(`opsim.landing`)。拾って取り込みに渡すのは
+- 利用記録と精算は、ファイルとして受け取る側の inbox(`--inbox`)に置く(`opsim.landing`)。拾って取り込みに渡すのは
   受け取る側(`racopilot.collector`)。
 - チャージとログは、1件ずつ Kafka の `op.recharge` `op.log` に流す。
 
@@ -16,16 +16,16 @@
   ごとに、週の中の時間(インド時間)の活動量に比例させる。`--peak-rate` は週でいちばん多い時間の毎秒の件数。
   `--max` は待たずに作れるだけ作る(時刻はすべて「いま」)。
 - 利用記録: 装置ごとに開いたファイルに入れ、区切り(ゲートウェイ10分、ほか60分)が終わるか、1ファイルの件数
-  (`--file-records`、既定200)に達したら閉じる。区切りで閉じたファイルは 20〜90 秒後に受け口に置く(データセットと同じ)。
+  (`--file-records`、既定200)に達したら閉じる。区切りで閉じたファイルは 20〜90 秒後に inbox に置く(データセットと同じ)。
   連番と record_id は装置ごとに、データセット(と前回の続き)から通しで振る。
 - 料金: OCS の代役の「いま有効な版」(`--ocs`、10秒ごとに読み直す)で計算する。タリフ文書の料金と違えば
-  取りすぎの印を付ける(何の印かは、その料金を変えた障害。データセットのインシデント1の悪い版が有効なままなら
+  取りすぎのラベルを付ける(何のラベルかは、その料金を変えた障害。データセットのインシデント1の悪い版が有効なままなら
   `INC-GT-1`)。`--ocs` が無ければ文書どおり。
 - 残高: 加入者ごとに OCS の初期残高(`ocs_seed.json`、データセットの終わりの残高)から続ける。足りなくなる利用の
   少し前にチャージが入り、それとは別に習慣のチャージがある。残高の連続はデータセットからつながる。
 - ログ: ファイルを閉じた記録、料金設定の版の変化(OCS で版が変わったのを見たとき)、相手先との同期(6時間ごと)、
   ふだんの雑音(心拍、資格情報の混ざった行など)。
-- 精算: 相手先ごと・利用日ごとに、相手先が数えた件数と金額を、翌日 02:00 UTC に受け口に置く。
+- 精算: 相手先ごと・利用日ごとに、相手先が数えた件数と金額を、翌日 02:00 UTC に inbox に置く。
 - 障害: `opsim.inject` が状態の場所に書いた指示を1秒ごとに読み、起こしたり止めたりする。起こしたこと・
   止めたこと・当たったファイルは評価専用のトピック `eval.label` に書く(検知の側は読まない)。
 
@@ -74,14 +74,14 @@ from .pattern import HOURS, load_pattern
 from .usage import IST_OFFSET, MIN_GAP, Rec, UFile, draw_quantity
 from .world import NetworkElement, Subscriber, World, build_world
 
-OP_TOPICS = ("op.recharge", "op.log")  # 1件ずつ流すもの。利用記録と精算はファイルで受け口に置く
+OP_TOPICS = ("op.recharge", "op.log")  # 1件ずつ流すもの。利用記録と精算はファイルで inbox に置く
 EVAL_TOPIC = "eval.label"
 CONTROL_FILE = "injections.json"
 OCS_REFRESH_S = 10
 STATE_EVERY_S = 10
 PARTNER_SYNC_S = 6 * 3600
 PARTNER_SYNC_FAILED_S = 2 * 3600
-UNKNOWN_RATING = "OCS-CONF"  # 料金設定が文書と違うのに、どの障害のせいか分からない記録の印
+UNKNOWN_RATING = "OCS-CONF"  # 料金設定が文書と違うのに、どの障害のせいか分からない記録のラベル
 _KIND_SERVICE = {"voice": "call", "sms": "sms", "data": "internet", "roaming": "internet"}
 
 
@@ -1156,7 +1156,7 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
                 "active": [i.id for i in op.injections.values() if i.status == "active"],
             }), flush=True)
             last_report, last_records, last_msgs = now, op.records, msgs
-    # 止める時は、開いているファイルを閉じて置き、待っているものを全部送ってから止まる。捨てると、印も残高も
+    # 止める時は、開いているファイルを閉じて置き、待っているものを全部送ってから止まる。捨てると、ラベルも残高も
     # 数えたのに届かない記録ができる(起こし直しで、続きの残高が合わなくなる)
     op.drain()
     op.save_state()

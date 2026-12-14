@@ -31,8 +31,8 @@ mvn -q test       # 全テスト
 mvn -q package    # jar を作る
 ```
 
-- クラスタに投入する jar: `intake/target/intake-0.1.0-job.jar`(入口 `racopilot.pipeline.intake.IntakeJob`)、
-  `checks/target/checks-0.1.0-job.jar`(入口 `racopilot.pipeline.checks.ChecksJob`)。Flink 本体は含めない。Kafka コネクタと Jackson は含む。
+- クラスタに投入する jar: `intake/target/intake-0.1.0-job.jar`(エントリポイント `racopilot.pipeline.intake.IntakeJob`)、
+  `checks/target/checks-0.1.0-job.jar`(エントリポイント `racopilot.pipeline.checks.ChecksJob`)。Flink 本体は含めない。Kafka コネクタと Jackson は含む。
 - 動かすのはコンテナの構成だけ(`deploy/compose.yaml`)。
 
 環境変数:
@@ -73,7 +73,7 @@ mvn -q package    # jar を作る
 - マスクしないで通す項目(`record_id` `recharge_id` `tariff_id` `rating_group` `partner_id` ファイル名など)は形を検証し、合わなければ行ごと退ける。ID とファイル名は「ID の形で、かつ識別子の形でない」ときだけ通す: 7桁以上の数字だけの値(電話番号、IMSI、IMEI)、IP、参照表にあるホスト名やホスト名に見える値、セル ID の形は、ID の欄にあっても通さない(列がずれて別の加入者の番号が `record_id` の位置に来た行は `BAD_RECORD_ID`)。
 - **出口の検査**: `ra.*` と `eval.label` に出すすべての記録は、出す直前に JSON 全体を1回たどる。すべての文字列(項目名も)が自由文の規則を通しても変わらないこと(= 識別子や秘密の形が残っていない)、ID の欄が識別子の形でないこと、10桁以上の整数が無いことを確かめ、1つでも外れれば記録ごと `LEAK_GUARD` で退ける。項目ごとの個別の検査ではなく、項目が増えても同じ検査が掛かる。あわせて、その行の平文が残っていないかも確かめる。
 - 記録の時刻が届いた時刻より先(許容幅 300 秒)なら `EVENT_TIME_IN_FUTURE` で退ける。先頭行の作成時刻が先のファイルは `BAD_HEADER`。
-- ログ: `key=value` を分解し、秘密の鍵(名前のどこかに `api_key` `password` `passwd` `pwd` `secret` `token` `credential` `authorization` を含むもの。`client_secret` `access_token` `db_password` など)は `[REMOVED]`、`host` / `ip` はトークン、名前に `msisdn` `imsi` `imei` `cell` `account` を含む鍵はその種類のトークン、`file` と `record` は ID の形で識別子の形でなければそのまま(そうでなければトークンか `[REMOVED]`)、ほかの値と本文は自由文の規則で消し込む。鍵の名前も同じ規則を通す。
+- ログ: `key=value` を分解し、秘密のキー(名前のどこかに `api_key` `password` `passwd` `pwd` `secret` `token` `credential` `authorization` を含むもの。`client_secret` `access_token` `db_password` など)は `[REMOVED]`、`host` / `ip` はトークン、名前に `msisdn` `imsi` `imei` `cell` `account` を含むキーはその種類のトークン、`file` と `record` は ID の形で識別子の形でなければそのまま(そうでなければトークンか `[REMOVED]`)、ほかの値と本文は自由文の規則で消し込む。キーの名前も同じ規則を通す。
 - 自由文の規則(Java 側): `Authorization: <scheme> <値>` と `Bearer` / `Basic` + 長い値、名前に秘密の語を含む `name=値` / `name: 値`、メール、ホスト名(`*.opnet.example` と参照表のもの)、IPv4、セル ID の形(参照表の ID から形を作る。参照表に無いローミング先のセルも形で拾う)、カード番号、前後が英字や `_` でも 10桁以上の数字の並び(`msisdn_9820012345`)。**`services/src/racopilot/masking.py` の自由文の規則はこれより弱い(このタスクでは services/ を変えていない)。同じ入力で Java と Python の結果が違う箇所があるので、Python 側を合わせる必要がある。**`key=value` でも `msg` でもない断片(`Authorization: Bearer …` など)は本文の前に付けて同じ規則を通す。
 - `gt_incident_id` は `eval.label` にだけ出す(値があるときだけ)。
 
@@ -113,7 +113,7 @@ mvn -q package    # jar を作る
 | 残高の台帳(チャージと、その後の課金) | 加入者 | チャージ数 + 保持期間の課金 | 保持期間より前に届いた課金は、直前のチャージに合計として畳む。チャージは基準の1件を残す。最近届いた記録より後の時刻のものは畳まない |
 | 料金表 | ブロードキャスト | タリフ × 版(小さい) | 消さない |
 | 連番、開いている抜け、見たファイル | 流れ + 装置 | 装置数 × 保持期間のファイル数 | そのキーに届いた時刻(`arrived_at`)で |
-| 精算の合計(サービス・rating_group ごと)、足し込んだ行、ファイルを読み終えた印 | 相手・日 | 小さい | 実時間の TTL(日が過ぎると次の記録が来ないため) |
+| 精算の合計(サービス・rating_group ごと)、足し込んだ行、ファイルを読み終えたマーカー | 相手・日 | 小さい | 実時間の TTL(日が過ぎると次の記録が来ないため) |
 | アラーム | alarm_id | 場所 × 時間帯 | 実時間の TTL(同上) |
 | 退けた行の確認 | ファイル | 退けた行の数 | 実時間の TTL(同上) |
 
@@ -177,7 +177,7 @@ mvn -q package    # jar を作る
 - 起動直後など、料金表より先に大量の利用を読むと、いったん `UNRATED_USAGE` が大量に出て、料金表が届いたときに解消される(生成データで料金表を最後に渡すと 48,772件)。最後の結果は同じだが、その間は下流に見える。
 - `ra.tariff` は `tariff_id` をキーにした圧縮トピックなので、圧縮後は古い版が消える(「状態なしで始めるとき」)。
 - 連番が、これまでに見た最も小さい番号より下に振り直されると、振り直しではなく「前の番号が遅れて届いた」と区別できず、間が抜けとして出る。
-- 精算ファイルを読み終えた印は、`ra.file` の TRAILER とファイル名 `STL_<partner>_<YYYYMMDD>.csv` の日付から作っている。`ra.file` に利用日の欄は無いので、名前がこの形でないファイルでは、行を落とした精算は見えない。1つのファイルに複数の日が入る場合も同じ。取り決めに `ra.file.usage_date`(精算のとき)を足すのがよい。
+- 精算ファイルを読み終えたマーカーは、`ra.file` の TRAILER とファイル名 `STL_<partner>_<YYYYMMDD>.csv` の日付から作っている。`ra.file` に利用日の欄は無いので、名前がこの形でないファイルでは、行を落とした精算は見えない。1つのファイルに複数の日が入る場合も同じ。取り決めに `ra.file.usage_date`(精算のとき)を足すのがよい。
 - 相手が精算ファイルそのものを送ってこない日は、タイマーを使わないので分からない(次の日のファイルが届いたときに連番の抜けとして分かる)。
 - 行番号の無い `ra.settlement`(古い形)は再送と別の行を区別できないので、合計せずに後の値で置き換える。
 - 末尾行が来ないファイル(途中で切れたファイル)は、タイマーを使わないので `FILE_COUNT_MISMATCH` にならない。連番の抜けは、次のファイルが届いたときに分かる。
@@ -188,5 +188,5 @@ mvn -q package    # jar を作る
 
 ## 追記: ログの属性と、生成データでの確認
 
-- ログの属性は、種類の決まった鍵(`msisdn` / `*_msisdn`、`imsi`、`imei`、`cell` / `cell_id`、`account` 系)を最初に鍵の名前でトークンにする。`cell` には `attrs.cell_cluster` を足す。同じ値が本文やほかの属性に書かれていれば同じトークンに置き換え、行ごとの最後の確認(平文が残っていれば行を退ける)にもその値を含める。`file` と `record` はそのまま。取り決めは `docs/contracts.md` 5章 `ra.log`。
+- ログの属性は、種類の決まったキー(`msisdn` / `*_msisdn`、`imsi`、`imei`、`cell` / `cell_id`、`account` 系)を最初にキーの名前でトークンにする。`cell` には `attrs.cell_cluster` を足す。同じ値が本文やほかの属性に書かれていれば同じトークンに置き換え、行ごとの最後の確認(平文が残っていれば行を退ける)にもその値を含める。`file` と `record` はそのまま。取り決めは `docs/contracts.md` 5章 `ra.log`。
 - `e2e/src/test/.../GeneratedDataIT` は、`data/generated`(simulator の出力、全14日)を intake と checks に MiniCluster で通し、退けた行が無いこと、`seeded_sensitive.json` の平文が出力に無いこと、control ごとの件数が `ground_truth.json` と `eval.label` に合うことを確かめる。件数は `e2e/target/generated-data-report.txt` に出る。`data/generated` が無ければ飛ばす。

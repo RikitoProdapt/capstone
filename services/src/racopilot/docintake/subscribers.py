@@ -2,7 +2,7 @@
 
 - MSISDN、IMSI、IMEI、口座番号はトークンにし、対応を保管庫に入れる。
 - 氏名、住所、口座番号は保管庫だけに置く(暗号化)。身分証の番号(`id_doc_no`)は読んだ行から捨てる。
-- 業務の置き場には、マスク済みの台帳(`subscriber_profile`)だけを書く。
+- 業務のストアには、マスク済みの台帳(`subscriber_profile`)だけを書く。
 """
 from __future__ import annotations
 

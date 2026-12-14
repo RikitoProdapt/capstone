@@ -1,4 +1,4 @@
-"""API の土台。依存する部品の束、エラーの形、認証、冪等キー。"""
+"""API の土台。依存するコンポーネントの束、エラーの形、認証、冪等キー。"""
 from __future__ import annotations
 
 import hashlib
@@ -24,7 +24,7 @@ from racopilot.copilot.guard import OutboundGuard
 log = logging.getLogger("racopilot.api")
 _KEY_RE = re.compile(IDEMPOTENCY_KEY_PATTERN)
 # 処理中の予約を「古い」とみなすまでの時間。いちばん長いリクエスト(copilot の1回の発言: 締め切り 90 秒 +
-# LLM の1回の呼び出しの時間切れと再試行 + 道具)より十分に長くする。短いと、処理中の同じキーの再送が、
+# LLM の1回の呼び出しの時間切れと再試行 + ツール)より十分に長くする。短いと、処理中の同じキーの再送が、
 # 前の処理が終わる前にもう一度走ってしまう(提案が2つできる)。それまでの再送は 409 で待たせる。
 STALE_RESERVATION_S = 900
 UNAUTH_AUDIT_PER_WINDOW = 5
@@ -87,7 +87,7 @@ def audit_unauthenticated(deps: "Deps", request: Request, *, actor: str, event: 
 
 @dataclass
 class Deps:
-    """API が使う部品。テストでは差し替える。"""
+    """API が使うコンポーネント。テストでは差し替える。"""
     pool: Any
     pg_dsn: str
     jwt_key: bytes
@@ -177,7 +177,7 @@ def idempotent(deps: Deps, request: Request, principal: Principal, body: Any,
     """同じキー・同じ利用者・同じ経路・同じ本文なら、前の応答を返す。本文が違えば 409。
 
     呼ぶのは、認証と権限の判定が済んだあと(役割を外された利用者に、前の応答を返さないため)。
-    `store_response=False` は、応答を置き場に残してはいけないもの(平文を返す unmask)。そのときは、
+    `store_response=False` は、応答をストアに残してはいけないもの(平文を返す unmask)。そのときは、
     同じキーでも毎回処理をやり直す(監査記録も毎回残る)。
     """
     key = idempotency_key(request)

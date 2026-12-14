@@ -101,7 +101,7 @@ def interval(alarm: dict[str, Any]) -> tuple[datetime, datetime]:
 class Background:
     """ふだんの通信量の割合。アラームが出ている期間の利用記録の件数から出す。
 
-    `cells` は、切るカラムの組み合わせごとの件数(`AnalyticsStore.usage_summary` の行)。空のとき(分析用の置き場が
+    `cells` は、切るカラムの組み合わせごとの件数(`AnalyticsStore.usage_summary` の行)。空のとき(分析用のストアが
     無い、記録が無い)は、どのカラムも「アラームに出てくる値の種類数で等分」になる。
     """
 
@@ -141,7 +141,7 @@ class Background:
         if pair[0] not in self._columns:
             # 利用記録に無い項目は、ふだんの割合が分からない。記録があるのに割合が出せない項目(channel など)を
             # 等分と置くと、もともと偏っている項目がそれだけで「意外」に見えるので、意外さの判定には使わない。
-            # 利用記録が1件も無いとき(置き場が無い)だけ、アラームに出てくる値の種類数で等分する。
+            # 利用記録が1件も無いとき(ストアが無い)だけ、アラームに出てくる値の種類数で等分する。
             return 1.0 if self._columns else 1.0 / max(2, len(self._seen.get(pair[0], ())))
         inside = self.volume(given)
         if inside <= 0:

@@ -1,4 +1,4 @@
-"""送出(過去の14日)。ファイルは受け口に置き、チャージとログは Kafka に流す。
+"""送出(過去の14日)。ファイルは inbox に置き、チャージとログは Kafka に流す。
 Kafka なしの確認(--dry-run)と、ブローカーがあるときだけ走る実物の確認。"""
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ def _run(ds, tmp_path, name, t_from=None, t_until=None):
 
 
 def _placed(inbox):
-    """受け口の完成したファイル → (種類, 名前) → (中身, ファイルの時刻)"""
+    """inbox の完成したファイル → (種類, 名前) → (中身, ファイルの時刻)"""
     out = {}
     for p in inbox.rglob("*"):
         if p.is_file():
@@ -68,7 +68,7 @@ def test_from_until_split_the_stream(small, tmp_path):
     a, b = _placed(a_in), _placed(b_in)
     assert a and b and not set(a) & set(b) and set(a) | set(b) == set(_placed(all_in))
     assert all(m < to_epoch(cut) for _, m, _ in a.values())
-    # ふだんの10日分には、インシデントの印がひとつもない
+    # ふだんの10日分には、インシデントのラベルがひとつもない
     assert not any("INC-GT-" in t for t, _, _ in a.values())
 
 

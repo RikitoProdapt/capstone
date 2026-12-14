@@ -362,8 +362,8 @@ public final class IntakeProcessor {
         String neToken = masker.host(l.host());
         String netToken = l.ip() == null ? null : masker.ipv4(l.ip());
 
-        // 1. 種類の決まった属性を、ほかの何よりも先に鍵の名前でトークンにする。
-        //    鍵の名前に msisdn / imsi / imei / cell / account(acct)を含むものが対象(target_cell、a_msisdn など)。
+        // 1. 種類の決まった属性を、ほかの何よりも先にキーの名前でトークンにする。
+        //    キーの名前に msisdn / imsi / imei / cell / account(acct)を含むものが対象(target_cell、a_msisdn など)。
         //    known には「平文 → トークン」を覚え、本文やほかの属性に同じ値が書かれていれば同じトークンに置き換える。
         Map<String, String> typed = new LinkedHashMap<>();
         Map<String, String> known = new LinkedHashMap<>();
@@ -411,7 +411,7 @@ public final class IntakeProcessor {
         ObjectNode attrs = n.putObject("attrs");
         for (Map.Entry<String, String> e : l.attrs().entrySet()) {
             String t = typed.get(e.getKey());
-            // 鍵の名前にも平文が入りうる(msisdn_9820012345=…)。名前も自由文の規則にかける。
+            // キーの名前にも平文が入りうる(msisdn_9820012345=…)。名前も自由文の規則にかける。
             String name = masker.scrubText(replaceKnown(e.getKey(), known));
             attrs.put(name, t != null ? t : maskAttr(e.getKey(), e.getValue(), l, neToken, netToken, known));
         }

@@ -60,7 +60,7 @@ import racopilot.pipeline.masking.RefTables;
  * <p>メッセージは opsim.emit と同じ決まりで並べる(利用ファイルは created_utc、チャージとログはその時刻、
  * 精算は利用日の翌日 02:00 UTC。キーとヘッダ line_no も同じ)。
  * 確かめること: (a) 退けた行が無いこと、seeded_sensitive.json の平文がどの出力にも無いこと、
- * (b) 正解(ground_truth.json と eval.label)どおりに確定側の control が出ること、印の無い記録に出ていないこと。
+ * (b) 正解(ground_truth.json と eval.label)どおりに確定側の control が出ること、ラベルの無い記録に出ていないこと。
  * 正解とラベルを読むのはこのテスト(評価)だけで、checks には渡さない。
  */
 @TestMethodOrder(MethodOrderer.MethodName.class)
@@ -221,7 +221,7 @@ class GeneratedDataIT {
     /** checks の出力の最後の状態(同じ ID は後の値が勝つ)と、control ごとの件数。 */
     static final class Outcome {
         final List<JsonNode> open = new ArrayList<>();
-        /** control → [開いている finding, うち印あり, 印なし] */
+        /** control → [開いている finding, うちラベルあり, ラベルなし] */
         final Map<String, long[]> perControl = new TreeMap<>();
         final Map<String, Long> openAlarmCounts = new TreeMap<>();
         final Map<String, List<JsonNode>> openAlarms = new TreeMap<>();
@@ -259,7 +259,7 @@ class GeneratedDataIT {
             o.open.add(f);
             long[] c = o.perControl.computeIfAbsent(control, k -> new long[3]);
             c[0]++;
-            // 利用の記録に付く control は、印(eval.label)の有無で分ける
+            // 利用の記録に付く control は、ラベル(eval.label)の有無で分ける
             if (f.get("ref_type").asText().equals("usage") && !control.equals("PARSE_REJECT")) {
                 String label = labels.get(f.get("ref_id").asText());
                 c[label != null ? 1 : 2]++;
@@ -288,7 +288,7 @@ class GeneratedDataIT {
         return o;
     }
 
-    /** 正解(ground_truth.json)と同じ件数であること。印の無い記録・正解に無い場所には出ていないこと。 */
+    /** 正解(ground_truth.json)と同じ件数であること。ラベルの無い記録・正解に無い場所には出ていないこと。 */
     static void assertMatchesTruth(Outcome o, Map<String, String> labels, Path data, String droppedNeToken) throws IOException {
         JsonNode truth = Json.MAPPER.readTree(data.resolve("ground_truth.json").toFile());
         Map<String, JsonNode> incident = new HashMap<>();

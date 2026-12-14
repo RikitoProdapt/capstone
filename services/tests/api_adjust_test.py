@@ -61,7 +61,7 @@ def test_api_adjust_single_credit_full_workflow(env):
     spans = env.sql("SELECT name FROM trace_span WHERE trace_id = "
                     "(SELECT trace_id FROM audit_log WHERE event='approval_granted' LIMIT 1)")
     assert {"http.request"} <= {s["name"] for s in spans}
-    # 平文の番号は、業務の置き場のどこにも残っていない
+    # 平文の番号は、業務のストアのどこにも残っていない
     assert MSISDN_7A not in env.everything_stored()
     # 提案した本人は自分の分を見られる。他の care agent には見えない
     assert env.get("care07", f"/adjustments/{aid}").status_code == 200
@@ -114,7 +114,7 @@ def test_api_adjust_bulk_needs_ops_and_finance_then_executes_in_batches(env, mon
     assert r.status_code == 201
     adj = r.json()
     aid = adj["adjustment_id"]
-    # 対象は、インシデントで取りすぎになった加入者(S7A と 12 人)。分析用の置き場から決まる
+    # 対象は、インシデントで取りすぎになった加入者(S7A と 12 人)。分析用のストアから決まる
     assert adj["subscriber_count"] == 13 and adj["total_amount"] == 650.0
     assert adj["missing_approvals"] == ["approver_ops", "approver_finance"]
     detail = env.get("analyst1", f"/adjustments/{aid}", items=1000).json()

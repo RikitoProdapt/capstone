@@ -21,7 +21,7 @@
   もう一度処理を走らせない。
 - 失敗した処理(4xx / 5xx)は覚えない。同じキーでやり直せる。
 - 権限の判定は、前の応答を返す前に行う。役割を外された利用者には、覚えてある応答も返さない。
-- `POST /unmask` だけは応答を覚えない(平文を置き場に残さないため)。同じキーでも毎回処理し、毎回監査記録に残る。
+- `POST /unmask` だけは応答を覚えない(平文をストアに残さないため)。同じキーでも毎回処理し、毎回監査記録に残る。
 
 ### 足跡(trace)
 - リクエストに W3C の `traceparent` があれば、その trace id を引き継ぐ。無ければ新しく作る。
@@ -138,7 +138,7 @@
 確認は `cause_feedback` に残り、原因の順位づけに戻る。`merged` のインシデントは `409 incident_merged`。
 
 ### `GET /incidents/{incident_id}/impact?top=20`
-分析用の置き場で、いまの検査結果から数え直す。LLM は使わない。
+分析用のストアで、いまの検査結果から数え直す。LLM は使わない。
 ```json
 {"incident_id": "INC-0001", "status": "open",
  "stored": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "estimated": false},
@@ -170,7 +170,7 @@
 
 - `end` の既定はいま。`as_of`(いつの時点までに届いていた分で比べるか)の既定は `end`。過去の側は、同じだけ前の
   時点までに届いていた分を使う(ふだん遅れて届く装置を「少ない」と見せない)。
-- 過去の回数は、置き場にある分の全部。幅が比べ方の周期より長い比べ方は外す(全部外れたら 422)。
+- 過去の回数は、ストアにある分の全部。幅が比べ方の周期より長い比べ方は外す(全部外れたら 422)。
 - `rank_by` の既定は、使える比べ方の最後(`week`)。並びは、その比べ方の離れ方の大きい順。
 
 ```json
@@ -208,7 +208,7 @@
             "partner_id": null}],
  "usage_truncated": false}
 ```
-- `care_agent` は担当の circle の加入者だけ。トークンに書いてある circle と、置き場に記録されている circle の両方で確かめる。
+- `care_agent` は担当の circle の加入者だけ。トークンに書いてある circle と、ストアに記録されている circle の両方で確かめる。
 - `partner_agent` `retail_agent` は 403。
 - 位置は `cell_cluster` まで。セル、端末、IMSI のトークンは返さない。
 
@@ -245,7 +245,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ```
 - 検索は `racopilot.search` の `HybridSearch` 1つだけ。`mode` はそれが返した値(`hybrid`、またはベクトルの索引が使えないときの `keyword`)。
 - `plan` / `circle` で絞ると、その値の文書に加えて、plan / circle を持たない文書(全体に共通のタリフの条項など)も返る。
-- `fraud_note` と `restricted` の文書は、`fraud_investigator` 以外には返らない。索引の結果を、置き場の文書で確かめ直してから返す。
+- `fraud_note` と `restricted` の文書は、`fraud_investigator` 以外には返らない。索引の結果を、ストアの文書で確かめ直してから返す。
 - `care_agent` には、タリフの条項と、担当の circle の苦情だけが返る。
 - `q` に平文の番号・メールアドレスなどらしいものがあると `422 clear_identifier_in_query`(監査記録に `leakage_blocked`)。
 
@@ -295,11 +295,11 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
   または LLM の失敗の種類(`timeout`、`connection`、`http_529` など)。
 - `blocked: true`: 入力、LLM に送る文、LLM の答えのどれかに、マスクされていない識別子らしいものがあったので止めた
   (監査記録に `leakage_blocked`)。`answer` は決まった文。
-- `tool_calls[].status`: `ok|denied|invalid_input|error`。道具の権限は、利用者の役割でサーバが判定する。
+- `tool_calls[].status`: `ok|denied|invalid_input|error`。ツールの権限は、利用者の役割でサーバが判定する。
 - `proposals`: copilot が出した是正の提案(6章の是正の形。必ず `status: "proposed"`)。copilot は承認も実行もできない。
 - `proposal_drafts`: 会話に外から来た文が入ったあとは、copilot は提案を作らず、下書きだけを返す。
   人が内容を見て `POST /adjustments` で出す。形は `POST /adjustments` の本文と同じ。
-  「外から来た文」は、道具の結果の文字列のうち、この仕組みのコードが書いたもの以外の全部: 苦情・過去のインシデント・調査メモの
+  「外から来た文」は、ツールの結果の文字列のうち、この仕組みのコードが書いたもの以外の全部: 苦情・過去のインシデント・調査メモの
   本文、タリフの条項と名前、変更の出どころと詳細、インシデントの題、原因の根拠の文、確認された原因など。
   ID・区分の語・日時・数字(空白を含まない 64 文字までの並び)だけの結果(利用の集計、チャージ、検査結果)は当たらない。
   つまり、インシデントやタリフを調べた会話からの是正は、必ず下書きになる。
@@ -359,7 +359,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
   executor は自動では触らない。`/retry` か、実行できた分の取り消しで進める。
 - `failure`: `status: "failed"` のとき `{"operation": "rollback_tariff", "http_status": 404}`。
 - `params.overlaps_with`: 同じインシデント・同じ加入者に、生きているほかの補償があるとき、その是正の ID(単発だけ)。
-- 一括の補償の対象は、インシデントのアラームが指す検査結果から、分析用の置き場で決める(加入者の一覧は受け取らない)。
+- 一括の補償の対象は、インシデントのアラームが指す検査結果から、分析用のストアで決める(加入者の一覧は受け取らない)。
 - 単発の補償の `required_approvals` は `["approver_ops|approver_finance"]`(どちらか1人)。
 - 上限は `approval_limit` の表(役割 × 提案/承認 × 種類 × 単発/一括。1人あたりと合計)。行が無い組み合わせはできない。
   上限を超える・行が無い → 403。
@@ -439,7 +439,7 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
   - 加入者のトークン: 請求を読める役割(`ra_analyst` `fraud_investigator` `care_agent`)だけ。`care_agent` は担当の circle だけ。
     `partner_agent` `retail_agent` は、`unmask` を持っていても解除できない(403)。
   - 加入者でないトークン(IMSI、端末、セルなど): インシデントを読める役割だけ。
-- 成功も失敗も、毎回、監査記録に残る(`event: unmask`)。値は監査記録にも、ほかのどの置き場にも残さない。
+- 成功も失敗も、毎回、監査記録に残る(`event: unmask`)。値は監査記録にも、ほかのどのストアにも残さない。
 - 保管庫に無いトークンは 404。保管庫に届かない(止まっている、時間切れ、サービス用の資格情報が違う)ときは `503 vault_unavailable`。この試みも監査記録に残る(`outcome: error`)。
 
 ## 8. 監査、管理、運用
@@ -474,7 +474,7 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
 - `head_seq` `head_hash`: いちばん新しい行の番号とハッシュ(鎖が切れているときは `null`)。
 - `anchor_seq` と `anchor_hash`(両方、または両方なし)を渡すと、その行がいまも同じハッシュで残っているかを `anchor_ok` で返す。
 - 表の外の控え: 監査記録を書くたび、`AUDIT_ANCHOR_EVERY`(既定 50)行ごとに、先頭の `seq` と `row_hash` をアプリのログ
-  (logger `racopilot.audit.anchor`、`audit anchor seq=… row_hash=…`)に出す。このログを別の置き場に集めておき、
+  (logger `racopilot.audit.anchor`、`audit anchor seq=… row_hash=…`)に出す。このログを別のストアに集めておき、
   ときどき `anchor_seq` / `anchor_hash` に渡して確かめる。
 - 歯止めと限界: `UPDATE` `DELETE` `TRUNCATE` はトリガーで止める。鎖は、途中の書き換えと削除を見つける。
   末尾の行をまとめて消されても鎖は通るが、控えの行まで消されていれば `anchor_ok: false` になる。
@@ -508,7 +508,7 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
  "adjustments": {"by_status": {"reconciled": 1}},
  "security_24h": {"access_denied:denied": 4, "login": 12, "unmask": 1, "leakage_blocked:denied": 0}}
 ```
-- `lag_seconds`: 出来事の時刻から、届くまで。`idle_seconds`: その部品が最後に進んでから、いままで。
+- `lag_seconds`: 出来事の時刻から、届くまで。`idle_seconds`: そのコンポーネントが最後に進んでから、いままで。
 - `revenue_at_risk` `incidents_open`: 開いている(`open` `confirmed`)インシデントだけ。`cleared` と `merged` は入らない。
   `revenue_at_risk` は、その取り漏れと取りすぎの合計。
 - `leakage_recovered`: 手当ての済んだ(`mitigated` `closed`)インシデントの取り漏れと、突き合わせまで済んだ補償の額。
@@ -536,7 +536,7 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
   `parent` は親の `span_id`(リクエストの `traceparent` から来た親は、この一覧に無いことがある)。
 - `attrs` に入るのは、経路のひな型・状態・時間・件数など。リクエストの本文や平文の値は入らない。
 - `audit` は、監査記録を読める人(`security_admin`)にだけ返す。`ra_analyst` には `null`
-  (trace id は呼ぶ側が `traceparent` で決められるので、足跡の口から他人の監査記録を引けないようにする)。
+  (trace id は呼ぶ側が `traceparent` で決められるので、足跡の API から他人の監査記録を引けないようにする)。
 - 読んだことは監査記録に残る(`audit_viewed`、`object_type: trace`)。
 - その trace id の記録が何も無ければ 404。
 

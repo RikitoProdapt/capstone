@@ -109,7 +109,7 @@ def test_reference_tables(ds):
 
 
 def test_clean_rating(ds):
-    """印のない記録はすべて、料金表から計算した額と一致する。0円になるのは zero-rated だけ。"""
+    """ラベルのない記録はすべて、料金表から計算した額と一致する。0円になるのは zero-rated だけ。"""
     n = 0
     for r in ds.records:
         if r["gt_incident_id"] in ("", "INC-GT-3"):  # 二重課金の写しも、額そのものは正しい
@@ -121,7 +121,7 @@ def test_clean_rating(ds):
 
 
 def test_first_ten_days_are_clean(ds):
-    """先頭10日にはインシデントの印も、確定側の検査が鳴る材料もない。"""
+    """先頭10日にはインシデントのラベルも、確定側の検査が鳴る材料もない。"""
     clean_until = ds.gt["window"]["clean_until"]
     assert ds.gt["window"]["end"] == "2026-12-14T00:00:00Z" and ds.gt["window"]["start"] == "2026-11-30T00:00:00Z"
     assert all(r["start_time"] >= clean_until for r in ds.records if r["gt_incident_id"])
@@ -267,7 +267,7 @@ def test_incident_3_duplicates(ds):
     assert sum(Decimal(c["rated_amount"]) for c in copies) == Decimal(str(i["expected_over_amount"]))
     assert len(i["detail"]["files"]) >= 3 and {c["file"] for c in copies} == {x["reprocessed"] for x in i["detail"]["files"]}
     assert {"csv", "fw"} == {f["fmt"] for f in ds.files if f["name"] in {c["file"] for c in copies}}
-    # 印のない記録どうしには重複がない
+    # ラベルのない記録どうしには重複がない
     assert all(len(v) == 1 for v in originals.values())
 
 

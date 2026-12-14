@@ -1,10 +1,10 @@
-"""LLM の呼び出し。copilot の本体は、この口(`create`)だけを使う。テストでは台本どおりに返す偽物を差し込む。
+"""LLM の呼び出し。copilot の本体は、このインターフェース(`create`)だけを使う。テストではスクリプトどおりに返すフェイクを差し込む。
 
 LLM は OpenAI の GPT(ADR 0010)を Responses API で呼ぶ。鍵は `OPENAI_API_KEY`(か、その中身を書いたファイル)で渡す。
 モデルは `COPILOT_MODEL`(既定は DEFAULT_MODEL)、考える深さは `COPILOT_EFFORT`。
-OpenAI の側に会話を残さない(`store=False`)。道具を挟んで考えを続けるため、暗号化された考えの跡を受け取り、次の要求で返す。
+OpenAI の側に会話を残さない(`store=False`)。ツールを挟んで考えを続けるため、暗号化された考えの跡を受け取り、次の要求で返す。
 
-copilot の本体と、この口のあいだの会話の形(どの LLM にも依らない):
+copilot の本体と、このインターフェースのあいだの会話の形(どの LLM にも依らない):
 - 送る: `system` は文の塊のリスト `[{"type": "text", "text": ...}]`。`messages` は
   `{"role": "user" | "assistant", "content": [塊...]}` のリスト。塊は
   `{"type": "text", "text"}`、`{"type": "tool_use", "id", "name", "input"}`(assistant)、
@@ -149,7 +149,7 @@ def from_response(response: Any) -> Reply:
             try:
                 args = json.loads(item.arguments or "{}")
             except ValueError:
-                args = item.arguments          # 道具の側で入力の誤りとして返す
+                args = item.arguments          # ツールの側で入力の誤りとして返す
             content.append(Block("tool_use", id=item.call_id, name=item.name, input=args))
         elif kind == "message":
             for part in item.content or []:

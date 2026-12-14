@@ -175,7 +175,7 @@ def _epoch(s: str) -> float:
 def detection_report(labels: list[dict], findings: list[dict]) -> list[dict]:
     """起こした障害ごとに、いちばん早く見つけた finding と、起こしてからの時間。
 
-    当たったかどうかは、finding の ref_id が、その障害の印の付いた記録(取り込みが eval.label に書く)か、
+    当たったかどうかは、finding の ref_id が、その障害のラベルの付いた記録(取り込みが eval.label に書く)か、
     その障害が当たったファイル(`opsim.live` が eval.label に書く)を指しているかで決める。
     """
     inj: dict[str, dict] = {}

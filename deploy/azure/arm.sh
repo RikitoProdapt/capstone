@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Azure の管理の窓口(ARM)を呼ぶ。人のログインも az も要らない。
+# Azure の管理 API(ARM)を呼ぶ。人のログインも az も要らない。
 #
 #   deploy/azure/arm.sh <GET|POST|PUT|PATCH|DELETE> <パス(/subscriptions/... か、サブスクリプションより下の /resourceGroups/...)> [本文の JSON]
-#   deploy/azure/arm.sh token        # トークンだけを出す(ほかの道具に渡すとき)
+#   deploy/azure/arm.sh token        # トークンだけを出す(ほかのツールに渡すとき)
 #
 # - 入るのはサービスプリンシパル example-vm-deployer(サブスクリプションの所有者)。秘密はどのセッションにも無い。
 #   クラウドの環境のネットワークの秘密として login.microsoftonline.com に保存してあり、通信の段階で Basic 認証の

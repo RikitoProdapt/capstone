@@ -56,7 +56,7 @@ def record(bootstrap: str, out: Path, topics: tuple[str, ...] = TOPICS) -> dict[
                                         "v": m.value().decode("utf-8")}, ensure_ascii=False) + "\n")
                     counts[m.topic()] = counts.get(m.topic(), 0) + 1
                 for key in list(ends):
-                    # 末尾の手前に取引の印(記録ではないオフセット)が入ることがあるので、位置で終わりを判定する
+                    # 末尾の手前にトランザクションのマーカー(記録ではないオフセット)が入ることがあるので、位置で終わりを判定する
                     position = consumer.position([TopicPartition(*key)])[0].offset
                     if position >= ends[key]:
                         del ends[key]

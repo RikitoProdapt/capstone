@@ -1,10 +1,10 @@
-"""copilot の本体。1回の発言を受けて、道具を使いながら回答を作る。
+"""copilot の本体。1回の発言を受けて、ツールを使いながら回答を作る。
 
 流れ:
 1. 会話を読む(インシデントか加入者の案件に結び付いている)。古い発言は要約に畳む。
 2. LLM に送る文を検査する(平文の識別子があれば送らずに止め、監査記録に残す)。
-3. LLM が道具を頼んだら、頼んだ利用者の権限でサーバが判定して動かす。断ったものは監査記録に残す。
-4. 回答の引用が、道具で実際に取った根拠に解決できるかを確かめる。できなければ1回だけやり直させ、
+3. LLM がツールを頼んだら、頼んだ利用者の権限でサーバが判定して動かす。断ったものは監査記録に残す。
+4. 回答の引用が、ツールで実際に取った根拠に解決できるかを確かめる。できなければ1回だけやり直させ、
    それでもだめなら回答を捨てて、記録から組み立てた回答(縮退モード)を返す。
 5. LLM を使えないとき(鍵が無い、障害、時間切れ)も縮退モードで返す。HTTP は 200、`degraded: true`。
 """
@@ -247,7 +247,7 @@ class CopilotEngine:
             messages.append({"role": "user", "content": [{"type": "text", "text": problem}]})
         return self._finish_degraded(ctx, result, "too_many_rounds")
 
-    # --- 部品 ---
+    # --- コンポーネント ---
 
     def _build_messages(self, principal: Principal, sess: dict[str, Any], summary: str,
                         prior: list[dict[str, Any]], user_text: str) -> list[dict[str, Any]]:
@@ -335,7 +335,7 @@ class CopilotEngine:
             except adjust_errors() as exc:
                 status = "rejected"
                 payload = {"error": exc.code, "message": exc.message}
-            except Exception as exc:  # noqa: BLE001 道具の失敗はモデルに伝え、回答は続ける(文面は渡さない)
+            except Exception as exc:  # noqa: BLE001 ツールの失敗はモデルに伝え、回答は続ける(文面は渡さない)
                 status = "error"
                 payload = {"error": "tool_failed", "message": type(exc).__name__}
             span["status"] = status
@@ -464,7 +464,7 @@ class CopilotEngine:
 
 def _scannable(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """送る文のうち、検査する部分。LLM が返した考えの跡(reasoning)は、LLM の側で暗号化された塊で、
-    こちらの記録に由来しないので外す。それ以外(発言、道具の入力、道具の結果)は全部見る。"""
+    こちらの記録に由来しないので外す。それ以外(発言、ツールの入力、ツールの結果)は全部見る。"""
     out = []
     for m in messages:
         content = m.get("content")

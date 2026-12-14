@@ -1,4 +1,4 @@
-"""業務の置き場への接続の受け方。DSN の文字列、接続プール、開いた接続のどれでも受ける。"""
+"""業務のストアへの接続の受け方。DSN の文字列、接続プール、開いた接続のどれでも受ける。"""
 from __future__ import annotations
 
 from contextlib import contextmanager

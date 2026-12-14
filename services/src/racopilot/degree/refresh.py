@@ -1,6 +1,6 @@
-"""程度側のキャッシュの見回りを回す: `python -m racopilot.degree.refresh`。
+"""程度側のキャッシュのリフレッシュを回す: `python -m racopilot.degree.refresh`。
 
-取り込みの係とは別のプロセス。間隔は `DEGREE_REFRESH_SECONDS`(既定 60 秒)。キャッシュがどれだけ遅れて新しく
+loader とは別のプロセス。間隔は `DEGREE_REFRESH_SECONDS`(既定 60 秒)。キャッシュがどれだけ遅れて新しく
 なってよいかで決める値で、検知の線ではない。失敗しても次の回で同じ区切りをやり直す(`cache.refresh`)。
 """
 from __future__ import annotations

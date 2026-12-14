@@ -1,4 +1,4 @@
-"""集める係: 受け口に届いたファイルを、届いた順に拾って取り込みの入口に渡す。"""
+"""collector: inbox に届いたファイルを、届いた順に拾って取り込みの入口に渡す。"""
 from __future__ import annotations
 
 import os
@@ -55,9 +55,9 @@ def test_picks_completed_files_in_arrival_order(tmp_path):
         ("op.settlement", "AREX1", (T + 30) * 1000),                                 # 精算のキーは相手先
     ]
     assert out.sent[0][2] == usage("USG_med-gw-01_20261215_000001.csv", 1)
-    assert [f.name for f in landed(inbox)] == []                 # 拾ったものは受け口に残らない
+    assert [f.name for f in landed(inbox)] == []                 # 拾ったものは inbox に残らない
     assert half.exists()                                         # 書きかけは拾わない
-    assert len(list((archive / "20261215").iterdir())) == 4      # 控えに移す
+    assert len(list((archive / "20261215").iterdir())) == 4      # アーカイブに移す
 
 
 def test_failed_send_keeps_the_file_and_stops_in_order(tmp_path):

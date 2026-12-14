@@ -1,4 +1,4 @@
-"""loader の試験。束を直接渡す(Kafka の輪は薄い包みで、ここでは動かさない)。置き場は実物。"""
+"""loader の試験。バッチを直接渡す(Kafka のループは薄いラッパーで、ここでは動かさない)。ストアは実物。"""
 from __future__ import annotations
 
 import json
@@ -32,7 +32,7 @@ def alarm(count: int, updated: str, status: str = "open") -> dict:
 
 def batch() -> list[Message]:
     out = [Message("ra.usage", json.dumps(usage(i)).encode()) for i in range(1, 11)]
-    out.append(Message("ra.usage", json.dumps(usage(3)).encode()))                     # 束の中の重複
+    out.append(Message("ra.usage", json.dumps(usage(3)).encode()))                     # バッチの中の重複
     out.append(Message("ra.usage", b"{not json"))                                      # 読めない
     out.append(Message("ra.usage", json.dumps({"sub_token": SUB}).encode()))           # ID が無い
     out.append(Message("ra.recharge", dict(recharge_id="RC1", sub_token=SUB, circle="CIRCLE07", channel="wallet",
@@ -108,7 +108,7 @@ def test_same_batch_twice_changes_nothing(analytics, pg_dsn):
     with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
         assert pg_before == [conn.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"] for t in ("alarm", "tariff_change")]
         assert tuple(conn.execute("SELECT count, updated_at, status FROM alarm").fetchone().values()) == tuple(alarm_before)
-        # 運用の画面の数は「処理した件数」なので、読み直した分も数える(置き場の中身とは別のもの)
+        # 運用の画面の数は「処理した件数」なので、読み直した分も数える(ストアの中身とは別のもの)
         assert conn.execute("SELECT records FROM pipeline_progress WHERE component = 'loader:ra.usage'").fetchone()["records"] == 20
 
 
@@ -143,7 +143,7 @@ def test_hooks_follow_alarm_changes_and_do_not_stop_ingestion(analytics, pg_dsn)
 
 
 def test_bundling_is_called_once_for_a_backlog(analytics, pg_dsn):
-    """たまった分を取り込んでいる間は、「まとめる」を束ごとには呼ばない。追いついたら1回。"""
+    """たまった分を取り込んでいる間は、「まとめる」をバッチごとには呼ばない。追いついたら1回。"""
     calls = []
     detection = Detection(analytics, pg_dsn, lambda s, p: calls.append("alarms"))
     first = apply_batch([Message("ra.usage", usage(i)) for i in (1, 2)], analytics, pg_dsn)

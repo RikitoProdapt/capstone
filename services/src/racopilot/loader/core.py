@@ -1,11 +1,11 @@
-"""ra.* の記録を置き場に入れる本体。Kafka を知らない関数だけで書く(テストは束を直接渡す)。
+"""ra.* の記録をストアに入れる本体。Kafka を知らない関数だけで書く(テストはバッチを直接渡す)。
 
-- `ra.usage` `ra.recharge` `ra.finding` `ra.file` `ra.settlement` `ra.log` → 分析用の置き場(ID で重複を除く)
-- `ra.alarm` → 業務の置き場の `alarm`(同じ ID は後の値で置き換える。`incident_id` は消さない)
+- `ra.usage` `ra.recharge` `ra.finding` `ra.file` `ra.settlement` `ra.log` → 分析用のストア(ID で重複を除く)
+- `ra.alarm` → 業務のストアの `alarm`(同じ ID は後の値で置き換える。`incident_id` は消さない)
 - `ra.log` の `TARIFF_RELEASE` → `tariff_change(kind='config_release')`
 - `pipeline_progress` に、流れごとの進み具合を書く
 
-同じ束をもう一度渡しても結果は変わらない(Kafka のオフセットは、入れ終わった後で進めるため、再送がありうる)。
+同じバッチをもう一度渡しても結果は変わらない(Kafka のオフセットは、入れ終わった後で進めるため、再送がありうる)。
 読めない記録は数えて飛ばす。中身はログに出さない。
 """
 from __future__ import annotations
@@ -54,7 +54,7 @@ class Message:
 @dataclass
 class BatchResult:
     received: dict[str, int] = field(default_factory=dict)      # 流れ -> 受け取った件数
-    inserted: dict[str, int] = field(default_factory=dict)      # 表 -> 置き場に送った件数(読み直した分も含む)
+    inserted: dict[str, int] = field(default_factory=dict)      # 表 -> ストアに送った件数(読み直した分も含む)
     errors: dict[str, int] = field(default_factory=dict)        # 流れ -> 読めなかった件数
     alarm_ids: list[str] = field(default_factory=list)
     tariff_changes: int = 0
@@ -165,7 +165,7 @@ def tariff_release(row: dict[str, Any]) -> tuple | None:
 
 
 def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str) -> BatchResult:
-    """束を置き場に入れる。分析用の置き場 → 業務の置き場 の順。例外が出たら、呼ぶ側はオフセットを進めない。"""
+    """バッチをストアに入れる。分析用のストア → 業務のストア の順。例外が出たら、呼ぶ側はオフセットを進めない。"""
     result = BatchResult()
     rows: dict[str, list[dict[str, Any]]] = {t: [] for t in TOPIC_TABLE}
     alarms: dict[str, dict[str, Any]] = {}
@@ -195,7 +195,7 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
                 if params is not None:
                     previous = alarms.get(params["alarm_id"])
                     if previous is None or previous["updated_at"] <= params["updated_at"]:
-                        alarms[params["alarm_id"]] = params            # 束の中では後の値が勝つ
+                        alarms[params["alarm_id"]] = params            # バッチの中では後の値が勝つ
                     ok = True
             else:
                 try:

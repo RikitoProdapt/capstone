@@ -1,4 +1,4 @@
--- 業務の置き場。マスク済みの値だけを持つ。平文は vault.sql の側。
+-- 業務のストア。マスク済みの値だけを持つ。平文は vault.sql の側。
 -- 何度流しても同じ結果になるように書く(IF NOT EXISTS)。
 
 CREATE TABLE IF NOT EXISTS app_user (
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS incident (
     confirmed_by       text,
     restricted_notes   text                  -- 不正調査のメモ。fraud_investigator だけ
 );
--- 既にある置き場にも cleared を許す(この表を作った後に足した状態)
+-- 既にあるストアにも cleared を許す(この表を作った後に足した状態)
 ALTER TABLE incident DROP CONSTRAINT IF EXISTS incident_status_check;
 ALTER TABLE incident ADD CONSTRAINT incident_status_check
     CHECK (status IN ('open','confirmed','mitigated','closed','merged','cleared'));
@@ -213,7 +213,7 @@ DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log;
 CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log
     FOR EACH STATEMENT EXECUTE FUNCTION audit_log_immutable();
 
--- 是正の状態に failed(OCS が断り、何も実行されなかった)を足す。既にある置き場にも効かせる
+-- 是正の状態に failed(OCS が断り、何も実行されなかった)を足す。既にあるストアにも効かせる
 ALTER TABLE adjustment DROP CONSTRAINT IF EXISTS adjustment_status_check;
 ALTER TABLE adjustment ADD CONSTRAINT adjustment_status_check
     CHECK (status IN ('proposed','approved','rejected','executed','reconciled','reversed','failed'));

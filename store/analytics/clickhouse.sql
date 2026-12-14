@@ -1,9 +1,9 @@
--- 分析用の置き場(本体: ClickHouse)。列は docs/contracts.md 5章の記録と同じ。
--- ReplacingMergeTree。並び(ORDER BY)の鍵が同じ行は、後で1件に畳まれる。読む側は FINAL を付ける。
+-- 分析用のストア(本体: ClickHouse)。列は docs/contracts.md 5章の記録と同じ。
+-- ReplacingMergeTree。並び(ORDER BY)のキーが同じ行は、後で1件に畳まれる。読む側は FINAL を付ける。
 -- 起きた時刻を持つ記録(usage、recharge、log_event)は「起きた時刻, ID」で並べる。程度側の表も調査も、時刻の範囲で
 -- 引くので、ID で並べると毎回全体を読む。同じ ID は同じ記録の再送で、起きた時刻も同じなので、畳まれ方は ID だけの
 -- 時と変わらない。
--- file_event と settlement_line は ID で並べる。鍵に時刻を入れると、再送で届いた時刻が変わり、畳まれなくなる。
+-- file_event と settlement_line は ID で並べる。キーに時刻を入れると、再送で届いた時刻が変わり、畳まれなくなる。
 -- finding は同じ finding_id で出し直される(open → revised → resolved)。version の大きい行が残る。
 -- 文は「;」で区切る。racopilot.analytics.clickhouse_store が1文ずつ流す。
 
@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS usage (
     line_no       Nullable(Int64),
     format        Nullable(String),
     arrived_at    DateTime64(3, 'UTC'),
-    loaded_at     DateTime64(3, 'UTC') DEFAULT now64(3, 'UTC')    -- 置き場に入った時刻(程度側のキャッシュの見回りが使う)
+    loaded_at     DateTime64(3, 'UTC') DEFAULT now64(3, 'UTC')    -- ストアに入った時刻(程度側のキャッシュのリフレッシュが使う)
 ) ENGINE = ReplacingMergeTree(arrived_at) ORDER BY (start_time, record_id);
 
 CREATE TABLE IF NOT EXISTS recharge (
@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS log_event (
     arrived_at  DateTime64(3, 'UTC')
 ) ENGINE = ReplacingMergeTree(arrived_at) ORDER BY (ts, event_id);
 
--- 程度側のキャッシュの見回りが、前回より後に入った行だけを読むための索引。
+-- 程度側のキャッシュのリフレッシュが、前回より後に入った行だけを読むための索引。
 ALTER TABLE usage ADD INDEX IF NOT EXISTS ix_loaded_at loaded_at TYPE minmax GRANULARITY 1;
 
 -- 程度側のキャッシュ: 利用記録を (起きた時刻の区切り, 届いた時刻の区切り, 軸, 軸の値) ごとに数えたもの。
@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS usage_bucket (
     is_deleted      UInt8
 ) ENGINE = ReplacingMergeTree(version, is_deleted) ORDER BY (bucket, col, val, arrived_bucket);
 
--- 程度側のキャッシュの見回りが、どこまで見たか(置き場に入った時刻)。
+-- 程度側のキャッシュのリフレッシュが、どこまで見たか(ストアに入った時刻)。
 CREATE TABLE IF NOT EXISTS degree_mark (
     name  String,
     at    DateTime64(3, 'UTC')

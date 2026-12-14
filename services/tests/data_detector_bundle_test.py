@@ -1,4 +1,4 @@
-"""アラームをまとめる、原因の順位、影響の試験。アラームは loader を通して入れる(置き場は実物)。"""
+"""アラームをまとめる、原因の順位、影響の試験。アラームは loader を通して入れる(ストアは実物)。"""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -60,7 +60,7 @@ def usual_usage():
 
 @pytest.fixture
 def pg(pg_dsn, analytics):
-    """業務の置き場。分析用の置き場(同じ試験の `analytics`)に、ふだんの通信を入れておく。"""
+    """業務のストア。分析用のストア(同じ試験の `analytics`)に、ふだんの通信を入れておく。"""
     analytics.insert("usage", usual_usage())
     return pg_dsn
 
@@ -457,7 +457,7 @@ def test_closed_incidents_and_analyst_fields_are_left_alone(analytics, pg):
 
 
 def test_works_without_analytics_store(pg, analytics):
-    """分析用の置き場が無くても、アラームに載っている数で影響を出す(概数)。"""
+    """分析用のストアが無くても、アラームに載っている数で影響を出す(概数)。"""
     alarms, _ = tariff_case()
     apply_batch([Message("ra.alarm", a) for a in alarms], analytics, pg)
     on_alarms_changed(None, pg, now=WALL)

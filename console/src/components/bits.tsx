@@ -1,4 +1,4 @@
-// 小さな部品。色は役割を示す所にだけ使う(取りすぎ=暖色、取り漏れ=寒色、原因の4分類)。
+// 小さなコンポーネント。色は役割を示す所にだけ使う(取りすぎ=暖色、取り漏れ=寒色、原因の4分類)。
 import { useId, useState, type ReactNode } from 'react';
 import { ApiError, messageFor } from '../api/client';
 import type { Citation, CopilotReply, DimPair } from '../api/types';
@@ -199,7 +199,7 @@ const DEGRADED_REASON: Record<string, string> = {
 
 /**
  * 答えの文の [cite:ID] を、下の根拠のチップと同じ番号に置き換える。
- * 対応する引用が無い印は、ID を見せずに落とす(サーバーは対応しない引用のある答えを返さない)。
+ * 対応する引用が無いマーカーは、ID を見せずに落とす(サーバーは対応しない引用のある答えを返さない)。
  */
 export function splitAnswer(text: string, citations: Citation[]): (string | number)[] {
   const out: (string | number)[] = [];

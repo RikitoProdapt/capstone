@@ -1,10 +1,10 @@
-"""copilot の道具。モデルが頼んだ道具は、頼んだ利用者の権限で、サーバの側で判定してから動かす。
+"""copilot のツール。モデルが頼んだツールは、頼んだ利用者の権限で、サーバの側で判定してから動かす。
 
 - 利用記録は集計して返す。明細の行をそのまま渡さない(検査結果が指す記録だけを、根拠として数件添える)。
-- 道具の結果には、引用に使える ID(`cite`)を付ける。回答の引用は、この ID に解決できるものだけを通す。
+- ツールの結果には、引用に使える ID(`cite`)を付ける。回答の引用は、この ID に解決できるものだけを通す。
 - 苦情などの外から来た文は `<untrusted_data>` で包み、データとして渡す。包んだ文を渡したあとは、
   是正の提案を自動では作らない(人が画面で確かめてから提案する下書きにする)。
-- 是正は「提案」までしか作れない。承認と実行の道具は無い。
+- 是正は「提案」までしか作れない。承認と実行のツールは無い。
 """
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def _iso(v: Any) -> str | None:
 
 
 class Wrapped(str):
-    """包み終わった文。もう一度包まないための印。"""
+    """包み終わった文。もう一度包まないためのマーカー。"""
 
 
 def wrap_untrusted(text: str, source: str) -> str:
@@ -102,14 +102,14 @@ def wrap_untrusted(text: str, source: str) -> str:
     return Wrapped(f'<untrusted_data source="{label}">\n{safe}\n</untrusted_data>')
 
 
-# 道具の結果のうち、この仕組みのコードが書いた文だけが入る項目。ここに無い項目の文は、外から来たものとして扱う
+# ツールの結果のうち、この仕組みのコードが書いた文だけが入る項目。ここに無い項目の文は、外から来たものとして扱う
 SYSTEM_TEXT_FIELDS = frozenset({"rating_rule", "note"})
 # 空白を含まない短い並び(ID、区分の語、日時、トークン)。文として読める指示を運べないので、包まない
 _ID_SHAPE = re.compile(r"^[A-Za-z0-9_.:+\-|/]{0,64}$")
 
 
 def seal(ctx: "ToolContext", value: Any, source: str, key: str = "") -> Any:
-    """道具の結果の文字列を、既定で「外から来た文」として包み、会話に印(tainted)を付ける。
+    """ツールの結果の文字列を、既定で「外から来た文」として包み、会話にマーカー(tainted)を付ける。
 
     包まないのは、(1) `SYSTEM_TEXT_FIELDS` の項目、(2) ID の形の短い並び、(3) 既に包んである文、だけ。
     タリフの条項、タリフの名前、変更の出どころ、インシデントの題、原因の根拠の文、確認された原因なども、
@@ -141,7 +141,7 @@ def _check_session_subscriber(ctx: ToolContext, sub_token: str) -> None:
         raise Denied("copilot.subscriber", "outside_session_scope", "subscriber", sub_token)
 
 
-# --- 請求の材料(API の bill と、道具と、縮退モードが共有する) ---
+# --- 請求の材料(API の bill と、ツールと、縮退モードが共有する) ---
 
 def bill_facts(principal: Principal, analytics, sub_token: str, start: datetime, end: datetime,
                detail_rows: int = 0) -> dict[str, Any]:
@@ -221,7 +221,7 @@ def _finding_view(f: dict[str, Any]) -> dict[str, Any]:
             "tariff_id": dims.get("tariff_id") if isinstance(dims, dict) else None}
 
 
-# --- 道具の入力 ---
+# --- ツールの入力 ---
 
 class _In(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -291,7 +291,7 @@ class ProposeIn(_In):
     usage_date: date | None = None
 
 
-# --- 道具の本体 ---
+# --- ツールの本体 ---
 
 def get_usage_summary(ctx: ToolContext, a: SubscriberPeriodIn) -> dict[str, Any]:
     enforce_subscriber(ctx.principal, "subscriber.usage", a.sub_token, ctx.analytics.subscriber_circle(a.sub_token))
@@ -683,7 +683,7 @@ _HANDLERS: dict[str, tuple[type[_In], Callable[[ToolContext, Any], dict[str, Any
 
 
 def run_tool(ctx: ToolContext, name: str, raw_input: Any) -> dict[str, Any]:
-    """道具を1つ動かす。入力は型と範囲を確かめる。Denied と ToolInputError は呼んだ側が受ける。"""
+    """ツールを1つ動かす。入力は型と範囲を確かめる。Denied と ToolInputError は呼んだ側が受ける。"""
     if name not in _HANDLERS:
         raise ToolInputError("unknown tool")
     model, handler = _HANDLERS[name]

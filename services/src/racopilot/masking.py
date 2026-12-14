@@ -1,6 +1,6 @@
 """マスク。docs/contracts.md 3章の規則そのもの。pipeline/ の Java 実装と同じ結果になること。
 
-このモジュールを使ってよいのは clear zone の部品(docintake, vault, executor)だけ。
+このモジュールを使ってよいのは clear zone のコンポーネント(docintake, vault, executor)だけ。
 """
 from __future__ import annotations
 

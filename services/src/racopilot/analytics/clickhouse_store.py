@@ -1,4 +1,4 @@
-"""分析用の置き場の ClickHouse 実装(提出物の本体)。
+"""分析用のストアの ClickHouse 実装(提出物の本体)。
 
 問い合わせは sql_store.py のもの(作り直す予定。そちらの冒頭を見る)をそのまま使い、違いは次だけにしてある。
 - 読むときは `FINAL` を付けて、同じ ID の行を1件に畳む(ReplacingMergeTree)。
@@ -37,7 +37,7 @@ class ClickHouseStore(SqlAnalyticsStore):
 
     # --- 程度側(racopilot.degree) ---
     def degree_refresh(self) -> dict[str, Any]:
-        """程度側のキャッシュの見回り。新しく入った行の区切りを、生の記録から作り直す(冪等)。"""
+        """程度側のキャッシュのリフレッシュ。新しく入った行の区切りを、生の記録から作り直す(冪等)。"""
         from ..degree import cache
 
         return cache.refresh(self._client)
@@ -93,7 +93,7 @@ class ClickHouseStore(SqlAnalyticsStore):
         columns, values = prepare_rows(table, rows)
         if not values:
             return 0
-        # 時刻は UTC と明示して渡す。地域の無い日時は、接続の部品が動いている機械の地域の時刻と解釈される
+        # 時刻は UTC と明示して渡す。地域の無い日時は、接続のコンポーネントが動いている機械の地域の時刻と解釈される
         # (インド時間の PC から入れると 5 時間半ずれた)。
         data = [[x.replace(tzinfo=timezone.utc) if isinstance(x, datetime) and x.tzinfo is None else x for x in v]
                 for v in values]

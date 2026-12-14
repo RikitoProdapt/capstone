@@ -1,7 +1,7 @@
-"""OCS(代役)の HTTP の口。docs/contracts.md 4.3。
+"""OCS(代役)の HTTP クライアント。docs/contracts.md 4.3。
 
 平文の MSISDN を送るのはここだけ。例外の文とログには、平文も応答の本文も入れない。
-`http` に httpx.Client と同じ口(.request)を持つものを渡せる(テストでは FastAPI の TestClient)。
+`http` に httpx.Client と同じインターフェース(.request)を持つものを渡せる(テストでは FastAPI の TestClient)。
 """
 from __future__ import annotations
 

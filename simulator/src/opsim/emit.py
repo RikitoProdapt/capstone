@@ -4,14 +4,14 @@
         [--from <ts>] [--until <ts>] [--inbox <dir>] [--dry-run <jsonl>]
 
 届け方は本物に合わせる(`docs/contracts.md` 4章):
-- 利用ファイルは `created_utc` の時刻に、受け取る側の受け口(`--inbox`)に置く(`opsim.landing`)。
-- 精算ファイルは、利用日の翌日 02:00 UTC に受け口に置く。
+- 利用ファイルは `created_utc` の時刻に、受け取る側の inbox(`--inbox`)に置く(`opsim.landing`)。
+- 精算ファイルは、利用日の翌日 02:00 UTC に inbox に置く。
 - ファイルの時刻(mtime)は、置いた(届いた)その時刻にする。速く再生しても、届いた時刻は事業者側の時刻のまま。
   拾って `op.usage.*` `op.settlement` に入れるのは受け取る側(`racopilot.collector`)で、ファイルの時刻を届いた時刻にする。
 - チャージは `timestamp`、ログは行頭の時刻に、1件ずつ Kafka の `op.recharge` `op.log` に流す。キーは msisdn、
   ホスト名。Kafka の記録の時刻を、その時刻にする。ヘッダ `line_no`(元のファイルの中の行番号、1始まり)。
 - `--from` 以上 `--until` 未満だけを流せる(段階に分けて再生するため)。
-- `--dry-run` は Kafka に送らず、送るはずのメッセージをそのまま JSONL に書く(ファイルは受け口に置く)。
+- `--dry-run` は Kafka に送らず、送るはずのメッセージをそのまま JSONL に書く(ファイルは inbox に置く)。
 """
 
 from __future__ import annotations

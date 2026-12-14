@@ -31,7 +31,7 @@ public class Router extends ProcessFunction<KafkaMsg, SubEvent> {
     public static final OutputTag<LogEvent> LOGS = new OutputTag<>("logs", TypeInformation.of(LogEvent.class));
     public static final OutputTag<SettlementLine> SETTLEMENTS =
             new OutputTag<>("settlements", TypeInformation.of(SettlementLine.class));
-    /** 精算ファイルの末尾行(その相手・その日のファイルを読み終えた印)。 */
+    /** 精算ファイルの末尾行(その相手・その日のファイルを読み終えたマーカー)。 */
     public static final OutputTag<SettleEvent> SETTLEMENT_CLOSED =
             new OutputTag<>("settlement-closed", TypeInformation.of(SettleEvent.class));
     public static final OutputTag<Reject> REJECTS = new OutputTag<>("rejects", TypeInformation.of(Reject.class));
@@ -101,7 +101,7 @@ public class Router extends ProcessFunction<KafkaMsg, SubEvent> {
             }
             case Topics.RA_TARIFF: {
                 if (m.value == null) {
-                    break; // 圧縮トピックの削除の印
+                    break; // 圧縮トピックの削除マーカー
                 }
                 TariffVersion t = Records.tariff(m.value);
                 if (ok = t != null) {

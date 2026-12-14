@@ -131,7 +131,7 @@ public final class Model {
     public static class SettleEvent {
         public Usage usage;
         public SettlementLine line;
-        /** 精算ファイルを読み終えた印。相手と日(YYYY-MM-DD)。 */
+        /** 精算ファイルを読み終えたマーカー。相手と日(YYYY-MM-DD)。 */
         public String closedPartner;
         public String closedDate;
         public String closedFile;
@@ -142,7 +142,7 @@ public final class Model {
                 java.util.regex.Pattern.compile("_(\\d{4})(\\d{2})(\\d{2})\\.[A-Za-z0-9]+$");
 
         /**
-         * 精算ファイルの末尾行なら、読み終えた印にする。日はファイル名 STL_<partner>_<YYYYMMDD>.csv から取る
+         * 精算ファイルの末尾行なら、読み終えたマーカーにする。日はファイル名 STL_<partner>_<YYYYMMDD>.csv から取る
          * (ra.file に利用日の欄が無いため)。精算のファイルでない、名前から日が取れない、のときは null。
          */
         public static SettleEvent closeOf(FileEvent f) {

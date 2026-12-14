@@ -98,7 +98,7 @@ def enforce_subscriber(principal: Principal, permission: str, sub_token: str,
                        stored_circle: str | None) -> None:
     """加入者1人についての判定。役割の判定に加えて、担当の circle かを見る。
 
-    circle はトークンの形から分かるが、それだけを信じない。置き場に持っている circle とも突き合わせる
+    circle はトークンの形から分かるが、それだけを信じない。ストアに持っている circle とも突き合わせる
     (トークンの circle の部分だけを書き換えた ID を通さないため)。
     """
     enforce(principal, permission, object_type="subscriber", object_id=sub_token)

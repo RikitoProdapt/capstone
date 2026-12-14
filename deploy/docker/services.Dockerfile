@@ -1,4 +1,4 @@
-# Python の部品(API、取り込み、検知、保管庫、文書の取り込み、実行)。起動する部品は compose の command で決める。
+# Python のコンポーネント(API、取り込み、検知、保管庫、文書の取り込み、実行)。起動するコンポーネントは compose の command で決める。
 FROM python:3.12-slim
 COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /usr/local/bin/uv
 WORKDIR /app

@@ -1,4 +1,4 @@
-"""PostgreSQL への接続の補助。業務の置き場と保管庫の両方で使う。
+"""PostgreSQL への接続の補助。業務のストアと保管庫の両方で使う。
 
 - `connect` / `open_pool`: psycopg3 の接続と接続プール。行は dict で返す。
 - `apply_schema`: SQL ファイルを流す。ファイルは IF NOT EXISTS で書いてあるので何度流してもよい。

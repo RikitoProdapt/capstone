@@ -1,9 +1,9 @@
 # simulator(事業者側の代役)
 
-通信事業者が持っているはずのものを代わりに作る部品。Python パッケージ `opsim`。
+通信事業者が持っているはずのものを代わりに作るコンポーネント。Python パッケージ `opsim`。
 
 - 平文のデータセットを作る(`opsim.generate`)
-- それを出来事の時刻の順に届ける(`opsim.emit`)。利用記録と精算はファイルで受け取る側の受け口に置き、チャージとログは Kafka に流す(`docs/contracts.md` 4.0)
+- それを出来事の時刻の順に届ける(`opsim.emit`)。利用記録と精算はファイルで受け取る側の inbox に置き、チャージとログは Kafka に流す(`docs/contracts.md` 4.0)
 - 課金システム(OCS)の代わりをする(`opsim.ocs`)
 - その続きを、壁時計の「いま」で作り続ける(`opsim.live`)。デモ中に障害を起こす(`opsim.inject`)。`docs/live-operator.md`
 
@@ -36,13 +36,13 @@ uv run python -m opsim.emit --from 2026-12-10 --speed 600                    # �
 uv run python -m opsim.emit --dry-run data/generated/messages.jsonl --max    # Kafka なし。送るはずのメッセージを書く
 ```
 
-- 利用ファイルは `created_utc` の時刻に、受け口(`--inbox`、既定 `data/runtime/inbox`)の `usage/<装置>/` に置く。
+- 利用ファイルは `created_utc` の時刻に、inbox(`--inbox`、既定 `data/runtime/inbox`)の `usage/<装置>/` に置く。
   精算ファイルは利用日の翌日 02:00 UTC に `settlement/` に置く。隠した名前で書いてから付け替え、ファイルの時刻を
-  その時刻にする。拾って `op.usage.*` `op.settlement` に入れるのは受け取る側の集める係(`racopilot.collector`)。
+  その時刻にする。拾って `op.usage.*` `op.settlement` に入れるのは受け取る側の collector(`racopilot.collector`)。
 - チャージ(`op.recharge`、キー msisdn)とログ(`op.log`、キー ホスト名)は Kafka に流す。無ければトピックを作る
   (`--partitions`、既定3)。ヘッダ `line_no`(1始まり)。記録の時刻は出来事の時刻。
 - プロデューサは冪等(`enable.idempotence`、`acks=all`)。
-- `--dry-run` は Kafka に送らずメッセージを書く(1行: `{"topic","key","headers":{"line_no"},"value","event_time"}`)。ファイルは受け口に置く。
+- `--dry-run` は Kafka に送らずメッセージを書く(1行: `{"topic","key","headers":{"line_no"},"value","event_time"}`)。ファイルは inbox に置く。
 - `--topic-prefix` は試験用(ほかの人のトピックを汚さないため)。
 
 OCS の代役:
@@ -82,7 +82,7 @@ uv run python -m opsim.inject report --bootstrap localhost:9092                 
 uv run python -m opsim.live --flat-rate 20000 --workers 4 --population 1000000 --suffix a --duration 600 --no-state  # 本番の山の量
 ```
 
-中身、届け方(利用記録と精算はファイルで受け口に置く)、障害の種類、`eval.label` に書くものは `docs/live-operator.md`。
+中身、届け方(利用記録と精算はファイルで inbox に置く)、障害の種類、`eval.label` に書くものは `docs/live-operator.md`。
 悪い料金リリースの訓練(以前の `opsim.drill`)は `opsim.inject start tariff` に置き換えた。
 
 ## 何ができるか
@@ -143,8 +143,8 @@ uv run python -m opsim.live --flat-rate 20000 --workers 4 --population 1000000 -
 | `INC-GT-4` | partner_gap / `partner` | 12-11 01:11 から相手先 `AREX1` との同期が失敗し続ける。そのローミングは `rated_amount` が空で届き、15% は届かない。精算ファイルは相手先が見た件数と金額 | `UNRATED_USAGE` 265 件、届かない 43 件、精算の合わない行 9、取り漏れ 5,188.87 |
 | `INC-GT-5` | fraud_zero_rating_abuse / `fraud` | 12-10 02:07 から、`C-118` の8回線が zr-social を1回あたり数 GB 流す。5回線は zr-social を zero-rated にしていないタリフなのに 0 円 | 264 件(うち `INVALID_ZERO_RATING` 157)、取り漏れ 127,726.70 |
 
-- 印(`gt_incident_id`)が付くのは、届いた記録のうち間違っているもの: 1 は取りすぎの記録、3 はやり直しで増えた写し(元の記録には付かない)、4 は未課金の記録、5 は不正の記録。
-- 2 と、4 の「届かない記録」は印を付けようがないので、`ground_truth.json` に1件ずつ(または合計で)期待される額を持つ。
+- ラベル(`gt_incident_id`)が付くのは、届いた記録のうち間違っているもの: 1 は取りすぎの記録、3 はやり直しで増えた写し(元の記録には付かない)、4 は未課金の記録、5 は不正の記録。
+- 2 と、4 の「届かない記録」はラベルを付けようがないので、`ground_truth.json` に1件ずつ(または合計で)期待される額を持つ。
 - インシデントどうしは重ならないようにしてある(落とす装置とやり直す装置は、不正のサークルを受け持たないものから選ぶ。相手先の未課金はタリフの誤りより先に当てる)。
 - 精算の金額は、こちらが課金した記録はその額、未課金と届かない記録は正しい額で数える。だからインシデント1は精算には現れない。
 
@@ -193,7 +193,7 @@ complaints{by_incident{INC-GT-1|3|4: [complaint_id]}, prompt_injection[], double
 - 同じ種で同じバイト列、種を変えると変わる
 - 件数、書式の往復(csv と固定長)、参照表
 - ふだんのデータの性質(料金の再計算、残高の連続、先頭10日に材料がないこと、精算の一致)
-- インシデントごとに、材料があり、印と正解ファイルが合うこと。全量では 100 件以上
+- インシデントごとに、材料があり、ラベルと正解ファイルが合うこと。全量では 100 件以上
 - PDF から pypdf で料金表と条項が読めること
 - OCS の冪等、取り消し、巻き戻し、障害の注入、再起動後の状態
 - 通信会社の代わり(`test_live.py`): 連番と残高が続きになること、文書どおりの料金、1日の波、起こし直し、精算、障害9種類、料金の誤りと巻き戻し、何分で見つかったかの数え方、測定用の並べ方

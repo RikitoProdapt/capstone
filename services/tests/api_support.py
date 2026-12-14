@@ -1,6 +1,6 @@
-"""API のテストで共有する道具。実物で組む(PostgreSQL は `TEST_POSTGRES_URL` の先、分析用の置き場は ClickHouse、保管庫、検索、OCS の代役)。
+"""API のテストで共有するヘルパー。実物で組む(PostgreSQL は `TEST_POSTGRES_URL` の先、分析用のストアは ClickHouse、保管庫、検索、OCS の代役)。
 
-偽物にするのは LLM だけ(台本どおりに返す `FakeLLM`)。LLM に何を送ったかは `FakeLLM.requests` に残る。
+フェイクにするのは LLM だけ(スクリプトどおりに返す `FakeLLM`)。LLM に何を送ったかは `FakeLLM.requests` に残る。
 """
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ def iso(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-# --- LLM の偽物 ---
+# --- LLM のフェイク ---
 
 def text_block(text: str) -> SimpleNamespace:
     return SimpleNamespace(type="text", text=text)
@@ -78,7 +78,7 @@ def reply(*blocks: SimpleNamespace, stop: str | None = None) -> SimpleNamespace:
 
 
 def tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """最後の発言に入っている道具の結果(JSON を読んだもの)。"""
+    """最後の発言に入っているツールの結果(JSON を読んだもの)。"""
     out = []
     for block in to_plain(messages[-1]["content"]):
         if isinstance(block, dict) and block.get("type") == "tool_result":
@@ -87,7 +87,7 @@ def tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class FakeLLM:
-    """台本どおりに返す。台本の要素は、応答、例外、または messages を受けて応答を作る関数。"""
+    """スクリプトどおりに返す。スクリプトの要素は、応答、例外、または messages を受けて応答を作る関数。"""
     model = "gpt-6.1-sol"
 
     def __init__(self, script: list[Any]):
@@ -150,7 +150,7 @@ class Env:
         for note in self.listener.notifies(timeout=0, stop_after=None):
             try:
                 self.executor.run(note.payload)
-            except Exception:  # noqa: BLE001, S110 本物と同じく、失敗は置き場と監査記録に残り、続きは次の通知か再起動
+            except Exception:  # noqa: BLE001, S110 本物と同じく、失敗はストアと監査記録に残り、続きは次の通知か再起動
                 pass
 
     def sql(self, query: str, args: tuple = ()) -> list[dict[str, Any]]:
@@ -167,7 +167,7 @@ class Env:
         return float(self.ocs.get(f"/balances/{msisdn}").json()["balance"])
 
     def everything_stored(self) -> str:
-        """業務の置き場に残った文を全部つないだもの(平文が残っていないかを見るため)。"""
+        """業務のストアに残った文を全部つないだもの(平文が残っていないかを見るため)。"""
         parts = []
         for table in ("audit_log", "trace_span", "idempotency_key", "copilot_message", "copilot_session",
                       "llm_call", "adjustment", "adjustment_item"):

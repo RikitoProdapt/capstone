@@ -1,4 +1,4 @@
-"""分析用の置き場の口。ClickHouse の実装(clickhouse_store.py)がこれを満たす。
+"""分析用のストアのインターフェース。ClickHouse の実装(clickhouse_store.py)がこれを満たす。
 
 表と列は docs/contracts.md 5章の記録と同じ。挿入は ID で重複を除く。
 """

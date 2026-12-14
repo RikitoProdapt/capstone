@@ -1,4 +1,4 @@
-"""分析用の置き場(ClickHouse の実物)の試験。"""
+"""分析用のストア(ClickHouse の実物)の試験。"""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -21,8 +21,8 @@ def usage(i: int, start: datetime, **kw):
 
 def test_insert_dedupes(analytics):
     rows = [usage(i, T0 - timedelta(minutes=i)) for i in range(10)]
-    assert analytics.insert("usage", rows + rows[:3]) == 10                # 束の中の重複は送らない
-    analytics.insert("usage", rows)                                         # 読み直し: 置き場が畳む
+    assert analytics.insert("usage", rows + rows[:3]) == 10                # バッチの中の重複は送らない
+    analytics.insert("usage", rows)                                         # 読み直し: ストアが畳む
     assert analytics.count("usage") == 10
     assert analytics.latest_usage_time() == T0
 
@@ -104,7 +104,7 @@ def test_findings_are_latest_wins_and_resolved_ones_do_not_count(analytics):
     analytics.insert("finding", [revised])
     assert analytics.impact([scope])["amount_under"] == 3.0 and analytics.count("finding") == 2
 
-    # 1つの束の中に open → revised → resolved が順に入っていても、順不同でも、最後の状態になる
+    # 1つのバッチの中に open → revised → resolved が順に入っていても、順不同でも、最後の状態になる
     for order in ([0, 1, 2], [2, 0, 1]):
         seq = [_finding(f"G{order[0]}", "S3", "open", -1.0, 1), _finding(f"G{order[0]}", "S3", "revised", -4.0, 2),
                _finding(f"G{order[0]}", "S3", "resolved", None, 3)]

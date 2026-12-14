@@ -1,19 +1,19 @@
-"""集める係。受け取る側の受け口(SFTP の受け口に当たる場所)を見張り、届いたファイルを拾って、取り込みの入口に渡す。
+"""collector。受け取る側の inbox(SFTP の inbox に当たる場所)を見張り、届いたファイルを拾って、取り込みの入口に渡す。
 
-本物の通信会社では、中継の仕組みが利用記録のファイルを、相手先が精算のファイルを、受け取る側の受け口に置く
+本物の通信会社では、中継の仕組みが利用記録のファイルを、相手先が精算のファイルを、受け取る側の inbox に置く
 (`docs/contracts.md` 4章)。置く側は隠した名前(先頭が `.`)で書き終えてから、本当の名前に付け替える。
-この係は、付け替えの済んだ(完成した)ファイルだけを、届いた順(ファイルの時刻、名前)に拾う。
+collector は、付け替えの済んだ(完成した)ファイルだけを、届いた順(ファイルの時刻、名前)に拾う。
 
 - `USG_*.csv` → `op.usage.csv`、`USG_*.dat` → `op.usage.fw`(キーはファイル名)、`STL_*.csv` → `op.settlement`
   (キーは見出しの行の相手先)。1行が1メッセージ。ヘッダ `line_no`(1始まり)。
-- Kafka の記録の時刻は、ファイルの時刻(受け口に届いた時刻)。取り込みはこれを「届いた時刻」にする。
-- 送り終えた(ブローカーが受け取った)ファイルは、控えの場所の `<届いた日>/` に移す。送れなかったら移さず、
+- Kafka の記録の時刻は、ファイルの時刻(inbox に届いた時刻)。取り込みはこれを「届いた時刻」にする。
+- 送り終えた(ブローカーが受け取った)ファイルは、アーカイブの場所の `<届いた日>/` に移す。送れなかったら移さず、
   次の回にもう一度送る。送った後・移す前に落ちると、同じファイルをもう一度送る(取り込みと検査は、同じ record_id を
   再送として扱う)。
-- 名前の分からないファイルは、控えの場所の `rejected/` に移す(中身は送らない)。
-- 控えは `COLLECTOR_KEEP_DAYS` 日で消す。
+- 名前の分からないファイルは、アーカイブの場所の `rejected/` に移す(中身は送らない)。
+- アーカイブは `COLLECTOR_KEEP_DAYS` 日で消す。
 
-環境変数: KAFKA_BOOTSTRAP, COLLECTOR_INBOX(受け口), COLLECTOR_ARCHIVE(控え), COLLECTOR_POLL_SECONDS(1),
+環境変数: KAFKA_BOOTSTRAP, COLLECTOR_INBOX(inbox), COLLECTOR_ARCHIVE(アーカイブ), COLLECTOR_POLL_SECONDS(1),
 COLLECTOR_KEEP_DAYS(3)。
 """
 from __future__ import annotations
@@ -100,7 +100,7 @@ class KafkaOut:
 def _move(path: Path, dest_dir: Path) -> None:
     dest_dir.mkdir(parents=True, exist_ok=True)
     target = dest_dir / path.name
-    if target.exists():  # 同じ名前がまた届いた(送り直し)。前の控えを残し、番号を付けて置く
+    if target.exists():  # 同じ名前がまた届いた(送り直し)。前のアーカイブを残し、番号を付けて置く
         i = 1
         while (dest_dir / f"{path.name}.{i}").exists():
             i += 1
@@ -109,7 +109,7 @@ def _move(path: Path, dest_dir: Path) -> None:
 
 
 def collect_once(inbox: Path, archive: Path, out, limit: int = 1000) -> dict:
-    """1回の見回り。→ {files, lines, rejected, failed}"""
+    """1回のポーリング。→ {files, lines, rejected, failed}"""
     res = {"files": 0, "lines": 0, "rejected": 0, "failed": 0}
     for f in landed(inbox)[:limit]:
         try:
@@ -140,7 +140,7 @@ def collect_once(inbox: Path, archive: Path, out, limit: int = 1000) -> dict:
 
 
 def prune(archive: Path, keep_days: int, now: float | None = None) -> int:
-    """控えの日ごとの場所のうち、keep_days より古いものを消す。"""
+    """アーカイブの日ごとの場所のうち、keep_days より古いものを消す。"""
     cutoff = time.strftime("%Y%m%d", time.gmtime((now or time.time()) - keep_days * 86400))
     n = 0
     if not archive.exists():

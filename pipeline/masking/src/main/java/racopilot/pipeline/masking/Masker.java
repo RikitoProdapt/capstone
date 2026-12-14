@@ -152,7 +152,7 @@ public final class Masker {
     private static final int U = Pattern.UNICODE_CHARACTER_CLASS;
     private static final int UI = U | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
     private static final Pattern NON_DIGIT = Pattern.compile("\\D", U);
-    // 秘密。鍵の名前に前置き・後置きが付いていても拾う(client_secret、access_token、db_password)。
+    // 秘密。キーの名前に前置き・後置きが付いていても拾う(client_secret、access_token、db_password)。
     private static final Pattern SECRET = Pattern.compile(
             "([A-Za-z0-9_.-]*(?:api[_-]?key|password|passwd|pwd|secret|token|credential)[A-Za-z0-9_.-]*)"
                     + "\\s*[=:]\\s*(?!\\[REMOVED\\])(\"[^\"]*\"|\\S+)", UI);

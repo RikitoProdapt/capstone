@@ -28,7 +28,7 @@ EVENTS = (
     "adjustment_batch_executed", "adjustment_retry_requested", "reversal_approved", "reversal_rejected",
 )
 # 鎖の外に置く控え。この行数ごとに、先頭(いちばん新しい行)の seq とハッシュをアプリのログに出す。
-# 鎖だけでは、末尾の行をまとめて消されても気づけない。ログ(別の置き場に集める)に残った控えと
+# 鎖だけでは、末尾の行をまとめて消されても気づけない。ログ(別のストアに集める)に残った控えと
 # `verify_chain(anchor_seq, anchor_hash)` を突き合わせると分かる。控えの間隔より新しい分の末尾の削除は分からない。
 ANCHOR_EVERY = max(1, int(os.environ.get("AUDIT_ANCHOR_EVERY", "50")))
 anchor_log = logging.getLogger("racopilot.audit.anchor")

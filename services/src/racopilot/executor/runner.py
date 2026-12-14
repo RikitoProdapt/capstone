@@ -4,13 +4,13 @@
   途中で落ちてやり直しても、OCS は同じキーに同じ結果を返し、2回足されない。
 - 1バッチ分の結果をまとめて確定する。落ちたら、確定していない分は次の起動で同じキーで送り直す。
 - 全部終わったら executed にし、OCS の結果と1件ずつ突き合わせて reconciled にする。インシデントも更新する。
-- 平文(MSISDN)は保管庫から受け取って OCS に渡すだけで、置き場、監査記録、ログ、例外の文には書かない。
+- 平文(MSISDN)は保管庫から受け取って OCS に渡すだけで、ストア、監査記録、ログ、例外の文には書かない。
 - OCS が断った(4xx)とき:
   - 補償の1件 → その対象だけ failed。ほかは進める。失敗が残ると突き合わせは通らず、executed のまま
     `_attention`(人の確認待ち)になる。そこからは、やり直し(`adjust.retry`)か、実行できた分の取り消し。
   - 料金の巻き戻し・精算の保留(まだ何も実行していない)→ 是正を failed にして終わる。
 - 人の確認待ち(`_attention`)の是正は、再起動しても自動では触らない(同じ突き合わせを繰り返して監査記録を増やさない)。
-- 1つの是正の失敗で、輪(`listen_forever`、`resume_all`)を止めない。
+- 1つの是正の失敗で、ループ(`listen_forever`、`resume_all`)を止めない。
 """
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ class Executor:
         self._ocs = ocs
         self._tracer = tracer
 
-    # --- 入口 ---
+    # --- エントリポイント ---
 
     def run(self, adjustment_id: str) -> str:
         """いまの状態から進められるところまで進める。何度呼んでもよい。返り値は終わったときの状態。"""
@@ -93,7 +93,7 @@ class Executor:
         return out
 
     def listen_forever(self, stop: Callable[[], bool] = lambda: False) -> None:
-        """承認の通知(NOTIFY)を待って実行する。別プロセスで動かすときの入口。"""
+        """承認の通知(NOTIFY)を待って実行する。別プロセスで動かすときのエントリポイント。"""
         self.resume_all()
         with psycopg.connect(self._dsn, autocommit=True) as conn:
             conn.execute(f"LISTEN {adjust.NOTIFY_CHANNEL}")
@@ -101,7 +101,7 @@ class Executor:
                 for note in conn.notifies(timeout=5.0, stop_after=1):
                     try:
                         self.run(note.payload)
-                    except Exception as exc:  # noqa: BLE001 輪は止めない
+                    except Exception as exc:  # noqa: BLE001 ループは止めない
                         log.warning("是正の実行を中断した。次の通知か再起動で続きから進む: %s %s",
                                     note.payload, type(exc).__name__)
 
@@ -354,7 +354,7 @@ class Executor:
             conn.execute("UPDATE adjustment SET reconciliation=%s, updated_at=now() WHERE adjustment_id=%s",
                          (Jsonb(report), adjustment_id))
             if not clean:
-                # 人が見る。reconciled にはしない。確認待ちの印を付け、再起動のたびに同じ突き合わせを繰り返さない
+                # 人が見る。reconciled にはしない。確認待ちのマーカーを付け、再起動のたびに同じ突き合わせを繰り返さない
                 marked = dict(adj["params"] or {})
                 marked["_attention"] = True
                 conn.execute("UPDATE adjustment SET params=%s WHERE adjustment_id=%s", (Jsonb(marked), adjustment_id))

@@ -1,6 +1,6 @@
 package racopilot.pipeline.intake;
 
-/** ファイルの文脈の置き場。Flink ではキーごとの状態、単体テストではメモリ。 */
+/** ファイルの文脈のストア。Flink ではキーごとの状態、単体テストではメモリ。 */
 public interface FileCtxStore {
     FileCtx get() throws Exception;
 

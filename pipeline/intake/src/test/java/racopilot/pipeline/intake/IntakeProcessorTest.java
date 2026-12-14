@@ -224,7 +224,7 @@ class IntakeProcessorTest {
     @Test
     void typedLogAttributesAreMaskedByKeyAndTheirValuesRemovedFromTheMessage() {
         String base = "2026-12-11T10:00:01Z host=ocs-chg-01.del.opnet.example ip=10.20.1.10 level=WARN comp=charging ";
-        // セル ID は自由文の規則に掛からない。鍵の名前でトークンにし、本文の同じ値も置き換える。
+        // セル ID は自由文の規則に掛からない。キーの名前でトークンにし、本文の同じ値も置き換える。
         JsonNode cell = Json.parseOrNull(p.process(Topics.OP_LOG, "h", null, base
                 + "event=CELL_LOOKUP_MISS cell=MH-MUM-04512 msg=\"cell MH-MUM-04512 not found in site table\"",
                 FileCtxStore.NONE, NOW).get(0).value);
@@ -321,7 +321,7 @@ class IntakeProcessorTest {
                 "eyJhbGciOiJIUzI1NiJ9", "rt-555"}) {
             assertFalse(r.value.contains(clear), clear);
         }
-        // 属性の鍵に付いた名前でも消す
+        // 属性のキーに付いた名前でも消す
         OutRecord a = logOut("event=VAULT client_secret=abc123XYZ oauth_token=tok-1 msg=\"x\"");
         assertFalse(a.value.contains("abc123XYZ"));
         assertFalse(a.value.contains("tok-1"));

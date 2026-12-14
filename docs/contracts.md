@@ -1,6 +1,6 @@
-# 部品どうしの取り決め
+# コンポーネントどうしの取り決め
 
-この文書は、部品の境目で受け渡すものを決める。実装はこの文書に従う。変えるときは、先にこの文書を直す。
+この文書は、コンポーネントの境目で受け渡すものを決める。実装はこの文書に従う。変えるときは、先にこの文書を直す。
 
 ## 1. 全体
 
@@ -8,7 +8,7 @@
 事業者側(代役: simulator/)
   ├─ Kafka op.*  ……… 平文。事業者の持ち物
   ├─ landing/ ………… 平文のファイル(加入者台帳、苦情、タリフ PDF、参照表)
-  └─ OCS の代役 ……… 残高、料金設定、補償の受け口
+  └─ OCS の代役 ……… 残高、料金設定、補償の API
 
 平文を扱う場所(clear zone)
   ├─ pipeline/intake(Flink) …… op.* → マスク → ra.*
@@ -19,8 +19,8 @@
 マスク済みだけが流れる場所
   ├─ Kafka ra.*
   ├─ pipeline/checks(Flink) …… 到着時の検査 → ra.finding、ra.alarm
-  ├─ racopilot.loader …………… ra.* → 分析用の置き場
-  ├─ racopilot.degree ………… 程度側のキャッシュの見回りと、表(問い合わせの時に作る)
+  ├─ racopilot.loader …………… ra.* → 分析用のストア
+  ├─ racopilot.degree ………… 程度側のキャッシュのリフレッシュと、表(問い合わせの時に作る)
   ├─ racopilot.detector ………… アラームをまとめる、影響
   ├─ racopilot.api ……………… 画面と copilot の API
   └─ console/ ………………… 画面
@@ -94,11 +94,11 @@ h(domain, value) = BASE32( HMAC_SHA256(key, domain + 0x1F + value) ) の先頭12
 
 本物の通信会社に合わせる。
 
-- **利用記録と精算はファイルで届く。** 中継の仕組み(利用記録)と相手先(精算)が、受け取る側の受け口(SFTP の受け口に
+- **利用記録と精算はファイルで届く。** 中継の仕組み(利用記録)と相手先(精算)が、受け取る側の inbox(SFTP の inbox に
   当たる場所。この構成では `data/runtime/inbox/`)にファイルを置く。置き方は、隠した名前(`.<名前>.part`)で書き終えて
   から本当の名前に付け替える。付け替えた時が届いた時で、ファイルの時刻(mtime)がその時刻になる。
   場所は `usage/<装置>/USG_….csv|.dat` と `settlement/STL_<相手先>_<利用日>.csv`。
-- **受け取る側の集める係**(`racopilot.collector`、平文の区画)が、完成したファイルを届いた順(ファイルの時刻、名前)に
+- **受け取る側の collector**(`racopilot.collector`、平文のゾーン)が、完成したファイルを届いた順(ファイルの時刻、名前)に
   拾い、1行ずつ `op.usage.csv` `op.usage.fw` `op.settlement` に入れる。Kafka の記録の時刻はファイルの時刻。送り終えた
   ファイルは控え(`data/runtime/collected/<届いた日>/`、3日で消す)に移す。名前の分からないファイルは控えの `rejected/`。
 - **チャージとログは1件ずつ流れてくる。** チャージの仕組みと各装置が、`op.recharge` `op.log` に直接流す。
@@ -107,7 +107,7 @@ h(domain, value) = BASE32( HMAC_SHA256(key, domain + 0x1F + value) ) の先頭12
 
 ### 4.1 Kafka `op.*`
 
-値は1行の文字列。ヘッダ `line_no`(1始まり)。利用記録と精算は集める係が書き、キーは、利用記録はファイル名
+値は1行の文字列。ヘッダ `line_no`(1始まり)。利用記録と精算は collector が書き、キーは、利用記録はファイル名
 (ファイルの中の順序を保つため)、精算は相手先。チャージは msisdn、ログはホスト名。Kafka の記録の時刻は届いた時刻
 (ファイルはファイルの時刻、チャージとログは出来事の時刻)。
 
@@ -202,7 +202,7 @@ partner_id(null 可), ne_token, source_file, file_seq, line_no, format("csv"|"fw
 `source, source_file, line_no, reason, arrived_at`。行の中身は載せない。
 
 **`eval.label`** 評価だけが読む。検知の側は読まない。2種類の書き手がいる。
-- 取り込み(キー `record_id`): `record_id, gt_incident_id`。印の付いた記録1件ごと。
+- 取り込み(キー `record_id`): `record_id, gt_incident_id`。ラベルの付いた記録1件ごと。
 - 通信会社の代わり `opsim.live`(キーは障害の ID かファイル名): `injection_id, event("start"|"stop"|"file"), …`。
   起こした障害、止めた障害、その障害が当たったファイル(`docs/live-operator.md`)。
 
@@ -253,21 +253,21 @@ first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 
 程度側は、確定側(1件で白黒がつくもの)で拾えないものだけを見る。1件では言い切れず、量や届き方の変化としてしか
 現れないもの(「ある装置の data の記録が 9 割減った」など)。アラームは自動では作らない。表を、人か見張りの
-エージェントが問い合わせて見る(`GET /degree/tables`、copilot の道具 `get_degree_tables`。同じものを読む)。
+エージェントが問い合わせて見る(`GET /degree/tables`、copilot のツール `get_degree_tables`。同じものを読む)。
 
 **持ち方(ClickHouse)**
 - 生の記録(`usage` など)を持つ。調査で、どの切り口・どの幅でも引ける。起きた時刻を持つ記録は「起きた時刻, ID」で並べる。
-- 利用の記録は、計算結果のキャッシュ `usage_bucket` も持つ(`racopilot.degree.cache`)。鍵は (起きた時刻の区切り,
+- 利用の記録は、計算結果のキャッシュ `usage_bucket` も持つ(`racopilot.degree.cache`)。キーは (起きた時刻の区切り,
   届いた時刻の区切り, 軸, 軸の値)。区切りの幅は `BUCKET_SECONDS`(いまは 60 秒)。比べる幅ではなく、持ち方の細かさ。
   幅は問い合わせる側が決める。区切りの幅を変えたら、キャッシュを全部作り直す(`rebuild_all`)。
 - キャッシュは区切りごとに、生の記録のその範囲を、同じ ID を1件に畳んで(`FINAL`)数え直し、置き換える。足し込みは
   しない。同じ ID は同じ記録の再送で、起きた時刻も同じ(5.1)なので、必ず同じ区切りで1件に畳まれる。版は作り直しを
-  始めた時刻で、新しい版が残る。数え直して無くなった鍵は「消した」印で置き換える。読む側は `FINAL` で読む。
-- どの区切りを作り直すか: 見回り(`python -m racopilot.degree.refresh`、取り込みとは別のプロセス)が、生の記録の
-  `loaded_at`(置き場に入った時刻)が前回の見回りより後の行の区切りを作り直す。入れ直した行も入った時刻は新しいので
-  拾える。見回りの間隔(`DEGREE_REFRESH_SECONDS`)は、キャッシュがどれだけ遅れて新しくなってよいかの値で、検知の線
+  始めた時刻で、新しい版が残る。数え直して無くなったキーは「消した」マーカーで置き換える。読む側は `FINAL` で読む。
+- どの区切りを作り直すか: リフレッシュ(`python -m racopilot.degree.refresh`、取り込みとは別のプロセス)が、生の記録の
+  `loaded_at`(ストアに入った時刻)が前回のリフレッシュより後の行の区切りを作り直す。入れ直した行も入った時刻は新しいので
+  拾える。リフレッシュの間隔(`DEGREE_REFRESH_SECONDS`)は、キャッシュがどれだけ遅れて新しくなってよいかの値で、検知の線
   ではない。
-- 冪等: 届け方は「少なくとも1回」でよい(事業者の再送、取り込みの係の再起動、Kafka の流し直し)。書き込みは鍵で
+- 冪等: 届け方は「少なくとも1回」でよい(事業者の再送、loader の再起動、Kafka の流し直し)。書き込みはキーで
   置き換えるだけ。キャッシュはいつでも生の記録から作り直せる(照合は `check_against_raw`)。ClickHouse の書き込みで
   動く集計(Incremental Materialized View)は使わない(同じ記録が別のかたまりで2回入ると、二重に足すため)。
 - キャッシュが持つ値: 件数、利用量、届くまでの時間の合計、加入者の数(`uniq` の概算)。課金額と未課金の割合は
@@ -279,7 +279,7 @@ first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
   (`day` = 前の日、`week` = 前の週の同じ曜日)、並べる基準 `rank_by`、絞り込み、件数。
 - いま: `[end − width, end)` に起きた分のうち、`as_of` までに届いていた分。
 - 過去: 同じ幅を比べ方の周期の k 倍だけ前にずらした分のうち、`as_of − k × 周期` までに届いていた分。「その時点で
-  分かっていたこと」どうしで比べる(ふだん遅れて届く装置を、いまだけ 0 として比べない)。過去の回数は、置き場に
+  分かっていたこと」どうしで比べる(ふだん遅れて届く装置を、いまだけ 0 として比べない)。過去の回数は、ストアに
   ある一番古いデータまでの全部。幅が周期より長い比べ方は使わない。
 - 見るものと軸:
 
@@ -308,11 +308,11 @@ first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 - **検知までの時間**: `incident.first_arrival_at`(finding が指す記録のうち最も早く届いたものの `arrived_at`)から `incident.opened_at`(最初のアラームを検知した時刻)まで。
 - **検知を呼ぶとき**: loader が届いている分を取り込み終えたとき(たまった分を取り込んでいる途中では呼ばない)。
 
-## 6. 置き場
+## 6. ストア
 
-- 業務の置き場: `store/postgres/schema.sql`
+- 業務のストア: `store/postgres/schema.sql`
 - 保管庫: `store/postgres/vault.sql`
-- 分析用の置き場: `store/analytics/clickhouse.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。程度側のキャッシュ `usage_bucket` もここに置く(5.2)。
+- 分析用のストア: `store/analytics/clickhouse.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。程度側のキャッシュ `usage_bucket` もここに置く(5.2)。
 
 ## 7. 役割と権限
 
@@ -329,7 +329,7 @@ first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 
 - 提案した本人は承認できない。
 - 一括の補償と料金の巻き戻しは、`approver_ops` と `approver_finance` の2人が要る。
-- 役割を外したら、開いているセッションも次のリクエストから拒否する(リクエストごとに業務の置き場で確かめる)。
+- 役割を外したら、開いているセッションも次のリクエストから拒否する(リクエストごとに業務のストアで確かめる)。
 - 拒否はすべて監査記録に残す。
 
 ## 8. API(`racopilot.api`)

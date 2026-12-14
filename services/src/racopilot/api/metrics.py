@@ -1,4 +1,4 @@
-"""運用の指標。GET /ops/metrics の中身。すべて業務の置き場の表から、その場で数える。
+"""運用の指標。GET /ops/metrics の中身。すべて業務のストアの表から、その場で数える。
 
 - 遅れ: pipeline_progress(loader と detector が書く)
 - エラー率: API は trace_span の入口の足跡、LLM は llm_call、取り込みは pipeline_progress

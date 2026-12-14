@@ -1,6 +1,6 @@
-"""ほかの部品(検索、保管庫)との境目。API と copilot はこの口だけを使う。
+"""ほかのコンポーネント(検索、保管庫)との境目。API と copilot はこのインターフェースだけを使う。
 
-実物は `racopilot.search`(`HybridSearch`)と `racopilot.vault`(`Vault`)。ここには、口の形と、利用者の権限で
+実物は `racopilot.search`(`HybridSearch`)と `racopilot.vault`(`Vault`)。ここには、インターフェースの形と、利用者の権限で
 検索を呼ぶ関数だけを置く(検索そのものは1つだけ。ここに別の検索は持たない)。
 """
 from __future__ import annotations
@@ -30,10 +30,10 @@ class VaultPort(Protocol):
 def search_for(principal: Principal, port: SearchPort, pool, query: str, *, kinds: list[str] | None = None,
                plan: str | None = None, circle: str | None = None, date_from: date | None = None,
                date_to: date | None = None, limit: int = 10) -> dict[str, Any]:
-    """利用者の権限で検索する。API と copilot の道具の両方がここを通る。
+    """利用者の権限で検索する。API と copilot のツールの両方がここを通る。
 
-    - 不正調査のメモ(restricted)を見られるのは fraud_investigator だけ。検索の部品に渡す旗に加えて、
-      返ってきた結果も業務の置き場でもう一度確かめて落とす(検索の索引が古くても漏らさないため)。
+    - 不正調査のメモ(restricted)を見られるのは fraud_investigator だけ。検索のコンポーネントに渡す旗に加えて、
+      返ってきた結果も業務のストアでもう一度確かめて落とす(検索の索引が古くても漏らさないため)。
     - 担当の circle がある役割(care_agent)には、タリフの条項と、自分の circle の苦情だけを返す。
     """
     enforce(principal, "search.read")
@@ -55,7 +55,7 @@ def search_for(principal: Principal, port: SearchPort, pool, query: str, *, kind
     for r in results:
         fact = facts.get(r.get("doc_id"))
         if fact is None:
-            continue                                     # 置き場に無い文書は出さない
+            continue                                     # ストアに無い文書は出さない
         if not may_see_restricted and (fact["restricted"] or fact["kind"] == "fraud_note"):
             continue
         if bound and (fact["kind"] not in ("tariff_clause", "complaint")

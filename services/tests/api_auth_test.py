@@ -122,7 +122,7 @@ def test_api_negative_fraud_notes_hidden_from_lists_details_and_search(env):
 
 
 def test_api_search_drops_restricted_results_even_if_the_index_returns_them(env):
-    """検索の索引が古くて restricted の文書を返してきても、置き場で確かめ直して落とす。"""
+    """検索の索引が古くて restricted の文書を返してきても、ストアで確かめ直して落とす。"""
     class StaleIndex:
         def search(self, query, **kw):
             return {"mode": "hybrid", "results": [
@@ -180,7 +180,7 @@ def test_api_negative_unmask_needs_entitlement_and_is_audited(env):
     assert r.headers["cache-control"] == "no-store"
     ok = env.audit("unmask", "allowed", "care07u")
     assert len(ok) == 1 and ok[0]["object_id"] == S7A and "callback" in ok[0]["detail"]["reason"]
-    # 同じキーでもう一度呼んでも、置き場に残した応答は使わない。解除のたびに監査記録が増える
+    # 同じキーでもう一度呼んでも、ストアに残した応答は使わない。解除のたびに監査記録が増える
     assert env.post("care07u", "/unmask", body, key="key-unmask-0001").status_code == 200
     assert len(env.audit("unmask", "allowed", "care07u")) == 2
     assert env.sql("SELECT response FROM idempotency_key WHERE key = 'key-unmask-0001'")[0]["response"] is None

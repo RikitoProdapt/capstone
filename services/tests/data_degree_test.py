@@ -1,4 +1,4 @@
-"""程度側の表の試験。置き場は実物の ClickHouse。
+"""程度側の表の試験。ストアは実物の ClickHouse。
 
 3週間、4台の装置が15分ごとにファイルを閉じる。NE3 はふだんから 40 分遅れて届く。NE2 は最後の日の 9:00 に止まる。
 """
@@ -98,7 +98,7 @@ def _cached(client) -> list[tuple]:
 
 def test_cache_counts_each_record_once_however_often_it_arrives(analytics):
     """同じ記録を入れ直しても、順を変えても、別のファイル名で再送しても、Kafka を流し直しても、キャッシュは生の記録を
-    1回ずつ数えた値になる。置き場が裏でまとめ直す前(merge を止めた状態)でも同じ。"""
+    1回ずつ数えた値になる。ストアが裏でまとめ直す前(merge を止めた状態)でも同じ。"""
     rng = random.Random(1)
     client = analytics._client
     client.command("SYSTEM STOP MERGES usage")
@@ -108,7 +108,7 @@ def test_cache_counts_each_record_once_however_often_it_arrives(analytics):
     analytics.insert("usage", first)
     cache.refresh(client)
     once = _cached(client)
-    analytics.insert("usage", list(reversed(first)))                   # 取り込みの係の読み直し(順も違う)
+    analytics.insert("usage", list(reversed(first)))                   # loader の読み直し(順も違う)
     cache.refresh(client)
     assert _cached(client) == once
     resent = [dict(r, source_file="NE0_b", arrived_at=r["arrived_at"] + timedelta(minutes=5)) for r in first[:2]]
@@ -124,7 +124,7 @@ def test_cache_counts_each_record_once_however_often_it_arrives(analytics):
 
 
 def test_refresh_rebuilds_only_the_buckets_that_received_rows(analytics, monkeypatch):
-    """見回りは、前回より後に置き場に入った行の区切りだけを作り直す。遅れて届いた古い時刻の記録の区切りも拾う。"""
+    """リフレッシュは、前回より後にストアに入った行の区切りだけを作り直す。遅れて届いた古い時刻の記録の区切りも拾う。"""
     monkeypatch.setattr(cache, "OVERLAP", timedelta(0))
     rng = random.Random(2)
     client = analytics._client
@@ -225,13 +225,13 @@ def test_d6_slow_decline_shows_on_daily_width(analytics):
     out = analytics.degree_tables(end=end, width=timedelta(days=1), watch="usage", measure="records", axis="ne_token")
     row = _rows(out, "records", "ne_token")[0]
     assert out["bases"] == ["day", "week"] and row["now"] == 72
-    # 過去は、置き場にある一番古いデータまでの3週(4週前の同じ日は、その日の 10:00 からしかないので入らない)
+    # 過去は、ストアにある一番古いデータまでの3週(4週前の同じ日は、その日の 10:00 からしかないので入らない)
     assert sorted(row["week"]["past"]) == [79.0, 86.0, 93.0]
     assert row["week"]["pct"] == 0 and row["week"]["z"] < 0
 
 
 def test_d8_a_file_arriving_after_the_hour_was_judged_changes_that_hour(analytics):
-    """D8: ある1時間を見た後で、その1時間のファイルが届く。キャッシュは見回りでその区切りを数え直し、表は問い合わせの
+    """D8: ある1時間を見た後で、その1時間のファイルが届く。キャッシュはリフレッシュでその区切りを数え直し、表は問い合わせの
     たびに作るので、同じ1時間をもう一度見ると、届いた分が入っている。"""
     rng = random.Random(5)
     t = LAST + timedelta(hours=9)

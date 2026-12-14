@@ -5,7 +5,7 @@ import org.apache.flink.configuration.Configuration;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 
 /**
- * 実行環境を作る。チェックポイント、状態の置き場、再起動の方針をここで決める。
+ * 実行環境を作る。チェックポイント、状態のストレージ、再起動の方針をここで決める。
  */
 public final class EnvFactory {
     private EnvFactory() {}

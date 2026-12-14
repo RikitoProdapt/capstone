@@ -12,7 +12,7 @@ public class JobSettings implements Serializable {
 
     public String kafkaBootstrap = "localhost:9092";
     public int parallelism = 1;
-    /** チェックポイントの置き場(URI かパス)。ジョブ名のサブディレクトリを切る。 */
+    /** チェックポイントのストレージ(URI かパス)。ジョブ名のサブディレクトリを切る。 */
     public String checkpointDir = "data/runtime/flink/checkpoints";
     public long checkpointIntervalMs = 10_000L;
     /** rocksdb か hashmap。 */

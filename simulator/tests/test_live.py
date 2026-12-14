@@ -1,6 +1,6 @@
 """ずっと動く送り手(opsim.live)と、障害の指示(opsim.inject)。
 
-時計は偽物を使い、Kafka の代わりにメッセージを、受け口の代わりにファイルを手元に貯める。
+時計はフェイクを使い、Kafka の代わりにメッセージを、inbox の代わりにファイルを手元に貯める。
 確かめるのは送ったメッセージと置いたファイルだけ。
 """
 
@@ -46,7 +46,7 @@ class Clock:
 
 
 class Run:
-    """送り手1つと、送ったものを読み戻す道具。"""
+    """送り手1つと、送ったものを読み戻すヘルパー。"""
 
     def __init__(self, small, tmp_path, ocs=None, state=True, **kw):
         self.small = small
@@ -85,7 +85,7 @@ class Run:
     # ---- 読み戻し
 
     def files(self) -> list[dict]:
-        """受け口に置いた利用ファイル。arrived は置いた時刻(ファイルの時刻)。"""
+        """inbox に置いた利用ファイル。arrived は置いた時刻(ファイルの時刻)。"""
         out = []
         names = set()
         for it in self.inbox.items:
@@ -465,7 +465,7 @@ def test_max_batch_with_population_and_suffix(small, tmp_path):
 
 
 def test_cli_stop_places_open_files_and_saves_state(small, tmp_path, capsys):
-    """止める時は、開いているファイル(区切りが終わっていないもの)も閉じて受け口に置く。"""
+    """止める時は、開いているファイル(区切りが終わっていないもの)も閉じて inbox に置く。"""
     from opsim.live import main
 
     inbox, state = tmp_path / "inbox", tmp_path / "state"

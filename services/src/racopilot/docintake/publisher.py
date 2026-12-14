@@ -1,4 +1,4 @@
-"""Kafka に出す口。テストでは `ListPublisher` を差し込む(Kafka なしで動かすため)。"""
+"""Kafka に出すインターフェース。テストでは `ListPublisher` を差し込む(Kafka なしで動かすため)。"""
 from __future__ import annotations
 
 import json

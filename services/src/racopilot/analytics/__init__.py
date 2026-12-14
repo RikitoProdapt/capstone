@@ -1,4 +1,4 @@
-"""分析用の置き場(ClickHouse)。`open_store("clickhouse://user:pass@host:8123/ra")` で開く。"""
+"""分析用のストア(ClickHouse)。`open_store("clickhouse://user:pass@host:8123/ra")` で開く。"""
 from __future__ import annotations
 
 from .base import SLICE_COLUMNS, TABLES, AnalyticsStore, Row, Scope

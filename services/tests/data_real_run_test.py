@@ -75,7 +75,7 @@ def test_real_stream_gives_one_open_incident_per_cause(analytics, pg_dsn, capsys
     expected = expected_places(truth, element_tokens(messages))
     assert len(truth["incidents"]) == 5 and len(expected) == 6
 
-    # loader と同じ進め方: 束ごとに取り込み(程度側の部品も束の中で作り直す)、「まとめる」は `Detection` がまとめて呼ぶ
+    # loader と同じ進め方: バッチごとに取り込み(程度側の部品もバッチの中で作り直す)、「まとめる」は `Detection` がまとめて呼ぶ
     detection = Detection(analytics, pg_dsn, default_hook())
     started = time.perf_counter()
     for i in range(0, len(messages), BATCH):
@@ -155,7 +155,7 @@ def test_real_stream_gives_one_open_incident_per_cause(analytics, pg_dsn, capsys
             for item in cause["evidence"]:
                 assert len(item["alarm_ids"]) == min(5, item["alarm_count"]) and "e+" not in item["text"]
     assert max(i["alarm_count"] for c in matched["INC-GT-4"]["causes"] for i in c["evidence"]) == 273
-    # 程度側のキャッシュ: 見回りで作った結果は、生の記録を1回ずつ数えた値と同じ
+    # 程度側のキャッシュ: リフレッシュで作った結果は、生の記録を1回ずつ数えた値と同じ
     cache.refresh(analytics._client)
     span = analytics._client.query("SELECT min(start_time), max(start_time) FROM usage FINAL").result_rows[0]
     start = span[0].replace(tzinfo=timezone.utc).replace(second=0, microsecond=0)

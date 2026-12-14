@@ -1,6 +1,6 @@
 """インシデントの影響。LLM なしで出す。
 
-- アラームの control・場所・時間帯の finding を、分析用の置き場で数え直す(`AnalyticsStore.impact`)。
+- アラームの control・場所・時間帯の finding を、分析用のストアで数え直す(`AnalyticsStore.impact`)。
   加入者数は実数、金額は finding の delta の合計(正は取りすぎ、負は取り漏れ)。
 - 届いていない記録の分は数えられないので、見積もりとして足し、`estimated: true` を付ける。
   - 相手先の分: 精算の行の差額のうち、記録1件ずつの finding で説明がつかない分(`lines_of`)。
@@ -165,7 +165,7 @@ def incident_impact(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any
             before = min(aware(f["event_time"]) for f in lost).replace(minute=0, second=0, microsecond=0)
             losses = losses_of(lost, store.ne_rates([f["ne_token"] for f in lost], before - REFERENCE, before))
         source = "findings"
-    else:   # 分析用の置き場が無いとき: アラームに載っている数を足す(加入者数は概数。重なりも二重も除けない)
+    else:   # 分析用のストアが無いとき: アラームに載っている数を足す(加入者数は概数。重なりも二重も除けない)
         measured = {"subscribers": sum(int(a["subscribers"] or 0) for a in alarms),
                     "amount_over": round(sum(float(a["amount_over"] or 0) for a in alarms), 2),
                     "amount_under": round(sum(float(a["amount_under"] or 0) for a in alarms), 2),

@@ -57,7 +57,7 @@ def vault_server(env):
 
 
 def _use(env, client: VaultClient) -> None:
-    env.app.state.deps.vault = client       # API からは、HTTP の口だけが見える
+    env.app.state.deps.vault = client       # API からは、HTTP API だけが見える
 
 
 def test_api_vault_unmask_through_the_vault_service(env, vault_server, caplog):
@@ -81,7 +81,7 @@ def test_api_vault_unmask_through_the_vault_service(env, vault_server, caplog):
 
     unknown = MASKER.msisdn("9820099999")
     assert env.post("fraud1", "/unmask", {"token": unknown, "reason": "fraud case review"}).status_code == 404
-    # 平文は、応答の本文のほかには残らない(置き場にも、ログにも)
+    # 平文は、応答の本文のほかには残らない(ストアにも、ログにも)
     assert MSISDN_7A not in env.everything_stored()
     assert MSISDN_7A not in caplog.text and SERVICE_TOKEN not in caplog.text
 

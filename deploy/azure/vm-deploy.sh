@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # VM の上で動く側。deploy.sh が run.sh(Managed Run Command)で vmuser として流す。手で VM の上で流してもよい。
 #
-#   vm-deploy.sh <コミット> [compose の部品 …(既定 全部)]
+#   vm-deploy.sh <コミット> [compose のコンポーネント …(既定 全部)]
 #
 # - コードは GitHub から取る。VM の ~/.ssh/github_deploy は、このリポジトリを読むだけの deploy key。
 #   取ってきた枝は ~/capstone-v2.git(bare)に置き、指定したコミットの中身だけを ~/capstone-v2 に出す。
 # - ~/capstone-v2 は毎回作り直す(消したファイルが残らないように)。git に入らない物
 #   (.secrets、data/generated、data/landing、data/runtime)は前の版から引き継ぐ。前の版は ~/capstone-v2.old に1つだけ残す。
-# - 載せたコミットは ~/capstone-v2/DEPLOYED_COMMIT に書く。
-# - 置き場・Kafka・PostgreSQL のデータ(Docker の volume)は消さない。消すのは別の操作で、本人の許可が要る。
-# - docker compose の出力は ~/deploy.log に残し、最後に部品の状態だけを出す(run-command が返す出力は短い)。
+# - デプロイしたコミットは ~/capstone-v2/DEPLOYED_COMMIT に書く。
+# - ストア・Kafka・PostgreSQL のデータ(Docker の volume)は消さない。消すのは別の操作で、本人の許可が要る。
+# - docker compose の出力は ~/deploy.log に残し、最後にコンポーネントの状態だけを出す(run-command が返す出力は短い)。
 set -euo pipefail
 
 SHA=${1:?コミットを渡す}
@@ -18,9 +18,9 @@ REPO=git@github.com:RikitoProdapt/capstone.git
 export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/github_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 
 cd ~
-# 載せ直しは同時に1つだけ(run.sh は並べて流せるので、ほかのスレッドの載せ直しと場所の入れ替えがぶつからないように)
+# 再デプロイは同時に1つだけ(run.sh は並べて流せるので、ほかのスレッドの再デプロイと場所の入れ替えがぶつからないように)
 exec 9> ~/.deploy.lock
-if ! flock -w 1800 9; then echo "ほかの載せ直しが30分たっても終わらない。あとでやり直す。" >&2; exit 1; fi
+if ! flock -w 1800 9; then echo "ほかの再デプロイが30分たっても終わらない。あとでやり直す。" >&2; exit 1; fi
 [ -d capstone-v2.git ] || git init -q --bare capstone-v2.git
 git --git-dir=capstone-v2.git fetch -q --prune "$REPO" '+refs/heads/*:refs/heads/*'
 if ! git --git-dir=capstone-v2.git cat-file -e "$SHA^{commit}" 2>/dev/null; then
@@ -53,13 +53,13 @@ echo "$SHA" > capstone-v2/DEPLOYED_COMMIT
 
 cd capstone-v2
 bash deploy/secrets.sh     # 足りない鍵だけを作る(ある鍵は作り直さない)。要る鍵が増えた時のため、毎回流す
-export KEY_VAULT_URL=https://example-kv.vault.azure.net   # 外部のサービスの鍵の置き場(README.md)
+export KEY_VAULT_URL=https://example-kv.vault.azure.net   # 外部のサービスの鍵のストア(README.md)
 C="docker compose -f deploy/compose.yaml"
-# コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次に載せる時に移せない)
+# コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次にデプロイする時に移せない)
 mkdir -p data/runtime/live data/runtime/inbox data/runtime/collected
-# 作るのは、1回流す部品(profile jobs: seed、docintake、emit)と通信会社の代わり(profile live)のイメージも含めて全部。
+# 作るのは、1回流すコンポーネント(profile jobs: seed、docintake、emit)と通信会社の代わり(profile live)のイメージも含めて全部。
 # 含めないと、それらだけ古いコードのまま残る。
-# 起こすのは、ふだんの部品と、live は一度起こしたもの(状態 data/runtime/live が残っているもの)だけ。まだなら起こさない
+# 起こすのは、ふだんのコンポーネントと、live は一度起こしたもの(状態 data/runtime/live が残っているもの)だけ。まだなら起こさない
 # (過去の14日を emit で流し終える前に起こすと、連番が前後するため。deploy/compose.yaml の冒頭)。
 UP=(up -d)
 if [ -e data/runtime/live/state.json ]; then UP=(--profile live up -d); fi

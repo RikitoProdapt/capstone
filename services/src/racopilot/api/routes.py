@@ -335,7 +335,7 @@ def build_router(deps: Deps) -> APIRouter:
 
     @r.post("/adjustments/{adjustment_id}/approve")
     def approve(request: Request, p: P, adjustment_id: Uuid, body: DecisionIn) -> JSONResponse:
-        """承認がそろうと `approved` になる。実行は、置き場の通知を受けた executor がする。"""
+        """承認がそろうと `approved` になる。実行は、ストアの通知を受けた executor がする。"""
         enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
         return idempotent(deps, request, p, body.model_dump(), lambda: _workflow(
             lambda conn: (200, adjust.approve(conn, p, adjustment_id, body.comment))))
@@ -383,7 +383,7 @@ def build_router(deps: Deps) -> APIRouter:
 
     @r.post("/unmask")
     def unmask(request: Request, p: P, body: UnmaskIn) -> JSONResponse:
-        """権限(unmask)と理由が要る。成功も失敗も、毎回、監査記録に残す。応答は置き場に残さない。"""
+        """権限(unmask)と理由が要る。成功も失敗も、毎回、監査記録に残す。応答はストアに残さない。"""
         deny = {"event": "unmask"}
         if not p.has("unmask"):
             raise Denied("unmask", "entitlement_missing", "token", body.token, deny)

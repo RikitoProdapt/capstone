@@ -15,7 +15,7 @@ import racopilot.pipeline.common.KafkaMsg;
 import racopilot.pipeline.common.Topics;
 
 /**
- * checks ジョブの入口。マスク済みの側で動かす。マスクの鍵も参照表も読まない。
+ * checks ジョブのエントリポイント。マスク済みの側で動かす。マスクの鍵も参照表も読まない。
  * 環境変数: KAFKA_BOOTSTRAP, PIPELINE_PARALLELISM, CHECKPOINT_DIR, CHECKPOINT_INTERVAL_MS, STATE_BACKEND,
  * CHECKS_RETENTION_HOURS ほか(ChecksSettings)。
  */
