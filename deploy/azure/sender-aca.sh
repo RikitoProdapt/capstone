@@ -87,10 +87,13 @@ JOB="$RG/providers/Microsoft.App/jobs/${JOB_NAME:-opsim-history}"
 BUILDJOB="$RG/providers/Microsoft.App/jobs/opsim-build"
 KV_URL="https://$KV_NAME.vault.azure.net"
 
-# 応答の JSON から1つの値を出す(点でつないだ道。無ければ空)
+# 応答の JSON から1つの値を出す(点でつないだ道。無ければ空。応答が JSON でなければ空: 見に行く間の一時的な失敗で止まらない)
 field() { python3 -c '
 import json, sys
-d = json.load(sys.stdin)
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    d = None
 for k in sys.argv[1].split("."):
     d = d.get(k) if isinstance(d, dict) else None
 print("" if d is None else d)' "$1"; }
@@ -99,7 +102,7 @@ exists() { "$ARM" GET "$1?$2" >/dev/null 2>&1; }
 
 wait_ok() {   # 作り終わるまで待つ(既定 15 分)
   for _ in $(seq 1 "${3:-90}"); do
-    st=$("$ARM" GET "$1?$2" | field properties.provisioningState)
+    st=$("$ARM" GET "$1?$2" | field properties.provisioningState || true)
     case "$st" in Succeeded) return 0 ;; Failed|Canceled) echo "$1: $st" >&2; return 1 ;; esac
     sleep 10
   done
@@ -297,7 +300,7 @@ PY
   EXEC=$("$ARM" POST "$BUILDJOB/start?$APPV" | field name)
   echo "作り始めた: opsim-simulator:$SHA($EXEC)"
   while :; do
-    STATE=$("$ARM" GET "$BUILDJOB/executions/$EXEC?$APPV" | field properties.status)
+    STATE=$("$ARM" GET "$BUILDJOB/executions/$EXEC?$APPV" | field properties.status || true)
     case "$STATE" in Succeeded|Failed|Stopped|Degraded) break ;; esac
     sleep 20
   done
@@ -434,7 +437,7 @@ job-wait)   # 最後の(か、名前を渡した)ジョブの実行が終わる�
 import json, sys
 print(max(json.load(sys.stdin)["value"], key=lambda x: x["properties"].get("startTime") or "")["name"])')}
   while :; do
-    st=$("$ARM" GET "$JOB/executions/$EXEC?$APPV" | field properties.status)
+    st=$("$ARM" GET "$JOB/executions/$EXEC?$APPV" | field properties.status || true)
     case "$st" in Succeeded) echo "$EXEC: $st"; break ;; Failed|Stopped|Degraded) echo "$EXEC: $st" >&2; exit 1 ;; esac
     sleep 20
   done
