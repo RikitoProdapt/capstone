@@ -462,3 +462,17 @@ def test_max_batch_with_population_and_suffix(small, tmp_path):
     assert all(f["header"]["seq"] >= 1 for f in files)
     known = set(r.ocs_seed["subscribers"])
     assert any(msisdn10(x["msisdn"]) not in known for f in files for x in f["records"])  # 増やした加入者
+
+
+def test_cli_stop_places_open_files_and_saves_state(small, tmp_path, capsys):
+    """止める時は、開いているファイル(区切りが終わっていないもの)も閉じて受け口に置く。"""
+    from opsim.live import main
+
+    inbox, state = tmp_path / "inbox", tmp_path / "state"
+    main(["--data", str(small.out), "--dry-run", str(tmp_path / "m.jsonl"), "--inbox", str(inbox), "--state", str(state),
+          "--peak-rate", "400", "--file-records", "100000", "--duration", "3", "--report-every", "100"])
+    res = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    placed = [p for p in inbox.rglob("USG_*") if p.is_file()]
+    assert res["records"] > 0 and placed                                      # 区切りの途中でも置いた
+    assert sum(len(p.read_text().splitlines()) - 2 for p in placed) == res["records"]
+    assert (state / "state.json").exists()

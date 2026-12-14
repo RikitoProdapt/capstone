@@ -800,7 +800,7 @@ class Operator:
             self.send(when, topic, key, line_no, value)
 
     def drain(self) -> None:
-        """止める前に、開いているファイルを閉じて全部を送る(測定の終わり)。"""
+        """止める前に、開いているファイルを閉じて全部を送る。止まっている(stall の)装置の分も置く。"""
         t = int(self.clock())
         for f in list(self.open.values()):
             self.close(f, t)
@@ -1156,8 +1156,9 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
                 "active": [i.id for i in op.injections.values() if i.status == "active"],
             }), flush=True)
             last_report, last_records, last_msgs = now, op.records, msgs
-    if a.duration or a.max or a.flat_rate:
-        op.drain()
+    # 止める時は、開いているファイルを閉じて置き、待っているものを全部送ってから止まる。捨てると、印も残高も
+    # 数えたのに届かない記録ができる(起こし直しで、続きの残高が合わなくなる)
+    op.drain()
     op.save_state()
     sink.close()
     elapsed = time.time() - t_start
