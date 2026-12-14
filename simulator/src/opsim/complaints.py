@@ -11,7 +11,6 @@ import random
 import re
 from pathlib import Path
 
-from .balance import Recharge
 from .common import DAY, money, ts, ymd
 from .incidents import GT1, GT3, GT4
 from .world import FIRST_NAMES, LAST_NAMES, Subscriber, World
@@ -70,7 +69,7 @@ def _adapt(text: str, sub: Subscriber, rng: random.Random, ref: str) -> str:
     return text[:1].upper() + text[1:] + ("" if text.endswith((".", "?", "!")) else ".")
 
 
-def _context(sub: Subscriber, rng: random.Random, world: World, last: Recharge | None, intent: str) -> str:
+def _context(sub: Subscriber, rng: random.Random, world: World, last, intent: str) -> str:
     plan = world.tariff_by_id[sub.tariff_id]
     if last is not None and rng.random() < 0.7:
         when = ts(last.time)[:16].replace("T", " ")
@@ -99,7 +98,7 @@ def plan_general(world: World, rng: random.Random, win_start: int, win_end: int,
 
 
 def build_complaints(
-    world: World, ev, general: list[tuple[Subscriber, int, Recharge | None]], bitext: list[dict],
+    world: World, ev, general: list[tuple], bitext: list[dict],
     rng: random.Random, target: int,
 ) -> tuple[list[dict], dict]:
     """→ (苦情の一覧, 正解の索引)。苦情: id, ext, headers, body, eml の追加ヘッダ。
