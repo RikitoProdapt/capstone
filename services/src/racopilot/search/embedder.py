@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-import os
 import re
 from typing import Protocol, Sequence
 
@@ -18,7 +17,7 @@ class Embedder(Protocol):
 class HashingEmbedder:
     """語と語の並び(2語)をハッシュで決まった次元に落とす。乱数を使わず、いつも同じ結果になる。
 
-    テストと、fastembed を入れていない環境のための代役。意味の近さは語の重なりでしか測れない。
+    テスト用の代役。意味の近さは語の重なりでしか測れない。
     """
 
     def __init__(self, dim: int = 256):
@@ -54,16 +53,3 @@ class FastEmbedEmbedder:
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         return [[float(x) for x in v] for v in self._model.embed(list(texts))]
-
-
-def default_embedder() -> Embedder:
-    """`EMBEDDER=fastembed|hashing`。指定が無ければ、fastembed があれば使い、無ければハッシュの代役。"""
-    choice = (os.environ.get("EMBEDDER") or "").lower()
-    if choice == "hashing":
-        return HashingEmbedder()
-    try:
-        return FastEmbedEmbedder()
-    except ImportError:
-        if choice == "fastembed":
-            raise
-        return HashingEmbedder()

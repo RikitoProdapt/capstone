@@ -25,7 +25,7 @@ dependencies = [
 embed = ["fastembed>=0.4"]
 
 [dependency-groups]
-dev = ["pytest>=8", "pgserver>=0.1.4", "ruff>=0.6", "reportlab>=4"]
+dev = ["pytest>=8", "ruff>=0.6", "reportlab>=4"]
 
 [build-system]
 requires = ["hatchling"]

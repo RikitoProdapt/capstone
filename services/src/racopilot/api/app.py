@@ -112,10 +112,12 @@ def _default_search(settings: Settings, pool) -> Any:
     """`racopilot.search` の検索(キーワード+意味)。検索はこの1つだけ。
 
     ベクトルの索引(Qdrant)を開けないときは、同じ部品をキーワードだけで動かす(応答の `mode` が `keyword` になる)。
+    埋め込みの模型(fastembed)が読めないときは起動しない(壊れた像を、キーワードだけの検索で隠さない)。
     """
-    from racopilot.search import open_search
+    from racopilot.search import FastEmbedEmbedder, open_search
+    embedder = FastEmbedEmbedder() if settings.qdrant_url else None
     try:
-        return open_search(settings.pg_dsn, settings.qdrant_url)
+        return open_search(settings.pg_dsn, settings.qdrant_url, embedder)
     except Exception as exc:  # noqa: BLE001 索引が開けなくても API は起こす
         log.warning("ベクトルの索引を開けなかった。キーワードだけで検索する: %s", type(exc).__name__)
         return open_search(settings.pg_dsn, None)

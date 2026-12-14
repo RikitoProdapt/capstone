@@ -1,7 +1,7 @@
 """公開 API → 保管庫のサービス(HTTP)。API は保管庫のデータベースも鍵も持たない構成。
 
 保管庫のサービス(`racopilot.vault.app`)は実物で、空いているポートで uvicorn を別スレッドで動かす
-(本物のソケット越し)。保管庫のデータベースは pgserver の実物。
+(本物のソケット越し)。保管庫のデータベースは PostgreSQL の実物。
 """
 from __future__ import annotations
 
