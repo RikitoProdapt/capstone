@@ -10,6 +10,13 @@
 | `deploy/azure/deploy.sh [コミット] [コンポーネント …]` | push 済みのコミットを VM にデプロイして作り直す(VM の上でロックを取り、再デプロイは同時に1つずつ) |
 | `deploy/azure/vm-rebuild-data.sh`(VM の上で流す) | VM の中身(volume、data/runtime)を空にして、過去の14日を作り直して流し直す。**データを消すので、本人の許可を得てから** |
 
+## 画面の公開
+
+- 画面は https://app.example.com 。誰でも届き、門はアプリのログイン(利用者とパスワードは `seed` が作り、VM の `.secrets/demo-users.json` にある)。
+- 名前は公開 IP `example-vmPublicIP` の DNS ラベル `racopilot`。NSG `capstone-nsg` は `allow-https`(443、Internet から)と `allow-ssh-home`(22、自宅の IP から)だけを開ける。
+- HTTPS を終えるのは compose の `caddy`(profile `public`、`deploy/docker/Caddyfile`)。証明書は Let's Encrypt から TLS-ALPN-01 で取るので 80 番は開けない。証明書は volume `caddy` に残す。
+- 送り元のアドレスは caddy → console(nginx、ネットワーク `edge` からだけ信用)→ api(`FORWARDED_ALLOW_IPS`)と引き継ぐ。監査記録と認証の失敗の間引きはこれで送り元ごとに効く。
+
 ## 入り方
 
 - 入るのはサービスプリンシパル `example-vm-deployer`(アプリの ID `00000000-0000-0000-0000-000000000000`、

@@ -54,6 +54,7 @@ echo "$SHA" > capstone-v2/DEPLOYED_COMMIT
 cd capstone-v2
 bash deploy/secrets.sh     # 足りない鍵だけを作る(ある鍵は作り直さない)。要る鍵が増えた時のため、毎回流す
 export KEY_VAULT_URL=https://example-kv.vault.azure.net   # 外部のサービスの鍵のストア(README.md)
+export PUBLIC_HOST=app.example.com     # 画面を HTTPS で出す名前(公開 IP の DNS ラベル。README.md)
 C="docker compose -f deploy/compose.yaml"
 # コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次にデプロイする時に移せない)
 mkdir -p data/runtime/live data/runtime/inbox data/runtime/collected
@@ -61,8 +62,8 @@ mkdir -p data/runtime/live data/runtime/inbox data/runtime/collected
 # 含めないと、それらだけ古いコードのまま残る。
 # 起こすのは、ふだんのコンポーネントと、live は一度起こしたもの(状態 data/runtime/live が残っているもの)だけ。まだなら起こさない
 # (過去の14日を emit で流し終える前に起こすと、連番が前後するため。deploy/compose.yaml の冒頭)。
-UP=(up -d)
-if [ -e data/runtime/live/state.json ]; then UP=(--profile live up -d); fi
+UP=(--profile public up -d)   # 外からの入り口(caddy)も起こす
+if [ -e data/runtime/live/state.json ]; then UP=(--profile public --profile live up -d); fi
 if ! { $C --profile jobs --profile live build "$@" && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
   tail -40 ~/deploy.log >&2
   exit 1

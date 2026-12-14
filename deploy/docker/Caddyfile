@@ -1,0 +1,21 @@
+# 外からの入り口。HTTPS を終えて console に渡すだけ。ほかのコンポーネントには届かない(ネットワーク edge には console しかいない)。
+# 証明書は Let's Encrypt から自動で取り、更新する。NSG で開けているのは 443 だけなので、取得は TLS-ALPN-01 で行う。
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$PUBLIC_HOST} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	header Strict-Transport-Security "max-age=31536000"
+	# 送り元のアドレスを X-Forwarded-For に入れて渡す(外から来た X-Forwarded-For は信用せず、置き換える)。
+	# アクセスログは書かない(クエリ文字列にトークンが入りうる。記録は API が自前で書く)
+	reverse_proxy console:8080
+}
