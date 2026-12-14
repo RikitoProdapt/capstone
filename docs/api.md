@@ -64,6 +64,9 @@
 | `security_admin` | 監査記録、役割の付け外し、セッションの切断 |
 | 個別の権限 `unmask` | `POST /unmask`(役割とは別に、利用者ごとに付ける) |
 
+### `GET /health`(`/api/v1` の外。認証なし)
+200 `{"status": "ok"}`。プロセスが生きているかだけを返す(起動スクリプトとコンテナの確認用)。
+
 ## 2. 認証
 
 ### `POST /auth/login`
@@ -353,7 +356,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ```
 - 個別の権限 `unmask` と、理由(10〜500 文字)が要る。`care_agent` は担当の circle の加入者のトークンだけ。
 - 成功も失敗も、毎回、監査記録に残る(`event: unmask`)。値は監査記録にも、ほかのどの置き場にも残さない。
-- 保管庫に無いトークンは 404。
+- 保管庫に無いトークンは 404。保管庫に届かない(止まっている、時間切れ、サービス用の資格情報が違う)ときは `503 vault_unavailable`。この試みも監査記録に残る(`outcome: error`)。
 
 ## 8. 監査、管理、運用
 
@@ -433,7 +436,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ## 9. 環境変数
 
 `racopilot.config.Settings` の項目(`PG_DSN`、`VAULT_PG_DSN`、`ANALYTICS_URL`、`QDRANT_URL`、`JWT_KEY_FILE`、`MASK_KEY_FILE`、
-`VAULT_KEY_FILE`、`ANTHROPIC_API_KEY`、`OCS_URL`)のほかに、次を読む。
+`VAULT_KEY_FILE`、`VAULT_URL`、`VAULT_SERVICE_TOKEN_FILE`、`ANTHROPIC_API_KEY`、`OCS_URL`)のほかに、次を読む。
 
 | 変数 | 既定 | 意味 |
 |---|---|---|
@@ -442,6 +445,8 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 | `CONSOLE_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | CORS で許す origin |
 | `EXECUTOR_MODE` | `inline` | `inline`: API のプロセスの中で実行する。`external`: 通知だけ出し、`python -m racopilot.executor` が実行する |
 | `COPILOT_MODEL` `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `claude-opus-5-5` `medium` `30` | copilot の LLM |
+| `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | なし | 保管庫のサービス(`python -m racopilot.vault`)の URL と、サービス用の資格情報のファイル。`VAULT_URL` があると、API は保管庫を直接開かず(`VAULT_PG_DSN` と `VAULT_KEY_FILE` は要らない)、是正の実行も `EXECUTOR_MODE` に関係なく別プロセスの executor に任せる |
+| `VAULT_HOST` `VAULT_PORT` | `127.0.0.1` `8091` | 保管庫のサービスの待ち受け(コンテナでは `VAULT_HOST=0.0.0.0`) |
 | `LOCAL_LOADER` | `1` | `racopilot.local` で、`0` にすると loader を動かさない |
 | `DEMO_USERS_FILE` | `.secrets/demo-users.json` | `python -m racopilot.auth.seed` がデモ用の利用者のパスワードを書く先(コミットしない、表示しない) |
 

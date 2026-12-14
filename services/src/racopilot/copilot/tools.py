@@ -313,7 +313,8 @@ def lookup_tariff(ctx: ToolContext, a: TariffIn) -> dict[str, Any]:
     with ctx.pool.connection() as conn:
         versions = conn.execute(
             """SELECT tariff_id, doc_version, effective_from, name, circles, pack_price, rates,
-                      zero_rated_groups, source_doc FROM tariff WHERE tariff_id=%s ORDER BY doc_version DESC""",
+                      zero_rated_groups, source_doc FROM tariff WHERE tariff_id=%s
+               ORDER BY effective_from DESC, doc_version DESC""",
             (a.tariff_id,)).fetchall()
         clauses = conn.execute(
             """SELECT doc_id, title, body, source_ref, doc_date FROM document
@@ -426,7 +427,7 @@ def tariff_changes(conn, days: int, as_of: datetime | None = None) -> list[dict[
     rows = conn.execute(
         """SELECT c.change_id, c.tariff_id, c.kind, c.version, c.changed_at, c.source, c.detail,
                   (SELECT t.name FROM tariff t WHERE t.tariff_id = c.tariff_id
-                   ORDER BY t.doc_version DESC LIMIT 1) AS tariff_name
+                   ORDER BY t.effective_from DESC, t.doc_version DESC LIMIT 1) AS tariff_name
            FROM tariff_change c WHERE c.changed_at > %s AND c.changed_at <= %s
            ORDER BY c.changed_at DESC, c.change_id DESC LIMIT 200""",
         (as_of - timedelta(days=days), as_of)).fetchall()

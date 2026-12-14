@@ -24,6 +24,7 @@ from racopilot.auth import service as auth_service
 from racopilot.auth.policy import (CIRCLE_BOUND_ROLES, ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
                                    enforce_subscriber)
 from racopilot.copilot import tools as T
+from racopilot.vault.client import VaultUnavailable
 
 SubToken = Annotated[str, Path(pattern=SUB_TOKEN_PATTERN)]
 IncidentId = Annotated[str, Path(pattern=ID_PATTERN)]
@@ -365,7 +366,13 @@ def build_router(deps: Deps) -> APIRouter:
             raise ApiError(503, "vault_unavailable", "保管庫につながっていない")
 
         def run() -> tuple[int, Any]:
-            found = deps.vault.unmask(body.token)
+            try:
+                found = deps.vault.unmask(body.token)
+            except VaultUnavailable as exc:      # 保管庫に届かない。試みたことは監査記録に残す
+                audit.write_now(deps.pool, actor=p.user_id, roles=p.roles, event="unmask", outcome="error",
+                                object_type="token", object_id=body.token,
+                                detail={"reason": body.reason, "result": "vault_unavailable", "kind": exc.kind})
+                raise ApiError(503, "vault_unavailable", "保管庫に届かない") from None
             if found is None:
                 audit.write_now(deps.pool, actor=p.user_id, roles=p.roles, event="unmask", outcome="error",
                                 object_type="token", object_id=body.token,

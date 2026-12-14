@@ -99,6 +99,13 @@ def _default_search(settings: Settings, pool) -> Any:
 
 
 def _default_vault(settings: Settings) -> Any | None:
+    """保管庫への口。VAULT_URL があれば、保管庫のサービスを HTTP で呼ぶ(API は接続先も鍵も持たない)。
+
+    無いときだけ、VAULT_PG_DSN と VAULT_KEY_FILE で保管庫を直接開く(1台の PC で全部を動かす構成)。
+    """
+    if settings.vault_url:
+        from racopilot.vault.client import VaultClient, read_service_token
+        return VaultClient(settings.vault_url, read_service_token(settings.vault_service_token_file))
     if not (settings.vault_pg_dsn and settings.vault_key_file):
         return None
     from racopilot.vault import Vault, load_vault_key
@@ -111,7 +118,9 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
     """`settings` から部品を開く。引数で渡した部品は、それを使う(テストや、別の組み立て用)。
 
     - `llm`: 渡さなければ ANTHROPIC_API_KEY から作る。鍵が無ければ copilot は縮退モード。
-    - `executor`: 渡さなければ、保管庫と OCS_URL があるときに同じプロセスの中で動かす。None を渡すと、
+    - `vault`: 渡さなければ `_default_vault`(VAULT_URL があれば HTTP、無ければ直接)。
+    - `executor`: 渡さなければ、保管庫を直接開いていて OCS_URL があるときに、同じプロセスの中で動かす。
+      保管庫を HTTP で呼ぶ構成では、EXECUTOR_MODE に関係なく動かさない。None を渡すと、
       承認の通知(NOTIFY)だけを出し、別プロセスの executor(`python -m racopilot.executor`)に任せる。
     """
     pool = db.open_pool(settings.pg_dsn, min_size=1, max_size=int(os.environ.get("API_PG_POOL", "16")))
@@ -127,7 +136,10 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
     llm = from_settings(settings.anthropic_api_key) if llm is _AUTO else llm
     if executor is _AUTO:
         executor = None
-        if vault is not None and settings.ocs_url and os.environ.get("EXECUTOR_MODE", "inline") == "inline":
+        if vault is not None and not hasattr(vault, "msisdns"):
+            # 保管庫を HTTP で呼ぶ構成。API は平文の番号を扱えないので、是正の実行はここでは動かさない
+            log.info("保管庫はサービス経由。是正の実行は別プロセスの executor に任せる(EXECUTOR_MODE=external と同じ)")
+        elif vault is not None and settings.ocs_url and os.environ.get("EXECUTOR_MODE", "inline") == "inline":
             from racopilot.executor import Executor, OcsClient
             executor = Executor(settings.pg_dsn, vault.msisdns, OcsClient(settings.ocs_url), tracer)
     engine = CopilotEngine(pool, analytics, search, llm, guard, tracer)

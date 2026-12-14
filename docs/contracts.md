@@ -50,6 +50,8 @@
 | `QDRANT_URL` | `http://qdrant:6333` または `local:///path` |
 | `MASK_KEY_FILE` | マスク用の鍵ファイル(clear zone のみ) |
 | `VAULT_KEY_FILE` | 保管庫の暗号鍵ファイル(vault のみ) |
+| `VAULT_URL` | 保管庫のサービスの URL(公開 API がマスクの解除に使う。あれば API は `VAULT_PG_DSN` と `VAULT_KEY_FILE` を持たない) |
+| `VAULT_SERVICE_TOKEN_FILE` | 保管庫のサービス用の資格情報のファイル(公開 API と vault) |
 | `JWT_KEY_FILE` | API の署名鍵 |
 | `LANDING_DIR` | `data/landing` |
 | `REF_DIR` | 参照表の場所(`number_series.csv`、`cells.csv`) |
