@@ -12,6 +12,7 @@ import json
 import sys
 import time
 from collections import Counter
+from datetime import timedelta
 from pathlib import Path
 
 import psycopg
@@ -19,7 +20,8 @@ import pytest
 from psycopg.rows import dict_row
 
 from racopilot.loader.core import apply_batch
-from racopilot.loader.kafka_loop import Detection, default_hooks
+from racopilot.degree import parts
+from racopilot.loader.kafka_loop import Detection, default_hook
 from racopilot.loader.record import DEFAULT_PATH, replay
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,8 +75,8 @@ def test_real_stream_gives_one_open_incident_per_cause(analytics, pg_dsn, capsys
     expected = expected_places(truth, element_tokens(messages))
     assert len(truth["incidents"]) == 5 and len(expected) == 6
 
-    # loader と同じ進め方: 束ごとに取り込み、検知は `Detection` がまとめて呼ぶ
-    detection = Detection(analytics, pg_dsn, *default_hooks())
+    # loader と同じ進め方: 束ごとに取り込み(程度側の部品も束の中で作り直す)、「まとめる」は `Detection` がまとめて呼ぶ
+    detection = Detection(analytics, pg_dsn, default_hook())
     started = time.perf_counter()
     for i in range(0, len(messages), BATCH):
         batch = messages[i:i + BATCH]
@@ -106,7 +108,7 @@ def test_real_stream_gives_one_open_incident_per_cause(analytics, pg_dsn, capsys
         hits = [i for i in incidents if place(i) in places]
         assert len(hits) == 1, (name, [i["title"] for i in hits])           # 原因ごとに、開いているインシデントは1つ
         matched[name] = hits[0]
-        assert set(controls_in[hits[0]["incident_id"]]) - {"VOLUME_SHIFT"} <= controls, name
+        assert set(controls_in[hits[0]["incident_id"]]) <= controls, name
         assert set(controls_in[hits[0]["incident_id"]]) & controls, name
     assert len({i["incident_id"] for i in matched.values()}) == len(expected)
 
@@ -153,24 +155,17 @@ def test_real_stream_gives_one_open_incident_per_cause(analytics, pg_dsn, capsys
             for item in cause["evidence"]:
                 assert len(item["alarm_ids"]) == min(5, item["alarm_count"]) and "e+" not in item["text"]
     assert max(i["alarm_count"] for c in matched["INC-GT-4"]["causes"] for i in c["evidence"]) == 273
-    # 順位表: share は同じカラムの中の割合(0〜1)
-    with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
-        shares = conn.execute("SELECT min(share) AS low, max(share) AS high FROM ranking_entry").fetchone()
-    assert 0 <= shares["low"] and shares["high"] <= 1
+    # 程度側の部品: 束ごとに作り直した結果は、生の記録を1回ずつ数えた値と同じ
+    span = analytics._client.query("SELECT min(start_time), max(start_time) FROM usage FINAL").result_rows[0]
+    assert parts.check_against_raw(analytics._client, span[0], span[1] + timedelta(seconds=1)) == []
 
     # 正解に無い、開いているインシデント
     others = [i for i in incidents if i["incident_id"] not in explained]
-    definite_others = [i for i in others if set(controls_in[i["incident_id"]]) != {"VOLUME_SHIFT"}]
-    degree_others = [i for i in others if set(controls_in[i["incident_id"]]) == {"VOLUME_SHIFT"}]
+    assert not any(a["control"] == "VOLUME_SHIFT" for a in alarms)        # 程度側はアラームを自動では作らない
     # 確定側: 場所の見つからないアラームは、検査ごとに1つにまとめる。だから、正解の検査のほかに鳴った検査の数まで
     stray_controls = {a["control"] for a in open_alarms if a["side"] == "definite"} - \
         set().union(*(c for _, _, c in expected))
-    assert len(definite_others) <= len(stray_controls)
-    # 程度側だけのインシデント: 1つが1つの場所(同じ場所は日をまたいで1つにまとまる)。偶然で出る場所は、測りもの
-    # 1つにつき「過去と同じ長さの期間に1つ未満」になるようにアラームの条件を作ってある(ranking.odd)。この流れは
-    # 14日で、過去として使えるのは最大13日なので、期間は2つ分に満たない。測りものは4つ → 4 × 2 = 8 が上限。
-    # 本当に起きたずれ(不正を別の切り口から見たもの、週末の減り)もここに入る。
-    assert len(degree_others) <= 4 * 2
+    assert len(others) <= len(stray_controls)
 
     with capsys.disabled():
         def say(text: str) -> None:                     # 端末の文字コードで出せない字は、落とさずに逃がす

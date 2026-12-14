@@ -284,22 +284,8 @@ CREATE TABLE IF NOT EXISTS cause_feedback (
     at            timestamptz NOT NULL DEFAULT now()
 );
 
--- 順位表(いま)。detector が利用記録の到着のたびに書き換える。線は引かない。
-CREATE TABLE IF NOT EXISTS ranking_entry (
-    measure       text NOT NULL,          -- count, quantity, amount, lag
-    column_name   text NOT NULL,
-    value         text NOT NULL,
-    window_end    timestamptz NOT NULL,
-    now           double precision NOT NULL,
-    usual_median  double precision NOT NULL,
-    usual_min     double precision NOT NULL,
-    usual_max     double precision NOT NULL,
-    diff          double precision NOT NULL,
-    share         double precision NOT NULL,   -- 全体の差に占める割合
-    out_of_range  boolean NOT NULL,            -- 自分の過去の範囲の外か
-    computed_at   timestamptz NOT NULL,
-    PRIMARY KEY (measure, column_name, value)
-);
+-- 程度側の順位表は持たない(問い合わせの時に ClickHouse の部品から作る)。前の版の表を消す。
+DROP TABLE IF EXISTS ranking_entry;
 
 -- 取り込みの進み具合。loader と detector が書く。画面の「遅れ」に使う。
 CREATE TABLE IF NOT EXISTS pipeline_progress (

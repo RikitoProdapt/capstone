@@ -268,10 +268,6 @@ def seed_postgres(dsn: str) -> None:
                VALUES ('AL-1', 'definite', 'RATING_MISMATCH', %s, %s, 13, 260, 0, 13, %s, %s, %s, %s, 'open', %s)""",
             (Jsonb(dims), T0, T0 + timedelta(minutes=10), T0 + timedelta(minutes=26), T0 + timedelta(minutes=20),
              T0 + timedelta(minutes=40), INCIDENT))
-        conn.execute(
-            """INSERT INTO ranking_entry VALUES ('amount','tariff_id','PP199',%s,390,130,100,150,260,0.93,true,%s),
-                                                ('amount','circle','CIRCLE03',%s,10,9,5,12,1,0.01,false,%s)""",
-            (T0 + timedelta(hours=1), T0 + timedelta(hours=1), T0 + timedelta(hours=1), T0 + timedelta(hours=1)))
         conn.execute("INSERT INTO pipeline_progress (component, last_event_time, last_arrived_at, records, errors)"
                      " VALUES ('loader', %s, %s, 1000, 2)", (T0, T0 + timedelta(seconds=90)))
 

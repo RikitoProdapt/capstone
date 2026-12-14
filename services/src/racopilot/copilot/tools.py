@@ -266,6 +266,15 @@ class TrafficIn(_In):
     filters: list[FilterIn] = Field(default_factory=list, max_length=4)
 
 
+class DegreeIn(_In):
+    end: datetime | None = None
+    width_minutes: int = Field(default=60, ge=1, le=7 * 24 * 60)
+    as_of: datetime | None = None
+    watch: str | None = Field(default=None, pattern=r"^(usage|files|recharge|log|settlement)$")
+    measure: str | None = Field(default=None, pattern=r"^[a-z_]{1,32}$")
+    axis: str | None = Field(default=None, pattern=r"^[a-z_]{1,32}$")
+
+
 class ProposeIn(_In):
     kind: str = Field(pattern=r"^(credit|tariff_rollback|settlement_hold)$")
     scope: str = Field(pattern=r"^(single|bulk)$")
@@ -542,6 +551,35 @@ def propose_adjustment(ctx: ToolContext, a: ProposeIn) -> dict[str, Any]:
 
 # --- 定義(Claude API に渡す形) ---
 
+def _short(y: dict[str, Any]) -> dict[str, Any]:
+    return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in y.items() if k != "past"}
+
+
+def get_degree_tables(ctx: ToolContext, a: DegreeIn) -> dict[str, Any]:
+    """程度側の表(画面と同じもの)。各表の上位だけを返す。"""
+    enforce(ctx.principal, "degree.read")
+    def utc(t: datetime | None) -> datetime | None:
+        if t is None:
+            return None
+        return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+    end = utc(a.end) or datetime.now(timezone.utc)
+    try:
+        out = ctx.analytics.degree_tables(end=end, width=timedelta(minutes=a.width_minutes),
+                                          as_of=utc(a.as_of) or end, watch=a.watch, measure=a.measure,
+                                          axis=a.axis, limit=8)
+    except ValueError as exc:
+        raise ToolInputError(str(exc)) from None
+    key = hashlib.sha256(repr((end, a.width_minutes, a.as_of, a.watch, a.measure, a.axis)).encode()).hexdigest()[:10]
+    tables = [{"watch": t["watch"], "measure": t["measure"], "axis": t["axis"], "values": t["values"],
+               "rows": [{"value": r["value"], "now": r["now"], **{b: _short(r[b]) for b in out["bases"]}}
+                        for r in t["rows"]]} for t in out["tables"]]
+    return {"cite": ctx.cite(f"degree:{key}", "degree_tables",
+                             f"程度側の表 {end.isoformat()} 幅{a.width_minutes}分"),
+            "end": end.isoformat(), "as_of": out["as_of"].isoformat(), "width_minutes": a.width_minutes,
+            "bases": out["bases"], "rank_by": out["rank_by"], "periods": out["periods"], "tables": tables[:40],
+            "truncated": len(tables) > 40}
+
+
 def _nullable(t: str, **extra: Any) -> dict[str, Any]:
     return {"type": [t, "null"], **extra}
 
@@ -598,6 +636,18 @@ TOOL_DEFS: list[dict[str, Any]] = [
                "type": "object", "properties": {"column": {"type": "string", "enum": list(SLICE_COLUMNS)},
                                                 "value": {"type": "string"}},
                "required": ["column", "value"], "additionalProperties": False}}}),
+    _tool("get_degree_tables",
+          "Degree-side tables: for each watched measure and axis (usage by network element, partner, cell cluster, "
+          "service, circle; file arrivals; recharges; logs; settlements), the value in the window compared with the "
+          "same window on previous days and on the same weekday of previous weeks, counting only what had arrived "
+          "by the same point in time. Rows are ranked by how far they are from their own past; there is no "
+          "threshold. Yardsticks per basis: median, min, max, z (robust), pct (share of past values below now), "
+          "ratio, beyond (past never varied but now differs). Use it to see what is unusual right now.",
+          {"end": _nullable("string", description="Window end, ISO 8601 UTC. null = now."),
+           "width_minutes": {"type": "integer", "description": "Window width in minutes (1 to 10080)."},
+           "as_of": _nullable("string", description="Count what had arrived by this time. null = end."),
+           "watch": _nullable("string", enum=["usage", "files", "recharge", "log", "settlement", None]),
+           "measure": _nullable("string"), "axis": _nullable("string")}),
     _tool("propose_adjustment",
           "Create a PROPOSAL for a balance credit (single subscriber, or bulk for the over-charged subscribers of "
           "an incident), a tariff rollback or a partner settlement hold. This only files the proposal for human "
@@ -627,6 +677,7 @@ _HANDLERS: dict[str, tuple[type[_In], Callable[[ToolContext, Any], dict[str, Any
     "search_documents": (SearchIn, search_documents),
     "get_tariff_changes": (TariffChangesIn, get_tariff_changes),
     "get_traffic_aggregate": (TrafficIn, get_traffic_aggregate),
+    "get_degree_tables": (DegreeIn, get_degree_tables),
     "propose_adjustment": (ProposeIn, propose_adjustment),
 }
 

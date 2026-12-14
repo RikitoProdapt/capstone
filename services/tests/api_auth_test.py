@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 
 import psycopg
 import pytest
 
-from api_support import (FRAUD_SECRET, INCIDENT, MASKER, MSISDN_7A, S3A, S7A, S7B, env, make_env)  # noqa: F401
+from api_support import (FRAUD_SECRET, INCIDENT, MASKER, MSISDN_7A, S3A, S7A, S7B, T0, env, make_env)  # noqa: F401
 from racopilot import audit
 from racopilot.api.ports import search_for
 from racopilot.auth.policy import Principal
@@ -202,7 +203,8 @@ def test_api_validation_and_error_model(env):
         env.get("analyst1", f"/subscribers/{S7A}/bill", date_from="2026-01-01", date_to="2026-12-01"),
         env.get("analyst1", "/tariffs/changes", days=0),
         env.get("analyst1", "/search", q="x"),
-        env.get("analyst1", "/ranking", measure="DROP TABLE"),
+        env.get("analyst1", "/degree/tables", measure="DROP TABLE"),
+        env.get("analyst1", "/degree/tables", width_minutes=0),
         env.post("analyst1", "/adjustments", {"kind": "credit", "scope": "single", "sub_token": S7A, "amount": -5,
                                               "reason": "negative amount attempt", "rollback_plan": "not needed here",
                                               "evidence": [{"type": "note", "ref": "x"}]}),
@@ -382,9 +384,13 @@ def test_api_incident_ranking_impact_bill_and_tariff_changes(env):
     listing = env.get("analyst1", "/incidents").json()
     assert listing["total"] == 1 and listing["items"][0]["top_cause"]["cause"] == "tariff_config"
 
-    ranking = env.get("analyst1", "/ranking", measure="amount").json()
-    assert ranking["entries"][0]["value"] == "PP199" and ranking["entries"][0]["out_of_range"] is True
-    assert len(env.get("analyst1", "/ranking", out_of_range_only=True).json()["entries"]) == 1
+    watches = env.get("analyst1", "/degree/watches").json()
+    assert [w["watch"] for w in watches["watches"]] == ["usage", "files", "recharge", "log", "settlement"]
+    degree = env.get("analyst1", "/degree/tables", end=(T0 - timedelta(hours=27)).isoformat(), width_minutes=240,
+                     watch="recharge", measure="recharges", axis="channel").json()
+    assert degree["bases"] == ["day", "week"] and degree["tables"][0]["axis"] == "channel"
+    assert {r["value"]: r["now"] for r in degree["tables"][0]["rows"]} == {"partner": 1, "retail": 1, "wallet": 1}
+    assert env.get("care07", "/degree/tables").status_code == 403
 
     impact = env.get("analyst1", f"/incidents/{INCIDENT}/impact").json()
     assert impact["stored"]["subscribers"] == 13

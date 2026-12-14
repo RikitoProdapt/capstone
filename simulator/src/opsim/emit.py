@@ -6,6 +6,8 @@
 - 利用ファイルは `created_utc` の時刻に、1ファイルをまとめて(行の順に)流す。キーはファイル名。
 - チャージは `timestamp`、ログは行頭の時刻。キーは msisdn、ホスト名。
 - 精算ファイルは利用日の翌日 02:00 UTC。キーは partner_id。
+- どのメッセージにも、Kafka の記録の時刻として着地した時刻(上の時刻)を付ける。速く再生しても、
+  届いた時刻は事業者側の時刻のままになる。
 - どのメッセージにもヘッダ `line_no`(元のファイルの中の行番号、1始まり)を付ける。
 - `--from` 以上 `--until` 未満だけを流せる(段階に分けて再生するため)。
 - `--dry-run` は Kafka に送らず、送るはずのメッセージをそのまま JSONL に書く。
@@ -110,6 +112,7 @@ class KafkaSink:
                 self.producer.produce(
                     topic, key=key.encode(), value=value.encode("utf-8"),
                     headers=[("line_no", str(line_no).encode())], on_delivery=self._done,
+                    timestamp=when * 1000,      # 事業者側で着地した時刻。取り込みは、これを届いた時刻にする
                 )
                 break
             except BufferError:

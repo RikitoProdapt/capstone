@@ -84,9 +84,19 @@ public final class IntakeProcessor {
     }
 
     public List<OutRecord> process(String topic, String key, Long lineNo, String value, FileCtxStore store, long nowMs) {
+        return process(topic, key, lineNo, value, store, nowMs, -1);
+    }
+
+    /**
+     * landedMs: 事業者側で着地した時刻(Kafka の記録の時刻)。届いた時刻にはこれを使う。
+     * 無い(負)か、こちらの時計より先(許す先行きを超える)なら、処理した時刻を使う。
+     */
+    public List<OutRecord> process(String topic, String key, Long lineNo, String value, FileCtxStore store, long nowMs,
+            long landedMs) {
         List<OutRecord> out = new ArrayList<>(2);
         String source = sourceOf(topic);
-        String arrivedAt = Json.iso(nowMs);
+        long arrivedMs = landedMs >= 0 && landedMs <= nowMs + maxAheadMs ? landedMs : nowMs;
+        String arrivedAt = Json.iso(arrivedMs);
         if (source == null) {
             return out;
         }

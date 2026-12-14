@@ -5,7 +5,7 @@
 - `?` の引数は clickhouse-connect の `%(pN)s` に書き換える。日時は `toDateTime64(…, 6, 'UTC')` で包む。
 - 別名が列と同じ名前でも列として読ませる(`prefer_column_name_to_alias`)。
 - finding は同じ finding_id で出し直される。`version` の大きい行が残る(ReplacingMergeTree(version) と FINAL)。
-- 挿入は重複を除かずに送る。同じ ID は ClickHouse が後で畳む。返す件数は送った件数。
+- 挿入は重複を除かずに送る。同じ ID は ClickHouse が後で畳み、読む側は畳んで読む(冪等はここで守る)。返す件数は送った件数。
 """
 from __future__ import annotations
 
@@ -35,6 +35,19 @@ class ClickHouseStore(SqlAnalyticsStore):
 
     def close(self) -> None:
         self._client.close()
+
+    # --- 程度側(racopilot.degree) ---
+    def rebuild_usage_parts(self, files: Sequence[str]) -> dict[str, int]:
+        """利用記録のファイルの部品を、生の記録から作り直して置き換える(冪等)。"""
+        from ..degree import parts
+
+        return parts.rebuild_files(self._client, files)
+
+    def degree_tables(self, **kwargs: Any) -> dict[str, Any]:
+        """見るもの × 軸 ごとに、過去と比べて並べた表。引数は racopilot.degree.tables.tables と同じ。"""
+        from ..degree import tables
+
+        return tables.tables(self._client, **kwargs)
 
     def ensure_schema(self) -> None:
         text = (SCHEMA_DIR / "clickhouse.sql").read_text(encoding="utf-8")
@@ -81,5 +94,9 @@ class ClickHouseStore(SqlAnalyticsStore):
         columns, values = prepare_rows(table, rows)
         if not values:
             return 0
-        self._client.insert(table, [list(v) for v in values], column_names=columns)
+        # 時刻は UTC と明示して渡す。地域の無い日時は、接続の部品が動いている機械の地域の時刻と解釈される
+        # (インド時間の PC から入れると 5 時間半ずれた)。
+        data = [[x.replace(tzinfo=timezone.utc) if isinstance(x, datetime) and x.tzinfo is None else x for x in v]
+                for v in values]
+        self._client.insert(table, data, column_names=columns)
         return len(values)

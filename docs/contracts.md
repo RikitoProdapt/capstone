@@ -277,7 +277,7 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 |---|---|
 | `POST /auth/login` `POST /auth/logout` `GET /me` | |
 | `GET /incidents` `GET /incidents/{id}` | 原因の順位、根拠、影響、アラーム |
-| `GET /ranking` | 順位表(いま) |
+| `GET /degree/watches`, `GET /degree/tables` | 程度側で見るものと、指定した幅で過去と比べて並べた表 |
 | `GET /incidents/{id}/impact` | 加入者数、金額、内訳 |
 | `GET /subscribers/{sub_token}/bill` | 利用、チャージ、検査結果 |
 | `POST /subscribers/{sub_token}/explain` | 請求の説明(根拠の引用つき) |

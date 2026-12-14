@@ -93,6 +93,13 @@ export const COLUMN_LABEL: Record<string, string> = {
   partner_id: '相手先',
   format: '形式',
   source_file: 'ファイル',
+  all: '全体',
+  stream: '流れ',
+  channel: 'チャネル',
+  level: 'レベル',
+  ne_level: '装置 × レベル',
+  event: 'イベント',
+  component: '部品',
 };
 export const columnLabel = (c: string): string => COLUMN_LABEL[c] ?? c;
 
@@ -102,7 +109,29 @@ export const MEASURE_LABEL: Record<string, string> = {
   amount: '金額',
   delay: '遅れ',
   lag: '遅れ',
+  records: '件数',
+  subscribers: '加入者数',
+  lag_seconds: '届くまでの時間(秒)',
+  files: 'ファイル数',
+  declared_records: 'ファイルが申告した件数',
+  recharges: '件数',
+  events: '件数',
+  lines: '行数',
+  record_count: '記録の件数',
+  settled_amount: '精算額',
 };
+export const WATCH_LABEL: Record<string, string> = {
+  usage: '利用記録',
+  files: 'ファイルの到着',
+  recharge: 'チャージ',
+  log: 'ログ',
+  settlement: '精算',
+};
+export const watchLabel = (w: string): string => WATCH_LABEL[w] ?? w;
+
+export const BASIS_LABEL: Record<string, string> = { day: '前の日', week: '前の週の同じ曜日' };
+export const basisLabel = (b: string): string => BASIS_LABEL[b] ?? b;
+
 export const measureLabel = (m: string): string => MEASURE_LABEL[m] ?? m;
 
 export const CONTROL_LABEL: Record<string, string> = {

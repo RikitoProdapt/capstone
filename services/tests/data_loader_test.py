@@ -73,7 +73,7 @@ def test_batch_lands_in_both_stores(analytics, pg_dsn):
     assert counts(analytics) == {"usage": 10, "recharge": 1, "finding": 1, "file_event": 2, "settlement_line": 1,
                                  "log_event": 2}
     assert result.inserted["usage"] == 10 and result.errors == {"ra.usage": 2, "ra.alarm": 1}
-    assert result.usage_arrived and result.alarm_ids == ["A1"] and result.tariff_changes == 1
+    assert result.alarm_ids == ["A1"] and result.tariff_changes == 1
     with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
         a = conn.execute("SELECT * FROM alarm").fetchall()
         assert len(a) == 1 and a[0]["count"] == 3 and float(a[0]["amount_over"]) == 4.5
@@ -102,14 +102,15 @@ def test_same_batch_twice_changes_nothing(analytics, pg_dsn):
     with psycopg.connect(pg_dsn) as conn:
         pg_before = [conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("alarm", "tariff_change")]
         alarm_before = conn.execute("SELECT count, updated_at, status FROM alarm").fetchone()
+    parts_before = _parts(analytics)
     again = apply_batch(batch(), analytics, pg_dsn)
-    assert counts(analytics) == before
-    assert again.inserted == {t: 0 for t in before} and not again.usage_arrived
+    assert counts(analytics) == before and _parts(analytics) == parts_before
     assert again.alarm_ids == [] and again.tariff_changes == 0
     with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
         assert pg_before == [conn.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"] for t in ("alarm", "tariff_change")]
         assert tuple(conn.execute("SELECT count, updated_at, status FROM alarm").fetchone().values()) == tuple(alarm_before)
-        assert conn.execute("SELECT records FROM pipeline_progress WHERE component = 'loader:ra.usage'").fetchone()["records"] == 10
+        # 運用の画面の数は「処理した件数」なので、読み直した分も数える(置き場の中身とは別のもの)
+        assert conn.execute("SELECT records FROM pipeline_progress WHERE component = 'loader:ra.usage'").fetchone()["records"] == 20
 
 
 def test_alarm_updates_replace_but_keep_incident_and_ignore_stale(analytics, pg_dsn):
@@ -125,46 +126,63 @@ def test_alarm_updates_replace_but_keep_incident_and_ignore_stale(analytics, pg_
         assert (row["count"], row["status"], row["incident_id"]) == (7, "cleared", "INC-1")
 
 
-def test_hooks_follow_arrivals_and_do_not_stop_ingestion(analytics, pg_dsn):
+def test_hooks_follow_alarm_changes_and_do_not_stop_ingestion(analytics, pg_dsn):
     calls = []
     result = apply_batch(batch(), analytics, pg_dsn)
-    after_batch(result, analytics, pg_dsn, lambda s, p: calls.append("usage"), lambda s, p: calls.append("alarms"))
-    assert calls == ["usage", "alarms"]
-    again = apply_batch(batch(), analytics, pg_dsn)                    # 再送: 何も新しく届いていないので呼ばない
-    after_batch(again, analytics, pg_dsn, lambda s, p: calls.append("usage"), lambda s, p: calls.append("alarms"))
-    assert calls == ["usage", "alarms"]
+    after_batch(result, analytics, pg_dsn, lambda s, p: calls.append("alarms"))
+    assert calls == ["alarms"]
+    again = apply_batch(batch(), analytics, pg_dsn)                    # 再送: アラームは何も変わらないので呼ばない
+    after_batch(again, analytics, pg_dsn, lambda s, p: calls.append("alarms"))
+    assert calls == ["alarms"]
 
     def boom(store, pg):
         raise RuntimeError("detector broke")
 
-    after_batch(result, analytics, pg_dsn, boom, boom)                  # 検知が落ちても例外を外に出さない
+    after_batch(result, analytics, pg_dsn, boom)                        # 検知が落ちても例外を外に出さない
+    with psycopg.connect(pg_dsn) as conn:                               # 落ちたことは運用の画面のエラーに出る
+        assert conn.execute("SELECT errors FROM pipeline_progress WHERE component = 'detector'").fetchone()[0] == 1
 
 
-def test_detection_is_called_once_for_a_backlog_and_gets_the_touched_hours(analytics, pg_dsn):
-    """たまった分を取り込んでいる間は、検知を束ごとには呼ばない。追いついたら1回。届いた記録の時間帯を渡す。"""
+def test_bundling_is_called_once_for_a_backlog(analytics, pg_dsn):
+    """たまった分を取り込んでいる間は、「まとめる」を束ごとには呼ばない。追いついたら1回。"""
     calls = []
-
-    def on_usage(store, pg, *, touched=None):
-        calls.append(("usage", sorted(t.isoformat() for t in touched)))
-        return {"changed": False}
-
-    detection = Detection(analytics, pg_dsn, on_usage, lambda s, p: calls.append(("alarms",)))
-    assert detection.due(caught_up=True) is False                      # 何も届いていなければ呼ばない
+    detection = Detection(analytics, pg_dsn, lambda s, p: calls.append("alarms"))
     first = apply_batch([Message("ra.usage", usage(i)) for i in (1, 2)], analytics, pg_dsn)
-    assert {t.isoformat() for t in first.usage_hours} == {"2026-12-10T10:00:00+00:00"}
-    detection.note(first, ingest_seconds=0.5)
-    detection.last_seconds = 2.0                                        # 前の検知は、取り込みより長くかかった
-    assert detection.due(caught_up=False) is False                      # まだたまっている: 取り込みを先に進める
-    late = dict(usage(3), start_time="2026-12-09T07:15:00Z")
-    second = apply_batch([Message("ra.usage", late), Message("ra.alarm", alarm(1, "2026-12-10T10:01:05Z"))],
-                         analytics, pg_dsn)
-    detection.note(second, ingest_seconds=0.5)
+    detection.note(first)
+    assert detection.due(caught_up=True) is False                      # 利用記録だけでは呼ばない(程度側は束の中)
+    second = apply_batch([Message("ra.alarm", alarm(1, "2026-12-10T10:01:05Z"))], analytics, pg_dsn)
+    detection.note(second, ingest_seconds=60.0)
     assert detection.due(caught_up=False) is False and detection.due(caught_up=True) is True
     detection.run()
-    assert calls == [("usage", ["2026-12-09T07:00:00+00:00", "2026-12-10T10:00:00+00:00"]), ("alarms",)]
-    assert detection.runs == 1 and detection.due(caught_up=True) is False
-    # 取り込みにどれだけ時間を使っても、たまっている間は呼ばない(途中の姿でインシデントを作っては消さない)
-    third = apply_batch([Message("ra.usage", usage(4))], analytics, pg_dsn)
-    detection.note(third, ingest_seconds=60.0)
-    assert detection.due(caught_up=False) is False and detection.due(caught_up=True) is True
+    assert calls == ["alarms"] and detection.runs == 1 and detection.due(caught_up=True) is False
 
+
+def _parts(analytics) -> list[tuple]:
+    return analytics._client.query(
+        "SELECT col, val, source_file, sum(records), sum(quantity) FROM usage_part FINAL "
+        "GROUP BY col, val, source_file HAVING sum(records) > 0 ORDER BY col, val, source_file").result_rows
+
+
+def test_degree_parts_follow_the_raw_records_however_often_they_arrive(analytics, pg_dsn):
+    """程度側の部品は、同じ記録が何度、どの順で、どのファイル名で届いても、生の記録を1回ずつ数えた値になる。"""
+    apply_batch([Message("ra.usage", usage(i)) for i in range(1, 6)], analytics, pg_dsn)
+    once = _parts(analytics)
+    assert ("all", "", "USG_a_20261210_000001.csv", 5, 5 * 2048.0) in once
+    assert ("ne_token", "NE_A", "USG_a_20261210_000001.csv", 5, 5 * 2048.0) in once
+    # 同じ束を、順を変えて、2回に分けてもう一度読む(取り込みの係の再起動、流し直し)
+    apply_batch([Message("ra.usage", usage(i)) for i in (5, 3, 1)], analytics, pg_dsn)
+    apply_batch([Message("ra.usage", usage(i)) for i in (4, 2)], analytics, pg_dsn)
+    assert _parts(analytics) == once
+    # 事業者が R2 と R3 を別のファイル名で送り直す: 後に届いた方のファイルに数え直し、合計は変わらない
+    resent = [dict(usage(i), source_file="USG_a_20261210_000001_R.csv", arrived_at="2026-12-10T11:00:00Z")
+              for i in (2, 3)]
+    apply_batch([Message("ra.usage", r) for r in resent], analytics, pg_dsn)
+    after = {(c, v, f): (n, q) for c, v, f, n, q in _parts(analytics) if c == "all"}
+    assert after == {("all", "", "USG_a_20261210_000001.csv"): (3, 3 * 2048.0),
+                     ("all", "", "USG_a_20261210_000001_R.csv"): (2, 2 * 2048.0)}
+    # 全部作り直しても同じ
+    from racopilot.degree import parts
+
+    before = _parts(analytics)
+    parts.rebuild_all(analytics._client)
+    assert _parts(analytics) == before

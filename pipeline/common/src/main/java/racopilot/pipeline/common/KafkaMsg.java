@@ -11,6 +11,12 @@ public class KafkaMsg {
     public Long lineNo;
     public int partition;
     public long offset;
+    /**
+     * 事業者側で記録が着地した時刻(Kafka の記録の時刻、ミリ秒)。無ければ -1。
+     * 届いた時刻(arrived_at)はこれを使う。処理した時刻を使うと、こちらの遅れ(停止からの再開、流し直し)が
+     * 事業者側の届き方に混ざり、程度側が「ふだんの届き方」と比べられなくなる。
+     */
+    public long landedMs = -1;
 
     public KafkaMsg() {}
 

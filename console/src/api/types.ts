@@ -152,24 +152,53 @@ export interface ImpactView {
   computed_at: string | null;
 }
 
-export interface RankingEntry {
-  measure: string;
-  column: string;
-  value: string;
-  now: number;
-  usual_median: number;
-  usual_min: number;
-  usual_max: number;
-  diff: number;
-  share: number;
-  /** 自身の過去の範囲の外か(サーバーの判定)。 */
-  out_of_range: boolean;
+/** 程度側の物差し1つ(比べ方1つ)。過去が2回未満なら past だけ。 */
+export interface DegreeYardstick {
+  past: number[];
+  median?: number;
+  min?: number;
+  max?: number;
+  /** 過去の中央からの離れ方 ÷ 過去のばらつき。過去が全部同じ値で、いまだけ違うときは null。 */
+  z?: number | null;
+  /** 過去のうち、いまより小さいものの割合。 */
+  pct?: number;
+  ratio?: number | null;
+  /** 過去が全部同じ値なのに、いまだけ違う。 */
+  beyond?: boolean;
 }
 
-export interface Ranking {
-  window_end: string | null;
-  computed_at: string | null;
-  entries: RankingEntry[];
+export interface DegreeRow {
+  value: string;
+  now: number | null;
+  bases: Record<string, DegreeYardstick>;
+}
+
+export interface DegreeTable {
+  watch: string;
+  measure: string;
+  axis: string;
+  /** 軸の値の数(rows は上位だけ)。 */
+  values: number;
+  rows: DegreeRow[];
+}
+
+export interface DegreeTables {
+  end: string;
+  as_of: string;
+  width_seconds: number;
+  bases: string[];
+  rank_by: string;
+  periods: Record<string, Record<string, number>>;
+  tables: DegreeTable[];
+}
+
+export interface DegreeQuery {
+  end?: string;
+  width_minutes: number;
+  as_of?: string;
+  watch?: string;
+  rank_by?: string;
+  limit?: number;
 }
 
 export interface TariffChange {

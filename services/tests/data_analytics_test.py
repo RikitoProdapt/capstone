@@ -21,8 +21,8 @@ def usage(i: int, start: datetime, **kw):
 
 def test_insert_dedupes(analytics):
     rows = [usage(i, T0 - timedelta(minutes=i)) for i in range(10)]
-    assert analytics.insert("usage", rows + rows[:3]) == 10
-    assert analytics.insert("usage", rows) == 0
+    assert analytics.insert("usage", rows + rows[:3]) == 10                # 束の中の重複は送らない
+    analytics.insert("usage", rows)                                         # 読み直し: 置き場が畳む
     assert analytics.count("usage") == 10
     assert analytics.latest_usage_time() == T0
 
@@ -130,8 +130,8 @@ def test_findings_are_latest_wins_and_resolved_ones_do_not_count(analytics):
     assert analytics.findings_for_subscriber("S1", *hour) == []
 
     # 再送: 古い値が後から届いても、戻らない
-    assert analytics.insert("finding", opened + [revised, resolved]) == 0
-    assert analytics.insert("finding", [revised]) == 0
+    analytics.insert("finding", opened + [revised, resolved])
+    analytics.insert("finding", [revised])
     assert analytics.impact([scope])["amount_under"] == 3.0 and analytics.count("finding") == 2
 
     # 1つの束の中に open → revised → resolved が順に入っていても、順不同でも、最後の状態になる

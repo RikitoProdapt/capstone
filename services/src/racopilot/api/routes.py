@@ -13,7 +13,6 @@ from psycopg.types.json import Jsonb
 from racopilot import audit
 from racopilot.adjust import service as adjust
 from racopilot.adjust.scopes import incident_scopes
-from racopilot.analytics.base import MEASURES, SLICE_COLUMNS
 from racopilot.api import metrics
 from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_principal, idempotent, log
 from racopilot.api.ports import search_for
@@ -46,6 +45,10 @@ _IMPACT_ESTIMATED = """COALESCE((impact #>> '{estimate,amount_under}')::numeric
     CASE WHEN COALESCE((impact ->> 'estimated')::boolean, false)
          THEN COALESCE((impact ->> 'amount_under')::numeric, 0) + COALESCE((impact ->> 'amount_over')::numeric, 0)
          ELSE 0 END, 0)"""
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 def build_router(deps: Deps) -> APIRouter:
@@ -169,26 +172,34 @@ def build_router(deps: Deps) -> APIRouter:
                 "affected_total": len(affected), "top_subscribers": affected[:top],
                 "computed_at": datetime.now(timezone.utc)}
 
-    @r.get("/ranking")
-    def ranking(p: P, measure: str | None = Query(None, pattern="^(" + "|".join(MEASURES) + ")$"),
-                column: str | None = Query(None, pattern="^(" + "|".join(SLICE_COLUMNS) + ")$"),
-                out_of_range_only: bool = False, limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
-        enforce(p, "ranking.read")
-        where, args = ["true"], []
-        if measure:
-            where.append("measure = %s"); args.append(measure)          # noqa: E702
-        if column:
-            where.append("column_name = %s"); args.append(column)       # noqa: E702
-        if out_of_range_only:
-            where.append("out_of_range")
-        with deps.pool.connection() as conn:
-            rows = conn.execute(
-                f"""SELECT measure, column_name, value, window_end, now, usual_median, usual_min, usual_max, diff,
-                           share, out_of_range, computed_at FROM ranking_entry WHERE {' AND '.join(where)}
-                    ORDER BY abs(share) DESC, abs(diff) DESC, measure, column_name, value LIMIT %s""",  # noqa: S608
-                (*args, limit)).fetchall()
-        return {"window_end": max((x["window_end"] for x in rows), default=None),
-                "computed_at": max((x["computed_at"] for x in rows), default=None), "entries": rows}
+    @r.get("/degree/watches")
+    def degree_watches(p: P) -> dict[str, Any]:
+        """程度側で見るものの一覧(見るもの、軸、物差し)。"""
+        from racopilot.degree import tables as degree
+
+        enforce(p, "degree.read")
+        return {"watches": degree.watches(), "bases": list(degree.BASES)}
+
+    @r.get("/degree/tables")
+    def degree_tables(p: P, end: datetime | None = None, width_minutes: int = Query(60, ge=1, le=7 * 24 * 60),
+                      as_of: datetime | None = None, watch: str | None = Query(None, pattern=r"^[a-z_]{1,32}$"),
+                      measure: str | None = Query(None, pattern=r"^[a-z_]{1,32}$"),
+                      axis: str | None = Query(None, pattern=r"^[a-z_]{1,32}$"),
+                      rank_by: Literal["day", "week"] | None = None,
+                      limit: int = Query(20, ge=1, le=500)) -> dict[str, Any]:
+        """見るもの × 軸 ごとに、指定した幅で過去と比べて並べた表。線は引かない。
+
+        `end` の既定はいま。`as_of`(いつの時点で分かっていた分で比べるか)の既定は `end`。
+        見張りのエージェントも同じ入口を使う。"""
+        enforce(p, "degree.read")
+        now = datetime.now(timezone.utc)
+        end = _utc(end) if end else now
+        try:
+            return deps.analytics.degree_tables(end=end, width=timedelta(minutes=width_minutes),
+                                                as_of=_utc(as_of) if as_of else end, watch=watch, measure=measure,
+                                                axis=axis, rank_by=rank_by, limit=limit)
+        except ValueError as exc:
+            raise ApiError(422, "validation_error", str(exc)) from None
 
     # ------------------------------------------------------------------ 加入者
 
