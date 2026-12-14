@@ -14,7 +14,7 @@ from opsim import formats as fmt
 from opsim.common import resolve, to_epoch
 from opsim.generate import generate
 
-from conftest import SCALE, _raw
+from conftest import PEAK, SCALE, _raw
 
 
 def _tree_hash(*roots) -> dict[str, str]:
@@ -30,7 +30,8 @@ def test_deterministic(tmp_path):
     """同じ種からは同じバイト列(PDF も含む)。種を変えると変わる。"""
     trees = []
     for name, seed in (("a", 11), ("b", 11), ("c", 12)):
-        generate(seed, tmp_path / name / "generated", tmp_path / name / "landing", _raw(), resolve("data/derived"), 0.05, quiet=True)
+        generate(seed, tmp_path / name / "generated", tmp_path / name / "landing", _raw(), resolve("data/derived"), 0.05,
+                 quiet=True, peak_rate=0.1)
         trees.append(_tree_hash(tmp_path / name / "generated", tmp_path / name / "landing"))
     assert len(trees[0]) > 500
     assert trees[0] == trees[1]
@@ -38,26 +39,18 @@ def test_deterministic(tmp_path):
 
 
 def test_volumes_small(small):
+    """量は山の毎秒の件数 × 1日の波(平均は山の 6 割ほど)× 14日。チャージは利用の 1 割ほど。"""
     c = small.manifest["counts"]
-    assert abs(c["usage_records"] - 50_000 * SCALE) < 50_000 * SCALE * 0.05
-    assert abs(c["recharges"] - 10_000 * SCALE) < 10_000 * SCALE * 0.05
+    expected = PEAK * 0.58 * 14 * 86400
+    assert abs(c["usage_records"] - expected) < expected * 0.15
+    assert 0.03 * c["usage_records"] < c["recharges"] < 0.2 * c["usage_records"]
     assert c["complaints"] == 5_000 * SCALE
     assert abs(c["subscribers"] - 7043 * SCALE) <= 1
     assert c["tariff_pdfs"] == 30
-
-
-def test_volumes_full(full):
-    c = full.manifest["counts"]
-    assert c["subscribers"] == 7043
-    assert 49_000 <= c["usage_records"] <= 51_000
-    assert 9_800 <= c["recharges"] <= 10_200
-    assert c["complaints"] == 5000 and 500 <= c["complaints_eml"] <= 1500
-    assert c["tariff_pdfs"] == 30
-    assert 10_000 <= c["log_lines"] <= 12_500
-    assert 80_000 <= c["total_records"] <= 110_000
+    assert small.manifest["peak_rate"] == PEAK
     assert c["usage_files_csv"] > 0 and c["usage_files_fw"] > 0
-    assert len(full.records) == c["usage_records"] and len(full.recharges) == c["recharges"]
-    assert len(full.log_lines) == c["log_lines"]
+    assert len(small.records) == c["usage_records"] and len(small.recharges) == c["recharges"]
+    assert len(small.log_lines) == c["log_lines"]
 
 
 def test_format_round_trip(ds):
@@ -286,7 +279,10 @@ def test_incident_4_partner_gap(ds):
     assert all(r["rated_amount"] == "" for r in after)
     # 精算: 件数も金額も、相手先のほうが多い
     mm = ds.gt["settlement_mismatch"]
-    assert sum(m["partner_count"] - m["our_count"] for m in mm) == i["absent_record_count"]
+    by_day = i["detail"]["missing_by_day"]
+    assert sum(by_day.values()) == i["absent_record_count"]
+    # 届いた精算(期間の終わりまでに翌日 02:00 が来た日)の差は、その日に届かなかった件数
+    assert sum(m["partner_count"] - m["our_count"] for m in mm) == sum(by_day[d] for d in {m["usage_date"] for m in mm})
     assert all(m["partner_amount"] > m["our_amount"] for m in mm)
     sync = [x for x in ds.logs if x["event"] == "PARTNER_SYNC" and x["attrs"]["partner"] == pid]
     assert all((x["attrs"]["status"] == "FAILED") == (x["ts"] >= i["window"]["start"]) for x in sync)
@@ -309,8 +305,9 @@ def test_incident_5_fraud(ds):
     assert min(int(r["quantity"]) for r in recs) > 20 * usual[len(usual) // 2]
 
 
-def test_incidents_full_scale_have_100_plus(full):
-    """全量では、どのインシデントも 100 件以上の材料を持つ。"""
+def test_incidents_have_100_plus(ds):
+    """どのインシデントも 100 件以上の材料を持つ(縮小版でも)。"""
+    full = ds
     g = full.gt["incidents"]
     assert g[0]["labelled_record_count"] >= 100
     assert sum(g[1]["expected_controls"].values()) >= 100 and g[1]["absent_record_count"] >= 100

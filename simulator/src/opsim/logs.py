@@ -1,4 +1,4 @@
-"""メディエーションと課金のログ。料金設定のリリースの履歴もここで決める。"""
+"""ログの材料: 紛れ込む資格情報、料金設定のリリースの履歴、ふだんの雑音の行。"""
 
 from __future__ import annotations
 
@@ -7,8 +7,7 @@ import string
 
 from .common import DAY, ts
 from .formats import log_line
-from .incidents import Ctx
-from .usage import UFile
+from .incidents import Plan
 from .world import DOMAIN, World
 
 _ALNUM = string.ascii_letters + string.digits
@@ -27,7 +26,7 @@ def build_secrets(rng: random.Random) -> dict[str, list[str]]:
     }
 
 
-def build_releases(world: World, ctx: Ctx, rng: random.Random) -> list[dict]:
+def build_releases(world: World, ctx: Plan, rng: random.Random) -> list[dict]:
     """料金設定の版の履歴。期間の前の版、期間中の通常のリリース(料金は同じ)、そして問題のリリース。"""
     rels = []
     for t in world.tariffs:
@@ -61,77 +60,6 @@ def build_releases(world: World, ctx: Ctx, rng: random.Random) -> list[dict]:
     )
     rels.sort(key=lambda r: (r["released_at"], r["tariff_id"]))
     return rels
-
-
-def build_logs(
-    world: World, files: list[UFile], ctx: Ctx, releases: list[dict], secrets: dict, rng: random.Random, target: int
-) -> list[tuple[int, str]]:
-    out: list[tuple[int, str]] = []
-    el = {e.kind: [x for x in world.elements if x.kind == e.kind] for e in world.elements}
-    charging = el["charging"]
-    cfg = el["config-release"][0]
-
-    def add(t: int, ne, level: str, comp: str, event: str, attrs: dict, msg: str) -> None:
-        out.append((t, log_line(ts(t), ne.host, ne.ip, level, comp, event, attrs, msg)))
-
-    # ファイルを閉じた記録。利用ファイル1つにつき1行。消えたファイルには出ない。
-    for f in files:
-        if f.lost:
-            add(f.created + rng.randint(1, 3), f.ne, "ERROR", "mediation", "COLLECT_TIMEOUT",
-                {"seq": f.seq, "retries": 3}, "collection from network element timed out, output file not written")
-            continue
-        present = len(f.present)
-        level = "INFO" if present == f.records_in else "WARN"
-        msg = "file closed" if f.copy_of is None else "file closed (reprocess batch)"
-        if present != f.records_in:
-            msg = "file closed with record loss"
-        add(f.created + rng.randint(1, 3), f.ne, level, "mediation", "FILE_CLOSE",
-            {"file": f.name, "seq": f.seq, "records_in": f.records_in, "records_out": present}, msg)
-
-    # 料金設定のリリース
-    for r in releases:
-        if r["released_at"] < ctx.win_start:
-            continue
-        add(r["released_at"], cfg, "INFO", "charging", "TARIFF_RELEASE",
-            {"tariff": r["tariff_id"], "config_version": r["config_version"], "released_by": r["released_by"]},
-            f"charging config release {r['change_ref']} applied: {r['note']}")
-
-    # 相手先との同期。6時間ごと。問題の相手先は途中から失敗が続く。
-    roam = el["roaming-mediation"][0]
-    for p in world.partners:
-        t = ctx.win_start + rng.randrange(3600)
-        while t < ctx.win_end:
-            failed = p.partner_id == ctx.partner_id and t >= ctx.t4
-            add(t, roam, "ERROR" if failed else "INFO", "mediation", "PARTNER_SYNC",
-                {"partner": p.partner_id, "status": "FAILED" if failed else "OK"},
-                "partner rate sheet sync failed: remote closed connection" if failed else "partner rate sheet in sync")
-            t += 6 * 3600 if not failed else 2 * 3600
-    if ctx.partner_id:
-        add(ctx.t4, roam, "ERROR", "mediation", "PARTNER_SYNC", {"partner": ctx.partner_id, "status": "FAILED"},
-            "partner rate sheet sync failed: certificate rejected by peer")
-
-    # 課金できなかった記録(相手先の料金が見つからない)。未課金の記録のおよそ7割に出る。
-    for r in ctx.unrated:
-        if rng.random() < 0.7:
-            add(r.start + rng.randint(2, 40), rng.choice(charging), "ERROR", "charging", "RATING_ERROR",
-                {"record": r.rid, "reason": "PARTNER_RATE_NOT_FOUND"},
-                f"no rate for partner {r.partner} rating group {r.rg}, record forwarded unrated")
-
-    # やり直しの開始
-    for e in ctx.dup_elements:
-        n = sum(1 for a, _ in ctx.dup_pairs if a.ne is e)
-        add(ctx.t3 - rng.randint(5, 30), e, "WARN", "mediation", "REPROCESS_START", {"files": n},
-            "collector restarted from stale checkpoint, re-reading files already delivered")
-
-    # そのほかの行。IP、ホスト名、加入者番号、セル、資格情報が混ざる。
-    noise = Noise(world, secrets)
-    n_noise = max(target - len(out), int(target * 0.12))
-    for _ in range(n_noise):
-        t = rng.randrange(ctx.win_start, ctx.win_end)
-        out.append((t, noise.line(rng, t)))
-
-    out.sort(key=lambda x: x[0])
-    return out
 
 
 class Noise:

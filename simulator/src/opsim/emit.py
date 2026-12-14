@@ -8,7 +8,7 @@
 - 精算ファイルは、利用日の翌日 02:00 UTC に inbox に置く。
 - ファイルの時刻(mtime)は、置いた(届いた)その時刻にする。速く再生しても、届いた時刻は事業者側の時刻のまま。
   拾って `op.usage.*` `op.settlement` に入れるのは受け取る側(`racopilot.collector`)で、ファイルの時刻を届いた時刻にする。
-- チャージは `timestamp`、ログは行頭の時刻に、1件ずつ Kafka の `op.recharge` `op.log` に流す。キーは msisdn、
+- チャージは `timestamp`、ログは行頭の時刻に、1件ずつ Kafka の `op.recharge` `op.log` に流す(ファイルを流しながら読む)。キーは msisdn、
   ホスト名。Kafka の記録の時刻を、その時刻にする。ヘッダ `line_no`(元のファイルの中の行番号、1始まり)。
 - `--from` 以上 `--until` 未満だけを流せる(段階に分けて再生するため)。
 - `--dry-run` は Kafka に送らず、送るはずのメッセージをそのまま JSONL に書く(ファイルは inbox に置く)。
@@ -17,11 +17,12 @@
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import sys
 import time
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Iterator
 
 from .common import SETTLEMENT_DELAY_S, resolve, to_epoch, ts
 from .landing import Inbox
@@ -33,29 +34,67 @@ def _read_lines(path: Path) -> list[str]:
     return path.read_bytes().decode("utf-8").splitlines()
 
 
-def load_batches(data_dir: Path) -> list[tuple]:
-    """→ [(時刻, 並べ替え用の番号, 届け先, 名前かキー, 行)] を時刻の順に。
+def _first_line(path: Path) -> str:
+    with open(path, "rb") as f:
+        return f.readline().decode("utf-8").rstrip("\r\n")
+
+
+def _stream(path: Path, order: int, topic: str, when_key, key_of) -> Iterator[tuple]:
+    """時刻の順に書かれた1行1件のファイルを、1行ずつ読む。"""
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            yield (when_key(line), order, ("kafka", topic), key_of(line), [(n, line)])
+
+
+def _recharge_when(line: str) -> int:
+    return to_epoch(json.loads(line)["timestamp"])
+
+
+def _recharge_key(line: str) -> str:
+    return json.loads(line)["msisdn"]
+
+
+def _log_when(line: str) -> int:
+    return to_epoch(line.partition(" ")[0])
+
+
+def _log_key(line: str) -> str:
+    return line.partition(" ")[2].split(" ", 1)[0].removeprefix("host=")
+
+
+class _Lazy:
+    """ファイルの行を、送る時に初めて読む(全部をメモリに載せない)。"""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def __iter__(self):
+        return iter(_read_lines(self.path))
+
+
+def load_batches(data_dir: Path) -> Iterator[tuple]:
+    """→ (時刻, 並べ替え用の番号, 届け先, 名前かキー, 行) を時刻の順に、流しながら。
 
     届け先は ("file", 種類, 装置) か ("kafka", トピック)。ファイルの行は文字列の並び、Kafka の行は [(line_no, 値)]。
+    チャージ(recharges.jsonl)とログ(logs.txt)は時刻の順に書かれている(`opsim.generate`)。
     """
-    batches = []
-    for path in sorted((data_dir / "usage").glob("*/*")):
-        lines = _read_lines(path)
-        created = lines[0].split(",")[4] if path.suffix == ".csv" else lines[0][87:107].strip()
-        batches.append((to_epoch(created), 1, ("file", "usage", path.parent.name), path.name, lines))
-    for n, line in enumerate(_read_lines(data_dir / "recharges.jsonl"), 1):
-        d = json.loads(line)
-        batches.append((to_epoch(d["timestamp"]), 0, ("kafka", "op.recharge"), d["msisdn"], [(n, line)]))
-    for n, line in enumerate(_read_lines(data_dir / "logs.txt"), 1):
-        when, _, rest = line.partition(" ")
-        host = rest.split(" ", 1)[0].removeprefix("host=")
-        batches.append((to_epoch(when), 2, ("kafka", "op.log"), host, [(n, line)]))
-    for path in sorted((data_dir / "settlement").glob("STL_*.csv")):
-        lines = _read_lines(path)
-        usage_date = lines[0].split(",")[3]
-        batches.append((to_epoch(usage_date) + SETTLEMENT_DELAY_S, 3, ("file", "settlement", ""), path.name, lines))
-    batches.sort(key=lambda b: (b[0], b[1], b[3]))
-    return batches
+    files = []
+    for path in (data_dir / "usage").glob("*/*"):
+        head = _first_line(path)
+        created = head.split(",")[4] if path.suffix == ".csv" else head[87:107].strip()
+        files.append((to_epoch(created), 1, ("file", "usage", path.parent.name), path.name, path))
+    for path in (data_dir / "settlement").glob("STL_*.csv"):
+        usage_date = _first_line(path).split(",")[3]
+        files.append((to_epoch(usage_date) + SETTLEMENT_DELAY_S, 3, ("file", "settlement", ""), path.name, path))
+    files.sort(key=lambda b: (b[0], b[1], b[3]))
+    file_batches = ((w, o, d, k, _Lazy(p)) for w, o, d, k, p in files)
+    streams = [
+        file_batches,
+        _stream(data_dir / "recharges.jsonl", 0, "op.recharge", _recharge_when, _recharge_key),
+        _stream(data_dir / "logs.txt", 2, "op.log", _log_when, _log_key),
+    ]
+    return heapq.merge(*streams, key=lambda b: (b[0], b[1], b[3]))
 
 
 def ensure_topics(bootstrap: str, partitions: int, topics: Iterable[str] = TOPICS) -> list[str]:
@@ -154,7 +193,7 @@ def replay(batches, sink, inbox, speed: float | None, t_from: int | None, t_unti
             if wait > 0:
                 sleep(wait)
         if dest[0] == "file":
-            inbox.put(dest[1], key, lines, when, sub=dest[2])
+            inbox.put(dest[1], key, list(lines), when, sub=dest[2])
             files += 1
             continue
         topic = topic_prefix + dest[1]

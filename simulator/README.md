@@ -2,7 +2,8 @@
 
 通信事業者が持っているはずのものを代わりに作るコンポーネント。Python パッケージ `opsim`。
 
-- 平文のデータセットを作る(`opsim.generate`)
+- 平文のデータセット(過去の14日)を作る(`opsim.generate`)。送り手(`opsim.live`)を偽の時計で14日ぶん回して作るので、
+  過去と「いま」が同じ仕組み・同じ量の1本の流れになる
 - それを出来事の時刻の順に届ける(`opsim.emit`)。利用記録と精算はファイルで受け取る側の inbox に置き、チャージとログは Kafka に流す(`docs/contracts.md` 4.0)
 - 課金システム(OCS)の代わりをする(`opsim.ocs`)
 - その続きを、壁時計の「いま」で作り続ける(`opsim.live`)。デモ中に障害を起こす(`opsim.inject`)。`docs/live-operator.md`
@@ -16,15 +17,19 @@
 
 ```
 uv sync
-uv run python -m opsim.generate --seed 7 --out data/generated      # 全量。約30秒
-uv run python -m opsim.generate --seed 7 --out <dir> --scale 0.2    # 縮小版(テスト用)
-uv run pytest                                                       # 約1分
+uv run python -m opsim.generate --seed 7 --out data/generated                       # 全量(山で毎秒 50 件)
+uv run python -m opsim.generate --seed 7 --out <dir> --scale 0.2 --peak-rate 0.3    # 縮小版(テスト用、10秒ほど)
+uv run pytest                                                                        # 約8分
 ```
 
-- 同じ種からは同じバイト列ができる(PDF も含む)。
+- 同じ種と同じ設定からは同じバイト列ができる(PDF も含む)。
+- 量は `--peak-rate`(週でいちばん多い時間の毎秒の利用記録の件数)。送り手は manifest のこの値で続けるので、
+  過去と「いま」の量がそろう。全量を作る時間とディスクは下の表。
+- 終わりの状態を `live_state.json` に残す(連番、残高、精算の途中、期間の終わりの時刻)。送り手はその続きから作る。
 - 初回だけ、ミラノの公開データ(7ファイル、約2.4GB)を1行ずつ流して集計し、
   `data/derived/milano_pattern.json`(約450KB、100区画 × 週168時間 × 3種)に残す。約15秒。2回目からは集計だけを読む。
 - 作り直すと `usage/` `settlement/` `complaints/` `tariffs/` `ref/` と OCS の状態(`ocs_state.sqlite`)は消して作り直す。
+  VM で作り直したら、OCS の代役の状態(volume `ocs`)と送り手の状態(`data/runtime/live`)も空にする(古い世界の続きのため)。
 
 送出:
 
@@ -43,6 +48,7 @@ uv run python -m opsim.emit --dry-run data/generated/messages.jsonl --max    # K
   (`--partitions`、既定3)。ヘッダ `line_no`(1始まり)。記録の時刻は出来事の時刻。
 - プロデューサは冪等(`enable.idempotence`、`acks=all`)。
 - `--dry-run` は Kafka に送らずメッセージを書く(1行: `{"topic","key","headers":{"line_no"},"value","event_time"}`)。ファイルは inbox に置く。
+- データセットは流しながら読む(全部をメモリに載せない)。チャージとログのファイルは時刻の順に並んでいる。
 - `--topic-prefix` は試験用(ほかの人のトピックを汚さないため)。
 
 OCS の代役:
@@ -88,6 +94,9 @@ uv run python -m opsim.live --flat-rate 20000 --workers 4 --population 1000000 -
 ## 何ができるか
 
 期間は 2026-11-30 から 2026-12-13 までの14日(UTC)。先頭10日(〜12-09)は「ふだん」。インシデントは最後の4日。
+作り方は送り手と同じ(`docs/live-operator.md`): 量は1日の波に合わせ、装置ごとにファイルを閉じ、料金は料金設定の版の履歴
+(`ocs_seed.json` の `tariff_config`)で計算し、残高は利用と同じ時刻の流れの中で動かす。インシデントは決まった時刻に起きる
+送り手の障害(`incidents.plan`)。1 だけは障害ではなく、版の履歴にある悪い版。
 
 | 置き場 | 中身 | 件数(seed 7) |
 |---|---|---|
@@ -113,9 +122,10 @@ uv run python -m opsim.live --flat-rate 20000 --workers 4 --population 1000000 -
 ### 料金と残高
 
 - 料金は `ceil(quantity / unit_size) * price_per_unit`。`zero_rated_groups` にあれば 0。金額は内部ではすべて整数(パイサ)。
-- 残高は加入者ごとに、時刻の順に追う。チャージで増え、課金で減る。残高が足りなくなる利用の少し前にチャージが入る。それとは別に習慣のチャージがある。
+- 残高は加入者ごとに、時刻の順に追う。チャージで増え、課金で減る。残高が足りなくなる利用の少し前にチャージが入る。それとは別に習慣のチャージ(利用の 5%)がある。
+- インシデント3で二重になる記録は、使った時点で2回分を引く(読み直しの範囲は前もって決まっているため)。だから残高の通し計算は使った時刻で合う。
 - どのチャージでも `balance_before + amount == balance_after`。続く2つのチャージの間では `前の balance_after − その間の rated_amount の合計 == 次の balance_before`。これはインシデントの記録を含めて、データ全体で成り立つ(取りすぎも二重課金も、実際に残高から引かれている。届かなかった記録と未課金の記録は引かれていない)。
-- 同じ加入者の利用は5秒以上あける。チャージと利用が同じ秒に並ぶことはない。
+- 同じ加入者の利用は5秒以上あける(使ったばかりの人に当たったら、同じクラスタ・同じ種類の別の人に替える)。チャージと利用が同じ秒に並ぶことはない。
 
 ### 装置
 
@@ -127,13 +137,14 @@ uv run python -m opsim.live --flat-rate 20000 --workers 4 --population 1000000 -
 | `med-roam-01` | ローミング | csv | 60分 |
 | `ocs-chg-01` `02`、`cfg-rel-01` | 課金、設定のリリース(ログにだけ出る) | | |
 
-- 連番は装置ごとに通しで1から。記録のない区切りはファイルを出さない。1ファイルは200件まで。
+- 連番は装置ごとに通しで1から。記録のない区切りはファイルを出さない。1ファイルは200件まで(200件で閉じ、区切りの中でも次のファイルにする)。
 - 番号の書き方は装置で違う: csv のゲートウェイは10桁、固定長は `91`+10桁、ローミングは `+91`+10桁。
 - ローミングの `cell_id` は相手先の網のセルで、`cells.csv` にはない(取り決めどおり `C-000` になる)。
 
 ## 5つのインシデント(seed 7 の実際の値)
 
-どのタリフ・装置・相手先・加入者が当たるかは、種と作ったデータから決まる。コードに書いてあるのは種類と、クラスタ `C-118` だけ。
+どのタリフ・装置・相手先・加入者が当たるかは、種と世界から決まる(`incidents.plan`)。コードに書いてあるのは種類と時刻の幅、クラスタ `C-118`、不正の回線の数(8)だけ。
+件数は量(`--peak-rate`)に比例する(不正だけは回線ごとの回数で決まる)。
 
 | ID | 種類 / 原因の分類 | 何が起きるか | 材料 |
 |---|---|---|---|
@@ -181,20 +192,21 @@ complaints{by_incident{INC-GT-1|3|4: [complaint_id]}, prompt_injection[], double
 | `RATING_ERROR` | `reason=PARTNER_RATE_NOT_FOUND` |
 | 精算の行 | `service` は常に `roaming` |
 | タリフ | `tariffs.json` に `validity_days` と、条項の `clause_id` `text`(ページ番号は持たない) |
-| 生成物 | `ocs_seed.json` `manifest.json` `tariffs.json` `seeded_sensitive.json` `ground_truth.json` |
+| 生成物 | `ocs_seed.json` `manifest.json` `tariffs.json` `seeded_sensitive.json` `ground_truth.json` `live_state.json` |
+| `ground_truth.json` | `peak_rate`、インシデント4の `detail.missing_by_day`(届かなかった記録の日ごとの数。精算の差と突き合わせる) |
 | OCS | `POST /tariff-config/{id}/release` `GET /credits/{id}` `GET /settlement-holds` `GET /faults` `DELETE /faults` `GET /health` |
 | `gt_incident_id` | 送り手が起こした障害の記録に `INJ-0001` など(`docs/live-operator.md`) |
 
 ## テスト
 
-`uv run pytest`。縮小版(scale 0.2)を一時ディレクトリに作り、さらに `data/generated` に全量があれば同じ性質を全量でも確かめる。
+`uv run pytest`。縮小版(scale 0.2、山で毎秒 0.3 件)を一時ディレクトリに作って確かめる。全量は数千万件になるので、試験では読み戻さない。
 読み戻すのは書き出したファイルだけで、作る側の内部の状態は使わない。
 
 - 同じ種で同じバイト列、種を変えると変わる
 - 件数、書式の往復(csv と固定長)、参照表
 - ふだんのデータの性質(料金の再計算、残高の連続、先頭10日に材料がないこと、精算の一致)
-- インシデントごとに、材料があり、ラベルと正解ファイルが合うこと。全量では 100 件以上
+- インシデントごとに、材料があり、ラベルと正解ファイルが合うこと。縮小版でも 100 件以上
 - PDF から pypdf で料金表と条項が読めること
 - OCS の冪等、取り消し、巻き戻し、障害の注入、再起動後の状態
-- 通信会社の代わり(`test_live.py`): 連番と残高が続きになること、文書どおりの料金、1日の波、起こし直し、精算、障害9種類、料金の誤りと巻き戻し、何分で見つかったかの数え方、測定用の並べ方
+- 通信会社の代わり(`test_live.py`): データセットの終わりから切れ目なく続くこと、連番と残高が続きになること、文書どおりの料金、1日の波、起こし直し、精算、障害9種類、料金の誤りと巻き戻し、何分で見つかったかの数え方、測定用の並べ方
 - 送出(`--dry-run`、`--from` `--until`)。Kafka が動いていれば実物にも流して読み戻す(`KAFKA_BOOTSTRAP`、既定 `localhost:9092`。無ければ飛ばす)

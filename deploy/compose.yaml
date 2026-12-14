@@ -363,7 +363,7 @@ services:
     depends_on: { kafka-topics: { condition: service_completed_successfully }, ocs: { condition: service_started } }
     command: python -m opsim.live --bootstrap kafka:9092 --ocs http://ocs:8090 --data /generated --raw /raw --derived /derived --state /state --inbox /inbox
     environment:
-      OPSIM_PEAK_RATE: ${OPSIM_PEAK_RATE:-50}   # 週でいちばん多い時間の、毎秒の利用記録の件数
+      # 量はデータセットと同じ値(manifest の peak_rate)。変えるならデータセットを同じ値で作り直す
       OPSIM_LIVE_STATE: /state                  # opsim.inject もここを読む
       KAFKA_BOOTSTRAP: kafka:9092
     volumes: [../data/generated:/generated:ro, ../data/raw:/raw:ro, ../data/derived:/derived:ro, ../data/runtime/live:/state,

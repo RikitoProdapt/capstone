@@ -50,7 +50,7 @@ from heapq import heappop, heappush
 from pathlib import Path
 
 from . import formats as fmt
-from .balance import DENOMS
+from .balance import DENOMS, Recharge
 from .common import (
     DAY,
     DAYS,
@@ -60,18 +60,18 @@ from .common import (
     money,
     resolve,
     sub_rng,
+    to_epoch,
     to_paise,
     ts,
     window,
     ymd,
 )
 from .emit import JsonlSink, KafkaSink, ensure_topics
-from .generate import file_lines
 from .incidents import FRAUD_CLUSTER
 from .landing import Inbox
 from .logs import Noise, build_secrets
 from .pattern import HOURS, load_pattern
-from .usage import IST_OFFSET, MIN_GAP, Rec, UFile, draw_quantity
+from .usage import IST_OFFSET, MIN_GAP, Rec, UFile, draw_quantity, file_lines
 from .world import NetworkElement, Subscriber, World, build_world
 
 OP_TOPICS = ("op.recharge", "op.log")  # 1件ずつ流すもの。利用記録と精算はファイルで inbox に置く
@@ -79,6 +79,7 @@ EVAL_TOPIC = "eval.label"
 CONTROL_FILE = "injections.json"
 OCS_REFRESH_S = 10
 STATE_EVERY_S = 10
+CATCH_UP_STEP = 60  # 埋める時の1歩(秒)
 PARTNER_SYNC_S = 6 * 3600
 PARTNER_SYNC_FAILED_S = 2 * 3600
 UNKNOWN_RATING = "OCS-CONF"  # 料金設定が文書と違うのに、どの障害のせいか分からない記録のラベル
@@ -89,7 +90,7 @@ _KIND_SERVICE = {"voice": "call", "sms": "sms", "data": "internet", "roaming": "
 
 
 def load_world(data_dir: Path, raw_dir: Path, derived_dir: Path):
-    """データセットと同じ世界を作り直す。→ (world, pattern, manifest, ocs_seed, ground_truth)"""
+    """データセットと同じ世界と、その続きの状態を読む。→ (world, pattern, manifest, ocs_seed, live_state)"""
     manifest = json.loads((data_dir / "manifest.json").read_text(encoding="utf-8"))
     win_start, win_end = window(END_DATE, DAYS)
     pattern = load_pattern(raw_dir, derived_dir)
@@ -97,8 +98,8 @@ def load_world(data_dir: Path, raw_dir: Path, derived_dir: Path):
     ocs_seed = json.loads((data_dir / "ocs_seed.json").read_text(encoding="utf-8"))
     if {s.msisdn for s in world.subscribers} != set(ocs_seed["subscribers"]):
         raise SystemExit(f"作り直した世界が {data_dir} の加入者と合わない(種か倍率か公開データが違う)")
-    gt = json.loads((data_dir / "ground_truth.json").read_text(encoding="utf-8"))
-    return world, pattern, manifest, ocs_seed, gt
+    live_state = json.loads((data_dir / "live_state.json").read_text(encoding="utf-8"))
+    return world, pattern, manifest, ocs_seed, live_state
 
 
 def expand_population(world: World, n: int, seed: int) -> list[Subscriber]:
@@ -253,34 +254,56 @@ class Operator:
         self,
         world: World,
         pattern,
-        manifest: dict,
-        ocs_seed: dict,
-        gt: dict,
         sink,
         inbox,
         *,
-        state_dir: Path | None,
-        data_dir: Path | None = None,
-        peak_rate: float | None = 100.0,
+        world_seed: int,
+        state: dict | None = None,
+        state_dir: Path | None = None,
+        peak_rate: float | None = 50.0,
         file_records: int = 200,
         population: int = 0,
         suffix: str = "",
         shard: int = 0,
         shards: int = 1,
         ocs=None,
+        book: list[dict] | None = None,
+        tariff_label: dict[str, str] | None = None,
+        opening: dict[int, int] | None = None,
+        schedule: list[dict] | None = None,
+        plan_199: dict | None = None,
+        retention: dict[str, int] | None = None,
+        recorder=None,
+        release_lag: int = 0,
         habit_ratio: float = 0.05,
         log_ratio: float = 0.03,
         seed: int | None = None,
-        clock=time.time,
     ):
-        self.world, self.sink, self.inbox, self.ocs, self.clock = world, sink, inbox, ocs, clock
+        """state は続きの状態(過去14日の終わりの状態など)。state_dir に状態があれば、そちらを使う。
+
+        book は料金設定の版の履歴(OCS の初期状態と同じもの)。OCS が無いとき(過去を作るとき)、時刻に合わせて版を替える。
+        schedule は決まった時刻に起こす障害、recorder は正解を作るための控え(過去を作るときだけ)。
+        release_lag 秒より前のメッセージだけを送る(過去を作るとき、チャージとログを時刻の順に書くため)。
+        """
+        self.world, self.sink, self.inbox, self.ocs = world, sink, inbox, ocs
+        self.rec = recorder
+        self.release_lag = release_lag
+        self.schedule = sorted(schedule or [], key=lambda i: i["start"])
+        self.plan_199 = dict(plan_199) if plan_199 else None
+        self.retention = retention or {}
+        # 段取りした読み直し(過去のインシデント3)の範囲。当たる記録は、使った時点で2回分を引く
+        # (二重に引かれた分も、残高の通し計算が使った時刻で合うように)。
+        self.planned_dups = {
+            lab: tuple(w) for i in self.schedule if i["kind"] == "duplicate" and i["params"].get("once")
+            for lab, w in i["params"]["windows"].items()
+        }
         self.state_dir = state_dir
         self.peak_rate = peak_rate
         self.file_records = file_records
         self.habit_ratio, self.log_ratio = habit_ratio, log_ratio
         self.suffix = suffix
         self.rng = random.Random(seed)
-        all_subs = expand_population(world, population, manifest["seed"]) if population else world.subscribers
+        all_subs = expand_population(world, population, world_seed) if population else world.subscribers
         self.subs = all_subs
         mine = [s for s in all_subs if s.idx % shards == shard]
         self.mixer = Mixer(world, pattern, mine)
@@ -298,7 +321,7 @@ class Operator:
         for p in self.partners:
             acc += p.weight
             self.partner_cum.append(acc)
-        self.noise = Noise(world, build_secrets(sub_rng(manifest["seed"], "secrets")))
+        self.noise = Noise(world, build_secrets(sub_rng(world_seed, "secrets")))
         habit_w, acc = array("d"), 0.0
         self.habit_idx = array("i")
         for s in mine:
@@ -308,28 +331,22 @@ class Operator:
                 self.habit_idx.append(s.idx)
         self.habit_cum = habit_w
         self.doc_rates = {t.tariff_id: (t.rates, t.zero_rated) for t in world.tariffs}
-        self.rates = dict(self.doc_rates)  # いま有効な料金(OCS から)
+        self.rates = dict(self.doc_rates)  # いま有効な料金(OCS か、版の履歴から)
         self.active_version: dict[str, int] = {}
-        self.tariff_label = {gt["incidents"][0]["dims"]["tariff_id"]: gt["incidents"][0]["gt_incident_id"]}
+        self.book = _Book(book or [])
+        self.tariff_label = dict(tariff_label or {})
 
         # 状態
         self.seq: dict[str, int] = {}
         self.counter: dict[str, int] = {}
         self.last_created: dict[str, int] = {}
-        for label, e in manifest["elements"].items():
-            if not suffix:
-                self.seq[label], self.counter[label] = e["last_seq"], e["records"]
-        drill = (data_dir / "drill_state.json") if data_dir else None
-        if not suffix and drill and drill.exists():  # 以前の訓練が流した続き
-            d = json.loads(drill.read_text(encoding="utf-8"))
-            lab = self.roam.label
-            self.seq[lab], self.counter[lab] = max(self.seq.get(lab, 0), d["seq"]), max(self.counter.get(lab, 0), d["counter"])
-        self.recharge_no = 0 if suffix else manifest["counts"]["recharges"]
-        self.log_no = 0 if suffix else manifest["counts"]["log_lines"]
-        self.balance = {s.idx: to_paise(ocs_seed["subscribers"][s.msisdn]["balance"]) for s in world.subscribers}
-        brng = sub_rng(manifest["seed"], "live-opening")
-        for s in all_subs[len(world.subscribers):]:
-            self.balance[s.idx] = brng.randint(5, 150) * 100
+        self.recharge_no = 0
+        self.log_no = 0
+        self.balance = dict(opening or {})
+        brng = sub_rng(world_seed, "live-opening")
+        for s in all_subs:
+            if s.idx not in self.balance:
+                self.balance[s.idx] = brng.randint(5, 150) * 100
         self.last_event: dict[int, int] = {}
         self.settle: dict[tuple[str, int], dict[str, list]] = {}  # (相手先, 利用日) → rg → [件数, 金額, 当たった障害]
         self.next_sync: dict[str, int] = {}
@@ -340,7 +357,10 @@ class Operator:
         self.open: dict[str, LiveFile] = {}
         self.outq: dict[str, deque[LiveFile]] = {}
         self.history: dict[str, deque[LiveFile]] = {}
-        self.copies: list[tuple[int, LiveFile]] = []  # (作る時刻, 元のファイル)
+        self.copies: list = []  # (作る時刻, 番号, 元のファイル, 障害)
+        self.copy_no = 0
+        self.unstalled: dict[str, int] = {}  # 装置 → 止まり(stall)が解けた時刻
+        self.ours: dict[tuple[str, int], dict[str, list]] = {}  # 精算の突き合わせの控え: こちらに届いた件数と金額
         self.timed: list = []  # (時刻, 番号, トピック, キー, line_no, 値)
         self.timed_no = 0
         self.gap_after: dict[str, set[str]] = {}  # 装置 → 次のファイルに連番の飛びとして見える障害
@@ -350,12 +370,16 @@ class Operator:
         self.records = 0
         self.skipped = 0  # 使ったばかりの人しか引けず、作らなかった利用
         self.gen_until: float | None = None
+        self.now = 0
         self.control_mtime = 0.0
         self.control_checked = 0.0
         self.last_state = 0.0
         self.last_ocs = 0.0
-        if state_dir is not None:
-            self._load_state()
+        saved = self._state_path() if state_dir is not None else None
+        if saved is not None and saved.exists():
+            self._load_state(json.loads(saved.read_text(encoding="utf-8")))
+        elif state is not None:
+            self._load_state(state)
 
     # ------------------------------------------------------------ 状態
 
@@ -366,11 +390,7 @@ class Operator:
     def _state_path(self) -> Path:
         return self.state_dir / f"state{('-' + self.suffix) if self.suffix else ''}.json"
 
-    def _load_state(self) -> None:
-        p = self._state_path()
-        if not p.exists():
-            return
-        st = json.loads(p.read_text(encoding="utf-8"))
+    def _load_state(self, st: dict) -> None:
         self.seq.update(st["seq"])
         self.counter.update(st["counter"])
         self.last_created.update(st["last_created"])
@@ -378,8 +398,11 @@ class Operator:
         self.balance.update({int(k): v for k, v in st["balance"].items()})
         self.last_event.update({int(k): v for k, v in st["last_event"].items()})
         self.settle = {(k.split("|")[0], int(k.split("|")[1])): v for k, v in st["settle"].items()}
+        self.ours = {(k.split("|")[0], int(k.split("|")[1])): v for k, v in st.get("ours", {}).items()}
         self.next_sync = st["next_sync"]
         self.tariff_label.update(st.get("tariff_label", {}))
+        self.gen_until = st.get("time")
+        self.carry.update(st.get("carry", {}))
         for d in st["injections"]:
             inj = Injection(**d)
             self.injections[inj.id] = inj
@@ -391,18 +414,22 @@ class Operator:
             if i.status == "active":
                 self.active.setdefault(i.kind, []).append(i)
 
-    def save_state(self) -> None:
-        if self.state_dir is None:
-            return
-        st = {
-            "saved_at": ts(int(self.clock())), "seq": self.seq, "counter": self.counter, "last_created": self.last_created,
+    def state(self) -> dict:
+        """続きを作るのに要る状態。time はどこまで作ったか(この時刻より前の利用は、もう作ってある)。"""
+        return {
+            "time": self.gen_until, "seq": self.seq, "counter": self.counter, "last_created": self.last_created,
             "recharge_no": self.recharge_no, "log_no": self.log_no,
             "balance": self.balance, "last_event": self.last_event,
             "settle": {f"{p}|{d}": v for (p, d), v in self.settle.items()},
-            "next_sync": self.next_sync, "tariff_label": self.tariff_label,
+            "ours": {f"{p}|{d}": v for (p, d), v in self.ours.items()},
+            "next_sync": self.next_sync, "tariff_label": self.tariff_label, "carry": self.carry,
             "injections": [dataclasses.asdict(i) for i in self.injections.values()],
         }
-        _atomic_write(self._state_path(), st)
+
+    def save_state(self) -> None:
+        if self.state_dir is None:
+            return
+        _atomic_write(self._state_path(), self.state())
         _atomic_write(self.state_dir / self.status_file, {i.id: i.view() for i in self.injections.values()})
 
     # ------------------------------------------------------------ 送る
@@ -425,23 +452,35 @@ class Operator:
     # ------------------------------------------------------------ 1回の見回り
 
     def step(self, now: float | None = None, batch: int = 0) -> None:
-        """いまの時刻まで作って送る。batch を渡すと、時間と関係なく batch 件を「いま」で作る(最大の速さ)。"""
-        now = self.clock() if now is None else now
+        """いまの時刻まで作って送る。batch を渡すと、時間と関係なく batch 件を「いま」で作る(最大の速さ)。
+
+        決まった時刻の出来事(料金設定の版の切り替え、段取りした障害の始まりと終わり)をまたぐときは、
+        その時刻で区切って作る(出来事の前の利用と後の利用が混ざらないように)。
+        """
+        now = time.time() if now is None else now
         t = int(now)
+        self.now = t
         if self.state_dir is not None and now - self.control_checked >= 1:
             self.control_checked = now
             self.read_control(t)
         if self.ocs is not None and now - self.last_ocs >= OCS_REFRESH_S:
             self.refresh_rates(t)
             self.last_ocs = now
-        for inj in [i for v in self.active.values() for i in v]:
-            if inj.until is not None and t >= inj.until:
-                self.stop(inj, t)
         if self.gen_until is None:
             self.gen_until = now
-        if batch or now > self.gen_until:
+        if self.book.log_from is None:
+            self.book.log_from = int(self.gen_until)
+            self.events_until(int(self.gen_until))
+        if batch:
+            self.events_until(t)
             self.generate(self.gen_until, now, batch)
             self.gen_until = now
+        else:
+            while now > self.gen_until:
+                edge = self.next_edge(self.gen_until, now)
+                self.generate(self.gen_until, edge, 0)
+                self.gen_until = edge
+                self.events_until(int(edge))
         self.close_due(t)
         self.make_copies(t)
         self.partner_sync(t)
@@ -450,6 +489,38 @@ class Operator:
         if now - self.last_state >= STATE_EVERY_S:
             self.save_state()
             self.last_state = now
+
+    def next_edge(self, t0: float, t1: float) -> float:
+        """t0 より後、t1 まで のうち、いちばん早い決まった出来事の時刻(無ければ t1)。"""
+        edge = t1
+        nxt = self.book.next_after(int(t0)) if self.ocs is None else None
+        if nxt is not None and t0 < nxt < edge:
+            edge = nxt
+        for item in self.schedule:
+            for at in (item["start"], item["until"]):
+                if t0 < at < edge:
+                    edge = at
+        for inj in [i for v in self.active.values() for i in v]:
+            if inj.until is not None and t0 < inj.until < edge:
+                edge = inj.until
+        return edge
+
+    def events_until(self, t: int) -> None:
+        """t までに起きる決まった出来事を起こす(版の切り替え、段取りした障害、時間切れの障害)。"""
+        if self.ocs is None:
+            for tid, ver in self.book.released(t):
+                self.rates[tid] = (ver["rates"], ver["zero_rated"])
+                self.active_version[tid] = ver["config_version"]
+                if ver["log"]:
+                    self.log(ver["at"], self.cfg_ne, "INFO", "charging", "TARIFF_RELEASE",
+                             {"tariff": tid, "config_version": ver["config_version"], "released_by": ver["released_by"]},
+                             f"charging config release {ver['change_ref']} applied: {ver['note']}")
+        for item in self.schedule:
+            if item["start"] <= t and item["id"] not in self.injections:
+                self.start(item, item["start"])
+        for inj in [i for v in self.active.values() for i in v]:
+            if inj.until is not None and t >= inj.until:
+                self.stop(inj, inj.until)
 
     # ------------------------------------------------------------ 作る
 
@@ -463,7 +534,7 @@ class Operator:
             self.carry["usage"] += (self.peak_rate or 0) * self.mixer.level(t0) * (t1 - t0)
             n = int(self.carry["usage"])
             self.carry["usage"] -= n
-            lo, hi = int(t0), int(t1)
+            lo, hi = int(t0), max(int(t0), int(t1) - 1)  # [t0, t1) の秒
         events = []
         for _ in range(n):
             start = rng.randint(lo, hi)
@@ -565,7 +636,7 @@ class Operator:
                 self.fraud_carry[key] += inj.params["per_hour"] * (t1 - t0) / 3600
                 while self.fraud_carry[key] >= 1:
                     self.fraud_carry[key] -= 1
-                    start = self.rng.randint(int(t0), int(t1))
+                    start = self.rng.randint(int(t0), max(int(t0), int(t1) - 1))
                     qty = max(500_000, int(self.rng.lognormvariate(15.07, 0.4)))  # 中央値 約3.5GB
                     rec = Rec(sub, "data", "zr-social", start, qty, self.rng.choice(self.world.cluster_cells[inj.targets["cluster"]]))
                     rec.gt = inj.id
@@ -583,7 +654,9 @@ class Operator:
         pinj = None
         if rec.partner:
             pinj = next((i for i in self.active.get("partner-gap", ()) if i.targets["partner_id"] == rec.partner), None)
-        rates, zr = self.rates[rec.tariff]
+        if self.plan_199 is not None and not rec.gt:
+            self._maybe_199(rec, ne)
+        rates, zr = self.rates[rec.tariff] if self.ocs is not None or not self.book else self.book.at(rec.tariff, rec.start)
         doc_rates, doc_zr = self.doc_rates[rec.tariff]
         rec.expected = 0 if rec.rg in doc_zr else -(-rec.qty // doc_rates[rec.rg][0]) * doc_rates[rec.rg][1]
         if zero:
@@ -603,6 +676,8 @@ class Operator:
                 pinj.add("records_absent")
                 pinj.add("amount_under_paise", rec.expected)
                 self._settle_add(rec, pinj.id)
+                if self.rec is not None:
+                    self.rec.missing(rec, pinj.id)
                 self.last_event[sub.idx] = rec.start
                 return
             if pinj.params["unrated"]:
@@ -624,14 +699,31 @@ class Operator:
                         inj.add("amount_under_paise", rec.expected)
                     break
         if rec.state == "ok" and rec.rated:
-            self.charge(sub, rec, rec.rated)
+            w = self.planned_dups.get(self.orig[ne.host]) if self.planned_dups else None
+            self.charge(sub, rec, rec.rated * (2 if w and w[0] <= rec.start < w[1] else 1))
         else:
             self.last_event[sub.idx] = max(last, rec.start)
         rec.ne = ne
         f.recs.append(rec)
         self.records += 1
         if len(f.recs) >= self.file_records:
-            self.close(f, int(self.clock()) + self.rng.randint(2, 10))
+            self.close(f, self.now + self.rng.randint(2, 10))
+
+    def _maybe_199(self, rec: Rec, ne: NetworkElement) -> None:
+        """段取りどおり、ちょうど 199.00 になる量の記録を1件作る(読み直しで二重になる時間帯の、ゲートウェイの記録)。"""
+        p = self.plan_199
+        if self.orig[ne.host] != p["element"] or not p["from"] + 1800 <= rec.start < p["to"]:
+            return
+        t = self.world.tariff_by_id[rec.tariff]
+        if rec.rg in t.zero_rated:
+            return
+        unit_size, price = t.rates[rec.rg]
+        if 19900 % price or 19900 // price > 4096:
+            return
+        rec.qty = (19900 // price - 1) * unit_size + self.rng.randint(1, unit_size)
+        self.plan_199 = None
+        if self.rec is not None:
+            self.rec.special_199(rec)
 
     def charge(self, sub: Subscriber, rec: Rec, amount: int) -> None:
         bal = self.balance[sub.idx]
@@ -670,6 +762,8 @@ class Operator:
             f'"balance_before":{money(before)},"balance_after":{money(after)},"timestamp":"{ts(t)}"}}'
         )
         self.later(t, "op.recharge", sub.msisdn, self.recharge_no, value)
+        if self.rec is not None:
+            self.rec.recharge(Recharge(sub, t, channel, amount, before, after, rid))
 
     # ------------------------------------------------------------ ファイル
 
@@ -717,11 +811,13 @@ class Operator:
         if f.lost:
             self.log(when, ne, "ERROR", "mediation", "COLLECT_TIMEOUT", {"seq": f.seq, "retries": 3},
                      "collection from network element timed out, output file not written")
-            for inj_id in f.labels:
+            for inj_id in sorted(f.labels):
                 self.injections[inj_id].add("records_absent", len(f.recs))
                 self.injections[inj_id].add("amount_under_paise", sum(r.expected for r in f.recs))
                 self.gap_after.setdefault(ne.host, set()).add(inj_id)
                 self._eval_file(created, inj_id, f.name)
+                if self.rec is not None:
+                    self.rec.lost_file(inj_id, f)
         else:
             out = f.records_in if f.stage == "transit" else present
             msg = "file closed" if f.copy_of is None else "file closed (reprocess batch)"
@@ -729,14 +825,25 @@ class Operator:
                 msg = "file closed with record loss"
             self.log(when, ne, "INFO" if out == f.records_in else "WARN", "mediation", "FILE_CLOSE",
                      {"file": f.name, "seq": f.seq, "records_in": f.records_in, "records_out": out}, msg)
-            for inj_id in self.gap_after.pop(ne.host, set()) | f.labels:
+            for inj_id in sorted(self.gap_after.pop(ne.host, set()) | f.labels):
                 self._eval_file(created, inj_id, f.name)
-            for inj_id in f.labels:
+            for inj_id in sorted(f.labels):
                 if inj_id in self.injections:
                     self.injections[inj_id].add("files_affected")
+                if self.rec is not None and present < f.records_in and f.copy_of is None:
+                    self.rec.short_file(inj_id, f, out)
         for r in f.recs:
             if r.partner and f.copy_of is None:
                 self._settle_add(r, r.gt if r.gt in self.injections else "")
+                if r.state == "ok" and not f.lost:
+                    cell = self.ours.setdefault((r.partner, r.start // DAY * DAY), {}).setdefault(r.rg, [0, 0])
+                    cell[0] += 1
+                    cell[1] += r.rated or 0
+            if self.rec is not None:
+                if r.state == "dropped":
+                    self.rec.dropped(r, sorted(f.labels))
+                elif r.gt and not f.lost:
+                    self.rec.labelled(r, f)
             if r.rated is None and r.state == "ok" and r.gt and self.rng.random() < 0.7:
                 self.log(r.start + self.rng.randint(2, 40), self.cfg_charging(), "ERROR", "charging", "RATING_ERROR",
                          {"record": r.rid, "reason": "PARTNER_RATE_NOT_FOUND"},
@@ -747,12 +854,20 @@ class Operator:
                 extra = max(extra, int(float(inj.params["minutes"]) * 60))
         f.due = created + extra
         self.outq.setdefault(ne.host, deque()).append(f)
-        if f.copy_of is None:
-            hist = self.history.setdefault(ne.host, deque(maxlen=100))
+        if f.copy_of is None and not f.lost:
+            # 読み直しのために、装置ごとに決めた秒数ぶん(既定 1 時間)の閉じたファイルを残す
+            hist = self.history.setdefault(ne.host, deque())
             hist.append(f)
+            keep = self.retention.get(self.orig[ne.host], 3600)
+            while hist and hist[0].created < created - keep:
+                hist.popleft()
             for inj in self.active.get("duplicate", ()):
-                if self.orig[ne.host] in inj.targets["elements"]:
-                    heappush(self.copies, (created + self.rng.randint(30, 120), id(f), f, inj.id))
+                if self.orig[ne.host] in inj.targets["elements"] and not inj.params.get("once"):
+                    self._copy_later(created + self.rng.randint(30, 120), f, inj.id)
+
+    def _copy_later(self, when: int, f: LiveFile, inj_id: str) -> None:
+        self.copy_no += 1
+        heappush(self.copies, (when, self.copy_no, f, inj_id))
 
     def cfg_charging(self) -> NetworkElement:
         return self.rng.choice(self.world.elements_of("charging"))
@@ -770,7 +885,8 @@ class Operator:
             c.tariff, c.rated, c.expected, c.ne, c.gt = r.tariff, r.rated, r.expected, r.ne, inj_id
             clones.append(c)
             if c.rated:
-                self.balance[c.sub.idx] -= c.rated  # 二重に引かれる
+                if not inj.params.get("once"):  # 段取りした読み直しは、使った時点で引いてある
+                    self.balance[c.sub.idx] -= c.rated  # 二重に引かれる
                 inj.add("amount_over_paise", c.rated)
         inj.add("records_labelled", len(clones))
         inj.add("files_affected")
@@ -780,6 +896,8 @@ class Operator:
         nf.labels.add(inj_id)
         self.close(nf, when)
         self._eval_file(when, inj_id, nf.name)
+        if self.rec is not None:
+            self.rec.dup_file(orig, nf)
 
     # ------------------------------------------------------------ 送り出し
 
@@ -793,15 +911,17 @@ class Operator:
                 f = q.popleft()
                 if f.lost:
                     continue
-                self.inbox.put("usage", f.name, file_lines(f), max(t, f.due), sub=f.ne.label)
+                # 届いた時刻は、本来届く時刻(埋める時も本来の時刻)。止まっていた装置の分は、止まりが解けた時刻
+                arrived = max(t, f.due) if force else max(f.due, self.unstalled.get(host, 0))
+                self.inbox.put("usage", f.name, file_lines(f), arrived, sub=f.ne.label)
                 self.stats["usage_files"] += 1
-        while self.timed and self.timed[0][0] <= t:
+        while self.timed and self.timed[0][0] <= t - self.release_lag:
             when, _, topic, key, line_no, value = heappop(self.timed)
             self.send(when, topic, key, line_no, value)
 
     def drain(self) -> None:
         """止める前に、開いているファイルを閉じて全部を送る。止まっている(stall の)装置の分も置く。"""
-        t = int(self.clock())
+        t = self.now
         for f in list(self.open.values()):
             self.close(f, t)
         self.flush(t, force=True)
@@ -829,6 +949,12 @@ class Operator:
             lines.append(f"#TRL,{name},{len(rows)}")
             self.inbox.put("settlement", name, lines, t)
             self.stats["settlement_files"] += 1
+            ours = self.ours.pop((pid, day), {})
+            if self.rec is not None:
+                for rg, (c, a, _) in sorted(rows.items()):
+                    mine = ours.get(rg, [0, 0])
+                    if mine[0] != c or mine[1] != a:
+                        self.rec.settlement_mismatch(name, pid, day, rg, c, a, mine[0], mine[1], t)
             for inj_id in sorted({i for c in rows.values() for i in c[2]}):
                 self._eval_file(t, inj_id, name)
 
@@ -895,7 +1021,9 @@ class Operator:
 
     def start(self, item: dict, t: int) -> Injection:
         inj = Injection(item["id"], item["kind"], dict(item.get("params") or {}), started_at=t)
-        if item.get("minutes"):
+        if item.get("until"):
+            inj.until = int(item["until"])
+        elif item.get("minutes"):
             inj.until = t + int(float(item["minutes"]) * 60)
         self.injections[inj.id] = inj
         try:
@@ -920,6 +1048,9 @@ class Operator:
         self.reindex()
         if inj.kind == "stall":
             inj.counts["files_held"] = sum(len(q) for h, q in self.outq.items() if self.orig[h] in inj.targets["elements"])
+            for h in self.outq:
+                if self.orig[h] in inj.targets["elements"]:
+                    self.unstalled[h] = t
         counts = dict(inj.counts)
         for k in ("amount_over_paise", "amount_under_paise"):
             if k in counts:
@@ -1006,15 +1137,26 @@ class Operator:
             for lab in labs:
                 if lab not in self.elements:
                     raise ValueError(f"装置 {lab} がない")
-            lookback = float(p.setdefault("lookback_minutes", 60))
             inj.targets = {"elements": labs}
+            # 読み直すファイル: windows があれば、装置ごとにその時間帯の区切りのファイル。無ければ直近 lookback 分
+            windows = p.get("windows")
+            if not windows:
+                p.setdefault("lookback_minutes", 60)
+            picked = []
             for lab in labs:
                 ne = self.elements[lab]
-                old = [f for f in self.history.get(ne.host, ()) if f.created >= t - lookback * 60]
+                if windows:
+                    lo, hi = windows[lab]
+                    old = [f for f in self.history.get(ne.host, ()) if lo <= f.slot < hi and f.present]
+                else:
+                    old = [f for f in self.history.get(ne.host, ())
+                           if f.created >= t - float(p["lookback_minutes"]) * 60 and f.present]
                 self.log(t - rng.randint(5, 30), ne, "WARN", "mediation", "REPROCESS_START", {"files": len(old)},
                          "collector restarted from stale checkpoint, re-reading files already delivered")
-                for i, f in enumerate(old):
-                    heappush(self.copies, (t + i * 11, id(f), f, inj.id))
+                picked += old
+            picked.sort(key=lambda f: (f.ne.host, f.slot, f.created))
+            for i, f in enumerate(picked):
+                self._copy_later(t + i * 11, f, inj.id)
         elif inj.kind == "partner-gap":
             pid = p.get("partner") or max(self.partners, key=lambda x: x.weight).partner_id
             if pid not in self.world.partner_by_id:
@@ -1037,12 +1179,15 @@ class Operator:
                 idx for i in self.injections.values() if i.kind == "fraud" and i is not inj
                 for idx in i.targets.get("subscriber_idx", [])
             }
-            cands = [s for s in self.world.subscribers
-                     if s.home_cluster == cluster and s.status == "active" and s.idx not in taken]
-            cands.sort(key=lambda s: (s.activation_date, s.msisdn), reverse=True)
-            zero = lambda s: "zr-social" in self.doc_rates[s.tariff_id][1]
-            k = round(n * 5 / 8)
-            chosen = [s for s in cands if not zero(s)][:k] + [s for s in cands if zero(s)][: n - k]
+            zero = lambda s: "zr-social" in self.doc_rates[s.tariff_id][1]  # noqa: E731
+            if p.get("subscribers"):  # 段取りで決めた回線
+                chosen = [self.subs[i] for i in p["subscribers"]]
+            else:  # 新しく開通した回線から。zero-rated でないタリフを 5/8、zero-rated のタリフを 3/8
+                cands = [s for s in self.world.subscribers
+                         if s.home_cluster == cluster and s.status == "active" and s.idx not in taken]
+                cands.sort(key=lambda s: (s.activation_date, s.msisdn), reverse=True)
+                k = round(n * 5 / 8)
+                chosen = [s for s in cands if not zero(s)][:k] + [s for s in cands if zero(s)][: n - k]
             if not chosen:
                 raise ValueError(f"クラスタ {cluster} に使える回線がない")
             inj.targets = {"cluster": cluster, "subscriber_idx": [s.idx for s in chosen],
@@ -1059,6 +1204,51 @@ class Operator:
                 p.setdefault("per_hour", 0.05)
         else:
             raise ValueError(f"知らない種類: {inj.kind}")
+
+
+class _Book:
+    """料金設定の版の履歴(OCS の初期状態と同じもの)。OCS を呼ばずに、ある時刻に有効だった料金を引く。"""
+
+    def __init__(self, releases: list[dict]):
+        self.versions: dict[str, list[tuple[int, dict]]] = {}
+        events = []
+        for r in releases:
+            at = to_epoch(r["released_at"])
+            ver = {
+                "at": at, "config_version": r["config_version"], "released_by": r["released_by"],
+                "change_ref": r.get("change_ref", ""), "note": r.get("note", ""),
+                "rates": {rg: (v["unit_size"], to_paise(str(v["price_per_unit"]))) for rg, v in r["rates"].items()},
+                "zero_rated": list(r["zero_rated_groups"]),
+            }
+            self.versions.setdefault(r["tariff_id"], []).append((at, ver))
+            events.append((at, r["tariff_id"], r["config_version"], ver))
+        for v in self.versions.values():
+            v.sort(key=lambda x: (x[0], x[1]["config_version"]))
+        self.events = sorted(events, key=lambda e: (e[0], e[1], e[2]))
+        self.pos = 0
+        self.log_from: int | None = None
+
+    def __bool__(self) -> bool:
+        return bool(self.events)
+
+    def at(self, tariff_id: str, t: int) -> tuple[dict, list]:
+        vs = self.versions[tariff_id]
+        i = bisect([x[0] for x in vs], t) - 1
+        v = vs[max(i, 0)][1]
+        return v["rates"], v["zero_rated"]
+
+    def next_after(self, t: int) -> int | None:
+        return next((e[0] for e in self.events[self.pos:] if e[0] > t), None)
+
+    def released(self, t: int):
+        """t までに出た版で、まだ当てていないもの → [(tariff_id, 版)]。期間より前の版は、ログに出さない印を付ける。"""
+        out = []
+        while self.pos < len(self.events) and self.events[self.pos][0] <= t:
+            at, tid, _, ver = self.events[self.pos]
+            ver = dict(ver, log=self.log_from is not None and at >= self.log_from)
+            out.append((tid, ver))
+            self.pos += 1
+        return out
 
 
 def _matches(inj: Injection, label: str, svc: str, sub: Subscriber) -> bool:
@@ -1092,7 +1282,8 @@ def _atomic_write(path: Path, obj) -> None:
 
 def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
     data_dir = resolve(a.data)
-    world, pattern, manifest, ocs_seed, gt = load_world(data_dir, resolve(a.raw), resolve(a.derived))
+    world, pattern, manifest, ocs_seed, live_state = load_world(data_dir, resolve(a.raw), resolve(a.derived))
+    peak = a.peak_rate if a.peak_rate is not None else manifest["peak_rate"]
     suffix = a.suffix + (str(shard) if shards > 1 else "")
     if a.dry_run:
         sink = JsonlSink(resolve(a.dry_run if shards == 1 else f"{a.dry_run}.{shard}"))
@@ -1107,12 +1298,15 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
         import httpx
 
         ocs = httpx.Client(base_url=a.ocs, timeout=10)
-    state = None if a.no_state else resolve(a.state)
+    state_dir = None if a.no_state else resolve(a.state)
+    measuring = bool(suffix or a.max or a.flat_rate)
     op = Operator(
-        world, pattern, manifest, ocs_seed, gt, sink, inbox, state_dir=state, data_dir=data_dir,
-        peak_rate=None if (a.max or a.flat_rate) else a.peak_rate / shards, file_records=a.file_records,
-        population=a.population,
-        suffix=suffix, shard=shard, shards=shards, ocs=ocs, seed=None if a.seed is None else a.seed * 1000 + shard,
+        world, pattern, sink, inbox, world_seed=manifest["seed"], state_dir=state_dir,
+        # 続きの状態: 自分の状態が無ければ、データセットの終わり(live_state.json)から。測定は続きにしない
+        state=None if measuring else live_state,
+        peak_rate=None if (a.max or a.flat_rate) else peak / shards, file_records=a.file_records,
+        population=a.population, suffix=suffix, shard=shard, shards=shards, ocs=ocs, book=ocs_seed["tariff_config"],
+        seed=None if a.seed is None else a.seed * 1000 + shard,
     )
     stop = {"now": False}
 
@@ -1142,6 +1336,10 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
             if hasattr(sink, "producer"):
                 sink.producer.poll(0)
             time.sleep(max(0.0, 0.1 - (time.time() - now)))
+        elif op.gen_until is not None and op.gen_until < now - CATCH_UP_STEP:
+            # 状態の時刻(データセットの終わり、止まっていた間)から「いま」まで、待たずに埋める。
+            # 届いた時刻は、それぞれの本来の時刻にする(切れ目なく続いていたのと同じ姿になる)
+            op.step(min(op.gen_until + CATCH_UP_STEP, now))
         else:
             op.step(now)
             time.sleep(max(0.0, 0.25 - (time.time() - now)))
@@ -1182,8 +1380,8 @@ def main(argv: list[str] | None = None) -> None:
                     help="受け取る側の受け口(利用記録と精算のファイルを置く)")
     ap.add_argument("--no-state", action="store_true", help="状態を読まず書かない(測定)")
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--peak-rate", type=float, default=float(os.environ.get("OPSIM_PEAK_RATE", "50")),
-                   help="週でいちばん多い時間の、毎秒の利用記録の件数")
+    g.add_argument("--peak-rate", type=float, default=float(os.environ["OPSIM_PEAK_RATE"]) if os.environ.get("OPSIM_PEAK_RATE") else None,
+                   help="週でいちばん多い時間の、毎秒の利用記録の件数(既定はデータセットと同じ値。変えると過去と量が合わない)")
     g.add_argument("--max", action="store_true", help="待たずに作れるだけ作る(時刻はすべて「いま」)")
     g.add_argument("--flat-rate", type=float, default=None, help="1日の波を使わず、毎秒この件数で一定に作る(測定)")
     ap.add_argument("--batch", type=int, default=2000, help="--max で1回に作る件数")

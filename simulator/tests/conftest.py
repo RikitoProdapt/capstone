@@ -1,4 +1,4 @@
-"""テストは実物の生成物で確かめる。縮小版(--scale 0.2)を一時ディレクトリに1回だけ作る。"""
+"""テストは実物の生成物で確かめる。縮小版(--scale 0.2、山で毎秒 0.3 件)を一時ディレクトリに1回だけ作る。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from opsim.common import repo_root, resolve
 from opsim.generate import generate
 
 SEED = 7
-SCALE = 0.2
+SCALE = 0.2  # 加入者と苦情の倍率
+PEAK = 0.3  # 週でいちばん多い時間の、毎秒の利用記録の件数(縮小版)
 
 
 class Dataset:
@@ -85,22 +86,11 @@ def _raw() -> Path:
 @pytest.fixture(scope="session")
 def small(tmp_path_factory) -> Dataset:
     base = tmp_path_factory.mktemp("small")
-    generate(SEED, base / "generated", base / "landing", _raw(), resolve("data/derived"), SCALE, quiet=True)
+    generate(SEED, base / "generated", base / "landing", _raw(), resolve("data/derived"), SCALE, quiet=True, peak_rate=PEAK)
     return Dataset(base / "generated", base / "landing")
 
 
 @pytest.fixture(scope="session")
-def full() -> Dataset:
-    """自分で1回走らせた全量の生成物(data/generated)。無ければ飛ばす。"""
-    out = repo_root() / "data" / "generated"
-    if not (out / "manifest.json").exists():
-        pytest.skip("全量の生成物がない。先に `uv run python -m opsim.generate --seed 7 --out data/generated`")
-    if json.loads((out / "manifest.json").read_text(encoding="utf-8"))["scale"] != 1.0:
-        pytest.skip("data/generated は全量ではない")
-    return Dataset(out, out.parent / "landing")
-
-
-@pytest.fixture(scope="session", params=["small", "full"])
-def ds(request) -> Dataset:
-    """縮小版と全量の両方で同じ性質を確かめる。"""
-    return request.getfixturevalue(request.param)
+def ds(small) -> Dataset:
+    """データセットの性質の試験は、縮小版で確かめる(全量は数千万件になり、読み戻しきれない)。"""
+    return small

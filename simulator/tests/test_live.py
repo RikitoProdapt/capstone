@@ -20,7 +20,7 @@ from opsim.landing import ListInbox
 from opsim.live import Operator, load_world
 from opsim.ocs import create_app
 
-T0 = to_epoch("2026-12-15T10:00:00Z")
+T0 = to_epoch("2026-12-14T00:00:00Z")  # データセットの終わり。送り手はここから続ける
 
 
 class ListSink:
@@ -50,20 +50,23 @@ class Run:
 
     def __init__(self, small, tmp_path, ocs=None, state=True, **kw):
         self.small = small
-        self.world, self.pattern, self.manifest, self.ocs_seed, self.gt = load_world(
+        self.world, self.pattern, self.manifest, self.ocs_seed, self.live_state = load_world(
             small.out, resolve("data/raw"), resolve("data/derived")
         )
+        self.gt = small.gt
         self.sink = ListSink()
         self.inbox = ListInbox()
         self.clock = Clock(T0)
         self.state = tmp_path / "state" if state else None
+        self.continues = state
         self.ocs = ocs
         self.kw = {"peak_rate": 20.0, "seed": 1, **kw}
         self.op = self.make()
 
     def make(self):
-        return Operator(self.world, self.pattern, self.manifest, self.ocs_seed, self.gt, self.sink, self.inbox,
-                        state_dir=self.state, data_dir=self.small.out, ocs=self.ocs, clock=self.clock, **self.kw)
+        return Operator(self.world, self.pattern, self.sink, self.inbox, world_seed=self.manifest["seed"],
+                        state=self.live_state if self.continues else None, state_dir=self.state, ocs=self.ocs,
+                        book=self.ocs_seed["tariff_config"], **self.kw)
 
     def advance(self, seconds, step=5):
         end = self.clock.t + seconds
@@ -135,6 +138,7 @@ def test_files_continue_the_dataset_and_rate_by_the_document(run, small):
     files = run.files()
     assert len(files) > 20
     generated_ids = {r["record_id"] for r in small.records}
+    gt1 = small.incident(1)["dims"]["tariff_id"]
     seen_ids = set()
     by_host = defaultdict(list)
     for f in files:
@@ -145,12 +149,15 @@ def test_files_continue_the_dataset_and_rate_by_the_document(run, small):
         for r in f["records"]:
             assert r["record_id"] not in generated_ids and r["record_id"] not in seen_ids
             seen_ids.add(r["record_id"])
-            assert r["gt_incident_id"] == ""
-            assert Decimal(r["rated_amount"]) == small.expected_amount(r)  # OCS なしなら文書どおり
+            if r["gt_incident_id"]:  # データセットのインシデント1の悪い版は、巻き戻されるまで効いている
+                assert r["gt_incident_id"] == "INC-GT-1" and r["tariff_id"] == gt1 and r["rating_group"] == "roam-data"
+                assert Decimal(r["rated_amount"]) == 3 * small.expected_amount(r)
+            else:
+                assert Decimal(r["rated_amount"]) == small.expected_amount(r)  # ほかは文書どおり
             assert T0 - 60 <= to_epoch(r["start_time"]) <= T0 + 2 * 3600
     for host, seqs in by_host.items():
         label = host.split(".")[0]
-        first = small.manifest["elements"][label]["last_seq"] + 1
+        first = run.live_state["seq"][label] + 1
         assert sorted(seqs) == list(range(first, first + len(seqs))), host  # 連番はデータセットの続きで、飛ばない
     closes = {x["attrs"]["file"]: x for x in run.logs("FILE_CLOSE")}
     for f in files:
@@ -224,28 +231,38 @@ def test_restart_continues_numbering_and_balances(small, tmp_path):
 
 
 def test_settlement_arrives_next_day_at_two(small, tmp_path):
+    """精算は利用日の翌日 02:00。データセットの最後の日(12-13)の分も、続きの中で届く。"""
     r = Run(small, tmp_path, peak_rate=3.0)
-    r.clock.t = to_epoch("2026-12-15T00:00:00Z")
     r.advance(26 * 3600 + 120, step=30)
     stl = r.settlement()
-    assert stl
-    assert all(it["when"] >= to_epoch("2026-12-16T02:00:00Z") for it in stl)
-    days = {fmt.parse_settlement_line(it["lines"][0])[1]["usage_date"] for it in stl}
-    assert days == {"2026-12-15"}
-    assert {it["name"] for it in stl} == {f"STL_{p.partner_id}_20261215.csv" for p in r.world.partners}
-    # 相手先が数えた件数 = こちらに届いた件数(障害がなければ合う)
+    days = {}
+    for it in stl:
+        d = fmt.parse_settlement_line(it["lines"][0])[1]["usage_date"]
+        days.setdefault(d, []).append(it)
+        assert it["when"] >= to_epoch(d) + 26 * 3600
+    assert set(days) == {"2026-12-13", "2026-12-14"}
+    assert {it["name"] for it in days["2026-12-14"]} == {f"STL_{p.partner_id}_20261214.csv" for p in r.world.partners}
+    # 相手先が数えた件数 = こちらに届いた件数(障害がなければ合う)。12-14 はインシデントが終わった後の日
     ours = defaultdict(int)
     for f in r.files():
         for rec in f["records"]:
-            if rec["partner_id"] and rec["start_time"].startswith("2026-12-15"):
+            if rec["partner_id"] and rec["start_time"].startswith("2026-12-14"):
                 ours[(rec["partner_id"], rec["rating_group"])] += 1
     theirs = {}
-    for it in stl:
+    for it in days["2026-12-14"]:
         for line in it["lines"]:
             kind, d = fmt.parse_settlement_line(line)
             if kind == "LINE":
                 theirs[(d["partner_id"], d["rating_group"])] = d["record_count"]
     assert theirs == dict(ours)
+    # 12-13 の分は、データセットの中で数えた続き(相手先には、インシデント4で届かなかった分も入る)
+    gt4 = small.incident(4)
+    pid = gt4["dims"]["partner_id"]
+    their13 = sum(fmt.parse_settlement_line(x)[1]["record_count"] for it in days["2026-12-13"] if pid in it["name"]
+                  for x in it["lines"][1:-1])
+    our13 = sum(1 for rec in small.records if rec["partner_id"] == pid and rec["start_time"].startswith("2026-12-13")
+                and rec["gt_incident_id"] != "INC-GT-3")
+    assert their13 - our13 == gt4["detail"]["missing_by_day"].get("2026-12-13", 0) > 0
 
 
 # ---------------------------------------------------------------- 障害
@@ -300,7 +317,6 @@ def test_duplicate_reprocesses_recent_and_new_files(run):
 
 def test_partner_gap_unrated_missing_and_settlement(small, tmp_path):
     r = Run(small, tmp_path, peak_rate=5.0)
-    r.clock.t = to_epoch("2026-12-15T00:00:00Z")
     iid = r.inject("partner-gap", partner="SGPX2", missing=0.3)
     r.advance(26 * 3600 + 120, step=30)
     roam = [rec for f in r.files() for rec in f["records"] if rec["partner_id"] == "SGPX2"]
@@ -308,10 +324,11 @@ def test_partner_gap_unrated_missing_and_settlement(small, tmp_path):
     assert any(x["attrs"]["status"] == "FAILED" for x in r.logs("PARTNER_SYNC"))
     assert r.logs("RATING_ERROR")
     lines = [fmt.parse_settlement_line(line) for it in r.settlement() for line in it["lines"]]
-    theirs = sum(d["record_count"] for k, d in lines if k == "LINE" and d["partner_id"] == "SGPX2")
-    ours = sum(1 for rec in roam if rec["start_time"].startswith("2026-12-15"))
+    theirs = sum(d["record_count"] for k, d in lines
+                 if k == "LINE" and d["partner_id"] == "SGPX2" and d["usage_date"] == "2026-12-14")
+    ours = sum(1 for rec in roam if rec["start_time"].startswith("2026-12-14"))
     assert theirs > ours                                                   # 届かなかった分が精算にだけある
-    assert any(x.get("source_file", "").startswith("STL_SGPX2_20261215") for x in r.labels())
+    assert any(x.get("source_file", "").startswith("STL_SGPX2_20261214") for x in r.labels())
 
 
 def test_fraud_zero_rates_heavy_social_use(run, small):
@@ -476,3 +493,33 @@ def test_cli_stop_places_open_files_and_saves_state(small, tmp_path, capsys):
     assert res["records"] > 0 and placed                                      # 区切りの途中でも置いた
     assert sum(len(p.read_text().splitlines()) - 2 for p in placed) == res["records"]
     assert (state / "state.json").exists()
+
+
+def test_cli_continues_from_the_dataset_end_without_a_gap(small, tmp_path, capsys):
+    """状態が無ければ、データセットの終わりから「いま」まで待たずに埋め、届いた時刻を本来の時刻にする。"""
+    import time as _time
+
+    from opsim.live import main
+
+    if _time.time() < T0 + 3600:
+        pytest.skip("時計がデータセットの終わりより前")
+    inbox, state = tmp_path / "inbox", tmp_path / "state"
+    main(["--data", str(small.out), "--dry-run", str(tmp_path / "m.jsonl"), "--inbox", str(inbox), "--state", str(state),
+          "--duration", "20", "--report-every", "100"])
+    live_state = json.loads((small.out / "live_state.json").read_text(encoding="utf-8"))
+    placed = sorted((p for p in inbox.rglob("USG_*") if p.is_file()), key=lambda p: p.stat().st_mtime)
+    assert placed
+    first = {}
+    for p in placed:
+        lab = p.parent.name
+        seq = int(p.stem.rsplit("_", 1)[1])
+        first.setdefault(lab, seq)
+    assert all(first[lab] == live_state["seq"][lab] + 1 for lab in first)       # 連番は続き
+    assert placed[0].stat().st_mtime < T0 + 3600                                  # 最初のファイルは終わりの直後に届いた形
+    starts = sorted(to_epoch(line.split(",")[5]) for p in placed if p.suffix == ".csv"
+                    for line in p.read_text().splitlines()[1:-1])
+    assert starts[0] < T0 + 900                                                    # 利用も終わりの直後から
+    gaps = [b - a for a, b in zip(starts, starts[1:])]
+    assert max(gaps) < 3 * 3600                                                    # 大きな切れ目が無い
+    st = json.loads((state / "state.json").read_text(encoding="utf-8"))
+    assert st["time"] > _time.time() - 120                                         # いまに追いついた

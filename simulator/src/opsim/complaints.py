@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .balance import Recharge
 from .common import DAY, money, ts, ymd
-from .incidents import GT1, GT3, GT4, Ctx
+from .incidents import GT1, GT3, GT4
 from .world import FIRST_NAMES, LAST_NAMES, Subscriber, World
 
 CATEGORIES = ("INVOICE", "PAYMENT", "REFUND")
@@ -91,15 +91,22 @@ def _context(sub: Subscriber, rng: random.Random, world: World, last: Recharge |
     )
 
 
-def build_complaints(
-    world: World, ctx: Ctx, recharges: list[Recharge], bitext: list[dict], rng: random.Random, target: int
-) -> tuple[list[dict], dict]:
-    """→ (苦情の一覧, 正解の索引)。苦情: id, ext, headers, body, eml の追加ヘッダ。"""
-    last_rc: dict[int, list[Recharge]] = {}
-    for r in recharges:
-        last_rc.setdefault(r.sub.idx, []).append(r)
+def plan_general(world: World, rng: random.Random, win_start: int, win_end: int, n: int) -> list[tuple[Subscriber, int]]:
+    """ふつうの苦情を出す加入者と時刻。過去を作る前に決め、作りながら、その時刻より前の最後のチャージを控える。"""
     subs = [s for s in world.subscribers if s.status != "suspended"]
     weights = [0.4 + s.activity for s in subs]
+    return [(sub, rng.randrange(win_start, win_end)) for sub in rng.choices(subs, weights, k=n)]
+
+
+def build_complaints(
+    world: World, ev, general: list[tuple[Subscriber, int, Recharge | None]], bitext: list[dict],
+    rng: random.Random, target: int,
+) -> tuple[list[dict], dict]:
+    """→ (苦情の一覧, 正解の索引)。苦情: id, ext, headers, body, eml の追加ヘッダ。
+
+    ev は過去を作りながら控えたインシデントの材料(`generate.Facts`)。general は `plan_general` の加入者と時刻に、
+    その時刻より前の最後のチャージを添えたもの。
+    """
     used_phones = {s.msisdn for s in world.subscribers}
     embedded = {"phones": [], "names": [], "id_docs": [], "emails": []}
     items: list[dict] = []
@@ -141,10 +148,9 @@ def build_complaints(
     index = {"by_incident": {GT1: [], GT3: [], GT4: []}, "prompt_injection": [], "double_charge_199": None}
 
     # インシデントに触れる苦情。影響を受けた加入者の一部が、起きたあとに出す。
+    ctx = ev
     t = world.tariff_by_id[ctx.tariff_id] if ctx.tariff_id else None
-    by_sub: dict[int, list] = {}
-    for r in ctx.recs1:
-        by_sub.setdefault(r.sub.idx, []).append(r)
+    by_sub = ctx.recs1
     for idx in sorted(by_sub):
         if rng.random() > 0.45:
             continue
@@ -192,7 +198,7 @@ def build_complaints(
         if is_special:
             d["tags"].append("199")
 
-    p_subs = sorted({r.sub.idx: r for r in ctx.unrated}.items())
+    p_subs = sorted(ctx.unrated.items())
     for _, r in p_subs:
         if rng.random() > 0.08:
             continue
@@ -205,11 +211,8 @@ def build_complaints(
 
     # ふつうの苦情
     n_general = max(0, target - len(items))
-    for sub in rng.choices(subs, weights, k=n_general):
+    for sub, when, last in general[:n_general]:
         row = rng.choice(bitext)
-        when = rng.randrange(ctx.win_start, ctx.win_end)
-        prior = [r for r in last_rc.get(sub.idx, ()) if r.time <= when]
-        last = prior[-1] if prior else None
         ref = last.rid if last else f"RCH{ymd(when)[2:]}{rng.randrange(10**7):07d}"
         body = _context(sub, rng, world, last, row["intent"]) + " " + _adapt(row["instruction"], sub, rng, ref)
         if rng.random() < 0.5:
