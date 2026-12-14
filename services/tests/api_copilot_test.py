@@ -201,7 +201,7 @@ def test_api_copilot_wrapping_cannot_be_escaped(make_env):
 
 
 TOOL_NAMES = {"get_usage_summary", "get_recharge_history", "lookup_tariff", "get_incident_status",
-              "search_documents", "get_tariff_changes", "get_traffic_aggregate", "propose_adjustment"}
+              "search_documents", "get_tariff_changes", "get_traffic_aggregate", "get_degree_tables", "propose_adjustment"}
 
 
 def _propose_input(**over):

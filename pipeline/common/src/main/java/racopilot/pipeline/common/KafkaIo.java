@@ -76,6 +76,7 @@ public final class KafkaIo {
             m.value = record.value() == null ? null : new String(record.value(), StandardCharsets.UTF_8);
             Header h = record.headers().lastHeader("line_no");
             m.lineNo = h == null ? null : parseLineNo(h.value());
+            m.landedMs = record.timestamp() >= 0 ? record.timestamp() : -1;
             out.collect(m);
         }
 

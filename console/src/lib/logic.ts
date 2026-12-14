@@ -1,5 +1,5 @@
 // 画面の判断のうち、純粋な計算で済むもの。テストはここを直接確かめる。
-import type { Adjustment, AdjustmentKind, Incident, Me, RankingEntry, Role } from '../api/types';
+import type { Adjustment, AdjustmentKind, DegreeYardstick, Incident, Me, Role } from '../api/types';
 
 /** 影響の大きい順。金額(取りすぎ+取り漏れ)→ 加入者数 → 最初のアラームが早い順。 */
 export function orderIncidents(list: readonly Incident[]): Incident[] {
@@ -13,31 +13,18 @@ export function orderIncidents(list: readonly Incident[]): Incident[] {
   );
 }
 
-export interface RankingGroup {
-  measure: string;
-  entries: RankingEntry[];
-  /** 棒の長さを決める分母。グループ内の |差| の最大。 */
-  maxAbsDiff: number;
+/** 過去と比べた離れ方の大きさ(並べ替えと棒の長さに使う)。過去が全部同じでいまだけ違えば Infinity。 */
+export function deviation(y: DegreeYardstick | undefined): number {
+  if (!y) return -1;
+  if (y.beyond) return Infinity;
+  return typeof y.z === 'number' ? Math.abs(y.z) : -1;
 }
 
-/** 測るものごとにまとめ、全体の差に占める割合の大きい順に並べる。 */
-export function groupRanking(entries: readonly RankingEntry[]): RankingGroup[] {
-  const map = new Map<string, RankingEntry[]>();
-  for (const e of entries) {
-    const g = map.get(e.measure);
-    if (g) g.push(e);
-    else map.set(e.measure, [e]);
-  }
-  return [...map.entries()].map(([measure, es]) => {
-    const sorted = [...es].sort((a, b) => Math.abs(b.share) - Math.abs(a.share) || Math.abs(b.diff) - Math.abs(a.diff));
-    return { measure, entries: sorted, maxAbsDiff: sorted.reduce((m, e) => Math.max(m, Math.abs(e.diff)), 0) };
-  });
-}
-
-/** その場所自身の過去の範囲(最小〜最大)の上か下か。範囲の中なら null。 */
-export function outsideOwnRange(e: Pick<RankingEntry, 'now' | 'usual_min' | 'usual_max'>): 'above' | 'below' | null {
-  if (e.now > e.usual_max) return 'above';
-  if (e.now < e.usual_min) return 'below';
+/** いまが過去の範囲(最小〜最大)の上か下か。範囲の中、または過去が足りなければ null。 */
+export function outsidePast(now: number | null, y: DegreeYardstick | undefined): 'above' | 'below' | null {
+  if (now === null || !y || y.min === undefined || y.max === undefined) return null;
+  if (now > y.max) return 'above';
+  if (now < y.min) return 'below';
   return null;
 }
 
@@ -120,7 +107,7 @@ export type ViewKey = 'incidents' | 'ranking' | 'bill' | 'search' | 'approvals' 
 // サーバーの権限の表(racopilot.auth.policy.PERMISSIONS)に合わせてある。
 const VIEW_ROLES: Record<ViewKey, Role[]> = {
   incidents: ['ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance'], // incident.read
-  ranking: ['ra_analyst', 'fraud_investigator'], // ranking.read
+  ranking: ['ra_analyst', 'fraud_investigator'], // degree.read
   bill: ['care_agent', 'ra_analyst', 'fraud_investigator', 'partner_agent', 'retail_agent'], // subscriber.bill / subscriber.recharge
   search: ['ra_analyst', 'fraud_investigator', 'care_agent'], // search.read
   approvals: ['ra_analyst', 'care_agent', 'fraud_investigator', 'approver_ops', 'approver_finance'], // adjustment.read

@@ -1,4 +1,4 @@
-"""保管庫の試験。本物の PostgreSQL(pgserver)に置き、データベースに平文が無いことまで確かめる。"""
+"""保管庫の試験。本物の PostgreSQL に置き、データベースに平文が無いことまで確かめる。"""
 from __future__ import annotations
 
 import psycopg

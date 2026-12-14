@@ -43,7 +43,7 @@
 | `QDRANT_URL` | `http://qdrant:6333`(無ければ、検索はキーワードだけで答える) |
 | `MASK_KEY_FILE` | マスク用の鍵ファイル(clear zone のみ) |
 | `VAULT_KEY_FILE` | 保管庫の暗号鍵ファイル(vault のみ) |
-| `VAULT_URL` | 保管庫のサービスの URL(公開 API がマスクの解除に使う。あれば API は `VAULT_PG_DSN` と `VAULT_KEY_FILE` を持たない) |
+| `VAULT_URL` | 保管庫のサービスの URL(公開 API がマスクの解除に使う。API は保管庫をこれ経由でしか使わず、`VAULT_PG_DSN` と `VAULT_KEY_FILE` を持たない) |
 | `VAULT_SERVICE_TOKEN_FILE` | 保管庫のサービス用の資格情報のファイル(公開 API と vault) |
 | `JWT_KEY_FILE` | API の署名鍵 |
 | `LANDING_DIR` | `data/landing` |
@@ -277,7 +277,7 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 |---|---|
 | `POST /auth/login` `POST /auth/logout` `GET /me` | |
 | `GET /incidents` `GET /incidents/{id}` | 原因の順位、根拠、影響、アラーム |
-| `GET /ranking` | 順位表(いま) |
+| `GET /degree/watches`, `GET /degree/tables` | 程度側で見るものと、指定した幅で過去と比べて並べた表 |
 | `GET /incidents/{id}/impact` | 加入者数、金額、内訳 |
 | `GET /subscribers/{sub_token}/bill` | 利用、チャージ、検査結果 |
 | `POST /subscribers/{sub_token}/explain` | 請求の説明(根拠の引用つき) |

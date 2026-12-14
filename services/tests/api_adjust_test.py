@@ -205,7 +205,7 @@ class CrashingOcs:
 
 def test_api_adjust_crash_resume_does_not_double_credit(make_env, monkeypatch):
     monkeypatch.setattr(adjust, "BATCH_SIZE", 5)
-    e = make_env(with_executor=False)            # API は承認の通知だけを出す。実行は下で手で動かす
+    e = make_env(auto_execute=False)            # 通知を受ける executor を置かない。実行は下で手で動かす
     aid = e.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
     e.post("ops1", f"/adjustments/{aid}/approve")
     assert e.post("fin1", f"/adjustments/{aid}/approve").json()["status"] == "approved"
@@ -236,7 +236,7 @@ def test_api_adjust_crash_resume_does_not_double_credit(make_env, monkeypatch):
 
 
 def test_api_adjust_ocs_outage_keeps_state_and_resumes(make_env):
-    e = make_env(with_executor=False)
+    e = make_env(auto_execute=False)
     aid = e.post("analyst1", "/adjustments", SINGLE).json()["adjustment_id"]
     e.post("ops1", f"/adjustments/{aid}/approve")
     e.ocs.post("/faults", json={"mode": "error", "path_prefix": "/credits", "status": 503})
@@ -365,7 +365,7 @@ def test_api_adjust_tariff_rollback_and_settlement_hold(env):
 
 def test_api_adjust_unknown_subscriber_in_vault_is_reported_not_hidden(make_env):
     """保管庫で平文に戻せない加入者がいたら、その分は failed になり、reconciled にはしない。"""
-    e = make_env(with_executor=False)
+    e = make_env(auto_execute=False)
     aid = e.post("analyst1", "/adjustments", {**SINGLE, "sub_token": S3A}).json()["adjustment_id"]
     e.post("ops1", f"/adjustments/{aid}/approve")
     assert Executor(e.pg_dsn, lambda tokens: {}, OcsClient(http=e.ocs, backoff=0.0)).run(aid) == "executed"
@@ -415,7 +415,7 @@ def test_api_adjust_ocs_refusal_ends_in_failed_and_the_executor_keeps_working(en
 
 
 def test_api_adjust_one_broken_adjustment_does_not_stop_the_resume_loop(make_env):
-    e = make_env(with_executor=False)
+    e = make_env(auto_execute=False)
     first = e.post("analyst1", "/adjustments", SINGLE).json()["adjustment_id"]
     e.post("ops1", f"/adjustments/{first}/approve")
     second = e.post("analyst1", "/adjustments", {**SINGLE, "sub_token": S3A}).json()["adjustment_id"]
@@ -446,7 +446,7 @@ def test_api_adjust_one_broken_adjustment_does_not_stop_the_resume_loop(make_env
 
 def test_api_adjust_partly_failed_bulk_can_be_retried_or_reversed(make_env, monkeypatch):
     monkeypatch.setattr(adjust, "BATCH_SIZE", 5)
-    e = make_env(with_executor=False)
+    e = make_env(auto_execute=False)
     aid = e.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
     e.post("ops1", f"/adjustments/{aid}/approve")
     e.post("fin1", f"/adjustments/{aid}/approve")
@@ -483,7 +483,7 @@ def test_api_adjust_partly_failed_bulk_can_be_retried_or_reversed(make_env, monk
 
 
 def test_api_adjust_partly_failed_bulk_can_reverse_what_was_applied(make_env):
-    e = make_env(with_executor=False)
+    e = make_env(auto_execute=False)
     aid = e.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
     e.post("ops1", f"/adjustments/{aid}/approve")
     e.post("fin1", f"/adjustments/{aid}/approve")

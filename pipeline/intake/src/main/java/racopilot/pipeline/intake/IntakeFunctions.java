@@ -86,7 +86,7 @@ public final class IntakeFunctions {
 
         @Override
         public void processElement(KafkaMsg m, Context ctx, Collector<OutRecord> out) {
-            emit(processor.process(m.topic, m.key, m.lineNo, m.value, store, clock.nowMs()), out, rejects);
+            emit(processor.process(m.topic, m.key, m.lineNo, m.value, store, clock.nowMs(), m.landedMs), out, rejects);
         }
     }
 
@@ -111,7 +111,7 @@ public final class IntakeFunctions {
 
         @Override
         public void flatMap(KafkaMsg m, Collector<OutRecord> out) {
-            emit(processor.process(m.topic, m.key, m.lineNo, m.value, FileCtxStore.NONE, clock.nowMs()), out, rejects);
+            emit(processor.process(m.topic, m.key, m.lineNo, m.value, FileCtxStore.NONE, clock.nowMs(), m.landedMs), out, rejects);
         }
     }
 }

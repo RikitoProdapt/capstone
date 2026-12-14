@@ -17,7 +17,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {k: frozenset(v) for k, v in {
     "incident.read": _ANALYSTS | _APPROVERS,
     "incident.confirm": _ANALYSTS,
     "incident.restricted_notes": {"fraud_investigator"},
-    "ranking.read": _ANALYSTS,
+    "degree.read": _ANALYSTS,
     "impact.read": _ANALYSTS | _APPROVERS,
     "search.read": _ANALYSTS | {"care_agent"},
     "search.restricted": {"fraud_investigator"},

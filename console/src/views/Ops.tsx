@@ -86,7 +86,7 @@ function Metrics() {
                         <th scope="col">部品</th>
                         <th scope="col" className="r">遅れ(出来事から到着まで)</th>
                         <th scope="col" className="r">最後に進んでから</th>
-                        <th scope="col" className="r">記録</th>
+                        <th scope="col" className="r">処理した件数</th>
                         <th scope="col" className="r">エラー</th>
                         <th scope="col" className="r">エラー率</th>
                         <th scope="col" className="r">最後の出来事(UTC)</th>

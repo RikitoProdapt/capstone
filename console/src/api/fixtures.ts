@@ -286,25 +286,39 @@ function alarmsFor(id: string): unknown[] {
   ];
 }
 
-const ranking = {
-  window_end: ago(0),
-  computed_at: ago(0),
-  entries: [
-    { measure: 'amount', column_name: 'tariff_id', value: 'T-014', now: 412800, usual_median: 168400, usual_min: 151000, usual_max: 183900, out_of_range: true, diff: 244400, share: 0.81 },
-    { measure: 'amount', column_name: 'service', value: 'data', now: 1284000, usual_median: 1051000, usual_min: 980000, usual_max: 1320000, out_of_range: false, diff: 233000, share: 0.77 },
-    { measure: 'amount', column_name: 'circle', value: 'CIRCLE07', now: 498200, usual_median: 402100, usual_min: 371000, usual_max: 455000, out_of_range: true, diff: 96100, share: 0.32 },
-    { measure: 'amount', column_name: 'circle', value: 'CIRCLE03', now: 366300, usual_median: 291800, usual_min: 262000, usual_max: 371000, out_of_range: false, diff: 74500, share: 0.25 },
-    { measure: 'amount', column_name: 'partner_id', value: 'P-031', now: 30800, usual_median: 52400, usual_min: 44100, usual_max: 61300, out_of_range: true, diff: -21600, share: -0.07 },
-    { measure: 'amount', column_name: 'service', value: 'voice', now: 612300, usual_median: 618900, usual_min: 570000, usual_max: 661000, out_of_range: false, diff: -6600, share: -0.02 },
-    { measure: 'count', column_name: 'ne_token', value: 'NE_FIXTUREMEDA', now: 1120, usual_median: 5210, usual_min: 4800, usual_max: 5600, out_of_range: true, diff: -4090, share: 0.74 },
-    { measure: 'count', column_name: 'format', value: 'fw', now: 9840, usual_median: 13900, usual_min: 12600, usual_max: 15100, out_of_range: true, diff: -4060, share: 0.73 },
-    { measure: 'count', column_name: 'circle', value: 'CIRCLE04', now: 6210, usual_median: 8950, usual_min: 8100, usual_max: 9700, out_of_range: true, diff: -2740, share: 0.5 },
-    { measure: 'count', column_name: 'service', value: 'sms', now: 4020, usual_median: 4110, usual_min: 3700, usual_max: 4600, out_of_range: false, diff: -90, share: 0.02 },
-    { measure: 'quantity', column_name: 'cell_cluster', value: 'C-118', now: 9120000, usual_median: 1310000, usual_min: 990000, usual_max: 1470000, out_of_range: true, diff: 7810000, share: 0.66 },
-    { measure: 'quantity', column_name: 'rating_group', value: 'zr-social', now: 21400000, usual_median: 12900000, usual_min: 11000000, usual_max: 22800000, out_of_range: false, diff: 8500000, share: 0.72 },
-    { measure: 'quantity', column_name: 'tariff_id', value: 'T-019', now: 15800000, usual_median: 12200000, usual_min: 10400000, usual_max: 16900000, out_of_range: false, diff: 3600000, share: 0.3 },
-    { measure: 'lag', column_name: 'ne_token', value: 'NE_FIXTUREMEDA', now: 1840, usual_median: 95, usual_min: 60, usual_max: 210, out_of_range: true, diff: 1745, share: 0.9 },
-    { measure: 'lag', column_name: 'format', value: 'csv', now: 88, usual_median: 81, usual_min: 55, usual_max: 140, out_of_range: false, diff: 7, share: 0.01 },
+const yard = (past: number[], now: number) => {
+  const sorted = [...past].sort((x, y) => x - y);
+  const median = sorted[Math.floor(sorted.length / 2)]!;
+  const mad = [...past.map((x) => Math.abs(x - median))].sort((x, y) => x - y)[Math.floor(past.length / 2)]! || 1;
+  return { past, median, min: sorted[0], max: sorted[sorted.length - 1], z: (now - median) / (1.4826 * mad), pct: past.filter((x) => x < now).length / past.length, ratio: median ? now / median : null, beyond: false };
+};
+const degreeRow = (value: string, now: number, day: number[], week: number[]) => ({ value, now, day: yard(day, now), week: yard(week, now) });
+const degree = {
+  end: ago(0),
+  as_of: ago(0),
+  width_seconds: 3600,
+  bases: ['day', 'week'],
+  rank_by: 'week',
+  periods: { usage: { day: 13, week: 1 }, files: { day: 13, week: 1 }, recharge: { day: 13, week: 1 } },
+  tables: [
+    { watch: 'usage', measure: 'records', axis: 'ne_token', values: 3, rows: [
+      degreeRow('NE_FIXTUREMEDA', 1120, [5210, 5100, 4980, 5320, 5600, 4800, 5050], [5210, 5180]),
+      degreeRow('NE_FIXTUREBBBB', 4010, [3900, 4100, 4050, 3950, 4000, 4120, 3980], [3990, 4060]),
+      degreeRow('NE_FIXTURECCCC', 2990, [3000, 2950, 3050, 3020, 2980, 3010, 2970], [3000, 2990]),
+    ] },
+    { watch: 'usage', measure: 'quantity', axis: 'cell_cluster', values: 2, rows: [
+      degreeRow('C-118', 9120000, [1310000, 1250000, 1400000, 1470000, 990000, 1320000, 1290000], [1300000, 1350000]),
+      degreeRow('C-204', 2210000, [2100000, 2300000, 2250000, 2180000, 2200000, 2260000, 2240000], [2220000, 2190000]),
+    ] },
+    { watch: 'files', measure: 'files', axis: 'ne_token', values: 2, rows: [
+      degreeRow('NE_FIXTUREMEDA', 1, [12, 12, 12, 11, 12, 12, 12], [12, 12]),
+      degreeRow('NE_FIXTUREBBBB', 12, [12, 12, 12, 12, 12, 12, 12], [12, 12]),
+    ] },
+    { watch: 'recharge', measure: 'recharges', axis: 'channel', values: 3, rows: [
+      degreeRow('wallet', 820, [790, 810, 805, 830, 795, 800, 815], [800, 812]),
+      degreeRow('retail', 410, [400, 420, 405, 415, 398, 402, 411], [405, 409]),
+      degreeRow('partner', 120, [118, 125, 121, 119, 122, 117, 124], [120, 121]),
+    ] },
   ],
 };
 
@@ -625,9 +639,9 @@ export const fixtureTransport: Transport = async (url, init) => {
     inc.status = 'confirmed';
     return json(200, inc);
   }
-  if (path === '/ranking') {
+  if (path === '/degree/tables') {
     if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
-    return json(200, ranking);
+    return json(200, degree);
   }
   if (path === '/tariffs/changes') return json(200, { days: 7, as_of: ago(0), changes: tariffChanges });
 

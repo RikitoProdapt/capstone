@@ -140,6 +140,25 @@ class IntakeProcessorTest {
     }
 
     @Test
+    void arrivalTimeIsWhenTheRecordLandedNotWhenWeProcessedIt() {
+        String json = "{\"recharge_id\":\"RC-1\",\"msisdn\":\"919820012345\",\"channel\":\"wallet\",\"amount\":100,"
+                + "\"balance_before\":12.5,\"balance_after\":112.50,\"timestamp\":\"2026-12-11T09:00:00Z\"}";
+        long landed = NOW - 3 * 86_400_000L;        // 3日前に着地し、こちらの停止のあとで処理した
+        JsonNode late = Json.parseOrNull(p.process(Topics.OP_RECHARGE, "919820012345", null, json, FileCtxStore.NONE, NOW,
+                landed).get(0).value);
+        assertEquals(Json.iso(landed), late.get("arrived_at").asText());
+
+        long ahead = NOW + 86_400_000L;             // 着地の時刻がこちらの時計より先: 信じない
+        JsonNode bad = Json.parseOrNull(p.process(Topics.OP_RECHARGE, "919820012345", null, json, FileCtxStore.NONE, NOW,
+                ahead).get(0).value);
+        assertEquals(Json.iso(NOW), bad.get("arrived_at").asText());
+
+        JsonNode none = Json.parseOrNull(p.process(Topics.OP_RECHARGE, "919820012345", null, json, FileCtxStore.NONE, NOW,
+                -1).get(0).value);
+        assertEquals(Json.iso(NOW), none.get("arrived_at").asText());
+    }
+
+    @Test
     void recharge() {
         String json = "{\"recharge_id\":\"RC-1\",\"msisdn\":\"919820012345\",\"channel\":\"wallet\",\"amount\":100,"
                 + "\"balance_before\":12.5,\"balance_after\":112.50,\"timestamp\":\"2026-12-11T09:00:00Z\"}";

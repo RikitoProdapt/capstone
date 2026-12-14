@@ -1,4 +1,4 @@
-"""検索の試験。PostgreSQL は pgserver、意味の検索は qdrant-client のローカルモード(どちらも実物)。"""
+"""検索の試験。PostgreSQL は実物、意味の検索は qdrant-client のメモリ上のモード。"""
 from __future__ import annotations
 
 from datetime import date

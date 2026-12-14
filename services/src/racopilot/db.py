@@ -2,7 +2,6 @@
 
 - `connect` / `open_pool`: psycopg3 の接続と接続プール。行は dict で返す。
 - `apply_schema`: SQL ファイルを流す。ファイルは IF NOT EXISTS で書いてあるので何度流してもよい。
-- `start_local_postgres`: テスト用。pgserver で本物の PostgreSQL を起こす。
 """
 from __future__ import annotations
 
@@ -52,15 +51,6 @@ def apply_schema(dsn: str, path: str | Path) -> None:
             conn.execute(text)  # type: ignore[arg-type]
         finally:
             conn.execute("SELECT pg_advisory_unlock(727001)")
-
-
-# --- テスト用: pgserver ---
-
-def start_local_postgres(data_dir: str | Path) -> Any:
-    """pgserver で PostgreSQL を起こす。返り値の `.get_uri(database=…)` で DSN、`.cleanup()` で止める。"""
-    import pgserver  # 開発用の依存。本番のコンテナでは使わない
-
-    return pgserver.get_server(Path(data_dir), cleanup_mode="stop")
 
 
 def _valid_name(name: str) -> str:

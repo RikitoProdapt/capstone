@@ -1,4 +1,7 @@
-"""テストで共有する fixture。実物で確かめる(PostgreSQL は pgserver、分析用の置き場は ClickHouse)。
+"""テストで共有する fixture。実物で確かめる(PostgreSQL と、分析用の置き場の ClickHouse)。
+
+- PostgreSQL の場所は `TEST_POSTGRES_URL`(データベースを作れる利用者で、例 `postgresql://ra:…@localhost:5432/postgres`)。
+  無ければ、使うテストは飛ばす。
 
 - `pg_dsn`: schema.sql を流した、テストごとに新しいデータベースの DSN。
 - `vault_dsn`: vault.sql を流した、別のデータベースの DSN。
@@ -18,44 +21,41 @@ _counter = itertools.count()
 
 
 @pytest.fixture(scope="session")
-def pg_server(tmp_path_factory):
-    """テスト全体で1つの PostgreSQL。ひな型のデータベースを2つ作っておく。"""
-    server = None
-    for attempt in range(3):      # PC が混んでいると起動が pgserver の待ち時間(10秒)を超えることがある
-        try:
-            server = db.start_local_postgres(tmp_path_factory.mktemp("pgdata"))
-            break
-        except Exception:  # noqa: BLE001
-            if attempt == 2:
-                raise
-    admin = server.get_uri(database="postgres")
-    for name, path in (("tpl_ra", db.SCHEMA_SQL), ("tpl_vault", db.VAULT_SQL)):
-        db.create_database(admin, name)
-        db.apply_schema(db.dsn_for_database(admin, name), path)
+def pg_server():
+    """テスト全体で1つの PostgreSQL。この実行だけのひな型のデータベースを2つ作り、終わったら消す。"""
+    admin = os.environ.get("TEST_POSTGRES_URL")
+    if not admin:
+        pytest.skip("TEST_POSTGRES_URL が無い(PostgreSQL の動く機械で回す)")
+    templates = {"ra": f"tpl_ra_{os.getpid()}", "vault": f"tpl_vault_{os.getpid()}"}
+    for key, path in (("ra", db.SCHEMA_SQL), ("vault", db.VAULT_SQL)):
+        db.create_database(admin, templates[key])
+        db.apply_schema(db.dsn_for_database(admin, templates[key]), path)
     try:
-        yield admin
+        yield admin, templates
     finally:
-        server.cleanup()
+        for name in templates.values():
+            db.drop_database(admin, name)
 
 
-def _fresh(admin: str, template: str):
-    name = f"t_{template}_{os.getpid()}_{next(_counter)}"
-    db.create_database(admin, name, template=template)
+def _fresh(pg_server, key: str):
+    admin, templates = pg_server
+    name = f"t_{key}_{os.getpid()}_{next(_counter)}"
+    db.create_database(admin, name, template=templates[key])
     return name, db.dsn_for_database(admin, name)
 
 
 @pytest.fixture
 def pg_dsn(pg_server):
-    name, dsn = _fresh(pg_server, "tpl_ra")
+    name, dsn = _fresh(pg_server, "ra")
     yield dsn
-    db.drop_database(pg_server, name)
+    db.drop_database(pg_server[0], name)
 
 
 @pytest.fixture
 def vault_dsn(pg_server):
-    name, dsn = _fresh(pg_server, "tpl_vault")
+    name, dsn = _fresh(pg_server, "vault")
     yield dsn
-    db.drop_database(pg_server, name)
+    db.drop_database(pg_server[0], name)
 
 
 @pytest.fixture

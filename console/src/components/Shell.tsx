@@ -4,7 +4,7 @@ import { roleLabel, type ViewKey } from '../lib/logic';
 
 const LABEL: Record<ViewKey, string> = {
   incidents: 'インシデント',
-  ranking: '順位表',
+  ranking: '程度側の表',
   bill: '請求の説明',
   search: '検索',
   approvals: '承認待ち',

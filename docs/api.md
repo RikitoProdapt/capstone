@@ -152,14 +152,40 @@
 `stored` はインシデントに書いてある値、`live` は数え直した値(確定側のアラームが無ければ `null`)。
 `live` と `top_subscribers` の中の項目は `AnalyticsStore.impact` / `affected_subscribers` の形のまま。
 
-### `GET /ranking?measure=&column=&out_of_range_only=false&limit=50`
+### `GET /degree/watches`(程度側。分析の役割)
+程度側で見るもの(見るもの、軸、物差し)と、比べ方の周期。
 ```json
-{"window_end": "2026-12-12T07:00:00Z", "computed_at": "2026-12-12T07:00:00Z",
- "entries": [{"measure": "amount", "column_name": "tariff_id", "value": "PP199", "window_end": "…",
-              "now": 390.0, "usual_median": 130.0, "usual_min": 100.0, "usual_max": 150.0, "diff": 260.0,
-              "share": 0.93, "out_of_range": true, "computed_at": "…"}]}
+{"watches": [{"watch": "usage", "axes": ["all", "ne_token", "partner_id", "cell_cluster", "service", "circle"],
+              "measures": ["records", "quantity", "subscribers", "lag_seconds"]},
+             {"watch": "files", "axes": ["all", "ne_token", "stream", "partner_id"], "measures": ["files", "declared_records"]},
+             {"watch": "recharge", "axes": ["all", "channel", "circle"], "measures": ["recharges", "amount", "subscribers"]},
+             {"watch": "log", "axes": ["all", "ne_token", "level", "ne_level", "event", "component"], "measures": ["events"]},
+             {"watch": "settlement", "axes": ["all", "partner_id"], "measures": ["lines", "record_count", "settled_amount"]}],
+ "bases": ["day", "week"]}
 ```
-並びは `share` の絶対値の大きい順。`measure` と `column` は `AnalyticsStore` の `MEASURES` / `SLICE_COLUMNS` の語だけ。
+
+### `GET /degree/tables?end=&width_minutes=60&as_of=&watch=&measure=&axis=&rank_by=&limit=20`(程度側。分析の役割)
+見るもの × 軸 ごとに、`[end - width, end)` の値を、前の日・前の週の同じ曜日の同じ幅と比べて並べる。表は持たず、
+問い合わせの時に作る(利用記録はファイルごとの部品から、ほかは生の記録から)。線は引かない。
+
+- `end` の既定はいま。`as_of`(いつの時点までに届いていた分で比べるか)の既定は `end`。過去の側は、同じだけ前の
+  時点までに届いていた分を使う(ふだん遅れて届く装置を「少ない」と見せない)。
+- 過去の回数は、置き場にある分の全部。幅が比べ方の周期より長い比べ方は外す(全部外れたら 422)。
+- `rank_by` の既定は、使える比べ方の最後(`week`)。並びは、その比べ方の離れ方の大きい順。
+
+```json
+{"end": "2026-11-23T10:30:00Z", "width_seconds": 3600.0, "as_of": "2026-11-23T10:30:00Z",
+ "bases": ["day", "week"], "rank_by": "week", "periods": {"usage": {"day": 21, "week": 3}},
+ "tables": [{"watch": "usage", "measure": "records", "axis": "ne_token", "values": 4,
+             "rows": [{"value": "NE2", "now": 0.0,
+                       "day":  {"past": [96, 95, …], "median": 96.0, "min": 48.0, "max": 97.0, "pct": 0.0,
+                                "ratio": 0.0, "z": -12.1, "beyond": false},
+                       "week": {"past": [96, 95, 97], "median": 96.0, "min": 95.0, "max": 97.0, "pct": 0.0,
+                                "ratio": 0.0, "z": -43.2, "beyond": false}}]}]}
+```
+物差し: `median` `min` `max` は過去の値。`z` は過去の中央からの離れ方を過去のばらつき(中央からの絶対差の中央。
+それが 0 なら平均の絶対差)で割ったもの。`pct` は過去のうち、いまより小さいものの割合。`ratio` はいま ÷ 中央。
+`beyond` は、過去が全部同じ値なのにいまだけ違う(この時 `z` は null)。過去が2回未満の比べ方は `past` だけ。
 
 ## 4. 加入者
 
@@ -524,9 +550,8 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
 | `API_HOST` `API_PORT` | `127.0.0.1` `8080` | 待ち受け |
 | `API_PG_POOL` | `16` | PostgreSQL の接続の上限 |
 | `CONSOLE_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | CORS で許す origin |
-| `EXECUTOR_MODE` | `inline` | `inline`: API のプロセスの中で実行する。`external`: 通知だけ出し、`python -m racopilot.executor` が実行する |
 | `COPILOT_MODEL` `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `claude-opus-5-5` `medium` `30` | copilot の LLM |
-| `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | なし | 保管庫のサービス(`python -m racopilot.vault`)の URL と、サービス用の資格情報のファイル。`VAULT_URL` があると、API は保管庫を直接開かず(`VAULT_PG_DSN` と `VAULT_KEY_FILE` は要らない)、是正の実行も `EXECUTOR_MODE` に関係なく別プロセスの executor に任せる |
+| `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | なし | 保管庫のサービス(`python -m racopilot.vault`)の URL と、サービス用の資格情報のファイル。API は保管庫をこのサービス経由でしか使わない(`VAULT_URL` が無ければ保管庫なしで、`/unmask` は 503)。是正の実行は API の中では動かさず、承認の通知を受けた `python -m racopilot.executor` がする |
 | `VAULT_HOST` `VAULT_PORT` | `127.0.0.1` `8091` | 保管庫のサービスの待ち受け(コンテナでは `VAULT_HOST=0.0.0.0`) |
 | `AUDIT_ANCHOR_EVERY` | `50` | 監査記録の何行ごとに、先頭の `seq` とハッシュをログ(`racopilot.audit.anchor`)に出すか |
 | `DEMO_USERS_FILE` | `.secrets/demo-users.json` | `python -m racopilot.auth.seed` がデモ用の利用者のパスワードを書く先(コミットしない、表示しない) |

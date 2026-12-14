@@ -22,8 +22,9 @@ import type {
   Me,
   OpsMetrics,
   ProposalNote,
-  Ranking,
-  RankingEntry,
+  DegreeQuery,
+  DegreeTables,
+  DegreeYardstick,
   RechargeLine,
   FindingLine,
   SearchQuery,
@@ -474,26 +475,58 @@ export function makeApi(c: ApiClient) {
       await c.request(`/incidents/${enc(id)}/confirm`, { method: 'PUT', body: { cause } });
     },
 
-    /** GET /ranking → {window_end, computed_at, entries[{measure, column_name, value, …, out_of_range}]} */
-    async ranking(signal?: AbortSignal): Promise<Ranking> {
-      const o = obj(await c.request('/ranking', { query: { limit: 500 }, signal }));
-      const entries = arr(o.entries).map((e): RankingEntry => {
-        const eo = obj(e);
-        const now = num(eo.now);
+    /** GET /degree/tables → 見るもの × 軸 ごとに、過去と比べて並べた表 */
+    async degreeTables(q: DegreeQuery, signal?: AbortSignal): Promise<DegreeTables> {
+      const query: Record<string, string | number> = { width_minutes: q.width_minutes, limit: q.limit ?? 20 };
+      if (q.end) query.end = q.end;
+      if (q.as_of) query.as_of = q.as_of;
+      if (q.watch) query.watch = q.watch;
+      if (q.rank_by) query.rank_by = q.rank_by;
+      const o = obj(await c.request('/degree/tables', { query, signal }));
+      const bases = arr(o.bases).map((b) => str(b));
+      const yard = (v: unknown): DegreeYardstick => {
+        const y = obj(v);
+        const opt = (x: unknown) => (typeof x === 'number' ? x : undefined);
         return {
-          measure: str(eo.measure),
-          column: str(eo.column_name ?? eo.column),
-          value: str(eo.value),
-          now,
-          usual_median: num(eo.usual_median),
-          usual_min: num(eo.usual_min),
-          usual_max: num(eo.usual_max),
-          diff: num(eo.diff, now - num(eo.usual_median)),
-          share: num(eo.share),
-          out_of_range: typeof eo.out_of_range === 'boolean' ? eo.out_of_range : now > num(eo.usual_max) || now < num(eo.usual_min),
+          past: arr(y.past).map((x) => num(x)),
+          median: opt(y.median),
+          min: opt(y.min),
+          max: opt(y.max),
+          z: typeof y.z === 'number' ? y.z : y.z === null ? null : undefined,
+          pct: opt(y.pct),
+          ratio: typeof y.ratio === 'number' ? y.ratio : null,
+          beyond: y.beyond === true,
         };
-      });
-      return { window_end: strOrNull(o.window_end), computed_at: strOrNull(o.computed_at), entries };
+      };
+      const periods: Record<string, Record<string, number>> = {};
+      for (const [w, v] of Object.entries(obj(o.periods))) {
+        periods[w] = Object.fromEntries(Object.entries(obj(v)).map(([b, n]) => [b, num(n)]));
+      }
+      return {
+        end: str(o.end),
+        as_of: str(o.as_of),
+        width_seconds: num(o.width_seconds),
+        bases,
+        rank_by: str(o.rank_by),
+        periods,
+        tables: arr(o.tables).map((t) => {
+          const to = obj(t);
+          return {
+            watch: str(to.watch),
+            measure: str(to.measure),
+            axis: str(to.axis),
+            values: num(to.values),
+            rows: arr(to.rows).map((r) => {
+              const ro = obj(r);
+              return {
+                value: str(ro.value),
+                now: typeof ro.now === 'number' ? ro.now : null,
+                bases: Object.fromEntries(bases.map((b) => [b, yard(ro[b])])),
+              };
+            }),
+          };
+        }),
+      };
     },
 
     /** GET /tariffs/changes?days=7 → {days, as_of, changes} */

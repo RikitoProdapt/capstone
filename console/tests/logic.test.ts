@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { Adjustment, Incident, Me, RankingEntry } from '../src/api/types';
+import type { Adjustment, Incident, Me } from '../src/api/types';
 import { normalizeAdjustment, normalizeCitation, normalizeEvidence, normalizeImpact, normalizeIncident, normalizeMetrics, normalizeReply } from '../src/api/endpoints';
 import { citeChipLabel, splitAnswer } from '../src/components/bits';
 import { formatAmount, formatDuration, formatShare, formatSignedAmount, formatTime, since } from '../src/lib/format';
-import { approveGate, canReverse, groupRanking, orderIncidents, outsideOwnRange, requiredApprovals, statusTimeline, visibleViews } from '../src/lib/logic';
+import { approveGate, canReverse, deviation, orderIncidents, outsidePast, requiredApprovals, statusTimeline, visibleViews } from '../src/lib/logic';
 
 const inc = (id: string, over: number, under: number, subs: number, first = '2026-12-14T06:00:00Z'): Incident => ({
   incident_id: id,
@@ -67,29 +67,20 @@ describe('インシデントの並び', () => {
   });
 });
 
-describe('順位表', () => {
-  const e = (measure: string, value: string, diff: number, share: number, now = 10, min = 0, max = 20): RankingEntry => ({
-    measure,
-    column: 'circle',
-    value,
-    now,
-    usual_median: now - diff,
-    usual_min: min,
-    usual_max: max,
-    diff,
-    share,
-    out_of_range: now > max || now < min,
+describe('程度側の表', () => {
+  it('離れ方: z の大きさ。過去が一定でいまだけ違えば一番上。物差しが無ければ一番下', () => {
+    expect(deviation({ past: [1, 2], z: -3 })).toBe(3);
+    expect(deviation({ past: [5, 5], z: null, beyond: true })).toBe(Infinity);
+    expect(deviation({ past: [5] })).toBe(-1);
+    expect(deviation(undefined)).toBe(-1);
   });
-  it('測るものごとにまとめ、割合の大きい順に並べる(負の差も大きさで比べる)', () => {
-    const g = groupRanking([e('count', 'x', 5, 0.1), e('amount', 'y', 9, 0.3), e('count', 'z', -40, -0.8)]);
-    expect(g.map((x) => x.measure)).toEqual(['count', 'amount']);
-    expect(g[0]!.entries.map((x) => x.value)).toEqual(['z', 'x']);
-    expect(g[0]!.maxAbsDiff).toBe(40);
-  });
-  it('自身の過去の範囲の外かどうか', () => {
-    expect(outsideOwnRange({ now: 21, usual_min: 0, usual_max: 20 })).toBe('above');
-    expect(outsideOwnRange({ now: -1, usual_min: 0, usual_max: 20 })).toBe('below');
-    expect(outsideOwnRange({ now: 20, usual_min: 0, usual_max: 20 })).toBeNull();
+  it('過去の範囲の外かどうか', () => {
+    const y = { past: [0, 20], min: 0, max: 20, median: 10 };
+    expect(outsidePast(21, y)).toBe('above');
+    expect(outsidePast(-1, y)).toBe('below');
+    expect(outsidePast(20, y)).toBeNull();
+    expect(outsidePast(null, y)).toBeNull();
+    expect(outsidePast(30, { past: [1] })).toBeNull();
   });
 });
 

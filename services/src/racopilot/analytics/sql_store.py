@@ -428,11 +428,12 @@ class SqlAnalyticsStore(AnalyticsStore):
         if not where:
             return None
         found = f"(SELECT ref_type, ref_id, source_file FROM {self._table('finding')} WHERE {where}) f"
+        # ClickHouse の min() は、行が無いと NULL ではなく 1970 年を返す。種類ごとの最小は minOrNull で取る
         joins = (("usage", "usage", "t.record_id = f.ref_id"), ("recharge", "recharge", "t.recharge_id = f.ref_id"),
                  ("settlement", "settlement_line", "t.source_file = f.source_file"),
                  ("file", "file_event", "t.source_file = f.source_file"))
         sql = " UNION ALL ".join(
-            f"SELECT min(t.arrived_at) AS first_at FROM {found} JOIN {self._table_as(table, 't')} ON {on} "
+            f"SELECT minOrNull(t.arrived_at) AS first_at FROM {found} JOIN {self._table_as(table, 't')} ON {on} "
             f"WHERE f.ref_type = '{ref_type}'" for ref_type, table, on in joins)
         rows = self._run(f"SELECT min(first_at) AS first_at FROM ({sql}) x", list(params) * len(joins))
         return rows[0]["first_at"] if rows and rows[0]["first_at"] is not None else None

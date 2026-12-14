@@ -1,5 +1,4 @@
 -- 分析用の置き場(本体: ClickHouse)。列は docs/contracts.md 5章の記録と同じ。
--- 【未検証】この PC には ClickHouse が無いので、この DDL は一度も流していない。
 -- ReplacingMergeTree を ID で並べる。同じ ID の行は後で1件に畳まれる。読む側は FINAL を付ける。
 -- finding は同じ finding_id で出し直される(open → revised → resolved)。version の大きい行が残る。
 -- 文は「;」で区切る。racopilot.analytics.clickhouse_store が1文ずつ流す。
@@ -102,3 +101,22 @@ CREATE TABLE IF NOT EXISTS log_event (
     message     Nullable(String),
     arrived_at  DateTime64(3, 'UTC')
 ) ENGINE = ReplacingMergeTree(arrived_at) ORDER BY event_id;
+
+-- 生の記録から、ファイルの記録を引くための索引(程度側の部品の作り直しで使う)。
+ALTER TABLE usage ADD INDEX IF NOT EXISTS ix_source_file source_file TYPE bloom_filter GRANULARITY 1;
+
+-- 程度側の部品: 利用記録を (1分, 軸, 軸の値, ファイル) ごとに数えたもの。racopilot.degree.parts が
+-- 生の記録から作り直して置き換える(足し込みはしない)。版の大きい行が残り、is_deleted = 1 の行は FINAL で消える。
+CREATE TABLE IF NOT EXISTS usage_part (
+    minute       DateTime('UTC'),
+    col          LowCardinality(String),
+    val          String,
+    source_file  String,
+    records      UInt64,
+    quantity     Float64,
+    lag_seconds  Float64,
+    arrived      DateTime64(3, 'UTC'),
+    subscribers  AggregateFunction(uniq, String),
+    version      UInt64,
+    is_deleted   UInt8
+) ENGINE = ReplacingMergeTree(version, is_deleted) ORDER BY (minute, col, val, source_file);

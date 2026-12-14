@@ -1,7 +1,7 @@
 """公開 API → 保管庫のサービス(HTTP)。API は保管庫のデータベースも鍵も持たない構成。
 
 保管庫のサービス(`racopilot.vault.app`)は実物で、空いているポートで uvicorn を別スレッドで動かす
-(本物のソケット越し)。保管庫のデータベースは pgserver の実物。
+(本物のソケット越し)。保管庫のデータベースは PostgreSQL の実物。
 """
 from __future__ import annotations
 
@@ -126,29 +126,27 @@ def test_api_vault_down_returns_503_and_audits(env, vault_server, caplog):
     assert SERVICE_TOKEN not in repr(env.app.state.deps.vault)
 
 
-def test_api_vault_url_makes_api_use_http_client_and_no_inline_executor(env, vault_server, tmp_path, caplog):
+def test_api_reaches_the_vault_only_through_the_service(env, vault_server, tmp_path):
     token_file = tmp_path / "vault-service.token"
     token_file.write_text(SERVICE_TOKEN + "\n", encoding="utf-8")
     search = open_search(env.pg_dsn, None)
-    caplog.set_level(logging.INFO, logger="racopilot.api")
 
-    # コンテナの構成: VAULT_URL だけ。保管庫の接続先と鍵は渡さない。OCS_URL があっても、実行は API の中で動かさない
+    # VAULT_URL だけ。保管庫の接続先と鍵は渡さない
     remote = dataclasses.replace(env.settings, vault_url=vault_server.url, vault_service_token_file=str(token_file),
-                                 vault_pg_dsn=None, vault_key_file=None, ocs_url="http://127.0.0.1:9")
+                                 vault_pg_dsn=None, vault_key_file=None)
     app = create_app(remote, analytics=env.analytics, search=search)
     try:
         deps = app.state.deps
-        assert isinstance(deps.vault, VaultClient) and deps.executor is None
+        assert isinstance(deps.vault, VaultClient)
         assert deps.vault.unmask(S7A)["value"] == MSISDN_7A
-        assert sum("別プロセスの executor" in m for m in caplog.messages) == 1
     finally:
         app.state.deps.pool.close()
 
-    # VAULT_URL が無く、保管庫の接続先も鍵も無ければ、保管庫なし(/unmask は 503)
-    none = dataclasses.replace(env.settings, vault_pg_dsn=None, vault_key_file=None)
-    app = create_app(none, analytics=env.analytics, search=search)
+    # VAULT_URL が無ければ、保管庫の接続先があっても直接は開かない。保管庫なし(/unmask は 503)
+    assert env.settings.vault_pg_dsn
+    app = create_app(env.settings, analytics=env.analytics, search=search)
     try:
-        assert app.state.deps.vault is None and app.state.deps.executor is None
+        assert app.state.deps.vault is None
     finally:
         app.state.deps.pool.close()
     with pytest.raises(RuntimeError):       # VAULT_URL があるのに資格情報のファイルが無ければ、起動しない
