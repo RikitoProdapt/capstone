@@ -93,6 +93,7 @@ class FakeLLM:
     def __init__(self, script: list[Any]):
         self.script = list(script)
         self.requests: list[dict[str, Any]] = []
+        self.failures: list[AssertionError] = []
 
     def create(self, *, system, messages, tools):
         self.requests.append(json.loads(json.dumps(to_plain({"system": system, "messages": messages,
@@ -102,7 +103,15 @@ class FakeLLM:
         step = self.script.pop(0)
         if isinstance(step, Exception):
             raise step
-        return step(messages) if callable(step) else step
+        if not callable(step):
+            return step
+        try:
+            return step(messages)
+        except AssertionError as exc:
+            # 台本の中の確かめが落ちた。engine はこれを LLM の失敗として縮退モードに回すので、テストからは
+            # 見えなくなる。控えておき、環境を片付ける時に落とす(make_env)
+            self.failures.append(exc)
+            raise
 
     def sent_text(self) -> str:
         return json.dumps(self.requests, ensure_ascii=False)
@@ -347,6 +356,9 @@ def make_env(pg_dsn, vault_dsn, analytics, tmp_path):
         env.client.__exit__(None, None, None)
         if env.listener is not None:
             env.listener.close()
+    failures = [f for env in made if env.llm is not None for f in env.llm.failures]
+    if failures:
+        raise AssertionError(f"LLM の台本の中の確かめが {len(failures)} 件落ちた: {failures[0]}") from failures[0]
 
 
 @pytest.fixture

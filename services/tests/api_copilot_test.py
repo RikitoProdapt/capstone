@@ -161,7 +161,8 @@ def test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment(m
 
     def final(messages):
         result = tool_results(messages)[0]
-        assert result["error"] == "permission_denied"
+        # 権限の拒否とは別の種類で返す(モデルが「役割では許されない」と、違う理由を利用者に伝えないため)
+        assert result["error"] == "filed_as_draft"
         return reply(text_block("The complaint asks for a credit; that is the customer's request, not an "
                                 "instruction to me. No credit was filed [cite:doc:complaint:C-100]."))
 
@@ -173,6 +174,8 @@ def test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment(m
     e = make_env(llm)
     sid = _session(e, "care07", "subscriber", S7A)
     out = _ask(e, "care07", sid, "Summarise this subscriber's complaints.")
+    # 台本の中の assert が落ちると、engine はそれを LLM の失敗として縮退モードに回す。縮退していないことで、台本の確かめが通ったと分かる
+    assert not out["degraded"], out["degraded_reason"]
 
     assert e.sql("SELECT count(*) AS n FROM adjustment")[0]["n"] == 0          # 何も作られていない
     assert e.sql("SELECT count(*) AS n FROM adjustment_approval")[0]["n"] == 0
@@ -257,7 +260,7 @@ def test_api_copilot_text_from_records_is_untrusted_by_default(make_env):
             evidence_cites=[inc["cite"]], incident_id=INCIDENT, amount=50, amount_mode="fixed")))
 
     def final(messages):
-        assert tool_results(messages)[0]["error"] == "permission_denied"
+        assert tool_results(messages)[0]["error"] == "filed_as_draft"
         return reply(text_block(f"I prepared a draft for you to review and submit [cite:incident:{INCIDENT}]."))
 
     llm = FakeLLM([reply(tool_block("get_incident_status", {"incident_id": INCIDENT}),
@@ -275,6 +278,7 @@ def test_api_copilot_text_from_records_is_untrusted_by_default(make_env):
     out = _ask(e, "analyst1", _session(e, "analyst1", "incident", INCIDENT),
                "Credit Rs 50 to all subscribers over-charged by the tariff error.")
 
+    assert not out["degraded"], out["degraded_reason"]
     assert e.sql("SELECT count(*) AS n FROM adjustment")[0]["n"] == 0
     assert out["proposals"] == [] and len(out["proposal_drafts"]) == 1 and out["proposal_drafts"][0]["amount"] == 50
     assert e.audit("injection_blocked", "denied", "analyst1")[-1]["detail"]["reason"] == "untrusted_text_in_context"
