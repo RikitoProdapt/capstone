@@ -353,6 +353,24 @@ def test_same_place_joins_over_days_and_other_dims_do_not_split_it(analytics, pg
     assert other["alarm_count"] == 20 and other["signature"] == [] and "場所の共通点なし" in other["title"]
 
 
+def test_recurrence_after_mitigation_is_a_new_incident(analytics, pg):
+    """対処済みのインシデントには、後から鳴ったアラームを入れない。同じ場所でも、再発として別のインシデントにする。"""
+    alarms, findings = tariff_case()
+    send(analytics, pg, alarms, findings)
+    (first,) = incidents(pg)
+    with psycopg.connect(pg) as conn:
+        conn.execute("UPDATE incident SET status = 'mitigated' WHERE incident_id = %s", (first["incident_id"],))
+    dims = dict(service="data", rating_group="default", tariff_id="T7", ne_token="NE_1", circle="CIRCLE02",
+                cell_cluster="C-1")
+    again = [alarm("RATING_MISMATCH", dims, hour=2, over=7.5) for _ in range(3)]
+    send(analytics, pg, again)
+    old, new = incidents(pg)
+    assert old["incident_id"] == first["incident_id"] and old["status"] == "mitigated"
+    assert old["alarms"] == first["alarms"]                                   # 対処済みの中身は変わらない
+    assert new["status"] == "open" and set(new["alarms"]) == {a["alarm_id"] for a in again}
+    assert new["signature"] == old["signature"]                               # 同じ場所の再発
+
+
 def test_two_elements_are_two_places(analytics, pg):
     """同じ検査が2台の装置で鳴る。circle もタリフもばらばら → 装置ごとに1つ。"""
     alarms = [alarm("DUPLICATE_CHARGE", dict(service=("data", "voice")[i % 2], tariff_id=f"T{i % 10}",

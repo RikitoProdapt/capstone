@@ -28,7 +28,10 @@
    `UNRATED_USAGE` と `SETTLEMENT_MISMATCH`。場所が同じかどうかの決め方は `_merge_same_place`)。
    どのグループにも入らなかったアラームは、自分の場所(dims)がグループの場所の中にあれば、そのグループに入る
    (複数あれば、割合のいちばん小さい場所)。
-   時間が離れていても、開いているアラームが同じ場所を指すなら同じインシデントになる。時間の近さは条件にしない。
+   時間が離れていても、開いているアラームが同じ場所を指すなら同じインシデントになる。時間の近さは条件にしない
+   (直していない同じ場所の問題がまた鳴ったのは、同じ問題の続き)。
+   ただし、対処済み(mitigated)のインシデントには新しいアラームを入れない。直した後にまた鳴ったのは再発で、
+   対処済みの中に入れると見えなくなる。同じ場所でも、別のインシデントにする(`_split_after_fix`)。
 6. **残り**: 検査ごとに1つ(どの値にも偏っていない = その検査が全体で通信量なりに出ている)。signature は全員が共有する値(無ければ空)。
 
 control は 2 の「どのアラームを一緒に数えるか」にだけ使い、場所(signature)には入れない。
@@ -299,6 +302,19 @@ def group_alarms(alarms: Sequence[dict[str, Any]], background: Background) -> li
     return found
 
 
+def _split_after_fix(groups: Sequence[Group], live: dict[str, dict[str, Any]]) -> list[Group]:
+    """対処済みのインシデントに属しているアラームは、そのインシデントに残す。同じグループのほかのアラーム
+    (対処の後に鳴ったもの)は、別のグループにする。場所は同じ。"""
+    out: list[Group] = []
+    for place, members in groups:
+        parts: dict[str | None, list[dict[str, Any]]] = {}
+        for a in members:
+            fixed = a["incident_id"] if live.get(a["incident_id"], {}).get("status") == "mitigated" else None
+            parts.setdefault(fixed, []).append(a)
+        out += [(list(place), part) for part in parts.values()]
+    return out
+
+
 def _new_id(members: Sequence[dict[str, Any]], taken: set[str]) -> str:
     first = min(members, key=lambda a: (aware(a["first_detected_at"]), a["alarm_id"]))
     day = aware(first["first_detected_at"]).strftime("%Y%m%d")
@@ -345,7 +361,7 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
                   if a["incident_id"] not in fixed]
         if not alarms and not any(r["alarm_count"] or r["status"] == "open" for r in live.values()):
             return []
-        groups = group_alarms(alarms, _background(store, alarms)) if alarms else []
+        groups = _split_after_fix(group_alarms(alarms, _background(store, alarms)), live) if alarms else []
 
         # グループ → インシデント。大きいグループから、メンバーが今いちばん多く属しているインシデントを引き継ぐ
         groups.sort(key=lambda g: (-len(g[1]), min(a["alarm_id"] for a in g[1])))
