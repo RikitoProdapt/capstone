@@ -1,38 +1,45 @@
 #!/usr/bin/env bash
-# VM の上で台本を流し、出力を返す(Azure の run-command。SSH は使わない)。
+# VM の上でシェルスクリプトを実行し、出力を返す(Azure の Managed Run Command。ARM を HTTPS で呼ぶだけで、鍵も SSH も要らない)。
 #
-#   deploy/azure/run.sh [台本のファイル(既定 標準入力)]
+#   deploy/azure/run.sh [スクリプトのファイル(既定 標準入力)]
 #
-# - 台本は VM の上のファイルに置き、標準入力を切り離して流す(標準入力で渡すと、中の docker compose exec / run が
-#   台本の残りを読んで食べ、後ろの行が黙って流れない)。既定は root。AS_USER=vmuser でその利用者として流す。
-# - 1回の指示は最長 90 分。返る出力は、標準出力と標準エラーのそれぞれ末尾の 4KB ほど。長い出力はファイルに残す。
-# - 1台の VM に同時に流せる指示は1つ。ほかのスレッドが流している間は待たされるか断られる。
+# - 1回ごとに VM に「run command」を1つ置いて流し、終わったら消す。ほかのスレッドが流している間でも、並べて流せる
+#   (2026-12-14 に、2つを同時に置いて並んで流れることを確かめた)。並べて流すと困る作業(載せ直し)は、
+#   スクリプトの側で鍵(flock)を取る(vm-deploy.sh)。
+# - スクリプトは VM の上のファイルに置き、標準入力を切り離して流す(標準入力から読ませると、中の docker compose exec / run が
+#   スクリプトの残りを読んで食べ、後ろの行が黙って流れない)。既定は root。AS_USER=vmuser でその利用者として流す。
+# - 時間の上限は RUN_TIMEOUT 秒(既定 5400)。返る出力は、標準出力と標準エラーのそれぞれ末尾の 4KB ほど。
+#   長い出力は VM の上のファイルに残す。スクリプトの終了コードを、このコマンドの終了コードにする。
 # 宛先は AZ_RG(既定 example-rg)と AZ_VM(既定 example-vm)で変えられる。
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 RG=${AZ_RG:-example-rg}
 NAME=${AZ_VM:-example-vm}
-
-BODY=$(AS_USER=${AS_USER:-} python3 "$HERE/runcommand_body.py" < "${1:-/dev/stdin}")
 VM="/resourceGroups/$RG/providers/Microsoft.Compute/virtualMachines/$NAME"
+API="api-version=2024-07-01"
 
-# 受け付けると 202 と、結果を取りに行く先(Location)が返る。終わるまでそこを見に行く
-HDR=$(mktemp)
-trap 'rm -f "$HDR"' EXIT
-TOKEN=$("$HERE/arm.sh" token)
-SUB=${AZURE_SUBSCRIPTION_ID:-00000000-0000-0000-0000-000000000000}
-CODE=$(curl -sS -o /dev/null -D "$HDR" -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' --data-binary "$BODY" \
-  "https://management.azure.com/subscriptions/$SUB$VM/runCommand?api-version=2024-07-01")
-if [ "$CODE" != 202 ] && [ "$CODE" != 200 ]; then echo "run-command を受け付けなかった: HTTP $CODE" >&2; cat "$HDR" >&2; exit 1; fi
-LOC=$(grep -i '^location:' "$HDR" | tr -d '\r' | cut -d' ' -f2-)
+LOC=$("$HERE/arm.sh" GET "$VM?$API" | python3 -c 'import json,sys; print(json.load(sys.stdin)["location"])')
+RC="run-$(date -u +%Y%m%d%H%M%S)-$$-$RANDOM"
+BODY=$(AS_USER=${AS_USER:-} RUN_LOCATION="$LOC" RUN_TIMEOUT=${RUN_TIMEOUT:-5400} python3 "$HERE/runcommand_body.py" < "${1:-/dev/stdin}")
+trap '"$HERE/arm.sh" DELETE "$VM/runCommands/$RC?$API" >/dev/null 2>&1 || true' EXIT
+"$HERE/arm.sh" PUT "$VM/runCommands/$RC?$API" "$BODY" >/dev/null
+
+# 終わるまで見に行く
 while :; do
-  TOKEN=$("$HERE/arm.sh" token)
-  RES=$(curl -sS -w '\n%{http_code}' -H "Authorization: Bearer $TOKEN" "$LOC")
-  CODE=${RES##*$'\n'}
-  RES=${RES%$'\n'*}
-  [ "$CODE" = 202 ] || break
-  sleep 10
+  OUT=$("$HERE/arm.sh" GET "$VM/runCommands/$RC?$API&\$expand=instanceView")
+  STATE=$(python3 -c 'import json,sys; print((json.load(sys.stdin)["properties"].get("instanceView") or {}).get("executionState") or "Pending")' <<< "$OUT")
+  case "$STATE" in Succeeded|Failed|TimedOut|Canceled) break ;; esac
+  sleep 5
 done
-if [ "$CODE" != 200 ]; then echo "$RES" >&2; echo "HTTP $CODE" >&2; exit 1; fi
-python3 -c 'import json,sys; print(json.load(sys.stdin)["value"][0]["message"])' <<< "$RES"
+RUN_RESULT="$OUT" python3 - "$STATE" <<'PY'
+import json, os, sys
+iv = json.loads(os.environ["RUN_RESULT"])["properties"]["instanceView"]
+print("[stdout]")
+print(iv.get("output") or "")
+print("[stderr]")
+print(iv.get("error") or "", file=sys.stderr)
+code = iv.get("exitCode")
+if sys.argv[1] != "Succeeded" or (code not in (None, 0)):
+    print(f"スクリプトの終わり: {sys.argv[1]}(終了コード {code})", file=sys.stderr)
+    sys.exit(code or 1)
+PY

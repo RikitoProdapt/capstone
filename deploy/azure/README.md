@@ -1,12 +1,13 @@
 # Azure の操作
 
-どのセッションからでも、次の道具で操作できる。
+どのセッションからでも、次の道具で操作できる。どれも Azure の管理の窓口を HTTPS で呼ぶだけで、鍵や SSH は要らない
+(クラウドのセッションからは HTTPS 以外の外向きの通信が通らないので、SSH では VM に届かない)。
 
 | 道具 | すること |
 |---|---|
 | `deploy/azure/arm.sh <METHOD> <パス> [本文]` | Azure の管理の窓口(ARM)を呼ぶ。`arm.sh token` でトークンだけを出す |
-| `deploy/azure/run.sh [台本]` | VM(`example-rg` / `example-vm`)の上で台本を root で流し、出力を返す(run-command) |
-| `deploy/azure/deploy.sh [コミット] [部品 …]` | push 済みのコミットを VM に載せて作り直す |
+| `deploy/azure/run.sh [スクリプト]` | VM(`example-rg` / `example-vm`)の上でシェルスクリプトを root で実行し、出力を返す(Managed Run Command。ほかのスレッドと同時に実行できる。`AS_USER=vmuser` でその利用者として実行) |
+| `deploy/azure/deploy.sh [コミット] [部品 …]` | push 済みのコミットを VM に載せて作り直す(VM の上で鍵を取り、載せ直しは同時に1つずつ) |
 
 ## 入り方
 

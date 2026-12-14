@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VM の上で動く側。deploy.sh が az vm run-command で vmuser として流す。手で VM の上で流してもよい。
+# VM の上で動く側。deploy.sh が run.sh(Managed Run Command)で vmuser として流す。手で VM の上で流してもよい。
 #
 #   vm-deploy.sh <コミット> [compose の部品 …(既定 全部)]
 #
@@ -18,6 +18,9 @@ REPO=git@github.com:RikitoProdapt/capstone.git
 export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/github_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 
 cd ~
+# 載せ直しは同時に1つだけ(run.sh は並べて流せるので、ほかのスレッドの載せ直しと場所の入れ替えがぶつからないように)
+exec 9> ~/.deploy.lock
+if ! flock -w 1800 9; then echo "ほかの載せ直しが30分たっても終わらない。あとでやり直す。" >&2; exit 1; fi
 [ -d capstone-v2.git ] || git init -q --bare capstone-v2.git
 git --git-dir=capstone-v2.git fetch -q --prune "$REPO" '+refs/heads/*:refs/heads/*'
 if ! git --git-dir=capstone-v2.git cat-file -e "$SHA^{commit}" 2>/dev/null; then
