@@ -2,8 +2,9 @@
 
 - アラームの control・場所・時間帯の finding を、分析用の置き場で数え直す(`AnalyticsStore.impact`)。
   加入者数は実数、金額は finding の delta の合計(正は取りすぎ、負は取り漏れ)。
-- 精算の行の差額のうち、記録1件ずつの finding で説明がつかない分(届いていない記録の分)は数えられないので、
-  見積もりとして足し、`estimated: true` を付ける(`lines_of`)。
+- 届いていない記録の分は数えられないので、見積もりとして足し、`estimated: true` を付ける。
+  - 相手先の分: 精算の行の差額のうち、記録1件ずつの finding で説明がつかない分(`lines_of`)。
+  - 自社の装置の分: 装置やファイルが「消えた」と言っている件数に、その装置の1件あたりの課金額を掛けたもの(`losses_of`)。
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from ..analytics.sql_store import FINDING_DIMS
 from .pgutil import aware
 
 BUCKET = timedelta(hours=1)
+REFERENCE = timedelta(days=7)   # 1件あたりの課金額とファイル1つあたりの件数を取る、消える前の期間
 
 
 def scope_of(alarm: dict[str, Any]) -> Scope:
@@ -49,12 +51,7 @@ def lines_of(lines: Sequence[dict[str, Any]], sums: Sequence[dict[str, Any]]) ->
         records = by_key.get((line["partner_id"], line["service"], line["rating_group"], line["day"]), {})
         explained = min(abs(delta), float(records.get(side) or 0))
         rest = round(abs(delta) - explained, 2)
-        detail = line.get("detail") or {}
-        if isinstance(detail, str):
-            try:
-                detail = json.loads(detail)
-            except ValueError:
-                detail = {}
+        detail = _detail(line)
         try:
             missing = max(0, int(float(detail.get("partner_count"))) - int(float(detail.get("our_count"))))
         except (TypeError, ValueError):
@@ -68,19 +65,85 @@ def lines_of(lines: Sequence[dict[str, Any]], sums: Sequence[dict[str, Any]]) ->
             "missing_records": totals["missing_records"], "basis": "line_delta - record_findings", "lines": out}
 
 
+def _detail(row: dict[str, Any]) -> dict[str, Any]:
+    detail = row.get("detail") or {}
+    if isinstance(detail, str):
+        try:
+            detail = json.loads(detail)
+        except ValueError:
+            detail = {}
+    return detail
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def losses_of(findings: Sequence[dict[str, Any]], rates: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """自社の装置で届かなかった記録の分(取り漏れ)。
+
+    消えた件数は、finding が言っている数をそのまま使う。
+    - `MEDIATION_IN_OUT_DIFF`: 中継の装置に入った件数と出た件数の差(`lost`)。
+    - `FILE_COUNT_MISMATCH`: ファイルの締めの行が言う件数と、こちらに届いた件数の差(`missing_count`)。
+      同じファイルで中継の差と両方出ることがある(同じ記録を2つの側から見ている)ので、ファイルごとに大きい方を取る。
+    - `FILE_SEQUENCE_GAP`: 届かなかったファイルの数(`missing_count`)× その装置のファイル1つあたりの件数。
+    1件あたりの課金額は、その装置の、消える前の期間(`REFERENCE`)に課金された記録の平均。
+    消えた記録には課金されていないので、取り漏れとして扱う。期間に記録が無い装置は、件数だけ出して金額は 0。
+    """
+    by_ne = {r["ne_token"]: r for r in rates}
+    per_file: dict[tuple[str, str], int] = {}
+    files_missing: dict[str, int] = {}
+    for f in findings:
+        d, ne = _detail(f), f["ne_token"]
+        if f["control"] == "FILE_SEQUENCE_GAP":
+            files_missing[ne] = files_missing.get(ne, 0) + max(0, _int(d.get("missing_count")))
+            continue
+        lost = _int(d.get("lost") if f["control"] == "MEDIATION_IN_OUT_DIFF" else d.get("missing_count"))
+        key = (ne, f.get("source_file") or f"{f['control']}@{f['event_time']}")
+        per_file[key] = max(per_file.get(key, 0), max(0, lost))
+    records: dict[str, int] = {}
+    for (ne, _), n in per_file.items():
+        records[ne] = records.get(ne, 0) + n
+    out, total_amount, total_records = [], 0.0, 0
+    for ne in sorted(set(records) | set(files_missing)):
+        r = by_ne.get(ne, {})
+        per_record = (float(r.get("rated_amount") or 0) / r["rated_records"]) if r.get("rated_records") else None
+        per_file_n = (r["declared_records"] / r["files"]) if r.get("files") else 0.0
+        from_files = round(files_missing.get(ne, 0) * per_file_n)
+        n = records.get(ne, 0) + from_files
+        amount = round(n * per_record, 2) if per_record is not None else 0.0
+        out.append({"ne_token": ne, "lost_in_files": records.get(ne, 0), "files_missing": files_missing.get(ne, 0),
+                    "records_per_file": round(per_file_n, 1), "lost_records": n,
+                    "amount_per_record": round(per_record, 4) if per_record is not None else None,
+                    "amount": amount})
+        total_amount += amount
+        total_records += n
+    return {"amount_under": round(total_amount, 2), "missing_records": total_records,
+            "basis": "lost_records × amount_per_record", "elements": out}
+
+
 def incident_impact(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """{subscribers, amount_over, amount_under, findings, by_circle, estimated, measured{…}, estimate{…}}
 
     上の階層の金額は、数えた分と見積もりの合計。内訳は `measured` と `estimate`。
     - `measured`: 記録1件ずつの finding を数えたもの。
-    - `estimate`: 精算の行の差額のうち、記録の finding で説明がつかない分(`lines_of`)。無ければ null。
+    - `estimate`: 届いていない記録の分。相手先は精算の行(`lines`、`lines_of`)、自社の装置は消えた件数
+      (`elements`、`losses_of`)。無ければ null。
     加入者数は数えた分だけ(届いていない記録の加入者は分からない)。
     """
     lines = lines_of([], [])
+    losses = losses_of([], [])
     if store is not None:
         scopes = scopes_of(alarms)
         measured = store.impact(scopes, records_only=True)
         lines = lines_of(store.line_findings(scopes), store.record_sums(scopes))
+        lost = store.loss_findings(scopes)
+        if lost:
+            before = min(aware(f["event_time"]) for f in lost).replace(minute=0, second=0, microsecond=0)
+            losses = losses_of(lost, store.ne_rates([f["ne_token"] for f in lost], before - REFERENCE, before))
         source = "findings"
     else:   # 分析用の置き場が無いとき: アラームに載っている数を足す(加入者数は概数。重なりも二重も除けない)
         measured = {"subscribers": sum(int(a["subscribers"] or 0) for a in alarms),
@@ -88,14 +151,22 @@ def incident_impact(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any
                     "amount_under": round(sum(float(a["amount_under"] or 0) for a in alarms), 2),
                     "findings": sum(int(a["count"] or 0) for a in alarms), "by_circle": []}
         source = "alarms"
-    estimated = bool(lines["amount_under"] or lines["amount_over"])
+    estimate = {
+        "amount_under": round(lines["amount_under"] + losses["amount_under"], 2),
+        "amount_over": lines["amount_over"],
+        "missing_records": lines["missing_records"] + losses["missing_records"],
+        "basis": "; ".join(b for b, part in ((lines["basis"], lines["lines"]), (losses["basis"], losses["elements"]))
+                           if part),
+        "lines": lines["lines"], "elements": losses["elements"],
+    }
+    estimated = bool(estimate["amount_under"] or estimate["amount_over"])
     return {
         "subscribers": measured["subscribers"],
-        "amount_over": round(measured["amount_over"] + lines["amount_over"], 2),
-        "amount_under": round(measured["amount_under"] + lines["amount_under"], 2),
+        "amount_over": round(measured["amount_over"] + estimate["amount_over"], 2),
+        "amount_under": round(measured["amount_under"] + estimate["amount_under"], 2),
         "findings": measured["findings"], "by_circle": measured["by_circle"], "estimated": estimated,
         "measured": {k: measured[k] for k in ("subscribers", "amount_over", "amount_under", "findings")},
-        "measured_from": source, "estimate": lines if estimated else None,
+        "measured_from": source, "estimate": estimate if estimated else None,
     }
 
 

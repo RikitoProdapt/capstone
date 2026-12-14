@@ -77,6 +77,15 @@ class AnalyticsStore(ABC):
         [{partner_id, service, rating_group, day, amount_over, amount_under, findings}]"""
         return []
 
+    def loss_findings(self, scopes: Iterable[Scope]) -> list[Row]:
+        """自社の装置で届かなかった記録を指す finding(相手先の分は除く)。[{control, ne_token, source_file, event_time, detail}]"""
+        return []
+
+    def ne_rates(self, ne_tokens: Sequence[str], start: datetime, end: datetime) -> list[Row]:
+        """装置ごとの、`[start, end)` に起きた記録1件あたりの課金額と、ファイル1つあたりの記録の数。
+        [{ne_token, records, rated_records, rated_amount, files, declared_records}]"""
+        return []
+
     def first_arrival(self, scopes: Iterable[Scope]) -> datetime | None:
         """finding が指す記録(利用記録、チャージ、精算の行、ファイル)のうち、最も早く届いたものの `arrived_at`。"""
         return None

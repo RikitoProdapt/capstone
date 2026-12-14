@@ -299,6 +299,43 @@ class SqlAnalyticsStore(AnalyticsStore):
         return [{**r, "day": str(r["day"])[:10], "amount_over": round(_num(r["amount_over"]), 2),
                  "amount_under": round(_num(r["amount_under"]), 2), "findings": int(r["findings"])} for r in rows]
 
+    # 届かなかった記録を指す finding。相手先の分は精算の行の差額で見積もるので、ここでは自社の装置の分だけ
+    LOSS_CONTROLS = ("MEDIATION_IN_OUT_DIFF", "FILE_COUNT_MISMATCH", "FILE_SEQUENCE_GAP")
+
+    def loss_findings(self, scopes: Iterable[Scope]) -> list[Row]:
+        where, params = self._scope_sql(scopes)
+        if not where:
+            return []
+        marks = ", ".join("?" for _ in self.LOSS_CONTROLS)
+        return self._run(
+            f"SELECT control, coalesce(ne_token, '') AS ne_token, coalesce(source_file, '') AS source_file, event_time, detail "
+            f"FROM {self._table('finding')} WHERE {where} AND control IN ({marks}) "
+            f"AND coalesce(partner_id, '') = '' AND coalesce(ne_token, '') <> '' ORDER BY event_time",
+            [*params, *self.LOSS_CONTROLS])
+
+    def ne_rates(self, ne_tokens: Sequence[str], start: datetime, end: datetime) -> list[Row]:
+        tokens = sorted(set(ne_tokens))
+        if not tokens:
+            return []
+        marks = ", ".join("?" for _ in tokens)
+        usage = self._run(
+            f"SELECT ne_token, count(*) AS records, count(rated_amount) AS rated_records, "
+            f"sum(coalesce(rated_amount, 0)) AS rated_amount FROM {self._table('usage')} "
+            f"WHERE start_time >= ? AND start_time < ? AND ne_token IN ({marks}) GROUP BY ne_token",
+            [start, end, *tokens])
+        files = self._run(
+            f"SELECT ne_token, count(*) AS files, sum(coalesce(declared_count, 0)) AS declared_records "
+            f"FROM {self._table('file_event')} WHERE kind = 'TRAILER' AND arrived_at >= ? AND arrived_at < ? "
+            f"AND ne_token IN ({marks}) GROUP BY ne_token", [start, end, *tokens])
+        by_ne = {t: {"ne_token": t, "records": 0, "rated_records": 0, "rated_amount": 0.0, "files": 0,
+                     "declared_records": 0} for t in tokens}
+        for r in usage:
+            by_ne[r["ne_token"]].update(records=int(r["records"]), rated_records=int(r["rated_records"]),
+                                        rated_amount=round(_num(r["rated_amount"]), 2))
+        for r in files:
+            by_ne[r["ne_token"]].update(files=int(r["files"]), declared_records=int(r["declared_records"]))
+        return list(by_ne.values())
+
     def first_arrival(self, scopes: Iterable[Scope]) -> datetime | None:
         where, params = self._scope_sql(scopes)
         if not where:

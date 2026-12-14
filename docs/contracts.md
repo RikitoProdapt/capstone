@@ -304,6 +304,7 @@ first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 
 - **インシデントの状態**: インシデントの件数、題、影響、原因の順位は、開いているアラームだけから作る。開いているアラームが無くなった `open` のインシデントは `cleared` にする(行とアラームの履歴は残る。一覧の「開いている」からは外れる)。そのとき題・影響・原因は「開いているアラームなし」を表す値に書き換え、消える前の姿は `last_open{title, alarm_count, impact, causes, cleared_at}` に残す。同じアラームがまた開けば `open` に戻る。
 - **影響を1回だけ数える**: 精算の行(相手先 × 日 × サービス × rating_group)の finding と、その行に入る記録1件ずつの finding は同じお金を指すので、記録1件ずつの finding をそのまま数え(`measured`)、行の差額からは同じ行の記録の finding の合計を引いた残りだけを足す。残りは届いていない記録の分で、数えられないので見積もり(`estimated: true`、`estimate.lines`)として出す。
+- **自社の装置で消えた記録の分**: 中継の入出の差(`MEDIATION_IN_OUT_DIFF` の `lost`)、ファイルの件数の差(`FILE_COUNT_MISMATCH` の `missing_count`。同じファイルで両方出たら大きい方)、届かなかったファイル(`FILE_SEQUENCE_GAP` の `missing_count` × その装置のファイル1つあたりの件数)を足した件数に、その装置の消える前の7日の、課金された記録1件あたりの額を掛けて、取り漏れの見積もり(`estimate.elements`)として足す。消えた記録には課金されていないので、ほかの finding と二重にはならない。相手先の分(`partner_id` のある finding)は精算の行で見積もるので、ここでは数えない。
 - **検知までの時間**: `incident.first_arrival_at`(finding が指す記録のうち最も早く届いたものの `arrived_at`)から `incident.opened_at`(最初のアラームを検知した時刻)まで。
 - **検知を呼ぶとき**: loader が届いている分を取り込み終えたとき(たまった分を取り込んでいる途中では呼ばない)。
 

@@ -167,6 +167,57 @@ def test_mediation_cause(analytics, pg):
     assert impact["estimated"] is False and impact["findings"] == 0 and impact["estimate"] is None
 
 
+def test_lost_records_are_priced_per_element():
+    """自社の装置で消えた件数 × その装置の1件あたりの課金額。同じファイルを2つの側から見た件数は二重に数えない。"""
+    from racopilot.detector.impact import losses_of
+
+    at = H10.isoformat()
+    findings = [
+        dict(control="MEDIATION_IN_OUT_DIFF", ne_token="NE_3", source_file="USG_1.csv", event_time=at,
+             detail='{"records_in": "50", "records_out": "10", "lost": "40"}'),
+        dict(control="FILE_COUNT_MISMATCH", ne_token="NE_3", source_file="USG_1.csv", event_time=at,
+             detail={"missing_count": "40"}),                                    # 上と同じ 40 件
+        dict(control="FILE_COUNT_MISMATCH", ne_token="NE_3", source_file="USG_2.csv", event_time=at,
+             detail={"missing_count": "-3"}),                                    # 多く届いた分は消えていない
+        dict(control="FILE_SEQUENCE_GAP", ne_token="NE_3", source_file="USG_5.csv", event_time=at,
+             detail={"missing_count": "2"}),
+        dict(control="FILE_SEQUENCE_GAP", ne_token="NE_9", source_file="USG_9.csv", event_time=at,
+             detail={"missing_count": "1"})]
+    rates = [dict(ne_token="NE_3", records=120, rated_records=100, rated_amount=50.0, files=4, declared_records=200),
+             dict(ne_token="NE_9", records=0, rated_records=0, rated_amount=0.0, files=0, declared_records=0)]
+    out = losses_of(findings, rates)
+    assert out["missing_records"] == 140 and out["amount_under"] == 70.0
+    ne3, ne9 = out["elements"]
+    assert (ne3["lost_in_files"], ne3["files_missing"], ne3["lost_records"], ne3["amount"]) == (40, 2, 140, 70.0)
+    assert (ne9["lost_records"], ne9["amount_per_record"], ne9["amount"]) == (0, None, 0.0)   # 比べる記録が無い
+
+
+def test_mediation_loss_is_estimated_from_the_element_history(analytics, pg):
+    """中継で消えた記録は数えられない。消えた件数に、その装置の消える前の1件あたりの課金額を掛けて見積もる。"""
+    alarms, _ = mediation_case()
+    before = H10 - timedelta(hours=48)
+    analytics.insert("file_event", [dict(
+        event_id=f"T{i}", source_file=f"USG_old_{i}.csv", stream="NE_3", ne_token="NE_3", partner_id=None,
+        file_seq=i, kind="TRAILER", declared_count=30, arrived_count=30, created_at=None,
+        arrived_at=before + timedelta(minutes=i)) for i in range(2)])
+    lost = [("MEDIATION_IN_OUT_DIFF", "USG_x_1.csv", {"records_in": "40", "records_out": "4", "lost": "36"}),
+            ("FILE_COUNT_MISMATCH", "USG_x_1.csv", {"missing_count": "36"}),
+            ("FILE_COUNT_MISMATCH", "USG_x_0.csv", {"missing_count": "20"}),
+            ("FILE_SEQUENCE_GAP", "USG_x_0.csv", {"missing_count": "1"})]
+    findings = []
+    for i, (control, file, detail) in enumerate(lost):
+        f = finding(f"m{i}", control, dict(ne_token="NE_3", source_file=file), None, None)
+        findings.append({**f, "ref_type": "file", "ref_id": file, "detail": detail})
+    send(analytics, pg, alarms, findings)
+    (inc,) = incidents(pg)
+    impact = inc["impact"]
+    assert impact["estimated"] is True and impact["measured"]["amount_under"] == 0
+    (ne3,) = impact["estimate"]["elements"]
+    assert (ne3["lost_records"], ne3["amount_per_record"]) == (36 + 20 + 30, 0.5)       # ファイル1つは 30 件
+    assert impact["amount_under"] == impact["estimate"]["amount_under"] == 43.0
+    assert impact["estimate"]["lines"] == []
+
+
 def partner_case():
     alarms, findings = [], []
     for i in range(3):
