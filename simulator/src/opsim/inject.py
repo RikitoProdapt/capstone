@@ -1,4 +1,4 @@
-"""デモの最中に障害を起こし、止め、何分で見つかったかを出す。動いている `opsim.live` に指示を渡す。
+"""デモの最中に障害を起こし、止め、何分で見つかったかを出す。動いている 送り手(`opsim-engine live`) に指示を渡す。
 
     python -m opsim.inject start fraud                         # 0円の不正(INC-GT-5 と同じ種類)
     python -m opsim.inject start drop --element med-gw-02 --minutes 20
@@ -7,7 +7,7 @@
     python -m opsim.inject stop INJ-0003                       # all で全部
     python -m opsim.inject report --bootstrap kafka:9092       # 起こしてから何分で見つかったか
 
-指示は状態の場所(`--state`、`opsim.live` と同じ)の `injections.json` に書く。`opsim.live` が1秒ごとに読み、
+指示は状態の場所(`--state`、送り手(`opsim-engine live`) と同じ)の `injections.json` に書く。送り手(`opsim-engine live`) が1秒ごとに読み、
 起こしたこと・止めたこと・当たったファイルを評価専用のトピック `eval.label` に書く。
 
 種類(`docs/demo-operator.md` に表):
@@ -176,7 +176,7 @@ def detection_report(labels: list[dict], findings: list[dict]) -> list[dict]:
     """起こした障害ごとに、いちばん早く見つけた finding と、起こしてからの時間。
 
     当たったかどうかは、finding の ref_id が、その障害のラベルの付いた記録(取り込みが eval.label に書く)か、
-    その障害が当たったファイル(`opsim.live` が eval.label に書く)を指しているかで決める。
+    その障害が当たったファイル(送り手(`opsim-engine live`) が eval.label に書く)を指しているかで決める。
     """
     inj: dict[str, dict] = {}
     for v in labels:
@@ -241,7 +241,7 @@ def _params(a: argparse.Namespace) -> dict:
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(description="動いている送り手(opsim.live)に障害を起こす")
+    ap = argparse.ArgumentParser(description="動いている送り手(opsim-engine live)に障害を起こす")
     ap.add_argument("--state", default=os.environ.get("OPSIM_LIVE_STATE", "data/runtime/live"))
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("start", help="起こす")
@@ -284,7 +284,7 @@ def main(argv: list[str] | None = None) -> None:
         params.update(_params(a))
         item = start(state, kind, params, minutes)
         applied = wait_applied(state, item["id"])
-        print(json.dumps({"requested": item, "applied": applied or "送り手がまだ読んでいない(opsim.live が動けば起きる)"},
+        print(json.dumps({"requested": item, "applied": applied or "送り手がまだ読んでいない(送り手が動けば起きる)"},
                          ensure_ascii=False, indent=1))
         if any(s.get("status") == "failed" for s in applied):
             sys.exit(1)

@@ -5,15 +5,12 @@
 #   docker compose -f deploy/compose.yaml up -d --build
 #   docker compose -f deploy/compose.yaml run --rm seed      # 利用者と上限の初期値
 #   docker compose -f deploy/compose.yaml run --rm docintake # 台帳・料金表・苦情の取り込み
-#   docker compose -f deploy/compose.yaml run --rm emit      # 事業者側の過去14日の記録を流す
-#   docker compose -f deploy/compose.yaml --profile live up -d live   # その続きを「いま」の時刻で流し続ける
+#   (事業者側の代役: 過去14日と、その続きの送り手は Container Apps で動かし、SFTP と Kafka で届く。deploy/azure/rebuild.sh、
+#    docs/live-operator.md。手元で動かすなら --profile live の live)
 #   画面: http://localhost:8080
 #   外に出すとき(VM): PUBLIC_HOST=<名前> docker compose -f deploy/compose.yaml --profile public up -d caddy
 #     → https://<名前>。HTTPS を終える caddy だけが 443 を開ける(deploy/docker/Caddyfile)
 #
-# live は emit が流し終わってから起こす(連番が続きになるように)。一度起こすと状態(data/runtime/live)が残り、
-# 再デプロイ(deploy/azure/vm-deploy.sh)はそれを見て live も起こし直す。障害を起こすのは
-#   docker compose -f deploy/compose.yaml exec live python -m opsim.inject start fraud   (docs/live-operator.md)
 #
 # ゾーン:
 #   clear   平文を扱う。事業者側の代役、collector、intake(マスクする)、文書の取り込み、保管庫、是正の実行
@@ -273,14 +270,15 @@ services:
       COLLECTOR_REJECTED: /rejected
     volumes: [../data/runtime/inbox:/inbox, ../data/runtime/rejected:/rejected]
 
-  sftp:   # 受け口(inbox)の SFTP。別の VM の送り手が、利用記録と精算のファイルを置く。VM のプライベート IP にだけ開き、
+  sftp:   # 受け口(inbox)の SFTP。Container Apps の送り手(sender-aca.sh)が、利用記録と精算のファイルを置く。VM のプライベート IP にだけ開き、
           # 入れるのは鍵(data/runtime/sftp/authorized_keys)を置いた送り手だけ。置いたものは collector が拾う
     image: atmoz/sftp:alpine
     restart: unless-stopped
     command: opsim::1000:1000
     ports: ["${VNET_IP:-127.0.0.1}:2222:22"]
-    volumes: [../data/runtime/inbox:/home/opsim/inbox,
-              ../data/runtime/sftp/bundle:/home/opsim/bundle:ro,   # 送り手が始めに取るもの(sender-vm.sh connect)
+    # inbox: 利用記録と精算のファイル。landing: 加入者の台帳、タリフの文書、苦情。generated: OCS の代役の初期状態と、
+    # 評価に使う正解(どれも送り手の過去づくり deploy/azure/rebuild.sh が置く)
+    volumes: [../data/runtime/inbox:/home/opsim/inbox, ../data/landing:/home/opsim/landing, ../data/generated:/home/opsim/generated,
               ../data/runtime/sftp/authorized_keys:/home/opsim/.ssh/keys/sender.pub:ro,
               ../data/runtime/sftp/ssh_host_ed25519_key:/etc/ssh/ssh_host_ed25519_key:ro]
     profiles: [sender]
@@ -396,27 +394,17 @@ services:
     environment: { OPSIM_DATA_DIR: /generated, OPSIM_OCS_DB: /state/ocs_state.sqlite }
     volumes: [../data/generated:/generated:ro, ocs:/state]
 
-  emit:   # 作ったデータセット(過去の14日)を届ける。1回流して終わる。利用記録と精算は inbox に置き、チャージとログは流す
-    build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
-    profiles: [jobs]
-    restart: "no"
-    networks: [clear]
-    depends_on: { kafka-topics: { condition: service_completed_successfully } }
-    command: python -m opsim.emit --bootstrap kafka:9092 --data /generated --inbox /inbox --speed 3600
-    volumes: [../data/generated:/generated:ro, ../data/runtime/inbox:/inbox]
-
-  live:   # 通信会社の代わり。データセットの続きを、壁時計の「いま」で作り続ける。利用記録と精算は inbox に置き、
-          # チャージとログは流す。障害は opsim.inject で起こす
+  live:   # 通信会社の代わり(opsim-engine live)を手元で動かすとき。Azure では Container Apps で動かす(deploy/azure/sender-aca.sh)。
+          # データセットの続きを壁時計の「いま」で作り続け、利用記録と精算は inbox に置き、チャージとログは流す。
+          # 障害は opsim.inject(--state /state)で起こす
     build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
     profiles: [live]
     restart: unless-stopped
     stop_grace_period: 60s   # 止める時に、開いているファイルを閉じて inbox に置いてから止まる
     networks: [clear]
     depends_on: { kafka-topics: { condition: service_completed_successfully }, ocs: { condition: service_started } }
-    command: python -m opsim.live --bootstrap kafka:9092 --ocs http://ocs:8090 --data /generated --raw /raw --derived /derived --state /state --inbox /inbox
+    command: opsim-engine live --world /generated/world.json --init /generated --state /state --kafka kafka:9092 --ocs http://ocs:8090 --inbox /inbox --report-every 60
     environment:
-      # 量はデータセットと同じ値(manifest の peak_rate)。変えるならデータセットを同じ値で作り直す
       OPSIM_LIVE_STATE: /state                  # opsim.inject もここを読む
       KAFKA_BOOTSTRAP: kafka:9092
-    volumes: [../data/generated:/generated:ro, ../data/raw:/raw:ro, ../data/derived:/derived:ro, ../data/runtime/live:/state,
-              ../data/runtime/inbox:/inbox]
+    volumes: [../data/generated:/generated:ro, ../data/runtime/live:/state, ../data/runtime/inbox:/inbox]

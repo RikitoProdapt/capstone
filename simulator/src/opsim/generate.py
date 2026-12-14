@@ -1,13 +1,15 @@
 """データセット(過去の14日)を作る。
 
-    uv run python -m opsim.generate --seed 7 --out data/generated [--peak-rate 50]
+    uv run python -m opsim.generate --seed 7 --out data/generated [--peak-rate 50] [--subscribers 50000000 --replicas 4]
 
-過去の14日は、送り手(`opsim.live` の Operator)を偽の時計で14日ぶん回して作る。いま動いている送り手と同じ仕組み、
-同じ量(週でいちばん多い時間の毎秒の件数 `--peak-rate`)、同じ1日の波なので、過去と「いま」が1本の流れになる。
-5つのインシデントは、決まった時刻に起きる(`incidents.plan`)。終わりの状態を `live_state.json` に残し、送り手は
-その続きから作る(`docs/live-operator.md`)。
+過去の14日は、送り手(Rust の `opsim-engine`、`simulator/engine/`)を偽の時計で14日ぶん回して作る。いま動いている
+送り手と同じ仕組み、同じ量(週でいちばん多い時間の毎秒の件数 `--peak-rate`)、同じ1日の波なので、過去と「いま」が
+1本の流れになる。5つのインシデントは、決まった時刻に起きる(`incidents.plan`)。
 
-同じ種と同じ設定からは、いつも同じバイト列ができる。相対パスはリポジトリの根から解釈する。
+ここ(Python)が受け持つのは、1回だけ作るもの: 世界(加入者の型、セル、装置、相手先、タリフ)とインシデントの段取りを
+`world.json` に書き、送り手に過去を作らせ、送り手が書いた控え(`.work/facts.*.jsonl`)から正解の表と苦情を作る。
+タリフの PDF、苦情、漏れてはいけない値の一覧もここで書く。
+加入者の台帳、番号帯と装置の参照表、OCS の残高、送り手の続きの状態(`live_state.*`)は送り手が書く。
 """
 
 from __future__ import annotations
@@ -15,28 +17,31 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import io
 import json
+import os
 import shutil
-import time
+import subprocess
 from email.utils import formatdate
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import complaints as cmp
 from . import incidents as inc
 from .common import CLEAN_DAYS, DAY, DAYS, END_DATE, money, resolve, sub_rng, to_epoch, ts, window
-from .landing import Inbox
-from .live import Operator
-from .logs import Noise, build_releases, build_secrets
-from .pattern import load_pattern
-from .population import Population
+from .logs import build_releases, build_secrets
+from .pattern import SERIES, load_pattern
 from .tariffdoc import clauses, write_tariff_pdf
-from .usage import Rec
-from .world import World, build_world
+from .world import DOMAIN, FIRST_NAMES, LAST_NAMES, STREETS, World, build_world
 
 COMPLAINTS = 5_000  # 苦情の数(倍率 1 のとき)
-STEP = 10  # 偽の時計の1歩(秒)
-RELEASE_LAG = 7200  # チャージとログを時刻の順に書くために、これより新しいものは待たせる(秒)
+LEDGER = ["msisdn", "imsi", "imei", "account_no", "name", "address", "id_doc_no", "circle", "tariff_id",
+          "activation_date", "status", "email", "segment", "preferred_channel", "src_ref"]
+
+
+def engine_path() -> Path:
+    """送り手のプログラム。OPSIM_ENGINE で変えられる(既定は simulator/engine の release の組み立て)。"""
+    p = os.environ.get("OPSIM_ENGINE")
+    return Path(p) if p else resolve("simulator/engine/target/release/opsim-engine")
 
 
 def _write(path: Path, text: str) -> None:
@@ -48,51 +53,73 @@ def _json(path: Path, obj) -> None:
     _write(path, json.dumps(obj, ensure_ascii=False, indent=1) + "\n")
 
 
-class DatasetSink:
-    """チャージとログを、データセットのファイル(recharges.jsonl、logs.txt)に、届く順に書く。"""
-
-    def __init__(self, out: Path):
-        out.mkdir(parents=True, exist_ok=True)
-        self.files = {"op.recharge": open(out / "recharges.jsonl", "w", encoding="utf-8", newline="\n"),
-                      "op.log": open(out / "logs.txt", "w", encoding="utf-8", newline="\n")}
-        self.count = {"op.recharge": 0, "op.log": 0}
-        self.last = {"op.recharge": 0, "op.log": 0}
-        self.sent = self.errors = 0
-
-    def send(self, when: int, topic: str, key: str, line_no: int, value: str) -> None:
-        if topic not in self.files:  # eval.label は正解のファイルにまとめる
-            return
-        assert when >= self.last[topic], f"{topic} が時刻の順に並ばない"
-        self.last[topic] = when
-        self.files[topic].write(value + "\n")
-        self.count[topic] += 1
-        self.sent += 1
-
-    def close(self) -> None:
-        for f in self.files.values():
-            f.close()
+# ---------------------------------------------------------------- 送り手に渡す世界
 
 
-class CountingInbox(Inbox):
-    """データセットの置き場(usage/<装置>/、settlement/)。利用記録の行数を数える。"""
+def world_json(world: World, pattern, plan: inc.Plan, ocs_releases: list[dict], opening: dict[int, int], secrets: dict,
+               watch: list[int], *, peak_rate: float, subscribers: int, replicas: int, file_records: int) -> dict:
+    shape = {}
+    for cl, area in world.cluster_area.items():
+        shape[cl] = {}
+        for kind in SERIES:
+            series = pattern.series(area, kind)
+            mean = sum(series) / len(series) or 1.0
+            shape[cl][kind] = [x / mean for x in series]
+    return {
+        "seed": world.seed, "win_start": plan.win_start, "win_end": plan.win_end, "peak_rate": peak_rate,
+        "subscribers_total": subscribers, "replicas": replicas, "file_records": file_records,
+        "types": [{
+            "idx": s.idx, "msisdn": s.msisdn, "imsi": s.imsi, "imei": s.imei, "account_no": s.account_no, "name": s.name,
+            "address": s.address, "id_doc_no": s.id_doc_no, "circle": s.circle, "tariff_id": s.tariff_id,
+            "activation_date": s.activation_date, "status": s.status, "email": s.email, "segment": s.segment,
+            "preferred_channel": s.preferred_channel, "src_ref": s.src_ref, "home_cluster": s.home_cluster,
+            "cells": s.cells, "activity": s.activity, "mix": list(s.mix), "roam_p": s.roam_p, "monthly": s.monthly,
+        } for s in world.subscribers],
+        "circles": [{"code": c.code, "city": c.city, "prefixes": c.prefixes} for c in world.circles],
+        "elements": [{"host": e.host, "ip": e.ip, "kind": e.kind, "fmt": e.fmt, "circles": e.circles, "code": e.code,
+                      "rotation_s": e.rotation_s} for e in world.elements],
+        "partners": [{"partner_id": p.partner_id, "cells": p.cells, "weight": p.weight} for p in world.partners],
+        "tariffs": [{"tariff_id": t.tariff_id, "rates": {rg: list(v) for rg, v in t.rates.items()}, "zero_rated": t.zero_rated}
+                    for t in world.tariffs],
+        "releases": ocs_releases,
+        "cluster_cells": world.cluster_cells,
+        "shape": shape,
+        "cells": [c.cell_id for c in world.cells],
+        "peer_ips": world.peer_ips,
+        "extra_hosts": [f"sftp-01.del.{DOMAIN}", f"kyc-db-02.mum.{DOMAIN}", f"bill-arch-01.blr.{DOMAIN}"],
+        "secrets": secrets,
+        "names": {"first": list(FIRST_NAMES), "last": list(LAST_NAMES), "streets": list(STREETS)},
+        "plan": {"schedule": plan.schedule, "retention": plan.retention, "plan_199": plan.plan_199,
+                 "tariff_label": {plan.tariff_id: inc.GT1}},
+        "opening": [opening[s.idx] for s in world.subscribers],
+        "watch": sorted(set(watch)),
+    }
 
-    def __init__(self, root: Path):
-        super().__init__(root)
-        self.usage_records = 0
-        self.by_fmt = {"csv": 0, "fw": 0}
-        self.settlement_lines = 0
 
-    def put(self, kind: str, name: str, lines: list[str], when: int, sub: str = "") -> Path:
-        if kind == "usage":
-            self.usage_records += len(lines) - 2
-            self.by_fmt["csv" if name.endswith(".csv") else "fw"] += 1
-        else:
-            self.settlement_lines += len(lines) - 2
-        return super().put(kind, name, lines, when, sub)
+def people(world_file: Path, idxs: list[int]) -> dict[int, SimpleNamespace]:
+    """加入者の台帳の行(写しの氏名なども送り手が作る。作り方は1か所)。"""
+    if not idxs:
+        return {}
+    r = subprocess.run([str(engine_path()), "people", "--world", str(world_file)], input="\n".join(map(str, idxs)) + "\n",
+                       capture_output=True, text=True, check=True)
+    out = {}
+    for idx, row in zip(idxs, csv.reader(r.stdout.splitlines())):
+        out[idx] = SimpleNamespace(idx=idx, **dict(zip(LEDGER, row)))
+    return out
+
+
+# ---------------------------------------------------------------- 送り手の控え → 正解と苦情の材料
+
+
+def _rec(d: dict) -> SimpleNamespace:
+    return SimpleNamespace(
+        sub=SimpleNamespace(idx=d["idx"], msisdn=d["msisdn"], circle=d["circle"]), start=d["start"], qty=d["qty"],
+        rated=d["rated"], expected=d["expected"], rid=d["rid"], tariff=d["tariff"], service=d["service"], rg=d["rg"], gt=d["gt"],
+    )
 
 
 class Facts:
-    """過去を作りながら、正解のファイルと苦情に要る事実を控える(Operator から呼ばれる)。"""
+    """送り手が過去を作りながら書いた控え(`.work/facts.*.jsonl`)を読み、正解の表と苦情の材料にする。"""
 
     def __init__(self, plan: inc.Plan, general: list[tuple]):
         self.plan = plan
@@ -106,10 +133,9 @@ class Facts:
             for g in (inc.GT1, inc.GT2, inc.GT3, inc.GT4, inc.GT5)
         }
         self.recs1: dict[int, list] = {}  # 1 の苦情の材料: 加入者 → 取りすぎの記録(3件まで)
-        self.unrated: dict[int, Rec] = {}  # 4 の苦情の材料
+        self.unrated: dict[int, SimpleNamespace] = {}  # 4 の苦情の材料
         self.dup_first: dict[int, tuple] = {}  # 3 の苦情の材料: 加入者 → 最初の (元, 写し)
         self.dup_files: list[tuple[str, str, int]] = []
-        self.special: Rec | None = None
         self.special_199: tuple | None = None
         self.dropped_records: list[dict] = []
         self.lost: list[dict] = []
@@ -123,7 +149,7 @@ class Facts:
         for g in self.general:
             self.general_by_sub.setdefault(g[0].idx, []).append(g)
 
-    def _hit(self, gid: str, r: Rec) -> dict:
+    def _hit(self, gid: str, r) -> dict:
         b = self.by[gid]
         b["first"] = min(b.get("first", r.start), r.start)
         b["msisdns"].add(r.sub.msisdn)
@@ -131,9 +157,14 @@ class Facts:
         b["hours"].add(r.start // 3600)
         return b
 
-    # ---- Operator から
+    def read(self, path: Path, world: World) -> None:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                d = json.loads(line)
+                getattr(self, "_" + d["f"])(d, world)
 
-    def labelled(self, r: Rec, f) -> None:
+    def _labelled(self, d: dict, world: World) -> None:
+        r = _rec(d["r"])
         if r.gt not in self.by:
             return
         b = self._hit(r.gt, r)
@@ -160,9 +191,10 @@ class Facts:
             else:
                 b["zero_msisdns"].add(r.sub.msisdn)
 
-    def dropped(self, r: Rec, labels: list[str]) -> None:
-        if inc.GT2 not in labels:
+    def _dropped(self, d: dict, world: World) -> None:
+        if inc.GT2 not in d["labels"]:
             return
+        r = _rec(d["r"])
         b = self._hit(inc.GT2, r)
         b["absent"] += 1
         b["under"] += r.expected
@@ -171,46 +203,54 @@ class Facts:
             "rating_group": r.rg, "tariff_id": r.tariff, "circle": r.sub.circle, "expected_amount": r.expected / 100,
         })
 
-    def missing(self, r: Rec, inj_id: str) -> None:
-        if inj_id != inc.GT4:
+    def _missing(self, d: dict, world: World) -> None:
+        if d["inj"] != inc.GT4:
             return
+        r = SimpleNamespace(sub=SimpleNamespace(idx=d["idx"], msisdn=d["msisdn"], circle=d["circle"]), start=d["start"])
         b = self._hit(inc.GT4, r)
         b["absent"] += 1
-        b["under"] += r.expected
-        self.missing_amount += r.expected
-        day = ts(r.start)[:10]
+        b["under"] += d["expected"]
+        self.missing_amount += d["expected"]
+        day = ts(d["start"])[:10]
         self.missing_by_day[day] = self.missing_by_day.get(day, 0) + 1
 
-    def lost_file(self, inj_id: str, f) -> None:
-        if inj_id == inc.GT2:
-            self.lost.append({"file": f.name, "seq": f.seq, "records": len(f.recs)})
+    def _lost_file(self, d: dict, world: World) -> None:
+        if d["inj"] == inc.GT2:
+            self.lost.append({"file": d["file"], "seq": d["seq"], "records": d["records"]})
 
-    def short_file(self, inj_id: str, f, out: int) -> None:
-        if inj_id == inc.GT2:
-            self.short.append({"file": f.name, "seq": f.seq, "declared": f.declared, "present": len(f.present)})
+    def _short_file(self, d: dict, world: World) -> None:
+        if d["inj"] == inc.GT2:
+            self.short.append({"file": d["file"], "seq": d["seq"], "declared": d["declared"], "present": d["present"]})
 
-    def dup_file(self, orig, copy) -> None:
-        self.dup_files.append((orig.name, copy.name, len(copy.recs)))
-        for o, c in zip(orig.present, copy.recs):
-            self.dup_first.setdefault(c.sub.idx, (o, c))
-            if o is self.special:
-                self.special_199 = (o, c)
+    def _dup_file(self, d: dict, world: World) -> None:
+        self.dup_files.append((d["orig"], d["copy"], d["records"]))
 
-    def special_199_rec(self, r: Rec) -> None:
-        self.special = r
+    def _dup_pair(self, d: dict, world: World) -> None:
+        o, c = _rec(d["o"]), _rec(d["c"])
+        self.dup_first.setdefault(c.sub.idx, (o, c))
+        if d["special"]:
+            self.special_199 = (o, c)
 
-    def recharge(self, rc) -> None:
-        for g in self.general_by_sub.get(rc.sub.idx, ()):
+    def _recharge(self, d: dict, world: World) -> None:
+        rc = SimpleNamespace(sub=world.subscribers[d["idx"]], time=d["time"], channel=d["channel"], amount=d["amount"],
+                             before=d["before"], after=d["after"], rid=d["rid"])
+        for g in self.general_by_sub.get(d["idx"], ()):
             if rc.time <= g[1] and (g[2] is None or rc.time >= g[2].time):
                 g[2] = rc
 
-    def settlement_mismatch(self, name, pid, day, rg, pc, pa, oc, oa, t) -> None:
-        self.settlement.append({
-            "file": name, "partner_id": pid, "usage_date": ts(day)[:10], "rating_group": rg,
-            "partner_count": pc, "partner_amount": pa / 100, "our_count": oc, "our_amount": oa / 100, "arrives_at": ts(t),
-        })
+    def _settlement_mismatch(self, d: dict, world: World) -> None:
+        d = {k: v for k, v in d.items() if k != "f"}
+        d["partner_amount"] /= 100
+        d["our_amount"] /= 100
+        self.settlement.append(d)
 
-    # ---- 苦情が読む形
+    def attach_people(self, world_file: Path) -> None:
+        """苦情に使う加入者に、台帳の行(氏名、メールなど)を付ける。"""
+        recs = [r for lst in self.recs1.values() for r in lst] + list(self.unrated.values())
+        recs += [x for p in self.dup_first.values() for x in p] + (list(self.special_199) if self.special_199 else [])
+        who = people(world_file, sorted({r.sub.idx for r in recs}))
+        for r in recs:
+            r.sub = who[r.sub.idx]
 
     @property
     def dup_recs(self) -> list[tuple]:
@@ -314,89 +354,52 @@ def ground_truth(world: World, plan: inc.Plan, facts: Facts, releases: list[dict
     ]
 
 
-def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scale: float = 1.0, quiet: bool = False,
-             peak_rate: float = 50.0, subscribers: int = 0, replicas: int = 1, file_records: int = 200) -> dict:
-    t0 = time.time()
-    win_start, win_end = window(END_DATE, DAYS)
-    pattern = load_pattern(raw, derived)
-    world = build_world(seed, scale, raw, pattern, win_start, win_end)
-    pop = Population(world, subscribers, replicas, seed)
-    plan = inc.plan(world, sub_rng(seed, "plan"), win_start, win_end)
-    releases = build_releases(world, plan, sub_rng(seed, "releases"))
-    ocs_releases = [
-        {"tariff_id": r["tariff_id"], "config_version": r["config_version"], "released_at": ts(r["released_at"]),
-         "released_by": r["released_by"], "change_ref": r["change_ref"], "note": r["note"],
-         "rates": {rg: {"unit_size": us, "price_per_unit": money(p)} for rg, (us, p) in r["rates"].items()},
-         "zero_rated_groups": r["zero_rated"]}
-        for r in releases
-    ]
-    orng = sub_rng(seed, "opening")
-    opening = {s.idx: orng.randint(5, 150) * 100 + orng.choice([0, 0, 50, 25, 75]) for s in world.subscribers}
-    n_complaints = round(COMPLAINTS * scale)
-    facts = Facts(plan, cmp.plan_general(world, sub_rng(seed, "complaints-plan"), win_start, win_end, n_complaints))
+class Setup:
+    """種と設定から決まるもの(世界、段取り、版の履歴、苦情を出す人)。どの段でも同じものを作り直す。"""
 
-    for d in (out / "usage", out / "settlement", landing / "complaints", landing / "tariffs", landing / "ref"):
+    def __init__(self, seed: int, raw: Path, derived: Path, scale: float):
+        self.seed, self.scale, self.raw = seed, scale, raw
+        self.win_start, self.win_end = window(END_DATE, DAYS)
+        self.pattern = load_pattern(raw, derived)
+        self.world = build_world(seed, scale, raw, self.pattern, self.win_start, self.win_end)
+        self.plan = inc.plan(self.world, sub_rng(seed, "plan"), self.win_start, self.win_end)
+        self.releases = build_releases(self.world, self.plan, sub_rng(seed, "releases"))
+        self.ocs_releases = [
+            {"tariff_id": r["tariff_id"], "config_version": r["config_version"], "released_at": ts(r["released_at"]),
+             "released_by": r["released_by"], "change_ref": r["change_ref"], "note": r["note"],
+             "rates": {rg: {"unit_size": us, "price_per_unit": money(p)} for rg, (us, p) in r["rates"].items()},
+             "zero_rated_groups": r["zero_rated"]}
+            for r in self.releases
+        ]
+        orng = sub_rng(seed, "opening")
+        self.opening = {s.idx: orng.randint(5, 150) * 100 + orng.choice([0, 0, 50, 25, 75]) for s in self.world.subscribers}
+        self.n_complaints = round(COMPLAINTS * scale)
+        self.general = cmp.plan_general(self.world, sub_rng(seed, "complaints-plan"), self.win_start, self.win_end,
+                                        self.n_complaints)
+        self.secrets = build_secrets(sub_rng(seed, "secrets"))
+
+
+def prepare(su: Setup, out: Path, landing: Path, *, peak_rate: float, subscribers: int, replicas: int,
+            file_records: int) -> None:
+    """1. 世界(world.json)と、受け取る側が先に要るもの: 加入者の台帳、参照表、タリフの文書。"""
+    for d in (out / "usage", out / "settlement", out / ".work", landing / "complaints", landing / "tariffs", landing / "ref"):
         if d.exists():
             shutil.rmtree(d)
     for name in ("ocs_state.sqlite", "drill_state.json"):
         (out / name).unlink(missing_ok=True)
-
-    # 過去の14日を、送り手を偽の時計で回して作る
-    sink = DatasetSink(out)
-    inbox = CountingInbox(out)
-    op = Operator(
-        world, pattern, sink, inbox, world_seed=seed, pop=pop, peak_rate=peak_rate, file_records=file_records,
-        book=ocs_releases,
-        tariff_label={plan.tariff_id: inc.GT1}, opening=opening, schedule=plan.schedule, plan_199=plan.plan_199,
-        retention=plan.retention, recorder=_Hooks(facts), release_lag=RELEASE_LAG, seed=seed,
-    )
-    op.gen_until = win_start
-    t = win_start
-    while t < win_end:
-        t = min(win_end, t + STEP)
-        op.step(t)
-    op.drain()
-    sink.close()
-    live_state = op.state()
-
-    # 苦情
-    bitext = cmp.load_bitext(raw / "bitext" / "Bitext_Sample_Customer_Support_Training_Dataset_27K_responses-v11.csv")
-    complaint_list, complaint_index = cmp.build_complaints(
-        world, facts, [tuple(g) for g in facts.general], bitext, sub_rng(seed, "complaints"), n_complaints
-    )
-
-    # landing/
-    sio = io.StringIO()
-    w = csv.writer(sio, lineterminator="\n")
-    w.writerow(
-        ["msisdn", "imsi", "imei", "account_no", "name", "address", "id_doc_no", "circle", "tariff_id",
-         "activation_date", "status", "email", "segment", "preferred_channel", "source_ref"]
-    )
-    _write(landing / "subscribers.csv", sio.getvalue())
-    with open(landing / "subscribers.csv", "a", newline="", encoding="utf-8") as f:  # 本番の人数でも、1行ずつ書く
-        w = csv.writer(f, lineterminator="\n")
-        for lo in range(0, pop.N, 100_000):
-            w.writerows(pop.ledger_row(i) for i in range(lo, min(pop.N, lo + 100_000)))
-    _write(
-        landing / "ref" / "number_series.csv",
-        "prefix4,circle\n" + "".join(f"{p},{c}\n" for p, c in pop.number_series()),
-    )
+    out.mkdir(parents=True, exist_ok=True)
+    world = su.world
+    _write(out / "world.json", json.dumps(world_json(
+        world, su.pattern, su.plan, su.ocs_releases, su.opening, su.secrets, [s.idx for s, _ in su.general],
+        peak_rate=peak_rate, subscribers=subscribers, replicas=replicas, file_records=file_records,
+    ), ensure_ascii=False))
+    subprocess.run([str(engine_path()), "reference", "--world", str(out / "world.json"), "--landing", str(landing)],
+                   check=True, capture_output=True)
     _write(
         landing / "ref" / "cells.csv",
         "cell_id,lat,lon,cell_cluster,circle\n"
         + "".join(f"{c.cell_id},{c.lat:.5f},{c.lon:.5f},{c.cluster},{c.circle}\n" for c in world.cells),
     )
-    _write(
-        landing / "ref" / "network_elements.csv",
-        "ne_host,ip,kind,format,circles\n"
-        + "".join(f"{e.host},{e.ip},{e.kind},{e.fmt},{'|'.join(e.circles)}\n" for e in op.elements.values()),
-    )
-    for c in complaint_list:
-        text = cmp.render(c)
-        if c["ext"] == "eml":
-            when = next(v for k, v in c["headers"] if k == "received_at")
-            text = text.replace(f"Date: {when}", f"Date: {formatdate(to_epoch(when), usegmt=True)}", 1)
-        _write(landing / "complaints" / f"{c['id']}.{c['ext']}", text)
     (landing / "tariffs").mkdir(parents=True, exist_ok=True)
     tariffs_json = []
     for t_ in world.tariffs:
@@ -406,13 +409,55 @@ def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scal
         tariffs_json.append(pub)
     _json(out / "tariffs.json", tariffs_json)
 
+
+def history(out: Path, shards: int | None = None, deliver: dict | None = None) -> dict:
+    """2. 過去の記録を、送り手に偽の時計で作らせる。deliver を渡すと、手元に残さず受け取る側に直接届ける
+    (送り手の --inbox、--kafka、--max-backlog、--inbox-key、--known-hosts)。渡さなければ --out にデータセットとして書く。"""
+    cmd = [str(engine_path()), "history", "--world", str(out / "world.json"), "--out", str(out)]
+    if shards:
+        cmd += ["--shards", str(shards)]
+    for k, v in (deliver or {}).items():
+        if v is not None:
+            cmd += [f"--{k}", str(v)]
+    r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise SystemExit(f"送り手が過去を作れなかった:\n{r.stderr[-4000:]}")
+    made = json.loads(r.stdout.strip().splitlines()[-1])
+    made["delivered"] = {k: v for k, v in (deliver or {}).items() if k in ("inbox", "kafka") and v} or None
+    _json(out / ".work" / "made.json", made)
+    return made
+
+
+def finish(su: Setup, out: Path, landing: Path, *, quiet: bool = True) -> dict:
+    """3. 送り手の控えから、苦情、正解の表、漏れてはいけない値、OCS の初期状態、manifest を書く。"""
+    world, plan = su.world, su.plan
+    wj = json.loads((out / "world.json").read_text(encoding="utf-8"))
+    peak_rate, file_records = wj["peak_rate"], wj["file_records"]
+    made = json.loads((out / ".work" / "made.json").read_text(encoding="utf-8"))
+    facts = Facts(plan, su.general)
+    for p in sorted((out / ".work").glob("facts.*.jsonl")):
+        facts.read(p, world)
+    facts.attach_people(out / "world.json")
+    # 苦情
+    bitext = cmp.load_bitext(su.raw / "bitext" / "Bitext_Sample_Customer_Support_Training_Dataset_27K_responses-v11.csv")
+    complaint_list, complaint_index = cmp.build_complaints(
+        world, facts, [tuple(g) for g in facts.general], bitext, sub_rng(su.seed, "complaints"), su.n_complaints
+    )
+
+    (landing / "complaints").mkdir(parents=True, exist_ok=True)
+    for c in complaint_list:
+        text = cmp.render(c)
+        if c["ext"] == "eml":
+            when = next(v for k, v in c["headers"] if k == "received_at")
+            text = text.replace(f"Date: {when}", f"Date: {formatdate(to_epoch(when), usegmt=True)}", 1)
+        _write(landing / "complaints" / f"{c['id']}.{c['ext']}", text)
     # 正解と、漏れてはいけない値
     gt = {
-        "seed": seed,
-        "scale": scale,
+        "seed": su.seed,
+        "scale": su.scale,
         "peak_rate": peak_rate,
-        "window": {"start": ts(win_start), "end": ts(win_end), "clean_until": ts(win_start + CLEAN_DAYS * DAY)},
-        "incidents": ground_truth(world, plan, facts, releases),
+        "window": {"start": ts(su.win_start), "end": ts(su.win_end), "clean_until": ts(su.win_start + CLEAN_DAYS * DAY)},
+        "incidents": ground_truth(world, plan, facts, su.releases),
         "settlement_mismatch": facts.settlement,
         "complaints": complaint_index,
     }
@@ -420,8 +465,11 @@ def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scal
 
     subs = world.subscribers
     partner_cells = sorted(c for p in world.partners for c in p.cells)
-    noise = Noise(world, {})
-    secrets = build_secrets(sub_rng(seed, "secrets"))
+    with open(landing / "ref" / "network_elements.csv", newline="", encoding="utf-8") as f:
+        elements = list(csv.DictReader(f))
+    with open(landing / "ref" / "number_series.csv", newline="", encoding="utf-8") as f:
+        prefixes = {row["prefix4"] for row in csv.DictReader(f)}
+    base_prefixes = {p for c in world.circles for p in c.prefixes}
     sensitive = {
         "note": "下流(ra.*、分析用の置き場、検索の索引、LLM への入力、ログ)に現れてはいけない平文の値",
         "msisdns": [s.msisdn for s in subs],
@@ -434,108 +482,83 @@ def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scal
         "emails": [s.email for s in subs],
         "cell_ids": [c.cell_id for c in world.cells] + partner_cells,
         "cell_coordinates": [f"{c.lat:.5f},{c.lon:.5f}" for c in world.cells],
-        "ips": sorted({e.ip for e in op.elements.values()} | set(world.peer_ips)),
-        "hostnames": sorted(set(noise.hosts)),
-        "api_keys": secrets["api_keys"],
-        "passwords": secrets["passwords"],
-        "bearer_tokens": secrets["bearer_tokens"],
-        "secrets": secrets["secrets"],
-        "session_tokens": secrets["tokens"],
+        "ips": sorted({e["ip"] for e in elements} | set(world.peer_ips)),
+        "hostnames": sorted({e["ne_host"] for e in elements} | {f"sftp-01.del.{DOMAIN}", f"kyc-db-02.mum.{DOMAIN}",
+                                                                f"bill-arch-01.blr.{DOMAIN}"}),
+        "api_keys": su.secrets["api_keys"],
+        "passwords": su.secrets["passwords"],
+        "bearer_tokens": su.secrets["bearer_tokens"],
+        "secrets": su.secrets["secrets"],
+        "session_tokens": su.secrets["tokens"],
         "complaint_embedded_phones": complaint_index["embedded"]["phones"],
-        # 写しの加入者(本番の人数に広げた分)は数が多いので、値ではなく形で示す(population.py の作り方)
+        # 写しの加入者(本番の人数に広げた分)は数が多いので、値ではなく形で示す(simulator/engine/src/world.rs)
         "copies": {
-            "subscribers": pop.N - pop.B,
-            "msisdn_prefixes": sorted(p for ps in pop.extra.values() for p in ps),
+            "subscribers": made["subscribers"] - len(subs),
+            "msisdn_prefixes": sorted(prefixes - base_prefixes),
             "imsi_prefix": "40499", "imei_prefix": "86", "id_document_prefix": "1",
             "email_domain": "mail.example", "account_prefix": "PPB",
         },
     }
     _json(out / "seeded_sensitive.json", sensitive)
 
-    # OCS の代役の初期状態(残高は期間の終わり、料金設定は版の履歴)と、送り手の続きの状態
-    # (加入者は本番の人数になりうるので、別の CSV に1行ずつ)
-    with open(out / "ocs_subscribers.csv", "w", newline="", encoding="utf-8") as f:
-        f.write("msisdn,balance,tariff_id\n")
-        for lo in range(0, pop.N, 100_000):
-            f.writelines(
-                f"{pop.msisdn(i)},{money(op.bal[i])},{subs[i % pop.B].tariff_id}\n" for i in range(lo, min(pop.N, lo + 100_000))
-            )
-    _json(out / "ocs_seed.json", {"as_of": ts(win_end), "subscribers_file": "ocs_subscribers.csv",
-                                  "subscribers": pop.N, "tariff_config": ocs_releases})
-    _write(out / "live_state.json", json.dumps(live_state, ensure_ascii=False) + "\n")
-    (out / "live_state.bin").write_bytes(op.bal.tobytes() + op.last.tobytes())
+    # OCS の代役の初期状態: 料金設定は版の履歴、残高は送り手が書いた ocs_subscribers.csv(期間の終わり)
+    _json(out / "ocs_seed.json", {"as_of": ts(su.win_end), "subscribers_file": "ocs_subscribers.csv",
+                                  "subscribers": made["subscribers"], "tariff_config": su.ocs_releases})
 
     counts = {
-        "subscribers": pop.N,
-        "usage_records": inbox.usage_records,
-        "usage_files": inbox.by_fmt["csv"] + inbox.by_fmt["fw"],
-        "usage_files_csv": inbox.by_fmt["csv"],
-        "usage_files_fw": inbox.by_fmt["fw"],
-        "recharges": sink.count["op.recharge"],
+        "subscribers": made["subscribers"],
+        "usage_records": made["usage_records"],
+        "usage_files": made["usage_files"],
+        "usage_files_csv": made["usage_files_csv"],
+        "usage_files_fw": made["usage_files_fw"],
+        "recharges": made["recharges"],
         "complaints": len(complaint_list),
         "complaints_eml": sum(1 for c in complaint_list if c["ext"] == "eml"),
         "tariff_pdfs": len(world.tariffs),
-        "log_lines": sink.count["op.log"],
-        "settlement_files": inbox.files - inbox.by_fmt["csv"] - inbox.by_fmt["fw"],
-        "settlement_lines": inbox.settlement_lines,
+        "log_lines": made["log_lines"],
+        "settlement_files": made["settlement_files"],
+        "settlement_lines": made["settlement_lines"],
     }
     counts["total_records"] = (
         counts["subscribers"] + counts["usage_records"] + counts["recharges"] + counts["complaints"]
         + len(world.tariffs) + counts["log_lines"] + counts["settlement_lines"]
     )
     manifest = {
-        "seed": seed,
-        "scale": scale,
+        "seed": su.seed,
+        "scale": su.scale,
         "peak_rate": peak_rate,
-        "subscribers_total": pop.N,
-        "replicas": pop.R,
+        "subscribers_total": made["subscribers"],
+        "replicas": made["replicas"],
         "file_records": file_records,
         "window": gt["window"],
         "counts": counts,
         "incident_labelled_records": {i["gt_incident_id"]: i["labelled_record_count"] for i in gt["incidents"]},
-        "sha256": {
-            "recharges.jsonl": hashlib.sha256((out / "recharges.jsonl").read_bytes()).hexdigest(),
-            "logs.txt": hashlib.sha256((out / "logs.txt").read_bytes()).hexdigest(),
-        },
+        "delivered": made["delivered"],
+        "sha256": {name: _sha256(out / name) for name in ("recharges.jsonl", "logs.txt") if (out / name).exists()},
     }
     _json(out / "manifest.json", manifest)
+    shutil.rmtree(out / ".work")
     if not quiet:
-        print(json.dumps({"counts": counts, "incidents": _summary(gt), "seconds": round(time.time() - t0, 1)}, indent=1))
+        print(json.dumps({"counts": counts, "incidents": _summary(gt), "engine_seconds": round(made["seconds"], 1)}, indent=1))
     return manifest
 
 
-class _Hooks:
-    """Operator の控えの呼び出しを Facts に渡す(名前の付け方を Operator に合わせる)。"""
+def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scale: float = 1.0, quiet: bool = False,
+             peak_rate: float = 50.0, subscribers: int = 0, replicas: int = 1, file_records: int = 200,
+             shards: int | None = None, deliver: dict | None = None) -> dict:
+    """3つの段を続けて流す(手元でデータセットを作るとき、試験)。"""
+    su = Setup(seed, raw, derived, scale)
+    prepare(su, out, landing, peak_rate=peak_rate, subscribers=subscribers, replicas=replicas, file_records=file_records)
+    history(out, shards, deliver)
+    return finish(su, out, landing, quiet=quiet)
 
-    def __init__(self, facts: Facts):
-        self.f = facts
 
-    def labelled(self, r, f):
-        self.f.labelled(r, f)
-
-    def dropped(self, r, labels):
-        self.f.dropped(r, labels)
-
-    def missing(self, r, inj_id):
-        self.f.missing(r, inj_id)
-
-    def lost_file(self, inj_id, f):
-        self.f.lost_file(inj_id, f)
-
-    def short_file(self, inj_id, f, out):
-        self.f.short_file(inj_id, f, out)
-
-    def dup_file(self, orig, copy):
-        self.f.dup_file(orig, copy)
-
-    def special_199(self, r):
-        self.f.special_199_rec(r)
-
-    def recharge(self, rc):
-        self.f.recharge(rc)
-
-    def settlement_mismatch(self, *a):
-        self.f.settlement_mismatch(*a)
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _summary(gt: dict) -> list[dict]:
@@ -562,15 +585,33 @@ def main(argv: list[str] | None = None) -> None:
                     help="週でいちばん多い時間の、毎秒の利用記録の件数(送り手もこの値で続ける)")
     ap.add_argument("--subscribers", type=int, default=0,
                     help="加入者の総数(既定は型の人数。本番は 50000000。型から計算で広げる)")
-    ap.add_argument("--replicas", type=int, default=1, help="中継の装置ごとの台数(送り手のプロセスの数はこれを割り切る)")
+    ap.add_argument("--replicas", type=int, default=1, help="中継の装置ごとの台数(過去づくりを並べる数は、これを割り切る)")
+    ap.add_argument("--shards", type=int, default=None, help="過去づくりを並べる数(既定は装置の台数)")
     ap.add_argument("--file-records", type=int, default=200, help="利用ファイル1つの記録の上限")
+    ap.add_argument("--inbox", default=None, help="受け取る側の置き場(ディレクトリか sftp://…)に直接届ける")
+    ap.add_argument("--kafka", default=None, help="チャージとログを、この Kafka に直接流す")
+    ap.add_argument("--max-backlog", type=int, default=None, help="置き場に溜まった利用ファイルがこの数を下回るまで待つ")
+    ap.add_argument("--inbox-key", default=None)
+    ap.add_argument("--known-hosts", default=None)
+    ap.add_argument("--phase", choices=["all", "prepare", "history", "finish"], default="all",
+                    help="prepare(世界、台帳、タリフ)→ history(過去の記録)→ finish(苦情、正解、OCS の初期状態)")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     out = resolve(a.out)
     landing = resolve(a.landing) if a.landing else out.parent / "landing"
-    generate(a.seed, out, landing, resolve(a.raw), resolve(a.derived), a.scale, a.quiet, a.peak_rate,
-             a.subscribers, a.replicas, a.file_records)
-
+    deliver = ({"inbox": a.inbox, "kafka": a.kafka, "max-backlog": a.max_backlog, "inbox-key": a.inbox_key,
+                "known-hosts": a.known_hosts} if (a.inbox or a.kafka) else None)
+    raw, derived = resolve(a.raw), resolve(a.derived)
+    if a.phase == "all":
+        generate(a.seed, out, landing, raw, derived, a.scale, a.quiet, a.peak_rate, a.subscribers, a.replicas,
+                 a.file_records, a.shards, deliver)
+    elif a.phase == "prepare":
+        prepare(Setup(a.seed, raw, derived, a.scale), out, landing, peak_rate=a.peak_rate, subscribers=a.subscribers,
+                replicas=a.replicas, file_records=a.file_records)
+    elif a.phase == "history":
+        print(json.dumps(history(out, a.shards, deliver)))
+    else:
+        finish(Setup(a.seed, raw, derived, a.scale), out, landing, quiet=a.quiet)
 
 if __name__ == "__main__":
     main()
