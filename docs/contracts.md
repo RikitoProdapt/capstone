@@ -170,7 +170,9 @@ partner_id(null 可), ne_token, source_file, file_seq, line_no, format("csv"|"fw
 `recharge_id, sub_token, circle, channel, amount, balance_before, balance_after, ts, arrived_at`
 
 **`ra.file`**(キー `source_file`)
-`source_file, stream("usage.csv"|"usage.fw"|"settlement"), ne_token(null 可), partner_id(null 可), file_seq(null 可), kind("HEADER"|"TRAILER"), declared_count(null 可), arrived_count(null 可), arrived_at`
+`source_file, stream("usage.csv"|"usage.fw"|"settlement"), ne_token(null 可), partner_id(null 可), file_seq(null 可), kind("HEADER"|"TRAILER"), declared_count(null 可), arrived_count(null 可), created_at(null 可), arrived_at`
+
+`created_at` は利用記録のファイルの先頭行の `created_utc`(先頭行と末尾行の両方に付ける)。精算のファイルと、先頭行の無いファイルでは null。
 
 **`ra.log`**(キー `ne_token`)
 `ts, ne_token, net_token, level, component, event, attrs{…}, message(マスク済み), arrived_at`
@@ -265,7 +267,7 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 | 見るもの | 読む表 | 軸 | 値 |
 |---|---|---|---|
 | `usage` | `usage_bucket` | all, ne_token, partner_id, cell_cluster, service, circle | 件数、利用量、加入者の数、届くまでの平均時間 |
-| `files` | `file_event`(HEADER) | all, ne_token, stream, partner_id | ファイル数、申告件数 |
+| `files` | `file_event`(HEADER と TRAILER) | all, ne_token, stream, partner_id | 届き始めたファイルの数(HEADER)、締めの行まで届いたファイルの数(TRAILER)、締めの行が申告した件数、作られてから届くまでの平均時間(`created_at` → `arrived_at`) |
 | `recharge` | `recharge` | all, channel, circle | 件数、金額、加入者の数 |
 | `log` | `log_event` | all, ne_token, level, ne_token×level, event, component | 件数 |
 | `settlement` | `settlement_line` | all, partner_id | 行数、記録件数、精算額 |

@@ -35,6 +35,7 @@ class IntakeProcessorTest {
         assertEquals("NE_ORGYTPFI2TTR", header.get("ne_token").asText());
         assertEquals(123, header.get("file_seq").asLong());
         assertTrue(header.get("declared_count").isNull());
+        assertEquals("2026-12-11T10:05:00Z", header.get("created_at").asText());
 
         List<OutRecord> r = csv(2, TestData.csv("R-0001", "+91 98200 12345", "12.5", "INC-7"));
         assertEquals(2, r.size());
@@ -73,6 +74,7 @@ class IntakeProcessorTest {
         assertEquals("TRAILER", trailer.get("kind").asText());
         assertEquals(3, trailer.get("declared_count").asLong());
         assertEquals(2, trailer.get("arrived_count").asLong());
+        assertEquals("2026-12-11T10:05:00Z", trailer.get("created_at").asText(), "末尾行にも先頭行の作成時刻を付ける");
         assertNull(store.ctx, "末尾行で文脈を消す");
     }
 
@@ -137,6 +139,7 @@ class IntakeProcessorTest {
         JsonNode t = Json.parseOrNull(
                 p.process(Topics.OP_SETTLEMENT, "P01", 3L, "#TRL,STL_P01_20261211.csv,1", store, NOW).get(0).value);
         assertEquals(1, t.get("arrived_count").asLong());
+        assertTrue(t.get("created_at").isNull(), "精算のファイルに作成時刻は無い");
     }
 
     @Test

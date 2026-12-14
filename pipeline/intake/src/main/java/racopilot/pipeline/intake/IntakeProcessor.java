@@ -317,6 +317,8 @@ public final class IntakeProcessor {
         n.put("kind", kind);
         putLong(n, "declared_count", declared);
         putLong(n, "arrived_count", arrived);
+        // 先頭行の作成時刻(精算のファイルと、先頭行の無いファイルには無い)。程度側が「作られてから届くまで」を見る
+        n.put("created_at", c.createdMs != null ? Json.iso(c.createdMs) : null);
         n.put("arrived_at", arrivedAt);
         return checked(Topics.RA_FILE, c.sourceFile, n);
     }

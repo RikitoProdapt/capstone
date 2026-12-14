@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS file_event (
     kind            String,
     declared_count  Nullable(Int64),
     arrived_count   Nullable(Int64),
+    created_at      Nullable(DateTime64(3, 'UTC')),
     arrived_at      DateTime64(3, 'UTC')
 ) ENGINE = ReplacingMergeTree(arrived_at) ORDER BY event_id;
 

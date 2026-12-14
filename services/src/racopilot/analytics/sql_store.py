@@ -39,7 +39,7 @@ COLUMNS: dict[str, list[tuple[str, str]]] = {
                 ("detected_at", "t"), ("status", "s"), ("version", "i")],
     "file_event": [("event_id", "s"), ("source_file", "s"), ("stream", "s"), ("ne_token", "s"), ("partner_id", "s"),
                    ("file_seq", "i"), ("kind", "s"), ("declared_count", "i"), ("arrived_count", "i"),
-                   ("arrived_at", "t")],
+                   ("created_at", "t"), ("arrived_at", "t")],
     "settlement_line": [("line_id", "s"), ("partner_id", "s"), ("usage_date", "d"), ("service", "s"),
                         ("rating_group", "s"), ("record_count", "i"), ("settled_amount", "n"), ("source_file", "s"),
                         ("arrived_at", "t")],

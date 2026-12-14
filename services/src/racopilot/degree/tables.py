@@ -61,8 +61,14 @@ WATCHES: tuple[Watch, ...] = (
     Watch("files", "file_event", "arrived_at", "arrived_at",
           (("all", "''"), ("ne_token", "ifNull(ne_token, '')"), ("stream", "ifNull(stream, '')"),
            ("partner_id", "ifNull(partner_id, '')")),
-          (("files", "count()"), ("declared_records", "sum(ifNull(declared_count, 0))")),
-          where="kind = 'HEADER'"),
+          # 見出しの行の数(届き始めたファイル)と、締めの行の数(最後まで届いたファイル)を別に数える。締めの行が
+          # 来ないファイルは、確定側(件数の差は締めの行が届いた時に見る)では拾えないので、ここで見る。
+          # 件数を持つのは締めの行だけ。作成時刻(created_at)は見出しの行で数える
+          (("files", "countIf(kind = 'HEADER')"), ("completed", "countIf(kind = 'TRAILER')"),
+           ("declared_records", "sumIf(ifNull(declared_count, 0), kind = 'TRAILER')"),
+           ("transfer_seconds", "avgIfOrNull(dateDiff('millisecond', created_at, arrived_at) / 1000.0, "
+                                "kind = 'HEADER' AND created_at IS NOT NULL)")),
+          where="kind IN ('HEADER', 'TRAILER')"),
     Watch("recharge", "recharge", "ts", "arrived_at",
           (("all", "''"), ("channel", "ifNull(channel, '')"), ("circle", "ifNull(circle, '')")),
           (("recharges", "count()"), ("amount", "toFloat64(sum(ifNull(amount, 0)))"),
@@ -78,7 +84,7 @@ WATCHES: tuple[Watch, ...] = (
            ("settled_amount", "toFloat64(sum(ifNull(settled_amount, 0)))"))),
 )
 _BY_NAME = {w.name: w for w in WATCHES}
-_SUMMED = {"lag_seconds"}        # 届いた記録が無いと値が無い(0 ではない)もの
+_AVERAGES = {"lag_seconds", "transfer_seconds"}     # 平均: 届いたものが無いと値が無い(0 ではない)
 
 
 def watches() -> list[dict[str, Any]]:
@@ -195,7 +201,7 @@ def tables(client: Any, *, end: datetime, width: timedelta, as_of: datetime | No
         for name, col, val in keys:
             if (measure and name != measure) or (axis and col != axis):
                 continue
-            zero = None if name in _SUMMED else 0.0
+            zero = None if name in _AVERAGES else 0.0
             entry: dict[str, Any] = {"value": val}
             now = next((d.get((name, col, val), {}).get(0, zero) for d in data.values()), zero)
             entry["now"] = now

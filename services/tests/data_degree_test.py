@@ -140,3 +140,41 @@ def test_refresh_rebuilds_only_the_buckets_that_received_rows(analytics, monkeyp
     assert out["buckets"] == 1
     bucket = client.query("SELECT DISTINCT bucket FROM usage_bucket FINAL WHERE val = 'NE3'").result_rows
     assert [b[0].replace(tzinfo=timezone.utc) for b in bucket] == [t - timedelta(hours=5)]
+
+
+def _file_events(ne: str, created: datetime, arrived: datetime, trailer: bool) -> list[dict]:
+    f = f"{ne}_{created:%Y%m%d%H%M}"
+    base = {"source_file": f, "stream": "usage.csv", "ne_token": ne, "partner_id": None, "file_seq": None,
+            "created_at": created, "arrived_at": arrived}
+    rows = [dict(base, event_id=f"{f}:HEADER", kind="HEADER", declared_count=None, arrived_count=None)]
+    if trailer:
+        rows.append(dict(base, event_id=f"{f}:TRAILER", kind="TRAILER", declared_count=6, arrived_count=6))
+    return rows
+
+
+def test_files_show_unfinished_files_and_a_backlog_arriving(analytics):
+    """確定側で拾えない2つ: 締めの行が来ないファイル(NE1)と、溜まっていたファイルがまとめて届く(NE0、D7)。
+    3週間、15分ごとにファイルが作られ、ふだんは5分で届く。最後の日の 8:00 から、NE1 のファイルは締めの行が来ず、
+    NE0 のファイルは作られてから3時間たって届く。"""
+    rows, t = [], LAST - timedelta(days=21)
+    while t < LAST + timedelta(hours=12):
+        if t.hour in range(4, 12):
+            for ne in ("NE0", "NE1", "NE2"):
+                late = ne == "NE0" and t >= LAST + timedelta(hours=8)
+                arrived = t + timedelta(hours=3 if late else 0, minutes=5)
+                rows += _file_events(ne, t, arrived, trailer=not (ne == "NE1" and t >= LAST + timedelta(hours=8)))
+        t += timedelta(minutes=15)
+    analytics.insert("file_event", rows)
+    end = LAST + timedelta(hours=11, minutes=30)
+    out = analytics.degree_tables(end=end, width=timedelta(hours=1), as_of=end, watch="files")
+    completed = {r["value"]: r for r in _rows(out, "completed", "ne_token")}
+    started = {r["value"]: r for r in _rows(out, "files", "ne_token")}
+    # NE1: 届き始めたファイルの数はふだんどおりで、締めの行まで届いたものだけが 0
+    assert started["NE1"]["now"] == 4 and started["NE1"]["week"]["z"] == 0
+    assert completed["NE1"]["now"] == 0 and completed["NE1"]["week"]["median"] == 4 and completed["NE1"]["week"]["beyond"]
+    # NE0: 3時間遅れなので、この1時間に届いたファイルが少ない(届き始めも締めも)
+    assert started["NE0"]["now"] < 4 and started["NE0"]["week"]["beyond"]
+    assert completed["NE2"]["week"]["z"] == 0
+    transfer = _rows(out, "transfer_seconds", "ne_token")
+    assert transfer[0]["value"] == "NE0" and transfer[0]["now"] == 3 * 3600 + 300
+    assert transfer[0]["week"]["median"] == 300 and transfer[0]["week"]["beyond"]
