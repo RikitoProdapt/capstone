@@ -10,7 +10,7 @@ YAGNI の原則に従い、現在の目的に対して必要十分な仕事を�
 CLAUDE.md は、本人の承認なしに書き換えない。変える前に、変える文をそのまま見せて承認を得る。
 
 ## 並行して作業するとき
-- `main` に直接コミットして push する。push の前に `git pull --rebase origin main`。`main` を force push しない。
+- コンテナの中で枝を切って作業する。枝は push しない。終わったら `main` に取り込んで push する(push の前に `git pull --rebase origin main`)。`main` を force push しない。
 
 ## 資料
 - `references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`:課題文の英語原文。
