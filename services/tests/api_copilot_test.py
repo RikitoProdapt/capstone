@@ -1,7 +1,7 @@
 """copilot。道具の繰り返し、引用の確かめ、回答を控える場合、縮退モード、外に出す文の検査、外から来た文の扱い。
 
 LLM だけは台本どおりに返す偽物(`FakeLLM`)。それ以外は実物。本物の LLM を呼ぶテストは、
-`ANTHROPIC_API_KEY` があるときだけ動く(いちばん下)。
+`OPENAI_API_KEY` があるときだけ動く(いちばん下)。
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import pytest
 
 from api_support import (FRAUD_SECRET, INCIDENT, INJECTION, MSISDN_7A, S3A, S7A, S7B, SEEDED_CLEAR, SEEDED_NAME,
                          FakeLLM, env, make_env, reply, text_block, tool_block, tool_results)  # noqa: F401
-from racopilot.copilot.llm import AnthropicLLM, LLMUnavailable, usage_of
+from racopilot.copilot.llm import LLMUnavailable, OpenAILLM, usage_of
 
 
 def _session(e, user, scope_type, scope_id) -> str:
@@ -67,8 +67,8 @@ def test_api_copilot_tool_loop_with_citations_and_cost_records(make_env):
     sent = llm.sent_text()
     assert "imsi_token" not in sent and "IMSI_" not in sent and "CELL_" not in sent and "cell_token" not in sent
     assert not any(v in sent for v in SEEDED_CLEAR)
-    # 変わらない部分(system)にキャッシュの印。道具の定義は毎回同じ
-    assert second["system"][0]["cache_control"] == {"type": "ephemeral"}
+    # 変わらない部分(system と道具の定義)は毎回同じ。LLM の側が、同じ先頭をキャッシュする
+    assert second["system"] == llm.requests[0]["system"]
     assert llm.requests[0]["tools"] == second["tools"] and all(t["strict"] for t in second["tools"])
     assert not any(t["name"].startswith(("approve", "execute")) for t in second["tools"])
 
@@ -77,7 +77,7 @@ def test_api_copilot_tool_loop_with_citations_and_cost_records(make_env):
     assert len(calls) == 2 and all(c["trace_id"] == "12" * 16 and c["user_id"] == "care07" for c in calls)
     assert calls[0]["outcome"] == "tool_use" and calls[1]["outcome"] == "end_turn"
     assert calls[0]["input_tokens"] == 1500 and calls[0]["output_tokens"] == 200
-    assert float(calls[0]["cost_usd"]) == pytest.approx((1000 * 4 + 500 * 0.2 + 200 * 20) / 1e6, abs=1e-5)
+    assert float(calls[0]["cost_usd"]) == pytest.approx((1000 * 2 + 500 * 0.1 + 200 * 10) / 1e6, abs=1e-5)
     names = [s["name"] for s in e.sql("SELECT name FROM trace_span WHERE trace_id = %s ORDER BY span_id", ("12" * 16,))]
     assert sorted(names) == sorted(["llm.call", "copilot.tool", "copilot.tool", "llm.call", "copilot.turn",
                                     "http.request"])
@@ -88,11 +88,11 @@ def test_api_copilot_tool_loop_with_citations_and_cost_records(make_env):
 
 def test_api_copilot_usage_cost_uses_published_prices():
     from types import SimpleNamespace
-    r = SimpleNamespace(model="claude-opus-5-5", usage=SimpleNamespace(
-        input_tokens=1_000_000, output_tokens=1_000_000, cache_creation_input_tokens=1_000_000,
-        cache_read_input_tokens=1_000_000))
-    u = usage_of(r, "claude-opus-5-5")
-    assert u.cost_usd == pytest.approx(4.0 + 20.0 + 5.0 + 0.2) and u.input_tokens == 3_000_000
+    r = SimpleNamespace(model="gpt-6.1-sol-2026-09-29", usage=SimpleNamespace(
+        input_tokens=2_000_000, cached_input_tokens=1_000_000, output_tokens=1_000_000))
+    u = usage_of(r, "gpt-6.1-sol")
+    assert u.cost_usd == pytest.approx(2.0 + 0.1 + 10.0) and u.input_tokens == 2_000_000
+    assert usage_of(SimpleNamespace(model="unknown-model", usage=r.usage), "unknown-model").cost_usd == 0
 
 
 # --- 引用の確かめ、回答を控える ---
@@ -580,9 +580,9 @@ def test_api_copilot_refusal_and_runaway_tool_loop(make_env):
 
 # --- 本物の LLM(鍵があるときだけ) ---
 
-@pytest.mark.skipif(not os.environ.get("ANTHROPIC_API_KEY"), reason="ANTHROPIC_API_KEY が無い")
+@pytest.mark.skipif(not os.environ.get("OPENAI_API_KEY"), reason="OPENAI_API_KEY が無い")
 def test_api_copilot_live_bill_explanation(make_env):
-    llm = AnthropicLLM(os.environ["ANTHROPIC_API_KEY"])
+    llm = OpenAILLM(os.environ["OPENAI_API_KEY"])
     e = make_env(llm)
     r = e.post("care07", f"/subscribers/{S7A}/explain", {"question": "Why was Rs 30 deducted for a small download?"})
     out = r.json()
@@ -591,3 +591,48 @@ def test_api_copilot_live_bill_explanation(make_env):
     calls = e.sql("SELECT * FROM llm_call")
     assert calls and all(c["input_tokens"] > 0 for c in calls if not c["outcome"].startswith("error"))
     assert not any(v in e.everything_stored() for v in SEEDED_CLEAR)
+
+
+# --- 会話の形と Responses API のあいだの変換(本物の LLM を呼ばない) ---
+
+def test_llm_translates_conversation_to_responses_input_and_back():
+    from types import SimpleNamespace as NS
+    from racopilot.copilot.llm import from_response, to_input, to_tools
+    reasoning = {"type": "reasoning", "id": "rs_1", "encrypted_content": "opaque", "summary": []}
+    messages = [
+        {"role": "user", "content": [{"type": "text", "text": "ctx"}, {"type": "text", "text": "why Rs 30?"}]},
+        {"role": "assistant", "content": [NS(type="reasoning", input=reasoning),
+                                          NS(type="tool_use", id="c1", name="lookup_tariff", input={"tariff_id": "T1"})]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "{\"found\": true}"}]},
+    ]
+    assert to_input(messages) == [
+        {"role": "user", "content": "ctx\n\nwhy Rs 30?"},
+        reasoning,
+        {"type": "function_call", "call_id": "c1", "name": "lookup_tariff", "arguments": "{\"tariff_id\": \"T1\"}"},
+        {"type": "function_call_output", "call_id": "c1", "output": "{\"found\": true}"},
+    ]
+    tool = {"name": "t", "description": "d", "strict": True, "input_schema": {"type": "object"}}
+    assert to_tools([tool]) == [{"type": "function", "name": "t", "description": "d",
+                                 "parameters": {"type": "object"}, "strict": True}]
+
+    usage = NS(input_tokens=100, input_tokens_details=NS(cached_tokens=40), output_tokens=7)
+    rs = NS(type="reasoning", model_dump=lambda exclude_none: reasoning)
+    call = NS(type="function_call", call_id="c2", name="get_incident_status", arguments="{\"incident_id\": \"I1\"}")
+    r = from_response(NS(output=[rs, call], usage=usage, model="gpt-6.1-sol", incomplete_details=None))
+    assert r.stop_reason == "tool_use" and [b.type for b in r.content] == ["reasoning", "tool_use"]
+    assert r.content[0].input == reasoning and r.content[1].input == {"incident_id": "I1"}
+    assert (r.usage.input_tokens, r.usage.cached_input_tokens, r.usage.output_tokens) == (100, 40, 7)
+
+    msg = NS(type="message", content=[NS(type="output_text", text="Answer [cite:x]")])
+    assert from_response(NS(output=[msg], usage=usage, model="m", incomplete_details=None)).stop_reason == "end_turn"
+    cut = from_response(NS(output=[msg], usage=usage, model="m", incomplete_details=NS(reason="max_output_tokens")))
+    assert cut.stop_reason == "max_tokens"
+    refusal = NS(type="message", content=[NS(type="refusal", refusal="no")])
+    assert from_response(NS(output=[refusal], usage=usage, model="m", incomplete_details=None)).stop_reason == "refusal"
+
+
+def test_llm_reasoning_blocks_are_not_scanned_but_everything_else_is():
+    from racopilot.copilot.engine import _scannable
+    msgs = [{"role": "assistant", "content": [{"type": "reasoning", "input": {"encrypted_content": "9820012345"}},
+                                              {"type": "text", "text": "x"}]}]
+    assert _scannable(msgs) == [{"role": "assistant", "content": [{"type": "text", "text": "x"}]}]

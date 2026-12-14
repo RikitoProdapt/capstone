@@ -138,7 +138,7 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
                jwt_key: bytes | None = None, cors_origins: list[str] | None = None) -> FastAPI:
     """`settings` から部品を開く。引数で渡した部品は、それを使う(テストや、別の組み立て用)。
 
-    - `llm`: 渡さなければ ANTHROPIC_API_KEY から作る。鍵が無ければ copilot は縮退モード。
+    - `llm`: 渡さなければ OPENAI_API_KEY から作る。鍵が無ければ copilot は縮退モード。
     - `vault`: 渡さなければ `_default_vault`(VAULT_URL のサービスを HTTP で呼ぶ)。
 
     是正の実行は API の中では動かさない。承認がそろうと置き場が通知(NOTIFY)を出し、
@@ -154,7 +154,7 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
     guard = guard or OutboundGuard()
     search = search or _default_search(settings, pool)
     vault = _default_vault(settings) if vault is _AUTO else vault
-    llm = from_settings(settings.anthropic_api_key) if llm is _AUTO else llm
+    llm = from_settings(settings.openai_api_key) if llm is _AUTO else llm
     engine = CopilotEngine(pool, analytics, search, llm, guard, tracer)
     deps = Deps(pool=pool, pg_dsn=settings.pg_dsn, jwt_key=jwt_key or read_key(settings.jwt_key_file, "JWT"),
                 analytics=analytics, search=search, vault=vault, guard=guard, tracer=tracer, engine=engine)

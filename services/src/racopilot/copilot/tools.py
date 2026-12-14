@@ -549,7 +549,7 @@ def propose_adjustment(ctx: ToolContext, a: ProposeIn) -> dict[str, Any]:
             "note": "Proposal filed only. Nothing runs until authorised approvers approve it."}
 
 
-# --- 定義(Claude API に渡す形) ---
+# --- 定義(LLM の口に渡す形。llm.py の会話の形を見よ) ---
 
 def _short(y: dict[str, Any]) -> dict[str, Any]:
     return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in y.items() if k != "past"}

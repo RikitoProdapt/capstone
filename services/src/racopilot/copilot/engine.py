@@ -199,7 +199,7 @@ class CopilotEngine:
             return self._finish_degraded(ctx, result, "no_api_key")
 
         messages = self._build_messages(principal, sess, summary, prior, user_text)
-        system = [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]
+        system = [{"type": "text", "text": SYSTEM_PROMPT}]
         deadline = time.monotonic() + TURN_DEADLINE_S
         retried = False
         for _ in range(MAX_TOOL_ROUNDS + 2):
@@ -228,12 +228,9 @@ class CopilotEngine:
             if stop == "tool_use":
                 if len(result.tool_calls) >= MAX_TOOL_ROUNDS * 4:
                     return self._finish_degraded(ctx, result, "too_many_tool_calls")
-                messages.append({"role": "assistant", "content": blocks})       # 考えた跡も含めて、そのまま返す
+                messages.append({"role": "assistant", "content": blocks})
                 outputs = [self._run_tool(ctx, result, b) for b in blocks if getattr(b, "type", None) == "tool_use"]
                 messages.append({"role": "user", "content": outputs})           # 結果は1つの発言にまとめる
-                continue
-            if stop == "pause_turn":
-                messages.append({"role": "assistant", "content": blocks})
                 continue
             text = "\n".join(b.text for b in blocks if getattr(b, "type", None) == "text").strip()
             problem = self._citation_problem(text, ctx)
@@ -466,15 +463,14 @@ class CopilotEngine:
 
 
 def _scannable(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """送る文のうち、検査する部分。モデルの考えた跡(thinking)は API が作った署名つきの塊で、
+    """送る文のうち、検査する部分。LLM が返した考えの跡(reasoning)は、LLM の側で暗号化された塊で、
     こちらの記録に由来しないので外す。それ以外(発言、道具の入力、道具の結果)は全部見る。"""
     out = []
     for m in messages:
         content = m.get("content")
         if isinstance(content, list):
             content = [b for b in content
-                       if (b.get("type") if isinstance(b, dict) else getattr(b, "type", None))
-                       not in ("thinking", "redacted_thinking")]
+                       if (b.get("type") if isinstance(b, dict) else getattr(b, "type", None)) != "reasoning"]
         out.append({"role": m.get("role"), "content": content})
     return out
 
