@@ -36,13 +36,11 @@ def _day(d: date) -> int:
 
 
 def open_qdrant(url: str):
-    """`http(s)://…` はサーバ、`local:///path` はローカルモード、`local:///:memory:` はメモリ上。"""
+    """`http(s)://…` はサーバ。`local:///:memory:` はメモリ上(テスト用)。"""
     from qdrant_client import QdrantClient
 
-    if url.startswith("local://"):
-        path = url[len("local://"):]
-        path = path[1:] if path.startswith("/") else path
-        return QdrantClient(":memory:") if path in ("", ":memory:") else QdrantClient(path=path)
+    if url == "local:///:memory:":
+        return QdrantClient(":memory:")
     return QdrantClient(url=url, timeout=5)
 
 

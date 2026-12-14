@@ -133,11 +133,6 @@ def strings_of(obj: Any, _depth: int = 0) -> Iterable[str]:
         yield str(plain)                     # 数値。10桁以上の整数は番号かもしれない
 
 
-def to_text(obj: Any) -> str:
-    """入れ子の値を1本の JSON にする(記録や表示用)。検査には使わない。検査は `scan_obj`。"""
-    return json.dumps(to_plain(obj), ensure_ascii=False, default=str)
-
-
 def to_plain(obj: Any) -> Any:
     if obj is None or isinstance(obj, (str, int, float, bool)):
         return obj

@@ -1,4 +1,4 @@
-"""API のテストで共有する道具。実物で組む(PostgreSQL は pgserver、分析用の置き場は DuckDB、保管庫、検索、OCS の代役)。
+"""API のテストで共有する道具。実物で組む(PostgreSQL は pgserver、分析用の置き場は ClickHouse、保管庫、検索、OCS の代役)。
 
 偽物にするのは LLM だけ(台本どおりに返す `FakeLLM`)。LLM に何を送ったかは `FakeLLM.requests` に残る。
 """

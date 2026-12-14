@@ -1,4 +1,4 @@
-package racopilot.pipeline.local;
+package racopilot.pipeline.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -163,7 +163,7 @@ class GeneratedDataIT {
 
     static StreamExecutionEnvironment env(racopilot.pipeline.common.JobSettings s, Path dir, String name) {
         s.checkpointDir = dir.resolve(name).toString();
-        s.stateBackend = EnvFactory.rocksDbAvailable() ? "rocksdb" : "hashmap";
+        s.stateBackend = "rocksdb";
         s.parallelism = 2;
         Configuration conf = EnvFactory.configuration(s, name);
         conf.setString("restart-strategy.type", "none");

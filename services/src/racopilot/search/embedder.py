@@ -43,7 +43,7 @@ class HashingEmbedder:
 
 
 class FastEmbedEmbedder:
-    """fastembed(ONNX。外部の API を呼ばない)。【未検証】この PC では入れておらず、動かしていない。"""
+    """fastembed(ONNX。外部の API を呼ばない)。【未検証】動かして確かめていない。"""
 
     def __init__(self, model: str = "BAAI/bge-small-en-v1.5"):
         from fastembed import TextEmbedding

@@ -27,17 +27,10 @@
 
 言語: `pipeline/` は Java 17 + Flink 2.3。`simulator/` と `services/` は Python 3.12。`console/` は TypeScript。
 
-## 2. 動かし方は2つ
+## 2. 動かし方
 
-| | コンテナ(提出物の本体) | この PC(コンテナなし) |
-|---|---|---|
-| Kafka | コンテナ | JVM で直接起動 |
-| Flink | コンテナ(管理役1、処理役1) | 同じジョブを1つの JVM に埋め込んで起動 |
-| 分析用の置き場 | ClickHouse | DuckDB(代役) |
-| 業務の置き場 | PostgreSQL | pgserver(PostgreSQL の実体) |
-| 意味の検索 | Qdrant | qdrant-client のローカルモード |
-
-違いは設定(環境変数)だけで吸収する。分析用の置き場だけは SQL の方言が違うので、`AnalyticsStore` の実装を2つ持つ。
+コンテナの構成(`deploy/compose.yaml`)だけ。Kafka、Flink(管理役1、処理役1)、ClickHouse、PostgreSQL、Qdrant をコンテナで動かす。
+コンテナなしで全部を起こす仕組みは持たない。
 
 環境変数:
 
@@ -46,8 +39,8 @@
 | `KAFKA_BOOTSTRAP` | `localhost:9092` |
 | `PG_DSN` | `postgresql://ra:…@localhost:5432/ra` |
 | `VAULT_PG_DSN` | 保管庫専用の PostgreSQL |
-| `ANALYTICS_URL` | `clickhouse://host:8123/ra` または `duckdb:///path/ra.duckdb` |
-| `QDRANT_URL` | `http://qdrant:6333` または `local:///path` |
+| `ANALYTICS_URL` | `clickhouse://host:8123/ra`(必須) |
+| `QDRANT_URL` | `http://qdrant:6333`(無ければ、検索はキーワードだけで答える) |
 | `MASK_KEY_FILE` | マスク用の鍵ファイル(clear zone のみ) |
 | `VAULT_KEY_FILE` | 保管庫の暗号鍵ファイル(vault のみ) |
 | `VAULT_URL` | 保管庫のサービスの URL(公開 API がマスクの解除に使う。あれば API は `VAULT_PG_DSN` と `VAULT_KEY_FILE` を持たない) |
@@ -256,7 +249,7 @@ degree{measure, now, usual_median, usual_min, usual_max, share, path[{column,val
 
 - 業務の置き場: `store/postgres/schema.sql`
 - 保管庫: `store/postgres/vault.sql`
-- 分析用の置き場: `store/analytics/clickhouse.sql` と `store/analytics/duckdb.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。
+- 分析用の置き場: `store/analytics/clickhouse.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。
 
 ## 7. 役割と権限
 

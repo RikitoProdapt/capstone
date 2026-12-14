@@ -1,6 +1,6 @@
 """是正の承認の流れ。単発と一括、上限、本人の承認、2人目の承認、状態の移り変わり、落ちたあとの続き、取り消し。
 
-OCS は simulator/ の代役の実物(opsim.ocs)。保管庫、PostgreSQL、DuckDB も実物。
+OCS は simulator/ の代役の実物(opsim.ocs)。保管庫、PostgreSQL、ClickHouse も実物。
 """
 from __future__ import annotations
 

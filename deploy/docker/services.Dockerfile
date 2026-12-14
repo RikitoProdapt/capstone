@@ -4,7 +4,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /usr/local/bin/uv
 WORKDIR /app
 COPY services/pyproject.toml services/uv.lock ./
 RUN uv sync --frozen --no-dev --extra embed --no-install-project
-ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 STORE_DIR=/store
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 # 埋め込みのモデルはビルドの時に入れておく。動いている間は外から取りに行かない。
 ENV FASTEMBED_CACHE_PATH=/models HF_HOME=/tmp/hf
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-small-en-v1.5')" \

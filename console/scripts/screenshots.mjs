@@ -1,5 +1,5 @@
 // 合成データのモードで各画面を開き、screenshots/ に画像を残す。console のエラーがあれば失敗にする。
-// 前提: `npm run dev:fixtures` が 5173 で動いていること。ブラウザはこの PC の Edge(無ければ Chrome)を使う。
+// 前提: `npm run dev:fixtures` が 5173 で動いていること。ブラウザは Edge(無ければ Chrome)を使う。
 import { chromium } from 'playwright-core';
 import { mkdirSync } from 'node:fs';
 

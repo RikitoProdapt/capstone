@@ -1,8 +1,6 @@
 """Kafka から読む薄い輪。中身は core.apply_batch。
 
-この輪は、この PC の Kafka につないで `racopilot.local` から動かした(14日分を一度に流した1回)。
-ただし下の「検知をまとめて呼ぶ」部分を入れた後は、Kafka につないでは動かしていない【未検証】。同じ部分を、
-Kafka から写し取った同じ入力で `tests/data_real_run_test.py` が通している。
+「検知をまとめて呼ぶ」部分は、Kafka から写し取った同じ入力で `tests/data_real_run_test.py` が通している。
 
 - `isolation.level=read_committed`:Flink が確定した記録だけを読む。
 - 自動コミットは切る。置き場に入れ終わってから、同期でオフセットを進める。

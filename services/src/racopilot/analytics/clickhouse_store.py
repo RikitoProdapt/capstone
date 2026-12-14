@@ -1,7 +1,6 @@
 """分析用の置き場の ClickHouse 実装(提出物の本体)。
 
-【未検証】この PC には ClickHouse が無いので、このファイルは一度も動かしていない。
-問い合わせは sql_store.py の共通のもの(DuckDB で確かめたもの)をそのまま使い、違いは次だけにしてある。
+問い合わせは sql_store.py のもの(作り直す予定。そちらの冒頭を見る)をそのまま使い、違いは次だけにしてある。
 - 読むときは `FINAL` を付けて、同じ ID の行を1件に畳む(ReplacingMergeTree)。
 - `?` の引数は clickhouse-connect の `%(pN)s` に書き換える。日時は `toDateTime64(…, 6, 'UTC')` で包む。
 - 別名が列と同じ名前でも列として読ませる(`prefer_column_name_to_alias`)。

@@ -1,9 +1,7 @@
 # API(`/api/v1`)
 
 `docs/contracts.md` 8章の実装の形。コンソール(`console/`)はこの文書だけを見て作れる。
-実装は `services/src/racopilot/api/`。起動は `services/` で次のどちらか(どちらもポート 8080)。
-- `uv run python -m racopilot.local`: API、loader、detector を1つのプロセスで動かす。置き場が DuckDB のときはこちら(DuckDB のファイルに書けるのは1プロセスだけ)。
-- `uv run python -m racopilot.api`: API だけ。置き場が ClickHouse のとき、または読むだけのとき。
+実装は `services/src/racopilot/api/`。起動は `services/` で `uv run python -m racopilot.api`(ポート 8080)。loader と detector は別のプロセス(`python -m racopilot.loader`)で動かす。
 
 ## 1. 共通の決まり
 
@@ -530,7 +528,6 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
 | `COPILOT_MODEL` `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `claude-opus-5-5` `medium` `30` | copilot の LLM |
 | `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | なし | 保管庫のサービス(`python -m racopilot.vault`)の URL と、サービス用の資格情報のファイル。`VAULT_URL` があると、API は保管庫を直接開かず(`VAULT_PG_DSN` と `VAULT_KEY_FILE` は要らない)、是正の実行も `EXECUTOR_MODE` に関係なく別プロセスの executor に任せる |
 | `VAULT_HOST` `VAULT_PORT` | `127.0.0.1` `8091` | 保管庫のサービスの待ち受け(コンテナでは `VAULT_HOST=0.0.0.0`) |
-| `LOCAL_LOADER` | `1` | `racopilot.local` で、`0` にすると loader を動かさない |
 | `AUDIT_ANCHOR_EVERY` | `50` | 監査記録の何行ごとに、先頭の `seq` とハッシュをログ(`racopilot.audit.anchor`)に出すか |
 | `DEMO_USERS_FILE` | `.secrets/demo-users.json` | `python -m racopilot.auth.seed` がデモ用の利用者のパスワードを書く先(コミットしない、表示しない) |
 

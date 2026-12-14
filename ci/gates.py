@@ -7,11 +7,11 @@
 - 関門は functional → security → ai_quality の順に回す。1つでも落ちたら、そこで「上げない」と決める
   (残りの関門も回して、何が落ちるかを全部見せる)。
 - 「上げる」とは、`releases/staging/<コミット>.json` を書くこと。このファイルが無いコミットは staging に出さない。
-  コンテナの構成では、このファイルがあるコミットだけをビルドして起動する(`.github/workflows/release.yml`)。
+  【未実装】このファイルがあるコミットだけをビルドして起動する仕組みは、まだ無い。
 - 実行の記録は `evidence/ci/<実行ID>/` に残す(検査ごとのログと、まとめの summary.json)。
 - 作業ツリーに未コミットの変更がある時は、関門が通っても上げない(何を検査したかが定まらないため)。
 
-GitHub Actions でも、この PC でも、同じこのファイルを回す。
+どこで回すときも、同じこのファイルを回す。
 """
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ GATES: dict[str, list[Check]] = {
               minimum="alarm correlation, impact calculation"),
         Check("adjustment workflow", "services", uv("pytest", "-q", "tests/api_adjust_test.py"),
               slow=True, minimum="adjustment workflow"),
-        Check("copilot and API", "services", uv("pytest", "-q", "tests/api_copilot_test.py", "tests/api_local_test.py"),
+        Check("copilot and API", "services", uv("pytest", "-q", "tests/api_copilot_test.py"),
               slow=True),
         Check("operator stand-ins", "simulator", uv("pytest", "-q"), slow=True),
         Check("console (types and unit tests)", "console", ["npm", "run", "-s", "typecheck"]),

@@ -36,7 +36,7 @@ import racopilot.pipeline.common.Topics;
  * ジョブを途中で止めて、状態から再開する。
  * 入力の途中でセーブポイントを取って止め、同じジョブをそのセーブポイントから始めて残りを流す。
  * 止めずに最後まで流したときと、finding もアラームも同じになることを確かめる。
- * 状態バックエンドは hashmap(この PC では RocksDB を読み込めない。RocksDB での再開は確かめていない)。
+ * 状態バックエンドは本番と同じ RocksDB。
  */
 class ChecksRestoreIT {
     @RegisterExtension
@@ -89,7 +89,7 @@ class ChecksRestoreIT {
         ChecksSettings settings = new ChecksSettings();
         settings.checkpointDir = dir.resolve(name).toString();
         settings.checkpointIntervalMs = 200;
-        settings.stateBackend = "hashmap";
+        settings.stateBackend = "rocksdb";
         settings.parallelism = 2;
         Configuration conf = EnvFactory.configuration(settings, name);
         conf.setString("restart-strategy.type", "none");

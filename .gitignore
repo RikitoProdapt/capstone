@@ -13,8 +13,6 @@ dist/
 __pycache__/
 *.pyc
 .pytest_cache/
-*.duckdb
-*.duckdb.wal
 *.log
 *.pid
 *.sqlite

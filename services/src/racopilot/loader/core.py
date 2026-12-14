@@ -15,7 +15,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -255,8 +255,3 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
     for topic, count in result.errors.items():
         log.warning("loader: %d unreadable records skipped on %s", count, topic)
     return result
-
-
-def as_messages(topic: str, records: Sequence[dict[str, Any]]) -> list[Message]:
-    """テストとこの PC 用: 記録の並びを束にする。"""
-    return [Message(topic, r) for r in records]

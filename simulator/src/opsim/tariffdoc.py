@@ -16,8 +16,6 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from .common import RATING_GROUPS, money
 from .world import Tariff
 
-_UNIT_WORD = {"sec": "second", "count": "message", "KB": "KB"}
-
 
 def clauses(t: Tariff) -> list[tuple[str, str]]:
     """条項。番号と本文。料金の計算、zero-rating、ローミング、返金の決まりを含む。"""

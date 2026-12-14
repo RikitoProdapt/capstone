@@ -3,7 +3,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent><groupId>racopilot.pipeline</groupId><artifactId>pipeline</artifactId><version>0.1.0</version></parent>
-  <artifactId>local</artifactId>
+  <artifactId>e2e</artifactId>
   <dependencies>
     <dependency><groupId>racopilot.pipeline</groupId><artifactId>intake</artifactId></dependency>
     <dependency><groupId>racopilot.pipeline</groupId><artifactId>checks</artifactId></dependency>
@@ -16,17 +16,4 @@
     <dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><scope>compile</scope></dependency>
     <dependency><groupId>org.apache.flink</groupId><artifactId>flink-test-utils</artifactId><scope>test</scope></dependency>
   </dependencies>
-  <build>
-    <plugins>
-      <plugin>
-        <artifactId>maven-dependency-plugin</artifactId>
-        <executions>
-          <execution>
-            <id>copy-libs</id><phase>package</phase><goals><goal>copy-dependencies</goal></goals>
-            <configuration><outputDirectory>${project.build.directory}/lib</outputDirectory><includeScope>runtime</includeScope></configuration>
-          </execution>
-        </executions>
-      </plugin>
-    </plugins>
-  </build>
 </project>

@@ -133,10 +133,6 @@ public final class RefTables {
         return cellShape;
     }
 
-    public boolean isKnownCell(String cellId) {
-        return clusterByCell.containsKey(cellId);
-    }
-
     private static List<String[]> rows(Path file) throws IOException {
         return Files.readAllLines(file, StandardCharsets.UTF_8).stream()
                 .map(l -> l.startsWith("﻿") ? l.substring(1) : l)

@@ -6,7 +6,6 @@ import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 
 /**
  * 実行環境を作る。チェックポイント、状態の置き場、再起動の方針をここで決める。
- * クラスタでも埋め込みでも同じ設定を使う。
  */
 public final class EnvFactory {
     private EnvFactory() {}
@@ -34,40 +33,12 @@ public final class EnvFactory {
         return c;
     }
 
-    /**
-     * RocksDB のネイティブライブラリをこの環境で読めるか。
-     * Windows では依存する DLL が無くて読めないことがある。そのときは hashmap を使う。
-     */
-    public static synchronized boolean rocksDbAvailable() {
-        // 結果を覚えておく。読み込みに一度失敗したあとでもう一度呼ぶと、RocksDB 側が待ち続けるため。
-        if (rocksDbLoadable == null) {
-            try {
-                org.rocksdb.RocksDB.loadLibrary();
-                rocksDbLoadable = Boolean.TRUE;
-            } catch (Throwable t) {
-                rocksDbLoadable = Boolean.FALSE;
-            }
-        }
-        return rocksDbLoadable;
-    }
-
-    private static Boolean rocksDbLoadable;
-
     /** クラスタに投入するとき。 */
     public static StreamExecutionEnvironment cluster(JobSettings s, String jobName) {
         return StreamExecutionEnvironment.getExecutionEnvironment(configuration(s, jobName));
     }
 
-    /** 同じ JVM に埋め込むとき。画面(web UI)は起動しない。 */
-    public static StreamExecutionEnvironment embedded(JobSettings s, String jobName) {
-        Configuration c = configuration(s, jobName);
-        c.setString("rest.bind-port", "0");
-        c.setString("taskmanager.memory.network.min", "64 mb");
-        c.setString("taskmanager.memory.network.max", "64 mb");
-        return StreamExecutionEnvironment.createLocalEnvironment(s.parallelism, c);
-    }
-
-    /** パスを URI にする。Windows のパス(C:\...)も file:///C:/... にする。 */
+    /** パスを URI にする。 */
     public static String toUri(String pathOrUri) {
         if (pathOrUri.matches("^[A-Za-z][A-Za-z0-9+.-]+://.*") || pathOrUri.startsWith("file:/")) {
             return pathOrUri;

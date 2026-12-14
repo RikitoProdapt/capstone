@@ -1,7 +1,7 @@
 """保管庫の小さな HTTP の口。内部の呼び出し元(公開 API のサービス)だけが使う。
 
 - 権限(`unmask`)の確認と監査記録は、呼ぶ側の API が先に済ませる。
-- それとは別に、保管庫もサービス用の資格情報を求める(`VAULT_SERVICE_TOKEN` か `VAULT_SERVICE_TOKEN_FILE`)。
+- それとは別に、保管庫もサービス用の資格情報を求める(`VAULT_SERVICE_TOKEN_FILE`)。
 - 応答の本文以外(ログ、エラーの文)に平文を出さない。
 
 起動: `uvicorn racopilot.vault.app:create_app_from_env --factory --port 8091`
@@ -25,10 +25,8 @@ class UnmaskRequest(BaseModel):
 
 
 def read_service_token() -> str:
-    value = os.environ.get("VAULT_SERVICE_TOKEN") or ""
     path = os.environ.get("VAULT_SERVICE_TOKEN_FILE")
-    if not value and path:
-        value = Path(path).read_text(encoding="utf-8").strip()
+    value = Path(path).read_text(encoding="utf-8").strip() if path else ""
     if len(value) < 16:
         raise RuntimeError("保管庫のサービス用の資格情報が設定されていない(16文字以上)")
     return value

@@ -15,8 +15,7 @@ pipeline/
   masking/   マスク(取り決め 3章)。Masker、RefTables。Flink に依存しない
   intake/    行の解析(CSV、固定長、JSON、ログ)→ マスク → ra.*。common と masking に依存
   checks/    到着時の検査 → finding、アラーム。common だけに依存(masking にも鍵にも依存しない)
-  local/     LocalRunner。両方のジョブを1つの JVM に埋め込んで起動する
-  run-local.sh
+  e2e/       結合テストだけ(GeneratedDataIT)。simulator の生成データを intake と checks に通す
 ```
 
 `checks` が `masking` を参照していないことは、Maven の依存と `RatingTest.checksDoesNotSeeTheMaskingModuleOrLabels` で確かめている。
@@ -34,7 +33,7 @@ cd pipeline
 
 - クラスタに投入する jar: `intake/target/intake-0.1.0-job.jar`(入口 `racopilot.pipeline.intake.IntakeJob`)、
   `checks/target/checks-0.1.0-job.jar`(入口 `racopilot.pipeline.checks.ChecksJob`)。Flink 本体は含めない。Kafka コネクタと Jackson は含む。
-- この PC で動かす: `MASK_KEY_FILE=... ./run-local.sh`(`--build` で作り直す)。web UI は起動しない。Ctrl+C で止める。
+- 動かすのはコンテナの構成だけ(`deploy/compose.yaml`)。
 
 環境変数:
 
@@ -46,7 +45,7 @@ cd pipeline
 | `PIPELINE_PARALLELISM` | 1 | 両方 |
 | `CHECKPOINT_DIR` | `data/runtime/flink/checkpoints` | 両方(ジョブ名のサブディレクトリを切る) |
 | `CHECKPOINT_INTERVAL_MS` | 10000 | 両方 |
-| `STATE_BACKEND` | `rocksdb` | 両方(`hashmap` も可) |
+| `STATE_BACKEND` | `rocksdb` | 両方 |
 | `KAFKA_TRANSACTION_TIMEOUT_MS` | 900000 | 両方 |
 | `RESTORE_PATH` / `INTAKE_RESTORE_PATH` / `CHECKS_RESTORE_PATH` | なし | 再開に使うチェックポイント |
 | `CHECKS_RETENTION_HOURS` | 168 | checks。加入者・装置ごとの状態を残す長さ(加入者ごとの状態は「届いた時刻」で測る。下の「状態と規模」) |
@@ -55,7 +54,6 @@ cd pipeline
 | `INTAKE_MAX_CLOCK_AHEAD_SECONDS` | 300 | intake。記録の時刻が、届いた時刻よりこれ以上先なら退ける(送り手の時計のずれの許容幅。入力の検証で、検知のしきい値ではない) |
 | `CHECKS_SETTLEMENT_TTL_DAYS` `CHECKS_ALARM_TTL_DAYS` `CHECKS_REJECT_TTL_DAYS` | 45 / 30 / 7 | checks。実時間の TTL |
 | `INTAKE_FILE_CONTEXT_TTL_HOURS` | 168 | intake。末尾行の来ないファイルの文脈を消すまで |
-| `LOCAL_JOBS` | `intake,checks` | LocalRunner。片方だけ動かすとき |
 
 鍵と参照表は、ジョブの定義には入れず、処理役(TaskManager)が起動時にファイルから読む。コンテナでは処理役に同じパスで見せること。
 
@@ -63,7 +61,7 @@ cd pipeline
 
 - チェックポイントは exactly-once。Kafka の読み取り位置は Flink の状態に入り、チェックポイントの完了時に Kafka にも記録する。
 - 書き込みは Kafka のトランザクション(`DeliveryGuarantee.EXACTLY_ONCE`)。チェックポイントが完了したときに確定するので、下流から見える遅れはチェックポイント間隔ぶんある。読む側は `read_committed`(checks もそうしている)。
-- 止めてもチェックポイントは残す(`RETAIN_ON_CANCELLATION`)。LocalRunner は起動時に最も新しいチェックポイントを探して続きから始める。クラスタでは `RESTORE_PATH` か `flink run -s` で渡す。
+- 止めてもチェックポイントは残す(`RETAIN_ON_CANCELLATION`)。再開するチェックポイントは `RESTORE_PATH` か `flink run -s` で渡す。
 - それとは別に、事業者が同じ記録を送り直した場合は、`record_id` / `recharge_id` / ファイル名 / 行番号で再送として捨てる(アラームにしない)。
 
 ## intake の振る舞い
@@ -164,12 +162,9 @@ cd pipeline
 | ID の長さ | 80 文字まで | intake | `record_id` などの形の検証 |
 | 数字の並び | 7桁以上(ID の欄)、10桁以上(自由文) | masking | これ以上の数字だけの値は識別子と見て、通さない / トークンにする |
 
-## Windows で確かめたこと
+## まだ確かめていないこと
 
-- `mvn -q package`: 86件(masking 12、intake 22、checks 48、local 4)のうち 85件成功、1件は Kafka が要るので飛ばした(`GeneratedDataIT.t3`)。checks には、セーブポイントを取って止め、そこから再開して、止めなかったときと同じ結果になることを確かめるテスト(`ChecksRestoreIT`、hashmap)がある。状態の形と入力の uid を変えたので、**これより前のチェックポイントからは checks を再開できない**(状態なしで始めて、先頭から読み直す)。MiniCluster(並列度 2、チェックポイントあり)と Flink のテスト用の枠で、実物の演算子を動かしている。
-- **RocksDB はこの PC では動かなかった**(`librocksdbjni-win64.dll: Can't find dependent libraries`)。テストと LocalRunner は、読めないと分かったら `hashmap` に切り替える。RocksDB での動作は Linux のコンテナで確かめる必要がある(未確認)。
-- Kafka の実物(`.tools/kafka_2.13-4.4.0` を別ポートで一時的に起動)に対して `run-local.sh` を動かし、`op.*` に入れた行が `ra.*` に出て、finding 5件とアラーム 5件がトランザクションで確定すること、平文が出力とログに無いこと、止めて起動し直すとチェックポイントから続き、出力が増えないことを確かめた。
-- 確かめていないこと: クラスタへの jar の投入、RocksDB、処理の途中(トランザクション未確定)で落としたときの復旧、並列度 2 以上での Kafka 実行、大量データでの性能。
+- RocksDB での再開(テストは本番と同じ RocksDB にした。RocksDB の動く Linux で回す)、処理の途中(トランザクション未確定)で落としたときの復旧、並列度 2 以上での Kafka 実行、大量データでの性能。
 
 ## 分かっている限界
 
@@ -189,9 +184,9 @@ cd pipeline
 - ファイルの時刻は `ra.file` に `arrived_at` しか無いので、ファイル系の finding の `event_time` は到着時刻。 そのため、まとめ読みではファイル系のアラーム(`FILE_SEQUENCE_GAP`、`FILE_COUNT_MISMATCH`)が、読んだ時刻の1時間にまとまる(14日分で 49件が 1アラーム)。出来事の時刻で分けるには `ra.file` にファイルの作成時刻が要る(取り決めの変更)。
 - 精算の行より後に利用が届くと、届くたびに訂正の finding が出る。
 - アラームは finding 1件ごとに出し直すので、finding が多い時間帯は `ra.alarm` の書き込みも多い(まとめて出すにはタイマーが要る)。
-- 状態の置き場を変えると(rocksdb ⇔ hashmap)、前のチェックポイントからは再開できない。
+- 状態の形と入力の uid を変えたので、それより前のチェックポイントからは checks を再開できない(状態なしで始めて、先頭から読み直す)。
 
 ## 追記: ログの属性と、生成データでの確認
 
 - ログの属性は、種類の決まった鍵(`msisdn` / `*_msisdn`、`imsi`、`imei`、`cell` / `cell_id`、`account` 系)を最初に鍵の名前でトークンにする。`cell` には `attrs.cell_cluster` を足す。同じ値が本文やほかの属性に書かれていれば同じトークンに置き換え、行ごとの最後の確認(平文が残っていれば行を退ける)にもその値を含める。`file` と `record` はそのまま。取り決めは `docs/contracts.md` 5章 `ra.log`。
-- `local/src/test/.../GeneratedDataIT` は、`data/generated`(simulator の出力、全14日)を intake と checks に MiniCluster で通し、退けた行が無いこと、`seeded_sensitive.json` の平文が出力に無いこと、control ごとの件数が `ground_truth.json` と `eval.label` に合うことを確かめる。件数は `local/target/generated-data-report.txt` に出る。`data/generated` が無ければ飛ばす。
+- `e2e/src/test/.../GeneratedDataIT` は、`data/generated`(simulator の出力、全14日)を intake と checks に MiniCluster で通し、退けた行が無いこと、`seeded_sensitive.json` の平文が出力に無いこと、control ごとの件数が `ground_truth.json` と `eval.label` に合うことを確かめる。件数は `e2e/target/generated-data-report.txt` に出る。`data/generated` が無ければ飛ばす。

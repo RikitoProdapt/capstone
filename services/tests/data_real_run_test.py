@@ -1,7 +1,7 @@
 """実際のデータの ra.* を loader と検知に通し、インシデントの一覧を確かめる。
 
 入力は、Kafka から写し取った ra.* の流れ(`data/runtime/ra_stream.jsonl.gz`。作り方:
-`uv run python -m racopilot.loader.record`)。無ければ、このテストは飛ばす。PostgreSQL と DuckDB は実物。
+`uv run python -m racopilot.loader.record`)。無ければ、このテストは飛ばす。PostgreSQL と ClickHouse は実物。
 
 正解(`data/generated/ground_truth.json`)を読むのは、このテストだけ。検知は読まない。正解からは
 「どのカラムのどの値が原因か」と「どの検査が鳴るはずか」だけを取り、開いているインシデントの一覧と突き合わせる。

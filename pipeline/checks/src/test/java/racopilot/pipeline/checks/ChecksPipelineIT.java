@@ -95,8 +95,7 @@ class ChecksPipelineIT {
         ChecksSettings settings = new ChecksSettings();
         settings.checkpointDir = dir.resolve(name).toString();
         settings.checkpointIntervalMs = 200;
-        // RocksDB を読める環境では RocksDB で、読めない環境(この Windows など)では hashmap で動かす
-        settings.stateBackend = EnvFactory.rocksDbAvailable() ? "rocksdb" : "hashmap";
+        settings.stateBackend = "rocksdb";
         System.out.println("ChecksPipelineIT: state backend = " + settings.stateBackend);
         settings.parallelism = 2;
         org.apache.flink.configuration.Configuration conf = EnvFactory.configuration(settings, name);

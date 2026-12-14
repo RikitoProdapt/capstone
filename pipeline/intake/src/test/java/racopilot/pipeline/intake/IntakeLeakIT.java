@@ -48,7 +48,7 @@ class IntakeLeakIT {
     void noClearValueReachesAnyOutput(@TempDir Path dir) throws Exception {
         IntakeSettings settings = TestData.settings(dir);
         settings.checkpointDir = dir.resolve("chk").toString();
-        settings.stateBackend = "hashmap";
+        settings.stateBackend = "rocksdb";
         settings.parallelism = 2;
 
         List<KafkaMsg> in = new ArrayList<>();

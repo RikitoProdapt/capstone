@@ -1,4 +1,4 @@
-"""分析用の置き場(DuckDB の実物)の試験。"""
+"""分析用の置き場(ClickHouse の実物)の試験。"""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -93,20 +93,6 @@ def test_impact_and_subscriber_views(analytics):
     assert analytics.subscriber_circle("nobody") is None
     summary = analytics.usage_summary(T0, T0 + timedelta(hours=1), ["service"])
     assert [(r["service"], r["count"]) for r in summary] == [("data", 1), ("voice", 1)]
-
-
-def test_open_store_file(tmp_path):
-    from racopilot.analytics import open_store
-
-    path = (tmp_path / "x" / "ra.duckdb").as_posix()
-    store = open_store(f"duckdb:///{path}")
-    store.ensure_schema()
-    store.ensure_schema()
-    assert store.insert("usage", [usage(1, T0)]) == 1
-    store.close()
-    store = open_store(f"duckdb:///{path}")
-    assert store.count("usage") == 1
-    store.close()
 
 
 # --- finding は同じ finding_id の後の値が勝つ。解消済みは数えない ---

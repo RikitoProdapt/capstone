@@ -49,10 +49,6 @@ def current_trace_id() -> str | None:
     return _trace_id.get()
 
 
-def current_span_id() -> str | None:
-    return _span_id.get()
-
-
 def set_trace(trace_id: str, parent_span: str | None = None) -> None:
     _trace_id.set(trace_id)
     _span_id.set(parent_span)

@@ -83,9 +83,6 @@ class Masker:
     def cell_cluster(self, raw: str) -> str:
         return self._cells.get(raw, ("C-000", "CIRCLE00"))[0]
 
-    def cell_circle(self, raw: str) -> str:
-        return self._cells.get(raw, ("C-000", "CIRCLE00"))[1]
-
     def host(self, raw: str) -> str:
         return "NE_" + self.h("ne", raw.lower())
 

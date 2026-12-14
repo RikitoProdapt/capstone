@@ -1,8 +1,9 @@
-"""テストで共有する fixture。実物で確かめる(PostgreSQL は pgserver、分析用の置き場は DuckDB)。
+"""テストで共有する fixture。実物で確かめる(PostgreSQL は pgserver、分析用の置き場は ClickHouse)。
 
 - `pg_dsn`: schema.sql を流した、テストごとに新しいデータベースの DSN。
 - `vault_dsn`: vault.sql を流した、別のデータベースの DSN。
-- `analytics`: 表を作った、テストごとに新しい DuckDB の AnalyticsStore。
+- `analytics`: 表を作った、テストごとに新しいデータベースの ClickHouse の AnalyticsStore。
+  ClickHouse の場所は `TEST_CLICKHOUSE_URL`(例 `clickhouse://default@localhost:8123`)。無ければ、使うテストは飛ばす。
 """
 from __future__ import annotations
 
@@ -59,11 +60,25 @@ def vault_dsn(pg_server):
 
 @pytest.fixture
 def analytics():
+    from urllib.parse import urlparse
+
+    import clickhouse_connect
+
     from racopilot.analytics import open_store
 
-    store = open_store("duckdb:///:memory:")
-    store.ensure_schema()
+    base = os.environ.get("TEST_CLICKHOUSE_URL")
+    if not base:
+        pytest.skip("TEST_CLICKHOUSE_URL が無い(ClickHouse の動く機械で回す)")
+    u = urlparse(base)
+    admin = clickhouse_connect.get_client(host=u.hostname or "localhost", port=u.port or 8123,
+                                          username=u.username or "default", password=u.password or "")
+    name = f"t_ra_{os.getpid()}_{next(_counter)}"
+    admin.command(f"CREATE DATABASE {name}")
+    store = open_store(u._replace(path=f"/{name}").geturl())
     try:
+        store.ensure_schema()
         yield store
     finally:
         store.close()
+        admin.command(f"DROP DATABASE IF EXISTS {name}")
+        admin.close()

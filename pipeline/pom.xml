@@ -14,7 +14,7 @@
     <module>masking</module>
     <module>intake</module>
     <module>checks</module>
-    <module>local</module>
+    <module>e2e</module>
   </modules>
 
   <properties>
