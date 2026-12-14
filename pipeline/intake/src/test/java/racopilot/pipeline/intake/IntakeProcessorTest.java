@@ -200,6 +200,42 @@ class IntakeProcessorTest {
     }
 
     @Test
+    void typedLogAttributesAreMaskedByKeyAndTheirValuesRemovedFromTheMessage() {
+        String base = "2026-12-11T10:00:01Z host=ocs-chg-01.del.opnet.example ip=10.20.1.10 level=WARN comp=charging ";
+        // セル ID は自由文の規則に掛からない。鍵の名前でトークンにし、本文の同じ値も置き換える。
+        JsonNode cell = Json.parseOrNull(p.process(Topics.OP_LOG, "h", null, base
+                + "event=CELL_LOOKUP_MISS cell=MH-MUM-04512 msg=\"cell MH-MUM-04512 not found in site table\"",
+                FileCtxStore.NONE, NOW).get(0).value);
+        assertEquals("CELL_7JQENLK6T53B", cell.get("attrs").get("cell").asText());
+        assertEquals("C-118", cell.get("attrs").get("cell_cluster").asText());
+        assertEquals("cell CELL_7JQENLK6T53B not found in site table", cell.get("message").asText());
+
+        List<OutRecord> r = p.process(Topics.OP_LOG, "h", null, base
+                + "event=BALANCE_QUERY_TIMEOUT msisdn=9820012345 imsi=404200123456789 imei=352099001761481 "
+                + "account_no=PPA7433355577 billing_account=PPA0000000001 elapsed_ms=952 "
+                + "msg=\"balance query for subscriber 9820012345 (PPA7433355577, imei 352099001761481) timed out\"",
+                FileCtxStore.NONE, NOW);
+        assertEquals(Topics.RA_LOG, r.get(0).topic);
+        JsonNode n = Json.parseOrNull(r.get(0).value);
+        JsonNode a = n.get("attrs");
+        assertEquals("98XX-CIRCLE07-SUB_I4LO4P5GFFQE", a.get("msisdn").asText());
+        assertEquals("IMSI_RPLK5R3BBULH", a.get("imsi").asText());
+        assertEquals(TestData.masker().imei("352099001761481"), a.get("imei").asText());
+        assertEquals(TestData.masker().account("PPA7433355577"), a.get("account_no").asText());
+        assertEquals(TestData.masker().account("PPA0000000001"), a.get("billing_account").asText());
+        assertEquals("952", a.get("elapsed_ms").asText());
+        assertEquals("balance query for subscriber 98XX-CIRCLE07-SUB_I4LO4P5GFFQE (" + TestData.masker().account("PPA7433355577")
+                + ", imei " + TestData.masker().imei("352099001761481") + ") timed out", n.get("message").asText());
+        for (String clear : new String[] {"9820012345", "404200123456789", "352099001761481", "PPA7433355577", "PPA0000000001"}) {
+            assertFalse(r.get(0).value.contains(clear), clear);
+        }
+        // 正規化できない msisdn は消す
+        JsonNode bad = Json.parseOrNull(p.process(Topics.OP_LOG, "h", null, base + "event=X msisdn=12345 msg=\"x\"",
+                FileCtxStore.NONE, NOW).get(0).value);
+        assertEquals(Masker.REMOVED, bad.get("attrs").get("msisdn").asText());
+    }
+
+    @Test
     void malformedLogLinesAreRejected() {
         for (String bad : new String[] {"no timestamp host=a.b ip=1.2.3.4",
                 "2026-12-11T10:00:01Z ip=10.12.3.4 level=INFO comp=mediation event=X msg=\"no host\"",

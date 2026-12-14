@@ -131,3 +131,8 @@ cd pipeline
 - 精算の行より後に利用が届くと、届くたびに訂正の finding が出る。
 - アラームは finding 1件ごとに出し直すので、finding が多い時間帯は `ra.alarm` の書き込みも多い(まとめて出すにはタイマーが要る)。
 - 状態の置き場を変えると(rocksdb ⇔ hashmap)、前のチェックポイントからは再開できない。
+
+## 追記: ログの属性と、生成データでの確認
+
+- ログの属性は、種類の決まった鍵(`msisdn` / `*_msisdn`、`imsi`、`imei`、`cell` / `cell_id`、`account` 系)を最初に鍵の名前でトークンにする。`cell` には `attrs.cell_cluster` を足す。同じ値が本文やほかの属性に書かれていれば同じトークンに置き換え、行ごとの最後の確認(平文が残っていれば行を退ける)にもその値を含める。`file` と `record` はそのまま。取り決めは `docs/contracts.md` 5章 `ra.log`。
+- `local/src/test/.../GeneratedDataIT` は、`data/generated`(simulator の出力、全14日)を intake と checks に MiniCluster で通し、退けた行が無いこと、`seeded_sensitive.json` の平文が出力に無いこと、control ごとの件数が `ground_truth.json` と `eval.label` に合うことを確かめる。件数は `local/target/generated-data-report.txt` に出る。`data/generated` が無ければ飛ばす。
