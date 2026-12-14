@@ -1,21 +1,29 @@
-# Azure の VM への指示
+# Azure の操作
 
-VM(`example-rg` / `example-vm`)には、`deploy.sh` から `az vm run-command` で指示を送る。SSH も本人の PC も使わない。
+人のログインも `az` も SSH も使わない。どのセッションからでも、次の道具で操作できる。
 
-## ログイン
+| 道具 | すること |
+|---|---|
+| `deploy/azure/arm.sh <METHOD> <パス> [本文]` | Azure の管理の窓口(ARM)を呼ぶ。`arm.sh token` でトークンだけを出す |
+| `deploy/azure/run.sh [台本]` | VM(`example-rg` / `example-vm`)の上で台本を root で流し、出力を返す(run-command) |
+| `deploy/azure/deploy.sh [コミット] [部品 …]` | push 済みのコミットを VM に載せて作り直す |
 
-クラウドのセッションは毎回新しいコンテナで始まるので、人のログインは残らない。人の代わりに、
-サービスプリンシパル `example-vm-deployer`(`example-rg` の共同作成者)で入る。
-`deploy.sh` は、ログインしていなければ次の環境変数で入る。
+## 入り方
 
-| 変数 | 中身 | 置き場 |
-|---|---|---|
-| `AZURE_TENANT_ID` | テナントの ID | クラウドの環境の変数(秘密ではない) |
-| `AZURE_SUBSCRIPTION_ID` | サブスクリプションの ID | クラウドの環境の変数(秘密ではない) |
-| `AZURE_CLIENT_ID` | `example-vm-deployer` のアプリの ID | クラウドの環境の変数(秘密ではない) |
-| `AZURE_CLIENT_SECRET` | `example-vm-deployer` のクライアントシークレット | クラウドの環境の変数。本人が Azure のポータルで作って入れる。チャットには書かない |
+- 入るのはサービスプリンシパル `example-vm-deployer`(アプリの ID `00000000-0000-0000-0000-000000000000`、
+  `example-rg` の共同作成者)。
+- その ID とクライアントシークレットは、クラウドの環境(`capstone-v2`)のネットワークの秘密として、
+  `login.microsoftonline.com` に Basic 認証で保存してある。通信の段階でヘッダーとして付くので、
+  セッションの中には秘密が無い。`arm.sh` はアプリの ID もシークレットも送らずにトークンを取る
+  (Microsoft のトークンの窓口は `client_secret_basic` を受け付ける)。
+- `az login --service-principal` は使えない。`az` はシークレットを本文で送り、ヘッダーより本文が優先されるため。
+- 別の環境から使うときは、その環境にも同じネットワークの秘密を入れる。
 
-`az` は、クラウドの環境の準備の台本で `/usr/local/bin/az` に入る(`uv tool install --prerelease=allow --python 3.12 "azure-cli>=2.70"`)。
+## シークレットの期限
+
+`cloud-env` は 2027-12-14 に切れる。切れたら、サブスクリプションの管理者が新しいシークレットを作り
+(Azure のポータルの「アプリの登録 → example-vm-deployer → 証明書とシークレット」)、
+クラウドの環境の設定のネットワークの秘密(`login.microsoftonline.com`、ユーザー名 = アプリの ID、パスワード = シークレット)を入れ直す。
 
 ## 作り方(サブスクリプションの管理者が az login して一度だけ流した)
 
@@ -24,7 +32,5 @@ SUB=$(az account show --query id -o tsv)
 APP=$(az ad app create --display-name example-vm-deployer --query appId -o tsv)
 az ad sp create --id "$APP"
 az role assignment create --assignee "$APP" --role Contributor --scope "/subscriptions/$SUB/resourceGroups/example-rg"
+az ad app credential reset --id "$APP" --append --display-name cloud-env --years 1   # 出た値をネットワークの秘密に入れる
 ```
-
-クライアントシークレットは、Azure のポータルの「アプリの登録 → example-vm-deployer → 証明書とシークレット」で作り、
-値をクラウドの環境の変数 `AZURE_CLIENT_SECRET` に入れる。期限が来たら作り直して入れ直す。

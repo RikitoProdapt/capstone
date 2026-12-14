@@ -17,6 +17,11 @@ CLAUDE.md は、本人の承認なしに書き換えない。変える前に、�
 ## 並行して作業するとき
 - コンテナの中で枝を切って作業する。枝は push しない。終わったら `main` に取り込んで push する(push の前に `git pull --rebase origin main`)。`main` を force push しない。
 
+## Azure
+- Azure は `deploy/azure/` の道具で操作する。ARM を呼ぶのは `arm.sh`、VM(`example-rg` / `example-vm`)で台本を流すのは `run.sh`、push 済みのコミットを載せるのは `deploy.sh`。人のログイン、`az`、SSH、本人の PC は使わない。
+- 入り方はサービスプリンシパル `example-vm-deployer`(`example-rg` の共同作成者)。秘密はクラウドの環境のネットワークの秘密にあり、セッションの中には無い。詳しくは `deploy/azure/README.md`。
+- VM のデータ(置き場・Kafka・PostgreSQL)を空にするのは、本人の許可を得てから。
+
 ## 資料
 - `references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`:課題文の英語原文。
 - `references/instructor-notes.md`:2026-12-11 の講師説明。生の字幕と照合済み。
