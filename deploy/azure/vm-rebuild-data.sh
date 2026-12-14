@@ -5,9 +5,10 @@
 #
 # **置き場・Kafka・PostgreSQL のデータを消す。本人の許可を得てから流す(CLAUDE.md)。**
 #
-# 1. compose の部品を全部止め、volume を消す(Kafka、PostgreSQL、vault の PostgreSQL、ClickHouse、keeper、Qdrant、
-#    Flink のチェックポイント、OCS)。data/runtime(送り手の状態、inbox、collector の控え)も消す。鍵(.secrets)と公開
-#    データ(data/raw、data/derived)は残す。
+# 1. compose の部品を全部止め、データの volume を消す(Kafka、PostgreSQL、vault の PostgreSQL、ClickHouse、keeper、
+#    Qdrant、Flink のチェックポイント、OCS)。data/runtime(送り手の状態、inbox、collector の控え、SFTP の鍵)も消す。
+#    鍵(.secrets)、公開データ(data/raw、data/derived)、HTTPS の証明書(volume caddy)は残す。
+#    送り手を別の VM に置いていたら、その送り手は先に止めておく(sender-vm.sh stop)。作り直したあと connect し直す。
 # 2. 過去の14日を作り直す(opsim.generate。送り手と同じ仕組み・同じ量。PEAK_RATE(既定 50)、加入者の総数
 #    SUBSCRIBERS(既定 型の人数)、装置の台数 REPLICAS(既定 1。送り手のプロセスの数はこれを割り切る)、
 #    1ファイルの記録の上限 FILE_RECORDS(既定 200))。
@@ -16,6 +17,8 @@
 set -euo pipefail
 cd ~/capstone-v2
 C="docker compose -f deploy/compose.yaml"
+export PUBLIC_HOST=app.example.com   # vm-deploy.sh と同じ
+DATA_VOLUMES="kafka pg vault_pg clickhouse keeper qdrant ckpt_intake ckpt_checks ocs"
 PEAK_RATE=${PEAK_RATE:-50}
 SUBSCRIBERS=${SUBSCRIBERS:-0}
 REPLICAS=${REPLICAS:-1}
@@ -24,7 +27,9 @@ EMIT_SPEED=${EMIT_SPEED:-600}
 say() { echo "$(date -u +%H:%M:%S) $*"; }
 
 say "1. 止めて、空にする"
-$C --profile live --profile jobs --profile sender down -v --remove-orphans
+$C --profile live --profile jobs --profile sender --profile public down --remove-orphans
+P=$($C config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+for v in $DATA_VOLUMES; do docker volume rm -f "${P}_$v" >/dev/null; done
 # data/runtime の中はコンテナ(root)が書いたものがあり、vmuser では消せない。コンテナの中で消す
 $C --profile jobs run --rm --no-deps -v "$PWD/data:/data" emit sh -c 'rm -rf /data/runtime/*'
 mkdir -p data/runtime/live data/runtime/inbox data/runtime/collected
@@ -37,7 +42,7 @@ $C --profile jobs run --rm --no-deps -u "$(id -u):$(id -g)" -v "$PWD/data:/data"
 python3 -c 'import json; m=json.load(open("data/generated/manifest.json")); print(m["counts"])'
 
 say "3. 起こして、seed → docintake → emit"
-$C up -d   # seed と docintake は、PostgreSQL と Kafka のトピックが用意できるのを待ってから動く(depends_on)
+$C --profile public up -d   # seed と docintake は、PostgreSQL と Kafka のトピックが用意できるのを待ってから動く(depends_on)
 $C --profile jobs run --rm seed
 $C --profile jobs run --rm docintake
 $C --profile jobs run --rm emit python -m opsim.emit --bootstrap kafka:9092 --data /generated --inbox /inbox --speed "$EMIT_SPEED"
