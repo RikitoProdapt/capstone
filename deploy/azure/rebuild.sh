@@ -60,7 +60,8 @@ for v in kafka pg vault_pg clickhouse keeper qdrant ckpt_intake ckpt_checks ocs;
 # コンテナ(root)が書いた物があるので、コンテナの中で消す。SFTP の鍵(data/runtime/sftp)は残す
 $C run --rm --no-deps -v "$PWD/data:/data" --entrypoint sh ocs -c \
   'find /data/runtime -mindepth 1 -maxdepth 1 ! -name sftp -exec rm -rf {} +; rm -rf /data/generated/* /data/landing/*'
-mkdir -p data/runtime/live data/runtime/inbox data/runtime/rejected data/generated data/landing
+# 付ける場所は先に vmuser で作る(無いと Docker が root で作り、SFTP の受け口から書けない)
+mkdir -p data/runtime/live data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
 $C --profile public --profile sender up -d >/dev/null 2>&1
 $C ps --format '{{.Service}}\t{{.Status}}' | sort
 SH
