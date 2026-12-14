@@ -82,8 +82,24 @@ class AnalyticsStore(ABC):
 
     # --- 影響 ---
     @abstractmethod
-    def impact(self, scopes: Iterable[Scope]) -> Row:
-        """{subscribers, amount_over, amount_under, findings, by_circle: [{circle, subscribers, amount_over, amount_under}]}"""
+    def impact(self, scopes: Iterable[Scope], *, records_only: bool = False) -> Row:
+        """{subscribers, amount_over, amount_under, findings, by_circle: [{circle, subscribers, amount_over, amount_under}]}
+
+        `records_only`: 記録1件ずつを指す finding だけを数える(精算の行のように、記録をまとめて指す finding を除く)。
+        """
+
+    def line_findings(self, scopes: Iterable[Scope]) -> list[Row]:
+        """記録をまとめて指す finding(精算の行)。[{ref_id, partner_id, service, rating_group, day, delta, detail}]"""
+        return []
+
+    def record_sums(self, scopes: Iterable[Scope]) -> list[Row]:
+        """記録1件ずつを指す finding の金額を、精算の行と同じ切り口で足したもの。
+        [{partner_id, service, rating_group, day, amount_over, amount_under, findings}]"""
+        return []
+
+    def first_arrival(self, scopes: Iterable[Scope]) -> datetime | None:
+        """finding が指す記録(利用記録、チャージ、精算の行、ファイル)のうち、最も早く届いたものの `arrived_at`。"""
+        return None
 
     @abstractmethod
     def affected_subscribers(self, scopes: Iterable[Scope]) -> list[Row]:

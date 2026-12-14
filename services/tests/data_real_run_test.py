@@ -122,9 +122,41 @@ def test_real_stream_gives_one_open_incident_per_cause(analytics, pg_dsn, capsys
     by_id = {i["gt_incident_id"]: i["root_cause_class"] for i in truth["incidents"]}
     assert top == {name: by_id[name.split("/")[0]] for name in matched}
 
-    # 影響額: 確定側の所見から測った額は、正解の額と合う(取り漏れの見積もりは別。下に出すだけ)
+    # 影響額: 確定側の所見から測った額は、正解の額と合う
+    by_gt = {i["gt_incident_id"]: i for i in truth["incidents"]}
     tariff = matched["INC-GT-1"]["impact"]
-    assert tariff["amount_over"] == pytest.approx(truth["incidents"][0]["expected_over_amount"], rel=0.02)
+    assert tariff["amount_over"] == pytest.approx(by_gt["INC-GT-1"]["expected_over_amount"], abs=0.01)
+    # 相手先: 未課金の記録(1件ずつの finding)と精算の行は同じお金。1回だけ数える。
+    # 届いた記録の分は「数えた額」、届いていない記録の分(行の残り)は「見積もり」として分けて出る
+    partner, gt4 = matched["INC-GT-4"]["impact"], by_gt["INC-GT-4"]
+    assert partner["measured"]["amount_under"] == pytest.approx(gt4["detail"]["unrated_amount"], abs=0.01)
+    assert partner["estimated"] is True and partner["estimate"]["lines"]["amount_under"] == pytest.approx(
+        gt4["detail"]["missing_amount"], abs=0.01)
+    assert partner["estimate"]["lines"]["missing_records"] == gt4["absent_record_count"]
+    assert partner["amount_under"] == pytest.approx(gt4["expected_under_amount"], abs=0.01)
+    assert partner["measured"]["findings"] == gt4["expected_controls"]["UNRATED_USAGE"]
+    # 中継の取り漏れ: 記録が無いので全部が見積もり(数えた額は 0)。額は下に出すだけ(区切りの端は入らない)
+    mediation = matched["INC-GT-2"]["impact"]
+    assert mediation["estimated"] is True and mediation["measured"]["amount_under"] == 0
+    # 不正: 所見のある加入者は、zero-rating が付かないタリフの 5 人(付くタリフの 3 人は、無料が正しいので所見にならない)
+    fraud_detail = by_gt["INC-GT-5"]["detail"]
+    assert matched["INC-GT-5"]["impact"]["measured"]["subscribers"] == len(fraud_detail["msisdns_on_non_zero_rated_tariff"])
+
+    # たまった分を1回で取り込んだ: 検知は追いついてから1回。作っては消したインシデントは無い
+    assert detection.runs == 1 and set(by_status) == {"open"}
+    # 検知までの時間に使う2つの時刻: 最も早く届いた記録 → 最初のアラームを検知した時刻
+    for name, inc in matched.items():
+        assert inc["first_arrival_at"] is not None and inc["first_arrival_at"] <= inc["opened_at"], name
+    # 根拠: 本当の件数(alarm_count)と見本の ID(5件まで)を分けて持つ。数は指数表記にしない
+    for inc in incidents:
+        for cause in inc["causes"]:
+            for item in cause["evidence"]:
+                assert len(item["alarm_ids"]) == min(5, item["alarm_count"]) and "e+" not in item["text"]
+    assert max(i["alarm_count"] for c in matched["INC-GT-4"]["causes"] for i in c["evidence"]) == 273
+    # 順位表: share は同じカラムの中の割合(0〜1)
+    with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
+        shares = conn.execute("SELECT min(share) AS low, max(share) AS high FROM ranking_entry").fetchone()
+    assert 0 <= shares["low"] and shares["high"] <= 1
 
     # 正解に無い、開いているインシデント
     others = [i for i in incidents if i["incident_id"] not in explained]

@@ -121,6 +121,12 @@ CREATE TABLE IF NOT EXISTS incident (
 ALTER TABLE incident DROP CONSTRAINT IF EXISTS incident_status_check;
 ALTER TABLE incident ADD CONSTRAINT incident_status_check
     CHECK (status IN ('open','confirmed','mitigated','closed','merged','cleared'));
+-- first_arrival_at: インシデントの finding が指す記録のうち、最も早く届いたものの arrived_at。
+--   検知までの時間 = opened_at(最初のアラームを検知した時刻)− first_arrival_at。記録を指さないアラームだけなら NULL。
+-- last_open: 開いているアラームが無くなる直前の姿 {title, alarm_count, impact, causes, cleared_at}。
+--   無くなった後の title / impact / causes は「開いているアラームなし」を表す値に書き換える。
+ALTER TABLE incident ADD COLUMN IF NOT EXISTS first_arrival_at timestamptz;
+ALTER TABLE incident ADD COLUMN IF NOT EXISTS last_open jsonb;
 
 CREATE TABLE IF NOT EXISTS adjustment (
     adjustment_id    uuid PRIMARY KEY,
@@ -201,6 +207,15 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS audit_log_no_update ON audit_log;
 CREATE TRIGGER audit_log_no_update BEFORE UPDATE OR DELETE ON audit_log
     FOR EACH ROW EXECUTE FUNCTION audit_log_immutable();
+-- TRUNCATE は行ごとのトリガーを通らない。文ごとのトリガーで止める
+DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log;
+CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log
+    FOR EACH STATEMENT EXECUTE FUNCTION audit_log_immutable();
+
+-- 是正の状態に failed(OCS が断り、何も実行されなかった)を足す。既にある置き場にも効かせる
+ALTER TABLE adjustment DROP CONSTRAINT IF EXISTS adjustment_status_check;
+ALTER TABLE adjustment ADD CONSTRAINT adjustment_status_check
+    CHECK (status IN ('proposed','approved','rejected','executed','reconciled','reversed','failed'));
 
 CREATE TABLE IF NOT EXISTS idempotency_key (
     key          text NOT NULL,

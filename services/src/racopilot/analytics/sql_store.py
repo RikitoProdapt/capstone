@@ -388,8 +388,51 @@ class SqlAnalyticsStore(AnalyticsStore):
                "sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS amount_over, "
                "sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings")
 
-    def impact(self, scopes: Iterable[Scope]) -> Row:
+    # 記録をまとめて指す finding(精算の行)。同じお金を、記録1件ずつの finding が別の側から指していることがある
+    _LINE = "coalesce(ref_type, '') = 'settlement'"
+
+    def line_findings(self, scopes: Iterable[Scope]) -> list[Row]:
         where, params = self._scope_sql(scopes)
+        if not where:
+            return []
+        rows = self._run(
+            f"SELECT ref_id, coalesce(partner_id, '') AS partner_id, coalesce(service, '') AS service, "
+            f"coalesce(rating_group, '') AS rating_group, CAST(event_time AS DATE) AS day, delta, detail "
+            f"FROM {self._table('finding')} WHERE {where} AND {self._LINE} ORDER BY ref_id", params)
+        return [{**r, "day": str(r["day"])[:10], "delta": _num(r["delta"])} for r in rows]
+
+    def record_sums(self, scopes: Iterable[Scope]) -> list[Row]:
+        where, params = self._scope_sql(scopes)
+        if not where:
+            return []
+        rows = self._run(
+            f"SELECT coalesce(partner_id, '') AS partner_id, coalesce(service, '') AS service, "
+            f"coalesce(rating_group, '') AS rating_group, CAST(event_time AS DATE) AS day, "
+            f"sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS amount_over, "
+            f"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings "
+            f"FROM {self._table('finding')} WHERE {where} AND NOT ({self._LINE}) "
+            f"GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4", params)
+        return [{**r, "day": str(r["day"])[:10], "amount_over": round(_num(r["amount_over"]), 2),
+                 "amount_under": round(_num(r["amount_under"]), 2), "findings": int(r["findings"])} for r in rows]
+
+    def first_arrival(self, scopes: Iterable[Scope]) -> datetime | None:
+        where, params = self._scope_sql(scopes)
+        if not where:
+            return None
+        found = f"(SELECT ref_type, ref_id, source_file FROM {self._table('finding')} WHERE {where}) f"
+        joins = (("usage", "usage", "t.record_id = f.ref_id"), ("recharge", "recharge", "t.recharge_id = f.ref_id"),
+                 ("settlement", "settlement_line", "t.source_file = f.source_file"),
+                 ("file", "file_event", "t.source_file = f.source_file"))
+        sql = " UNION ALL ".join(
+            f"SELECT min(t.arrived_at) AS first_at FROM {found} JOIN {self._table(table)} t ON {on} "
+            f"WHERE f.ref_type = '{ref_type}'" for ref_type, table, on in joins)
+        rows = self._run(f"SELECT min(first_at) AS first_at FROM ({sql}) x", list(params) * len(joins))
+        return rows[0]["first_at"] if rows and rows[0]["first_at"] is not None else None
+
+    def impact(self, scopes: Iterable[Scope], *, records_only: bool = False) -> Row:
+        where, params = self._scope_sql(scopes)
+        if where and records_only:
+            where = f"{where} AND NOT ({self._LINE})"
         empty = {"subscribers": 0, "amount_over": 0.0, "amount_under": 0.0, "findings": 0, "by_circle": []}
         if not where:
             return empty

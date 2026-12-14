@@ -67,7 +67,7 @@ from psycopg.types.json import Jsonb
 
 from ..analytics import SLICE_COLUMNS, AnalyticsStore
 from .causes import rank_causes
-from .impact import BUCKET, incident_impact
+from .impact import BUCKET, EMPTY_IMPACT, incident_impact, scopes_of
 from .pgutil import aware, pg_conn, rows, utc_now
 
 log = logging.getLogger(__name__)
@@ -342,6 +342,11 @@ def _background(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any]]) 
     return Background(cells, alarms)
 
 
+def _cleared_title(signature: Sequence[dict[str, Any]]) -> str:
+    place = "、".join(f"{p['column']}={p['value']}" for p in signature) or "場所の共通点なし"
+    return f"{place}: 開いているアラームなし(解消)"
+
+
 def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None = None) -> list[str]:
     """アラームをインシデントにまとめ直し、原因の順位と影響を書く。触ったインシデントの ID を返す。"""
     now = now or utc_now()
@@ -387,6 +392,8 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
             impact = incident_impact(store, members)
             opened = min(aware(a["first_detected_at"]) for a in members)
             first_alarm = min(aware(a.get("first_event_time") or a["bucket_start"]) for a in members)
+            arrival = store.first_arrival(scopes_of(members)) if store is not None else None
+            arrival = aware(arrival) if arrival is not None else None
             previous = live.get(incident_id)
             fresh = (signature_json, len(members), causes, impact)
             if previous is not None and previous["status"] != "cleared" and fresh == (
@@ -394,15 +401,16 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
                 continue
             conn.execute(
                 "INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at, "
-                "alarm_count, causes, impact) VALUES (%s, 'open', %s, %s, %s, %s, %s, %s, %s, %s) "
+                "alarm_count, causes, impact, first_arrival_at) VALUES (%s, 'open', %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (incident_id) DO UPDATE SET signature = EXCLUDED.signature, title = EXCLUDED.title, "
                 "status = CASE WHEN incident.status = 'cleared' THEN 'open' ELSE incident.status END, "
                 "opened_at = LEAST(incident.opened_at, EXCLUDED.opened_at), "
                 "first_alarm_at = LEAST(incident.first_alarm_at, EXCLUDED.first_alarm_at), "
+                "first_arrival_at = LEAST(incident.first_arrival_at, EXCLUDED.first_arrival_at), "
                 "updated_at = EXCLUDED.updated_at, alarm_count = EXCLUDED.alarm_count, causes = EXCLUDED.causes, "
                 "impact = EXCLUDED.impact",
                 (incident_id, Jsonb(signature_json), _title(signature, members), opened, first_alarm, now,
-                 len(members), Jsonb(causes), Jsonb(impact)))
+                 len(members), Jsonb(causes), Jsonb(impact), arrival))
             touched.append(incident_id)
         if moves:
             with conn.cursor() as cur:
@@ -420,12 +428,17 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
                 else:       # 分析担当が確認済みのものは状態を変えない。行き先だけ記す
                     conn.execute("UPDATE incident SET merged_into = %s, alarm_count = 0, updated_at = %s "
                                  "WHERE incident_id = %s", (into, now, incident_id))
-            elif row["status"] == "open":       # アラームが全部消えた
-                conn.execute("UPDATE incident SET status = 'cleared', alarm_count = 0, updated_at = %s "
-                             "WHERE incident_id = %s", (now, incident_id))
-            elif row["alarm_count"]:            # 確認済み・対処済みは状態を変えず、件数だけ合わせる
-                conn.execute("UPDATE incident SET alarm_count = 0, updated_at = %s WHERE incident_id = %s",
-                             (now, incident_id))
+            elif row["status"] == "open" or row["alarm_count"]:
+                # アラームが全部消えた。いまの題・影響・原因は「開いているアラームなし」に書き換え、消える前の姿は
+                # `last_open` に残す(消えたアラームを、いま起きていることのように見せない)。
+                # 確認済み・対処済みは状態を変えない(人が付けた状態。題と影響は同じように書き換える)
+                last_open = {"title": row["title"], "alarm_count": row["alarm_count"], "impact": row["impact"],
+                             "causes": row["causes"], "cleared_at": now.isoformat()}
+                conn.execute(
+                    "UPDATE incident SET status = CASE WHEN status = 'open' THEN 'cleared' ELSE status END, "
+                    "alarm_count = 0, title = %s, impact = %s, causes = '[]', last_open = %s, updated_at = %s "
+                    "WHERE incident_id = %s",
+                    (_cleared_title(row["signature"]), Jsonb(EMPTY_IMPACT), Jsonb(last_open), now, incident_id))
             else:
                 continue
             touched.append(incident_id)

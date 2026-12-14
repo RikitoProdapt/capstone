@@ -354,13 +354,22 @@ def test_incident_follows_its_open_alarms(analytics, pg):
     touched = send(analytics, pg, restate(alarms[:4], "cleared", 2))
     (inc,) = incidents(pg)
     assert touched == [incident_id] and (inc["status"], inc["alarm_count"]) == ("cleared", 0)
-    assert inc["signature"][0] == {"column": "tariff_id", "value": "T7"} and inc["impact"]["findings"] == 20
+    # いまの題・影響・原因は、消えたアラームをいまのことのように見せない。消える前の姿は last_open に残る
+    assert inc["signature"][0] == {"column": "tariff_id", "value": "T7"}
+    assert "開いているアラームなし" in inc["title"] and "アラーム 4 件" not in inc["title"]
+    assert inc["impact"]["findings"] == 0 and inc["impact"]["amount_over"] == 0 and inc["causes"] == []
+    last = inc["last_open"]
+    assert "アラーム 4 件" in last["title"] and last["alarm_count"] == 4 and last["impact"]["findings"] == 20
+    assert last["causes"][0]["cause"] == "tariff"
     assert on_alarms_changed(analytics, pg, now=WALL) == []                      # もう一度まとめても変わらない
 
     # 同じアラームがまた開く: 同じ ID で open に戻る
     send(analytics, pg, restate(alarms[:6], "open", 3))
     (inc,) = incidents(pg)
     assert (inc["incident_id"], inc["status"], inc["alarm_count"]) == (incident_id, "open", 6)
+    assert "アラーム 6 件" in inc["title"] and inc["impact"]["findings"] == 30 and inc["causes"]
+    evidence = inc["causes"][0]["evidence"][0]                                  # 根拠: 本当の件数と、見本の ID(5件まで)
+    assert evidence["alarm_count"] == 6 and len(evidence["alarm_ids"]) == 5
 
     # 分析担当が確認済みのものは、アラームが全部消えても状態を変えない(件数だけ 0)
     with psycopg.connect(pg) as conn:
@@ -439,3 +448,38 @@ def test_surprise_measure():
     assert background.within([("ne_token", "NE_1")], [("service", "data")])
     assert not background.within([("ne_token", "NE_2")], [("service", "data")])
     assert group_alarms([], background) == []
+
+
+def test_settlement_line_and_its_records_count_the_money_once():
+    """精算の行と、その行に入る記録1件ずつの finding は同じお金。行からは、記録で説明がつかない残りだけを足す。"""
+    from racopilot.detector.impact import lines_of
+
+    lines = [dict(ref_id="P1|2026-12-11|roaming|roam-data", partner_id="P1", service="roaming",
+                  rating_group="roam-data", day="2026-12-11", delta=-1511.0,
+                  detail='{"partner_count": "57", "our_count": "47"}'),
+             dict(ref_id="P1|2026-12-11|roaming|roam-sms", partner_id="P1", service="roaming",
+                  rating_group="roam-sms", day="2026-12-11", delta=-37.5, detail={"partner_count": 14, "our_count": 14}),
+             dict(ref_id="P1|2026-12-12|roaming|roam-data", partner_id="P1", service="roaming",
+                  rating_group="roam-data", day="2026-12-12", delta=-100.0, detail=None)]
+    sums = [dict(partner_id="P1", service="roaming", rating_group="roam-data", day="2026-12-11",
+                 amount_over=0.0, amount_under=1181.0, findings=47),
+            dict(partner_id="P1", service="roaming", rating_group="roam-sms", day="2026-12-11",
+                 amount_over=0.0, amount_under=40.0, findings=14)]          # 記録のほうが多くても、引くのは行の額まで
+    out = lines_of(lines, sums)
+    assert out["amount_under"] == 430.0 and out["amount_over"] == 0.0 and out["missing_records"] == 10
+    assert [(x["explained_by_records"], x["unexplained"]) for x in out["lines"]] == [
+        (1181.0, 330.0), (37.5, 0.0), (0.0, 100.0)]
+
+
+def test_first_arrival_is_the_earliest_record_behind_the_findings(analytics, pg):
+    alarms, findings = tariff_case()
+    analytics.insert("usage", [dict(
+        record_id=f["ref_id"], sub_token=f["sub_token"], imsi_token="IMSI_X", imei_token="IMEI_X", unit="KB",
+        start_time=f["event_time"], quantity=1, cell_token="CELL_X", rated_amount=1.0, source_file="USG_x.csv",
+        file_seq=1, line_no=i, arrived_at=H10 + timedelta(minutes=2, seconds=i), service="data", rating_group="default", tariff_id="T7", ne_token="NE_1",
+        circle="CIRCLE01", cell_cluster="C-1", partner_id=None, format="csv") for i, f in enumerate(findings)])
+    send(analytics, pg, alarms, findings)
+    (inc,) = incidents(pg)
+    assert inc["first_arrival_at"] == H10 + timedelta(minutes=2)                 # 最も早く届いた記録
+    assert timedelta(0) < inc["opened_at"] - inc["first_arrival_at"] < timedelta(minutes=10)  # 検知までの時間
+

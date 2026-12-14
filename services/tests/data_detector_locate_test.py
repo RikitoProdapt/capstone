@@ -58,6 +58,12 @@ def test_locates_element_and_service_but_not_tariff(loaded, pg_dsn):
     assert not ne["NE_A"]["out_of_range"] and abs(ne["NE_A"]["share"]) < 0.02
     tariffs = ranking(pg_dsn, "count", "tariff_id")
     assert {round(r["share"], 2) for r in tariffs.values()} == {0.33}          # タリフには均等に効いている
+    # share は、同じカラムの中での差の絶対値の割合。どのカラムでも 0〜1 で、足すと 1(増減が打ち消し合っても超えない)
+    with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
+        sums = conn.execute("SELECT measure, column_name, sum(share) AS total, min(share) AS low, max(share) AS high, "
+                            "sum(abs(diff)) AS moved FROM ranking_entry GROUP BY 1, 2").fetchall()
+    assert sums and all(0 <= r["low"] and r["high"] <= 1 for r in sums)
+    assert all(r["total"] == pytest.approx(1.0) for r in sums if r["moved"] and r["measure"] != "lag")
     assert ranking(pg_dsn, "lag", "ne_token")["NE_B"]["now"] == 30
 
     # 場所の特定: 装置とサービスまで。タリフと cell_cluster には絞らない

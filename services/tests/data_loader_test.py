@@ -163,9 +163,8 @@ def test_detection_is_called_once_for_a_backlog_and_gets_the_touched_hours(analy
     detection.run()
     assert calls == [("usage", ["2026-12-09T07:00:00+00:00", "2026-12-10T10:00:00+00:00"]), ("alarms",)]
     assert detection.runs == 1 and detection.due(caught_up=True) is False
-    # 取り込みに使った時間が前の検知の時間を超えたら、たまっていても1回呼ぶ(検知が取り込みの半分を超えて食わない)
+    # 取り込みにどれだけ時間を使っても、たまっている間は呼ばない(途中の姿でインシデントを作っては消さない)
     third = apply_batch([Message("ra.usage", usage(4))], analytics, pg_dsn)
-    detection.last_seconds = 2.0
-    detection.note(third, ingest_seconds=2.5)
-    assert detection.due(caught_up=False) is True
+    detection.note(third, ingest_seconds=60.0)
+    assert detection.due(caught_up=False) is False and detection.due(caught_up=True) is True
 

@@ -226,7 +226,7 @@ class Table:
         np = self._slicer._np
         if measure == "lag":
             count = self._mats["count"]
-            mat = np.divide(self._mats["lag_sum"], count, out=np.zeros_like(count), where=count != 0)
+            mat = np.divide(self._mats["lag_sum"], count, out=np.zeros(count.shape, dtype=float), where=count != 0)
         else:
             mat = self._mats[measure]
         if mat.shape[1] < 3:
@@ -581,9 +581,11 @@ def _diff(value: SliceValue) -> float:
 
 
 def compute_ranking(slicer: Slicer, columns: Sequence[str] = SLICE_COLUMNS) -> list[dict[str, Any]]:
-    """順位表の行。差 = いま − ふだんの中央値、share = 全体の差に占める割合。線は引かない(全部出す)。
+    """順位表の行。差 = いま − ふだんの中央値。線は引かない(全部出す)。並べるのは読む側(差の絶対値の大きい順)。
 
-    遅れは平均なので、share は「遅れの合計」の差で出す(その値が全体の遅れの増減のどれだけを占めるか)。
+    share = その値の差の絶対値 ÷ 同じカラムの値の差の絶対値の合計(0〜1。同じカラムの中で足すと 1)。
+    増えた値と減った値が打ち消し合って全体の差が小さいときも、割合が 100% を超えない。向きは diff の符号で見る。
+    遅れは平均なので、share は「遅れの合計」の差で出す(その値が遅れの増減のどれだけを占めるか)。
     """
     total = slicer.total(())
     if not total["count"].history:
@@ -591,16 +593,27 @@ def compute_ranking(slicer: Slicer, columns: Sequence[str] = SLICE_COLUMNS) -> l
     out = []
     for measure in MEASURES:
         share_measure = "lag_sum" if measure == "lag" else measure
-        total_diff = _diff(total[share_measure])
         for column in columns:
             by_measure = slicer.values(column, ())
+            moved = sum(abs(_diff(s)) for s in by_measure[share_measure].values())
             for value, series in by_measure[measure].items():
                 usual, low, high = _stats(series)
-                share = _diff(by_measure[share_measure][value]) / total_diff if total_diff else 0.0
+                share = abs(_diff(by_measure[share_measure][value])) / moved if moved else 0.0
                 out.append({"measure": measure, "column_name": column, "value": value, "now": series.now,
                             "usual_median": usual, "usual_min": low, "usual_max": high, "diff": series.now - usual,
                             "share": share, "out_of_range": not in_range(series.now, series.history)})
     return out
+
+
+def _share_of(slicer: Slicer, path: Path, measure: str, here: dict[str, SliceValue],
+              moved: dict[str, float]) -> float:
+    """特定した場所の差が、その場所の最初のカラムの値の差の絶対値の合計に占める割合(0〜1)。全体なら 1。"""
+    if not path:
+        return 1.0
+    column = path[0][0]
+    if column not in moved:
+        moved[column] = sum(abs(_diff(s)) for s in slicer.values(column, ())[measure].values())
+    return min(1.0, abs(_diff(here[measure])) / moved[column]) if moved[column] else 0.0
 
 
 def locate_all(slicer: Slicer, columns: Sequence[str] = SLICE_COLUMNS,
@@ -609,7 +622,7 @@ def locate_all(slicer: Slicer, columns: Sequence[str] = SLICE_COLUMNS,
     found = []
     for measure in MEASURES:
         share_measure = "lag_sum" if measure == "lag" else measure
-        top_diff = _diff(top[share_measure])
+        moved: dict[str, float] = {}
         for path in locate(measure, slicer, columns, (carried or {}).get(measure, ())):
             here = slicer.total(path)
             series = here[measure]
@@ -618,7 +631,7 @@ def locate_all(slicer: Slicer, columns: Sequence[str] = SLICE_COLUMNS,
             usual, low, high = _stats(series)
             found.append(Located(
                 measure=measure, path=path, now=series.now, usual_median=usual, usual_min=low, usual_max=high,
-                share=_diff(here[share_measure]) / top_diff if top_diff else 0.0,
+                share=_share_of(slicer, path, share_measure, here, moved),
                 missing_records=max(0.0, -_diff(here["count"])), missing_amount=max(0.0, -_diff(here["amount"])),
                 # 加入者数は置き場に問い合わせるので、記録が減っている場所だけ数える
                 missing_subscribers=(max(0.0, -_diff(slicer.subscribers(path)))
@@ -659,6 +672,14 @@ def open_before(conn: Any, window_end: datetime, window_hours: float = WINDOW_HO
             int(a["degree"].get("observations") or 1)
             for a in rows(conn, "SELECT degree FROM alarm WHERE control = %s AND side = 'degree' AND status = 'open' "
                                 "AND bucket_start = %s", (CONTROL, previous))}
+
+
+def open_after(conn: Any, window_end: datetime, window_hours: float = WINDOW_HOURS) -> set[tuple[str, Path]]:
+    """次の区切りで開いている程度側のアラームの (測りもの, 場所)。"""
+    following = bucket_of(window_end, window_hours) + timedelta(hours=window_hours)
+    return {(a["degree"]["measure"], tuple((p["column"], p["value"]) for p in a["degree"]["path"]))
+            for a in rows(conn, "SELECT degree FROM alarm WHERE control = %s AND side = 'degree' AND status = 'open' "
+                                "AND bucket_start = %s", (CONTROL, following))}
 
 
 def upsert_degree_alarms(conn: Any, located: list[Located], window_end: datetime, now: datetime,
@@ -712,6 +733,10 @@ def upsert_degree_alarms(conn: Any, located: list[Located], window_end: datetime
             conn.execute("UPDATE alarm SET status = 'cleared', updated_at = %s WHERE alarm_id = %s", (now, alarm_id))
             changed = True
     return changed
+
+
+def store_has_history(slicer: Slicer) -> bool:
+    return slicer.days >= 2
 
 
 def _hour(value: datetime) -> datetime:
@@ -770,25 +795,39 @@ def evaluate(store: AnalyticsStore, pg: Any, *, now: datetime | None = None,
         done = rows(conn, "SELECT last_event_time FROM pipeline_progress WHERE component = 'detector'")
         previous = aware(done[0]["last_event_time"]) if done and done[0]["last_event_time"] else None
         todo = windows_to_evaluate(window_end, previous, touched)
-        queued = set(todo)
+        waiting = set(todo)
         heapq.heapify(todo)
+        step = timedelta(hours=WINDOW_HOURS)
+
+        def again(at: datetime) -> None:
+            if at not in waiting and at < window_end:
+                waiting.add(at)
+                heapq.heappush(todo, at)
+
         while todo:
             end = heapq.heappop(todo)
+            waiting.discard(end)
             slicer = Slicer(store, end, columns=columns)
             found: list[Located] | None = None
             if slicer.days >= 2:
                 carried: dict[str, list[Path]] = {}
-                for measure, path in open_before(conn, end):
+                # 隣の区切り(直前と直後)でアラームになっている場所は、この区切りでも「続いているか」を確かめる。
+                # ずれの始まりと終わりの区切りは、ずれが区切りの一部にしか掛かっていないので、探すときの条件では
+                # 出にくい。場所が隣で分かっていれば、その場所だけを確かめればよい
+                beside = set(open_before(conn, end)) | open_after(conn, end)
+                for measure, path in sorted(beside):
                     carried.setdefault(measure, []).append(path)
                 found = locate_all(slicer, columns, carried)
                 moved = upsert_degree_alarms(conn, found, end, now)
                 changed = moved or changed
                 windows += 1
-                # この区切りのアラームが変わった。次の区切りは、これを引き継いで見るので、評価し直す
-                following = bucket_of(end) + 2 * timedelta(hours=WINDOW_HOURS)
-                if moved and following < window_end and following not in queued:
-                    queued.add(following)
-                    heapq.heappush(todo, following)
+                if moved:
+                    # この区切りのアラームが変わった。次の区切りは、これを引き継いで見るので、評価し直す
+                    again(bucket_of(end) + 2 * step)
+                    # 前の区切りにまだ無い場所が出たら、前の区切りもその場所について確かめ直す
+                    here = {(f.measure, f.path) for f in found}
+                    if here - set(open_before(conn, end)) and store_has_history(slicer):
+                        again(bucket_of(end))
             if end == window_end:
                 entries, history_days, located = compute_ranking(slicer, columns), slicer.days, found or []
         write_ranking(conn, entries, window_end, now)

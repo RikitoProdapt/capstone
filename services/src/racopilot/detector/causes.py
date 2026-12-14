@@ -60,7 +60,24 @@ def _refs(alarms: Sequence[dict[str, Any]]) -> list[str]:
 
 
 def _item(kind: str, strength: float, text: str, alarms: Sequence[dict[str, Any]] = ()) -> dict[str, Any]:
-    return {"kind": kind, "strength": round(max(0.0, min(1.0, strength)), 4), "text": text, "alarm_ids": _refs(alarms)}
+    """根拠1つ。`alarm_count` は根拠になったアラームの数、`alarm_ids` はそのうちの見本(5件まで)。"""
+    return {"kind": kind, "strength": round(max(0.0, min(1.0, strength)), 4), "text": text,
+            "alarm_count": len(alarms), "alarm_ids": _refs(alarms)}
+
+
+_MEASURE_NAMES = {"count": "件数", "quantity": "利用量", "amount": "金額", "lag": "遅れ"}
+
+
+def _plain(measure: str | None, value: Any) -> str:
+    """測りものの値を、指数表記を使わずに単位つきで書く。利用量の単位は記録の unit(data は KB、voice は秒)。"""
+    number = float(value or 0)
+    if measure == "count":
+        return f"{number:,.0f} 件"
+    if measure == "amount":
+        return f"{number:,.2f}(金額)"
+    if measure == "lag":
+        return f"{number:,.1f} 秒"
+    return f"{number:,.0f}(利用量)"
 
 
 def _share(part: Sequence[Any], whole: Sequence[Any]) -> float:
@@ -144,9 +161,11 @@ def mediation_evidence(alarms: Sequence[dict[str, Any]]) -> list[dict[str, Any]]
     here = [a for a in shifts if _dims(a).get("ne_token") == element]
     if here:
         d = _degree(here[0])
+        m = d.get("measure")
         out.append(_item("volume_shift_on_element", 1.0,
-                         f"ne_token={element} で {d.get('measure')} のずれを特定(いま {d.get('now'):.6g}、ふだん "
-                         f"{d.get('usual_min'):.6g}〜{d.get('usual_max'):.6g}、観測 {d.get('observations')} 回)", here))
+                         f"ne_token={element} で{_MEASURE_NAMES.get(m, m)}のずれを特定(いま {_plain(m, d.get('now'))}、"
+                         f"ふだん {_plain(m, d.get('usual_min'))} 〜 {_plain(m, d.get('usual_max'))}、"
+                         f"1時間の区切り {len(here)} 個)", here))
     return out
 
 
@@ -220,10 +239,11 @@ def fraud_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | Non
              and (_dims(a).get("cell_cluster") or str(_dims(a).get("rating_group") or "").startswith("zr-"))]
     if rises:
         d = _degree(rises[0])
+        m = d.get("measure")
         where = "、".join(f"{p['column']}={p['value']}" for p in d.get("path") or [])
         out.append(_item("zero_rating_or_cluster_rise", 1.0,
-                         f"{where} で {d.get('measure')} が増加(いま {d.get('now'):.6g}、ふだんの最大 "
-                         f"{d.get('usual_max'):.6g})", rises))
+                         f"{where} で{_MEASURE_NAMES.get(m, m)}が増加(いま {_plain(m, d.get('now'))}、"
+                         f"ふだんの最大 {_plain(m, d.get('usual_max'))}、1時間の区切り {len(rises)} 個)", rises))
     return out
 
 
