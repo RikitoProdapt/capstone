@@ -82,6 +82,16 @@ def _int(value: Any) -> int:
         return 0
 
 
+def _price(rate: dict[str, Any], hour: int) -> float | None:
+    """1件あたりの課金額。同じ時間帯(時)の記録から取る(時間帯で使われ方と額が違う)。その時の記録が無ければ全体。"""
+    by_hour = rate.get("by_hour") or {}
+    for rows in ([by_hour.get(hour) or by_hour.get(str(hour))], list(by_hour.values())):
+        n = sum(r["rated_records"] for r in rows if r)
+        if n:
+            return sum(float(r["rated_amount"]) for r in rows if r) / n
+    return None
+
+
 def losses_of(findings: Sequence[dict[str, Any]], rates: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """自社の装置で届かなかった記録の分(取り漏れ)。
 
@@ -90,39 +100,49 @@ def losses_of(findings: Sequence[dict[str, Any]], rates: Sequence[dict[str, Any]
     - `FILE_COUNT_MISMATCH`: ファイルの締めの行が言う件数と、こちらに届いた件数の差(`missing_count`)。
       同じファイルで中継の差と両方出ることがある(同じ記録を2つの側から見ている)ので、ファイルごとに大きい方を取る。
     - `FILE_SEQUENCE_GAP`: 届かなかったファイルの数(`missing_count`)× その装置のファイル1つあたりの件数。
-    1件あたりの課金額は、その装置の、消える前の期間(`REFERENCE`)に課金された記録の平均。
+    1件あたりの課金額は、その装置の、消える前の期間(`REFERENCE`)の、finding と同じ時間帯(時)に課金された記録の平均。
     消えた記録には課金されていないので、取り漏れとして扱う。期間に記録が無い装置は、件数だけ出して金額は 0。
     """
     by_ne = {r["ne_token"]: r for r in rates}
-    per_file: dict[tuple[str, str], int] = {}
-    files_missing: dict[str, int] = {}
+    per_file: dict[tuple[str, str], tuple[int, int]] = {}      # (装置, ファイル) → (件数, 時)
+    gaps: list[tuple[str, int, int]] = []                      # (装置, ファイルの数, 時)
     for f in findings:
-        d, ne = _detail(f), f["ne_token"]
+        d, ne, hour = _detail(f), f["ne_token"], aware(f["event_time"]).hour
         if f["control"] == "FILE_SEQUENCE_GAP":
-            files_missing[ne] = files_missing.get(ne, 0) + max(0, _int(d.get("missing_count")))
+            gaps.append((ne, max(0, _int(d.get("missing_count"))), hour))
             continue
-        lost = _int(d.get("lost") if f["control"] == "MEDIATION_IN_OUT_DIFF" else d.get("missing_count"))
+        lost = max(0, _int(d.get("lost") if f["control"] == "MEDIATION_IN_OUT_DIFF" else d.get("missing_count")))
         key = (ne, f.get("source_file") or f"{f['control']}@{f['event_time']}")
-        per_file[key] = max(per_file.get(key, 0), max(0, lost))
-    records: dict[str, int] = {}
-    for (ne, _), n in per_file.items():
-        records[ne] = records.get(ne, 0) + n
-    out, total_amount, total_records = [], 0.0, 0
-    for ne in sorted(set(records) | set(files_missing)):
+        if lost >= per_file.get(key, (0, hour))[0]:
+            per_file[key] = (lost, hour)
+    elements: dict[str, dict[str, Any]] = {}
+
+    def add(ne: str, n: int, hour: int, kind: str) -> None:
         r = by_ne.get(ne, {})
-        per_record = (float(r.get("rated_amount") or 0) / r["rated_records"]) if r.get("rated_records") else None
-        per_file_n = (r["declared_records"] / r["files"]) if r.get("files") else 0.0
-        from_files = round(files_missing.get(ne, 0) * per_file_n)
-        n = records.get(ne, 0) + from_files
-        amount = round(n * per_record, 2) if per_record is not None else 0.0
-        out.append({"ne_token": ne, "lost_in_files": records.get(ne, 0), "files_missing": files_missing.get(ne, 0),
-                    "records_per_file": round(per_file_n, 1), "lost_records": n,
-                    "amount_per_record": round(per_record, 4) if per_record is not None else None,
-                    "amount": amount})
-        total_amount += amount
-        total_records += n
-    return {"amount_under": round(total_amount, 2), "missing_records": total_records,
-            "basis": "lost_records × amount_per_record", "elements": out}
+        e = elements.setdefault(ne, {"ne_token": ne, "lost_in_files": 0, "files_missing": 0,
+                                     "records_per_file": round(r["declared_records"] / r["files"], 1)
+                                     if r.get("files") else 0.0,
+                                     "lost_records": 0, "amount": 0.0, "priced": True})
+        if kind == "gap":
+            e["files_missing"] += n
+            n = round(n * e["records_per_file"])
+        else:
+            e["lost_in_files"] += n
+        e["lost_records"] += n
+        price = _price(r, hour)
+        if price is None:
+            e["priced"] = False
+        else:
+            e["amount"] = round(e["amount"] + n * price, 2)
+
+    for (ne, _), (n, hour) in per_file.items():
+        add(ne, n, hour, "file")
+    for ne, n, hour in gaps:
+        add(ne, n, hour, "gap")
+    out = [elements[k] for k in sorted(elements)]
+    return {"amount_under": round(sum(e["amount"] for e in out), 2),
+            "missing_records": sum(e["lost_records"] for e in out),
+            "basis": "lost_records × amount_per_record(same hour)", "elements": out}
 
 
 def incident_impact(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any]]) -> dict[str, Any]:

@@ -175,7 +175,7 @@ function ImpactBlock({ inc }: { inc: IncidentDetail }) {
         <p className="dim small">
           推定を含みます。検査結果から数えた分は 加入者 {formatCount(im.measured?.subscribers)}・取り漏れ {formatAmount(im.measured?.amount_under)}。
           届いていない記録の分を見積もりとして足しています。相手先の分は、精算の行の差額のうち記録の検査結果で説明がつかない分
-          (相手先は数えているが、こちらに記録が無い分)。自社の装置の分は、装置やファイルが消えたと言っている件数に、その装置の
+          (相手先は数えているが、こちらに記録が無い分)。自社の装置の分は、装置やファイルが消えたと言っている件数に、その装置の同じ時間帯の
           消える前の1件あたりの課金額を掛けたもの:
           取り漏れ {formatAmount(im.estimate.amount_under)}・取りすぎ {formatAmount(im.estimate.amount_over)}
           {im.estimate.missing_records > 0 && `・記録 ${formatCount(im.estimate.missing_records)} 件`}。

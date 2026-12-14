@@ -171,7 +171,7 @@ def test_lost_records_are_priced_per_element():
     """自社の装置で消えた件数 × その装置の1件あたりの課金額。同じファイルを2つの側から見た件数は二重に数えない。"""
     from racopilot.detector.impact import losses_of
 
-    at = H10.isoformat()
+    at = H10
     findings = [
         dict(control="MEDIATION_IN_OUT_DIFF", ne_token="NE_3", source_file="USG_1.csv", event_time=at,
              detail='{"records_in": "50", "records_out": "10", "lost": "40"}'),
@@ -183,13 +183,15 @@ def test_lost_records_are_priced_per_element():
              detail={"missing_count": "2"}),
         dict(control="FILE_SEQUENCE_GAP", ne_token="NE_9", source_file="USG_9.csv", event_time=at,
              detail={"missing_count": "1"})]
-    rates = [dict(ne_token="NE_3", records=120, rated_records=100, rated_amount=50.0, files=4, declared_records=200),
-             dict(ne_token="NE_9", records=0, rated_records=0, rated_amount=0.0, files=0, declared_records=0)]
+    rates = [dict(ne_token="NE_3", files=4, declared_records=200,
+                  by_hour={10: dict(rated_records=100, rated_amount=50.0),       # 消えた時間帯の単価 0.5
+                           3: dict(rated_records=10, rated_amount=100.0)}),      # ほかの時間帯は使わない
+             dict(ne_token="NE_9", files=0, declared_records=0, by_hour={})]
     out = losses_of(findings, rates)
     assert out["missing_records"] == 140 and out["amount_under"] == 70.0
     ne3, ne9 = out["elements"]
     assert (ne3["lost_in_files"], ne3["files_missing"], ne3["lost_records"], ne3["amount"]) == (40, 2, 140, 70.0)
-    assert (ne9["lost_records"], ne9["amount_per_record"], ne9["amount"]) == (0, None, 0.0)   # 比べる記録が無い
+    assert (ne9["lost_records"], ne9["priced"], ne9["amount"]) == (0, False, 0.0)   # 比べる記録が無い
 
 
 def test_mediation_loss_is_estimated_from_the_element_history(analytics, pg):
@@ -213,7 +215,7 @@ def test_mediation_loss_is_estimated_from_the_element_history(analytics, pg):
     impact = inc["impact"]
     assert impact["estimated"] is True and impact["measured"]["amount_under"] == 0
     (ne3,) = impact["estimate"]["elements"]
-    assert (ne3["lost_records"], ne3["amount_per_record"]) == (36 + 20 + 30, 0.5)       # ファイル1つは 30 件
+    assert (ne3["lost_records"], ne3["priced"]) == (36 + 20 + 30, True)       # ファイル1つは 30 件、単価 0.5
     assert impact["amount_under"] == impact["estimate"]["amount_under"] == 43.0
     assert impact["estimate"]["lines"] == []
 

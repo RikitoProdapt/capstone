@@ -82,8 +82,8 @@ class AnalyticsStore(ABC):
         return []
 
     def ne_rates(self, ne_tokens: Sequence[str], start: datetime, end: datetime) -> list[Row]:
-        """装置ごとの、`[start, end)` に起きた記録1件あたりの課金額と、ファイル1つあたりの記録の数。
-        [{ne_token, records, rated_records, rated_amount, files, declared_records}]"""
+        """装置ごとの、`[start, end)` の課金された記録の数と額(起きた時刻の時、UTC ごと)と、締めの行が言う件数。
+        [{ne_token, files, declared_records, by_hour: {時: {rated_records, rated_amount}}}]"""
         return []
 
     def first_arrival(self, scopes: Iterable[Scope]) -> datetime | None:

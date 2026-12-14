@@ -319,19 +319,18 @@ class SqlAnalyticsStore(AnalyticsStore):
             return []
         marks = ", ".join("?" for _ in tokens)
         usage = self._run(
-            f"SELECT ne_token, count(*) AS records, count(rated_amount) AS rated_records, "
+            f"SELECT ne_token, EXTRACT(HOUR FROM start_time) AS hour, count(rated_amount) AS rated_records, "
             f"sum(coalesce(rated_amount, 0)) AS rated_amount FROM {self._table('usage')} "
-            f"WHERE start_time >= ? AND start_time < ? AND ne_token IN ({marks}) GROUP BY ne_token",
+            f"WHERE start_time >= ? AND start_time < ? AND ne_token IN ({marks}) GROUP BY 1, 2",
             [start, end, *tokens])
         files = self._run(
             f"SELECT ne_token, count(*) AS files, sum(coalesce(declared_count, 0)) AS declared_records "
             f"FROM {self._table('file_event')} WHERE kind = 'TRAILER' AND arrived_at >= ? AND arrived_at < ? "
             f"AND ne_token IN ({marks}) GROUP BY ne_token", [start, end, *tokens])
-        by_ne = {t: {"ne_token": t, "records": 0, "rated_records": 0, "rated_amount": 0.0, "files": 0,
-                     "declared_records": 0} for t in tokens}
+        by_ne = {t: {"ne_token": t, "files": 0, "declared_records": 0, "by_hour": {}} for t in tokens}
         for r in usage:
-            by_ne[r["ne_token"]].update(records=int(r["records"]), rated_records=int(r["rated_records"]),
-                                        rated_amount=round(_num(r["rated_amount"]), 2))
+            by_ne[r["ne_token"]]["by_hour"][int(r["hour"])] = {
+                "rated_records": int(r["rated_records"]), "rated_amount": round(_num(r["rated_amount"]), 2)}
         for r in files:
             by_ne[r["ne_token"]].update(files=int(r["files"]), declared_records=int(r["declared_records"]))
         return list(by_ne.values())
