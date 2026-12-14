@@ -192,11 +192,15 @@ def detection_report(labels: list[dict], findings: list[dict]) -> list[dict]:
             i["files"].add(v["source_file"])
         elif "record_id" in v:
             i["refs"].add(v["record_id"])
+    # 後から解消した finding(順序の入れ替わりで出た連番の飛びに、遅れたファイルが届いた など)は数えない
+    resolved = {(f["control"], f.get("ref_id")) for f in findings if (f.get("detail") or {}).get("status") == "resolved"}
     out = []
     for iid, i in sorted(inj.items()):
         t0 = _epoch(i["start"]["at"])
         hits = []
         for f in findings:
+            if (f["control"], f.get("ref_id")) in resolved:
+                continue
             ref = str(f.get("ref_id") or "")
             src = str((f.get("dims") or {}).get("source_file") or "")
             if ref in i["refs"] or src in i["files"] or any(name in ref for name in i["files"]):

@@ -423,6 +423,10 @@ def test_detection_report_matches_records_and_files():
         {"control": "FILE_COUNT_MISMATCH", "ref_id": "USG_med-gw-01_20261215_000123.csv#TRL",
          "detected_at": "2026-12-15T10:12:00Z"},
         {"control": "RATING_MISMATCH", "ref_id": "OTHER", "detected_at": "2026-12-15T10:01:00Z"},
+        {"control": "FILE_SEQUENCE_GAP", "ref_id": "USG_med-gw-01_20261215_000123.csv",
+         "detected_at": "2026-12-15T10:03:00Z", "detail": {"status": "open"}},          # 後で解消した(数えない)
+        {"control": "FILE_SEQUENCE_GAP", "ref_id": "USG_med-gw-01_20261215_000123.csv",
+         "detected_at": "2026-12-15T10:03:00Z", "detail": {"status": "resolved"}},
     ]
     rows = {r["injection_id"]: r for r in inject.detection_report(labels, findings)}
     assert rows["INJ-0001"]["minutes_to_detect"] == 7.5 and rows["INJ-0001"]["first_control"] == "INVALID_ZERO_RATING"

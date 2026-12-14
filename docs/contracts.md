@@ -184,7 +184,10 @@ partner_id(null 可), ne_token, source_file, file_seq, line_no, format("csv"|"fw
 **`ra.reject`**(キーは入力の種類)
 `source, source_file, line_no, reason, arrived_at`。行の中身は載せない。
 
-**`eval.label`**(キー `record_id`)`record_id, gt_incident_id`。評価だけが読む。
+**`eval.label`** 評価だけが読む。検知の側は読まない。2種類の書き手がいる。
+- 取り込み(キー `record_id`): `record_id, gt_incident_id`。印の付いた記録1件ごと。
+- 通信会社の代わり `opsim.live`(キーは障害の ID かファイル名): `injection_id, event("start"|"stop"|"file"), …`。
+  起こした障害、止めた障害、その障害が当たったファイル(`docs/live-operator.md`)。
 
 **`ra.tariff`**(キー `tariff_id`、docintake が出す。圧縮トピック)
 ```

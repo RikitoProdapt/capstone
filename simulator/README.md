@@ -5,7 +5,7 @@
 - 平文のデータセットを作る(`opsim.generate`)
 - それを Kafka の `op.*` に、出来事の時刻の順に流す(`opsim.emit`)
 - 課金システム(OCS)の代わりをする(`opsim.ocs`)
-- 復旧の訓練で、悪い料金リリースを生で起こす(`opsim.drill`)
+- その続きを、壁時計の「いま」で作り続ける(`opsim.live`)。デモ中に障害を起こす(`opsim.inject`)。`docs/live-operator.md`
 
 ここは平文を扱う場所。作ったものは `data/generated/` と `data/landing/` に置く(どちらも git には入れない)。
 書式は `docs/contracts.md` の 4 章に従う。
@@ -69,19 +69,19 @@ uv run uvicorn opsim.ocs:app --port 8090
 `error_after_apply` は処理を済ませてから失敗を返す(書き込みは済んだのに応答が失われた場合。送り直しが二重にならないことを確かめるため)。
 `count` を付けるとその回数だけ効く。
 
-復旧の訓練:
+通信会社の代わり(続きを「いま」で作り続ける)と、障害:
 
 ```
-uv run python -m opsim.drill bad-tariff-release --bootstrap localhost:9092 --ocs http://localhost:8090
+uv run python -m opsim.live --bootstrap localhost:9092 --ocs http://localhost:8090 --peak-rate 50
+uv run python -m opsim.live --dry-run out.jsonl --duration 60                    # Kafka なし
+uv run python -m opsim.inject start fraud                                         # 起こす(種類か、場面の名前)
+uv run python -m opsim.inject stop all
+uv run python -m opsim.inject report --bootstrap localhost:9092                   # 何分で見つかったか
+uv run python -m opsim.live --bootstrap <host:port> --max --workers 4 --population 1000000 --suffix a --duration 600 --no-state  # 測定
 ```
 
-1. OCS に、あるタリフの roam-data の単価を3倍にした版を出す(既定は、インシデント1とは別の、加入者がいちばん多いタリフ)。
-2. `op.log` に `TARIFF_RELEASE` を流す。
-3. そのタリフのローミング利用を、いまの時刻で `op.usage.csv` に流し続ける。料金は毎回 OCS の有効な版で計算する。
-4. 巻き戻しを見つけたら、正しい料金のファイルをあと3個流して終わる(結果を JSON で出す)。
-
-取りすぎの記録の `gt_incident_id` は `DRILL-1`。連番と `record_id` は作ったデータの続き(`drill_state.json` に残す)。
-`--dry-run <jsonl>` で Kafka なしでも動く(OCS は要る)。
+中身、障害の種類、`eval.label` に書くものは `docs/live-operator.md`。測定は `docs/scale-test.md`。
+悪い料金リリースの訓練(以前の `opsim.drill`)は `opsim.inject start tariff` に置き換えた。
 
 ## 何ができるか
 
@@ -179,9 +179,9 @@ complaints{by_incident{INC-GT-1|3|4: [complaint_id]}, prompt_injection[], double
 | `RATING_ERROR` | `reason=PARTNER_RATE_NOT_FOUND` |
 | 精算の行 | `service` は常に `roaming` |
 | タリフ | `tariffs.json` に `validity_days` と、条項の `clause_id` `text`(ページ番号は持たない) |
-| 生成物 | `ocs_seed.json` `manifest.json` `tariffs.json` `seeded_sensitive.json` `ground_truth.json` `drill_state.json` |
+| 生成物 | `ocs_seed.json` `manifest.json` `tariffs.json` `seeded_sensitive.json` `ground_truth.json` |
 | OCS | `POST /tariff-config/{id}/release` `GET /credits/{id}` `GET /settlement-holds` `GET /faults` `DELETE /faults` `GET /health` |
-| `gt_incident_id` | 訓練の記録に `DRILL-1` |
+| `gt_incident_id` | 送り手が起こした障害の記録に `INJ-0001` など(`docs/live-operator.md`) |
 
 ## テスト
 
@@ -194,5 +194,5 @@ complaints{by_incident{INC-GT-1|3|4: [complaint_id]}, prompt_injection[], double
 - インシデントごとに、材料があり、印と正解ファイルが合うこと。全量では 100 件以上
 - PDF から pypdf で料金表と条項が読めること
 - OCS の冪等、取り消し、巻き戻し、障害の注入、再起動後の状態
-- 訓練(悪いリリース → 巻き戻し → 正しい料金)
+- 通信会社の代わり(`test_live.py`): 連番と残高が続きになること、文書どおりの料金、1日の波、起こし直し、精算、障害9種類、料金の誤りと巻き戻し、何分で見つかったかの数え方、測定用の並べ方
 - 送出(`--dry-run`、`--from` `--until`)。Kafka が動いていれば実物にも流して読み戻す(`KAFKA_BOOTSTRAP`、既定 `localhost:9092`。無ければ飛ばす)

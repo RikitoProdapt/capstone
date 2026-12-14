@@ -1101,7 +1101,8 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
     state = None if a.no_state else resolve(a.state)
     op = Operator(
         world, pattern, manifest, ocs_seed, gt, sink, state_dir=state, data_dir=data_dir,
-        peak_rate=None if a.max else a.peak_rate / shards, file_records=a.file_records, population=a.population,
+        peak_rate=None if (a.max or a.flat_rate) else a.peak_rate / shards, file_records=a.file_records,
+        population=a.population,
         suffix=suffix, shard=shard, shards=shards, ocs=ocs, seed=None if a.seed is None else a.seed * 1000 + shard,
     )
     stop = {"now": False}
@@ -1113,6 +1114,7 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
     signal.signal(signal.SIGINT, on_signal)
     t_start = time.time()
     last_report, last_records, last_msgs = t_start, 0, 0
+    flat_carry, flat_at = 0.0, t_start
     while not stop["now"]:
         now = time.time()
         if a.duration and now - t_start >= a.duration:
@@ -1121,6 +1123,16 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
             op.step(now, batch=a.batch)
             if hasattr(sink, "producer"):
                 sink.producer.poll(0)
+        elif a.flat_rate:
+            flat_carry += a.flat_rate / shards * (now - flat_at)
+            flat_at = now
+            n = int(flat_carry)
+            flat_carry -= n
+            if n:
+                op.step(now, batch=n)
+            if hasattr(sink, "producer"):
+                sink.producer.poll(0)
+            time.sleep(max(0.0, 0.1 - (time.time() - now)))
         else:
             op.step(now)
             time.sleep(max(0.0, 0.25 - (time.time() - now)))
@@ -1135,7 +1147,7 @@ def run(a: argparse.Namespace, shard: int, shards: int) -> dict:
                 "active": [i.id for i in op.injections.values() if i.status == "active"],
             }), flush=True)
             last_report, last_records, last_msgs = now, op.records, msgs
-    if a.duration or a.max:
+    if a.duration or a.max or a.flat_rate:
         op.drain()
     op.save_state()
     sink.close()
@@ -1161,6 +1173,7 @@ def main(argv: list[str] | None = None) -> None:
     g.add_argument("--peak-rate", type=float, default=float(os.environ.get("OPSIM_PEAK_RATE", "50")),
                    help="週でいちばん多い時間の、毎秒の利用記録の件数")
     g.add_argument("--max", action="store_true", help="待たずに作れるだけ作る(時刻はすべて「いま」)")
+    g.add_argument("--flat-rate", type=float, default=None, help="1日の波を使わず、毎秒この件数で一定に作る(測定)")
     ap.add_argument("--batch", type=int, default=2000, help="--max で1回に作る件数")
     ap.add_argument("--file-records", type=int, default=200)
     ap.add_argument("--population", type=int, default=0, help="加入者を何人まで増やすか(測定用)")
