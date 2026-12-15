@@ -54,5 +54,8 @@ while :; do
   if [ "$SECONDS" -ge "$deadline" ]; then say "落ち着かない(${SETTLE_TIMEOUT}秒)"; $C ps; exit 1; fi
   sleep 30
 done
+# 部品が落ちていても Kafka は増えなくなる。動いていない部品があれば「落ち着いた」とは言わない(1回流して終わる kafka-topics は除く)
+down=$($C ps -a --format '{{.Service}} {{.State}}' | awk '$1 != "kafka-topics" && $2 != "running" {print $1 "(" $2 ")"}')
+if [ -n "$down" ]; then say "動いていない部品がある: $down"; exit 1; fi
 python3 -c 'import json; print(json.load(open("data/generated/manifest.json"))["counts"])'
 say "落ち着いた"
