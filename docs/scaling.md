@@ -3,7 +3,7 @@
 受ける側のコンポーネントごとに、いまの throughput と、利用記録を毎秒 2 万件さばくために増やすものを書く。
 **実測**は手元(4 コア、15GB)で測った値、**推定**は計算した値、**未測定**はまだ測っていないもの。
 測った記録は `evidence/load/2026-12-15-checks-bottleneck.md`、`evidence/load/2026-12-15-checks-throughput.md`、
-`evidence/load/2026-12-15-checks-vm-20k.md`(VM で全段を同時に動かした)、`evidence/load/2026-12-15-store-loader-20k.md`。
+`evidence/load/2026-12-15-checks-vm-20k.md`(VM で全段を同時に動かした)、`evidence/load/2026-12-15-store-loader-20k.md`、`evidence/load/2026-12-16-night-20k.md`。
 2026-12-15 時点。測り直したら、ここを書き換える。
 
 前提:
@@ -74,4 +74,7 @@ VM は 2026-12-15 に Standard_E4as_v5(4 コア、32GB)から Standard_E8s_v5(8 
 ## まだ確かめていないこと
 
 - 状態が頭打ちになった後、検査の throughput が一定に保たれるか(入力を途切れさせずに、5,000 万人を見終えるまで流す。数時間)。
-- window(1 時間)を満たした後、何時間も流し続けたときの検査の速さ。
+- window(1 時間)を満たした後、何時間も流し続けたときの検査の速さ。窓が埋まった後の 30 分では、1 コアあたりの速さは落ちなかった
+  (`evidence/load/2026-12-16-night-20k.md`)。送り手が 6〜30 分で落ちるので、何時間もはまだ測れていない。
+- 全段で同時に溜まりを取り戻すと、8 コアでは CPU が足りない(ClickHouse のマージが 3 コア以上)。取り戻しの余裕には ClickHouse を
+  別の機械にするか、コアを増やす。
