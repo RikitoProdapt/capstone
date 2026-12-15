@@ -19,14 +19,15 @@ GEN="python -m opsim.generate --seed 7 --scale $SCALE --out /data/generated --la
 say() { echo "$(date -u +%H:%M:%S) $*"; }
 sim() { $C run --rm --no-deps -v "$PWD/data:/data" --entrypoint sh ocs -c "$1"; }   # 送り手のイメージで1回流す
 
-# OCS の代役は、初期状態ができてから起こす
-say "1. start the receiving side"
+# 参照表(番号帯、セル)は、取り込みが起動のときに読む(無ければ起動しない)。だから受け側より先に作る
+say "1. prepare: world, ledger, reference tables, tariff documents"
 bash deploy/secrets.sh
 mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
-$C up -d --wait --scale ocs=0
-
-say "2. prepare: world, ledger, reference tables, tariff documents"
 sim "$GEN --phase prepare --peak-rate $PEAK_RATE"
+
+# OCS の代役は、初期状態ができてから起こす
+say "2. start the receiving side"
+$C up -d --wait --scale ocs=0
 
 # 台帳とタリフを先に取り込む(料金の検査がタリフを要る)
 say "3. seed and docintake"

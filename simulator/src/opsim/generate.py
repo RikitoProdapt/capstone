@@ -408,12 +408,23 @@ class Setup:
         self.secrets = build_secrets(sub_rng(seed, "secrets"))
 
 
+def _empty(d: Path) -> None:
+    """中身だけを消す。ディレクトリそのものは残す: 受け取る側のコンテナはディレクトリを入れ物ごと渡されている
+    (compose の landing/ref など)ので、消して作り直すと、新しく書いたものがコンテナから見えなくなる。"""
+    if not d.is_dir():
+        return
+    for child in d.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+
+
 def prepare(su: Setup, out: Path, landing: Path, *, peak_rate: float, subscribers: int, replicas: int,
             file_records: int) -> None:
     """1. 世界(world.json)と、受け取る側が先に要るもの: 加入者の台帳、参照表、タリフの文書。"""
     for d in (out / "usage", out / "settlement", out / ".work", landing / "complaints", landing / "tariffs", landing / "ref"):
-        if d.exists():
-            shutil.rmtree(d)
+        _empty(d)
     for name in ("ocs_state.sqlite", "drill_state.json"):
         (out / name).unlink(missing_ok=True)
     out.mkdir(parents=True, exist_ok=True)
