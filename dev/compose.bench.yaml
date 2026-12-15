@@ -25,6 +25,7 @@ services:
     <<: *bench-flink
     environment:
       PIPELINE_PARALLELISM: "${BENCH_CHECKS_PARALLELISM:-2}"
+      CHECKS_SUBSCRIBER_WINDOW_MINUTES: "${BENCH_CHECKS_WINDOW_MINUTES:-360}"
     volumes: [ckpt_checks:/checkpoints, ../pipeline/checks/target/checks-0.1.0-job.jar:/opt/flink/usrlib/job.jar:ro]
   checks-taskmanager:
     <<: *bench-flink

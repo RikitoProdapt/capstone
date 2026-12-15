@@ -37,7 +37,7 @@ import racopilot.pipeline.common.Hashing;
  * (下の「残高のつながり」)。
  *
  * <p><b>持つ状態</b>(ADR 0011)。記録ごとに「何のために、いつまで要るか」で持つ長さを分け、要らなくなったものは捨てる。
- * 再送の確かめ・重複課金の fingerprint・残高のledger entryは、窓(subscriberWindowHours。届いた時刻で測る)の間だけ持つ。
+ * 再送の確かめ・重複課金の fingerprint・残高のledger entryは、窓(subscriberWindowMinutes。届いた時刻で測る)の間だけ持つ。
  * 正常と判定した利用の中身は持たない。料金の finding を出した利用だけ、解消・訂正のために持つ(解消したら捨てる)。
  * 窓より遅れて届いた記録は、流れの中の検査には反映されない。
  *
