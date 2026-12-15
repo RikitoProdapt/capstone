@@ -173,6 +173,11 @@ services:
       # revenue-assurance-checks が最初に詰まる(docs/scaling.md)。VM の 8 コアのうち 4 を使う。並列度は Kafka の
       # パーティションの数(4)を超えても伸びないので、それ以上にするときはパーティションも増やす。
       PIPELINE_PARALLELISM: "4"
+      # チェックポイントのたびに、同期の段階(RocksDB の memtable の flush)で検査が約 2.2 秒止まる。10 秒ごとでは
+      # 時間の 2 割を取られ、毎秒 2 万件に届かなかった(2026-12-15、VM)。60 秒ごとにする。検査の結果が下流に
+      # 見えるのはチェックポイントの確定のとき(Kafka のトランザクション)なので、検知は最大 60 秒遅れる
+      # (要求は、最初のアラームから 5 分以内にインシデント)。
+      CHECKPOINT_INTERVAL_MS: "60000"
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: checks-jobmanager
         execution.checkpointing.dir: file:///checkpoints
