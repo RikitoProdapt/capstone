@@ -1670,8 +1670,14 @@ tr.picked td {
   gap: 6px;
 }
 .page-head-right .head-actions {
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  flex-wrap: nowrap;
+}
+/* 狭い幅では、見出しの操作を折り返す(はみ出して隠れないように) */
+@media (max-width: 1200px) {
+  .page-head-right .head-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
 }
 
 /* ---- 請求: この加入者への補償 ---- */
