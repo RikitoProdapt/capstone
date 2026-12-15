@@ -57,62 +57,62 @@
 
 ### フロー図
 
-画面ごとに判断をまとめ、矢印で上の流れをつなぐ。色は状態(緑 ○、黄 △、青 ×、赤 —)。台帳を直したら、この図も直す。
+画面ごとに判断をまとめ、矢印で上の流れをつなぐ。色と箱の下の言葉は状態(緑 ○ できる、黄 △ 一部だけ、青 × 画面が無い、赤 — API も無い)。台帳を直したら、この図も直す。
 
 ```mermaid
 flowchart LR
   CRM(["CRM ticket"]):::ext
   NEW(["New incident"]):::ext
-  subgraph Incidentsインシデントの一覧["Incidents(インシデントの一覧)"]
-    L1["L1  ○"]:::ok
+  subgraph S0["Incidents(インシデントの一覧)"]
+    L1["L1 どのインシデントから手を付けるか<br/>○ できる"]:::ok
   end
-  subgraph Incident["Incident"]
-    D1["D1  ○"]:::ok
-    D2["D2  ○"]:::ok
-    D3["D3  ○"]:::ok
-    D6["D6  △"]:::part
-    D7["D7  ○"]:::ok
-    D8["D8  ○"]:::ok
-    D4["D4  ○"]:::ok
-    D5["D5  ×"]:::ui
-    D9["D9  —"]:::none
+  subgraph S1["Incident detail(インシデントの詳細)"]
+    D1["D1 原因はこれで合っているか<br/>○ できる"]:::ok
+    D2["D2 不正か、正当な利用か<br/>○ できる"]:::ok
+    D3["D3 何をするか<br/>○ できる"]:::ok
+    D6["D6 一括の補償でいくら返すか<br/>△ 一部だけ"]:::part
+    D7["D7 料金をどの版に戻すか<br/>○ できる"]:::ok
+    D8["D8 仲介・網の装置の不具合を、装置の担当に直させるか<br/>○ できる"]:::ok
+    D4["D4 この件は終わったか<br/>○ できる"]:::ok
+    D5["D5 誰が持つか<br/>× 画面が無い"]:::ui
+    D9["D9 別々のインシデントは同じ件か<br/>— API も無い"]:::none
   end
-  subgraph Deviations程度側の表["Deviations(程度側の表)"]
-    V1["V1  △"]:::part
+  subgraph S2["Deviations(程度側の表)"]
+    V1["V1 この変化は調べる価値があるか<br/>△ 一部だけ"]:::part
   end
-  subgraph Bills加入者の請求["Bills(加入者の請求)"]
-    B1["B1  ○"]:::ok
-    B2["B2  △"]:::part
-    B3["B3  △"]:::part
-    B5["B5  ○"]:::ok
-    B4["B4  ○"]:::ok
+  subgraph S3["Bills(加入者の請求)"]
+    B1["B1 電話の相手は本人か<br/>○ できる"]:::ok
+    B2["B2 請求はタリフの条項どおりか<br/>△ 一部だけ"]:::part
+    B3["B3 補償するか<br/>△ 一部だけ"]:::part
+    B5["B5 いくら返すか<br/>○ できる"]:::ok
+    B4["B4 チャージは届いているか<br/>○ できる"]:::ok
   end
-  subgraph Approvals承認["Approvals(承認)"]
-    P1["P1  ○"]:::ok
-    P2["P2  ○"]:::ok
-    P3["P3  ○"]:::ok
-    P4["P4  ○"]:::ok
-    P5["P5  ○"]:::ok
-    P6["P6  ○"]:::ok
-    P7["P7  —"]:::none
+  subgraph S4["Approvals(承認)"]
+    P1["P1 どの提案から見るか<br/>○ できる"]:::ok
+    P2["P2 承認するか、却下するか<br/>○ できる"]:::ok
+    P3["P3 実行の結果は正しいか<br/>○ できる"]:::ok
+    P4["P4 止まった実行をやり直すか<br/>○ できる"]:::ok
+    P5["P5 実行を取り消すべきか<br/>○ できる"]:::ok
+    P6["P6 取り消しを認めるか<br/>○ できる"]:::ok
+    P7["P7 止めた精算を解くか<br/>— API も無い"]:::none
   end
-  subgraph Search検索["Search(検索)"]
-    S1["S1  △"]:::part
+  subgraph S5["Search(検索)"]
+    S1["S1 過去の似た件と同じ原因・同じ対処でよいか<br/>△ 一部だけ"]:::part
   end
-  subgraph Tariffs料金変更["Tariffs(料金変更)"]
-    T1["T1  △"]:::part
+  subgraph S6["Tariffs(料金変更)"]
+    T1["T1 料金変更のどれが異常に合うか<br/>△ 一部だけ"]:::part
   end
-  subgraph Operations運用["Operations(運用)"]
-    O1["O1  ○"]:::ok
-    O2["O2  ○"]:::ok
-    O3["O3  ○"]:::ok
-    O4["O4  ○"]:::ok
-    O5["O5  ○"]:::ok
+  subgraph S7["Operations(運用)"]
+    O1["O1 流れは健全か<br/>○ できる"]:::ok
+    O2["O2 どこで遅れているか<br/>○ できる"]:::ok
+    O3["O3 収益の状況は悪化しているか<br/>○ できる"]:::ok
+    O4["O4 苦情が増えているか<br/>○ できる"]:::ok
+    O5["O5 AI の費用と品質は許容内か<br/>○ できる"]:::ok
   end
-  subgraph Audit監査["Audit(監査)"]
-    A1["A1  ○"]:::ok
-    A2["A2  ○"]:::ok
-    A3["A3  ○"]:::ok
+  subgraph S8["Audit(監査)"]
+    A1["A1 不審なアクセスは無いか<br/>○ できる"]:::ok
+    A2["A2 この処理は決まりどおりに行われたか<br/>○ できる"]:::ok
+    A3["A3 記録は改ざんされていないか<br/>○ できる"]:::ok
   end
   CRM --> B1
   B1 --> B2
