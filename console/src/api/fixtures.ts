@@ -877,7 +877,10 @@ export const fixtureTransport: Transport = async (url, init) => {
   if ((m = /^\/adjustments\/([^/]+)\/items$/.exec(path))) {
     const a = adjustments.find((x) => x.adjustment_id === m![1]);
     if (!a) return notFound();
-    const all = adjItems(a, 20000).sort((x, y) => x.sub_token.localeCompare(y.sub_token));
+    const state = u.searchParams.get('state');
+    const all = adjItems(a, 20000)
+      .filter((x) => !state || x.state === state)
+      .sort((x, y) => x.sub_token.localeCompare(y.sub_token));
     return json(200, { adjustment_id: a.adjustment_id, subscriber_count: a.subscriber_count, item_states: adjView(a).item_states, ...pageOf(all) });
   }
   if ((m = /^\/ops\/traces\/([0-9a-f]{32})$/.exec(path))) {

@@ -301,21 +301,14 @@ main {
   /* 灰色の箱に見えないよう、主役の色をはっきり混ぜる */
   background: color-mix(in srgb, var(--accent) 26%, var(--md-surface-container-high));
 }
-/* 次の一手(.block.next、例: 是正)は主役の色の面にする */
+/* 次の一手(.block.next、例: 是正の書式)は、面はそのままに主役の色の縁と見出し。
+   全面を塗ると入力欄と文字が読みにくく、画面でいちばん強くなりすぎる */
 .block.next {
-  background: var(--accent-strong-container);
-  color: var(--on-accent-strong-container);
+  background: var(--md-surface-container-high);
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
-.block.next :is(h2, a, .dim, .faint, .small) {
-  color: var(--on-accent-strong-container);
-}
-.block.next .tag {
-  background: color-mix(in srgb, var(--on-accent-strong-container) 14%, transparent);
-  color: var(--on-accent-strong-container);
-}
-.block.next .btn {
-  background: var(--on-accent-strong-container);
-  color: var(--accent-strong-container);
+.block.next > h2 {
+  color: var(--accent);
 }
 .block.lead .figures dd {
   font-size: 36px;
@@ -1723,29 +1716,6 @@ tr.dead > * {
   margin-left: 0;
 }
 
-/* ---- 次の一手の面の中: ラベルと押せない状態も読めるように ---- */
-.block.next :is(label, legend, .check) {
-  color: var(--on-accent-strong-container);
-}
-.block.next .btn.primary {
-  background: var(--on-accent-strong-container);
-  color: var(--accent-strong-container);
-}
-.block.next .btn.quiet {
-  background: transparent;
-  color: var(--on-accent-strong-container);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-accent-strong-container) 40%, transparent);
-}
-.block.next .btn:disabled {
-  background: color-mix(in srgb, var(--on-accent-strong-container) 12%, transparent);
-  color: color-mix(in srgb, var(--on-accent-strong-container) 55%, transparent);
-}
-.block.next input,
-.block.next textarea,
-.block.next select {
-  background: var(--md-surface-container-lowest);
-}
-
 /* ---- 承認: 自分の番を先に。ほかを待つものは1行に畳む ---- */
 .group-label {
   font-size: 14px;
@@ -1811,15 +1781,6 @@ tr.match > * {
 .days span.high {
   background: var(--md-warning);
 }
-/* 検索の結果の種類(内容の種類なので、主役の色の濃淡と AI 以外の無彩色で分ける) */
-.tag.kind-incident {
-  background: var(--accent-container);
-  color: var(--on-accent-container);
-}
-.tag.kind-fraud_note {
-  background: var(--md-error-container);
-  color: var(--md-on-error-container);
-}
 /* Copilot の単独画面にも AI の面(会話の部分だけ) */
 .copilot-page .copilot:not(.compact) {
   margin-top: 12px;
@@ -1830,4 +1791,52 @@ tr.match > * {
 
 .aging {
   color: var(--md-warning);
+}
+
+/* 押せない主ボタンは、押せるものと見分けがつくように */
+.btn.primary:disabled {
+  background: color-mix(in srgb, var(--accent) 22%, var(--md-surface-container-high));
+  color: color-mix(in srgb, var(--on-accent-container) 60%, transparent);
+}
+
+/* 承認: 実行の結果(対象の件数と照合)は、数字のすぐ下の1行 */
+.exec-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.exec-row .tag {
+  margin-left: 0;
+}
+.steps li.current.alert {
+  color: var(--md-error);
+}
+
+/* 請求: 番号と本人確認の操作を同じ行に */
+.id-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.id-row h2 {
+  margin: 0;
+}
+
+/* 狭い幅では、判断に要らない列を外す(表が面からはみ出さないように) */
+@media (max-width: 1200px) {
+  table.board .opt {
+    display: none;
+  }
+}
+
+/* Copilot が見たもの: 札の並び */
+.tool-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tool-note .tag {
+  margin-left: 0;
 }

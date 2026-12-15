@@ -36,7 +36,9 @@ export function Approvals({ focus }: { focus: string | null }) {
   const { me } = useSession();
   const list = all.filter((a) => (current === 'pending' ? awaitsPeople(a) : !awaitsPeople(a)));
   // Open は「自分の番」を先に。ほかの人を待っているものは畳む
-  const mine = current === 'pending' ? list.filter((a) => myTurn(a, me)) : list;
+  // 自分の番の中では、止まった実行(要確認・失敗)を先に
+  const stuck = (a: Adjustment) => (a.needs_attention || a.status === 'failed' ? 0 : 1);
+  const mine = current === 'pending' ? list.filter((a) => myTurn(a, me)).sort((x, y) => stuck(x) - stuck(y)) : list;
   const waiting = current === 'pending' ? list.filter((a) => !myTurn(a, me)) : [];
   const counts = { pending: all.filter(awaitsPeople).length, done: all.filter((a) => !awaitsPeople(a)).length };
 
@@ -60,8 +62,14 @@ export function Approvals({ focus }: { focus: string | null }) {
             {current === 'pending' && <h2 className="group-label">Your turn <span className="num">{formatCount(mine.length)}</span></h2>}
             {mine.length > 0 ? (
               <ul className="proposals">
-                {mine.map((a) => (
-                  <Proposal key={a.adjustment_id} a={a} focused={a.adjustment_id === focus} onChanged={state.reload} />
+                {mine.map((a, i) => (
+                  <Proposal
+                    key={a.adjustment_id}
+                    a={a}
+                    focused={a.adjustment_id === focus}
+                    lead={focus ? a.adjustment_id === focus : i === 0}
+                    onChanged={state.reload}
+                  />
                 ))}
               </ul>
             ) : (
@@ -109,7 +117,20 @@ function waitingFor(a: Adjustment, me: Me): string {
   return `Waiting for ${a.missing_approvals.map(roleLabel).join(', ') || 'execution'}`;
 }
 
-function Proposal({ a, focused, compact = false, onChanged }: { a: Adjustment; focused: boolean; compact?: boolean; onChanged: () => void }) {
+// lead: 画面の主な操作を持つカード(塗りのボタンは画面に1つ)
+function Proposal({
+  a,
+  focused,
+  compact = false,
+  lead = false,
+  onChanged,
+}: {
+  a: Adjustment;
+  focused: boolean;
+  compact?: boolean;
+  lead?: boolean;
+  onChanged: () => void;
+}) {
   const { me } = useSession();
   const [open, setOpen] = useState(!compact || focused);
   const [showItems, setShowItems] = useState(false);
@@ -129,7 +150,7 @@ function Proposal({ a, focused, compact = false, onChanged }: { a: Adjustment; f
         </h2>
         <ol className="steps" aria-label="Progress">
           {statusTimeline(a.status === 'failed' ? 'approved' : a.status).map((s) => (
-            <li key={s.key} className={s.state} aria-current={s.state === 'current' ? 'step' : undefined}>
+            <li key={s.key} className={s.state === 'current' && (a.needs_attention || a.status === 'failed') ? 'current alert' : s.state} aria-current={s.state === 'current' ? 'step' : undefined}>
               {statusLabel(s.key)}
             </li>
           ))}
@@ -139,7 +160,7 @@ function Proposal({ a, focused, compact = false, onChanged }: { a: Adjustment; f
       {!open ? (
         <p className="compact-line">
           <span className="tag">{waitingFor(a, me)}</span>
-          {a.kind === 'credit' && <span className="num over">{formatAmount(a.total_amount)}</span>}
+          {a.kind === 'credit' && <span className="num">{formatAmount(a.total_amount)}</span>}
           <span className="dim small num">
             {a.requested_by} · {formatTime(a.created_at)}
           </span>
@@ -166,7 +187,7 @@ function Proposal({ a, focused, compact = false, onChanged }: { a: Adjustment; f
         {(a.kind === 'credit' || a.total_amount > 0) && (
           <div>
             <dt>{a.kind === 'credit' ? 'Total credit' : 'Amount'}</dt>
-            <dd className="num">{a.kind === 'credit' ? <span className="over">{formatAmount(a.total_amount)}</span> : formatAmount(a.total_amount)}</dd>
+            <dd className="num">{formatAmount(a.total_amount)}</dd>
           </div>
         )}
         <div>
@@ -188,7 +209,49 @@ function Proposal({ a, focused, compact = false, onChanged }: { a: Adjustment; f
           </div>
         )}
       </dl>
-      {showItems && <Items id={a.adjustment_id} />}
+      {(hasItems || a.reconciliation || a.failure) && (
+        <div className="exec-row" aria-label="Execution">
+          {hasItems && (
+            <>
+              <span className="tag ok">Done {formatCount(items.done)}</span>
+              {items.failed > 0 && <span className="tag attn">Failed {formatCount(items.failed)}</span>}
+              {items.held > 0 && <span className="tag warn">Held {formatCount(items.held)}</span>}
+              {items.pending > 0 && <span className="tag">Pending {formatCount(items.pending)}</span>}
+              {items.reversed > 0 && <span className="tag">Reversed {formatCount(items.reversed)}</span>}
+            </>
+          )}
+          {a.reconciliation && (
+            <>
+              {a.reconciliation.clean === false ? <span className="tag attn">Mismatch</span> : a.reconciliation.clean === true ? <span className="tag ok">Matched</span> : null}
+              <span className="mono dim small">
+                {Object.entries(a.reconciliation)
+                  .filter(([k, v]) => k !== 'clean' && (typeof v === 'number' || typeof v === 'string'))
+                  .map(([k, v]) => `${RECON[k] ?? k} ${String(v)}`)
+                  .join(' · ')}
+              </span>
+            </>
+          )}
+          {a.failure && (
+            <span className="small mono bad">
+              {Object.entries(a.failure)
+                .map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+                .join(' · ')}
+            </span>
+          )}
+        </div>
+      )}
+      {/* 止まった実行は、やり直しを対象の一覧の前に置く(P4) */}
+      {canRetry(a, me) && (
+        <ActionBar
+          id={a.adjustment_id}
+          label="Retry"
+          title="Retry failed and held items"
+          comment={{ label: 'Comment', min: 0 }}
+          actions={[{ action: 'retry', text: 'Retry failed and held items', primary: lead }]}
+          onChanged={onChanged}
+        />
+      )}
+      {showItems && <Items a={a} />}
       <div className="cols">
         <div>
           <h3>Reason</h3>
@@ -235,45 +298,10 @@ function Proposal({ a, focused, compact = false, onChanged }: { a: Adjustment; f
                 </li>
               ))}
           </ul>
-          {hasItems && (
-            <p className="small num">
-              <span className="ok">{formatCount(items.done)} done</span> · {formatCount(items.pending)} pending ·{' '}
-              <span className={items.failed ? 'bad' : ''}>{formatCount(items.failed)} failed</span> ·{' '}
-              <span className={items.held ? 'bad' : ''}>{formatCount(items.held)} held</span> · {formatCount(items.reversed)} reversed
-            </p>
-          )}
-          {a.failure && (
-            <p className="small mono bad">
-              {Object.entries(a.failure)
-                .map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
-                .join(' · ')}
-            </p>
-          )}
-          {a.reconciliation && (
-            <p className="small">
-              {a.reconciliation.clean === false ? <span className="tag attn">Mismatch</span> : a.reconciliation.clean === true ? <span className="tag ok">Matched</span> : null}{' '}
-              <span className="mono dim">
-                {Object.entries(a.reconciliation)
-                  .filter(([k, v]) => k !== 'clean' && (typeof v === 'number' || typeof v === 'string'))
-                  .map(([k, v]) => `${RECON[k] ?? k} ${String(v)}`)
-                  .join(' · ')}
-              </span>
-            </p>
-          )}
         </div>
       </div>
-      {a.status === 'proposed' && <Decide a={a} headId={headId} onChanged={onChanged} />}
-      {canRetry(a, me) && (
-        <ActionBar
-          id={a.adjustment_id}
-          label="Retry"
-          title="Retry failed and held items"
-          comment={{ label: 'Comment', min: 0 }}
-          actions={[{ action: 'retry', text: 'Retry failed and held items', primary: true }]}
-          onChanged={onChanged}
-        />
-      )}
-      {a.reversal && <ReversalBlock a={a} onChanged={onChanged} />}
+      {a.status === 'proposed' && <Decide a={a} headId={headId} lead={lead} onChanged={onChanged} />}
+      {a.reversal && <ReversalBlock a={a} lead={lead} onChanged={onChanged} />}
       {canReverse(a, me) && (
         <ActionBar
           id={a.adjustment_id}
@@ -291,7 +319,7 @@ function Proposal({ a, focused, compact = false, onChanged }: { a: Adjustment; f
 }
 
 /** P2: 承認するか、却下するか。 */
-function Decide({ a, headId, onChanged }: { a: Adjustment; headId: string; onChanged: () => void }) {
+function Decide({ a, headId, lead, onChanged }: { a: Adjustment; headId: string; lead: boolean; onChanged: () => void }) {
   const { me } = useSession();
   const gate = approveGate(a, me);
   const others = a.missing_approvals.filter((r) => !satisfies(r, me.roles));
@@ -308,7 +336,7 @@ function Decide({ a, headId, onChanged }: { a: Adjustment; headId: string; onCha
       label="Decision"
       comment={{ label: 'Comment', min: 0 }}
       actions={[
-        { action: 'approve', text: 'Approve', primary: true },
+        { action: 'approve', text: 'Approve', primary: lead },
         { action: 'reject', text: 'Reject', needsComment: true },
       ]}
       note={others.length > 0 ? `Also needs ${others.map(roleLabel).join(', ')}` : undefined}
@@ -318,7 +346,7 @@ function Decide({ a, headId, onChanged }: { a: Adjustment; headId: string; onCha
 }
 
 /** P6: 取り消しを認めるか。依頼の中身と、そろえる承認。 */
-function ReversalBlock({ a, onChanged }: { a: Adjustment; onChanged: () => void }) {
+function ReversalBlock({ a, lead, onChanged }: { a: Adjustment; lead: boolean; onChanged: () => void }) {
   const { me } = useSession();
   const r = a.reversal!;
   const gate = reversalGate(a, me);
@@ -352,7 +380,7 @@ function ReversalBlock({ a, onChanged }: { a: Adjustment; onChanged: () => void 
           label="Reversal decision"
           comment={{ label: 'Comment', min: 0 }}
           actions={[
-            { action: 'reverse/approve', text: 'Approve reversal', primary: true },
+            { action: 'reverse/approve', text: 'Approve reversal', primary: lead },
             { action: 'reverse/reject', text: 'Reject reversal', needsComment: true },
           ]}
           onChanged={onChanged}
@@ -419,12 +447,32 @@ function ActionBar({
 }
 
 /** 対象の加入者の一覧(承認の前に確かめる)。全件をたどれ、CSV に書き出せる。 */
-function Items({ id }: { id: string }) {
+const ITEM_FILTERS = [
+  ['all', 'All'],
+  ['failed', 'Failed'],
+  ['held', 'Held'],
+] as const;
+
+/** 対象の一覧。止まった実行(P4)では、失敗した対象から見せる。 */
+function Items({ a }: { a: Adjustment }) {
   const api = useApi();
+  const id = a.adjustment_id;
+  const stuck = a.item_states.failed + a.item_states.held > 0;
+  const [filter, setFilter] = useState<'all' | 'failed' | 'held'>(a.item_states.failed > 0 ? 'failed' : a.item_states.held > 0 ? 'held' : 'all');
   return (
     <div className="sub-block">
+      {stuck && (
+        <div className="segmented small" role="tablist" aria-label="Item state">
+          {ITEM_FILTERS.map(([k, text]) => (
+            <button key={k} type="button" role="tab" aria-selected={filter === k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>
+              {text} <span className="num">{formatCount(k === 'all' ? a.subscriber_count : a.item_states[k])}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <PagedList
-        load={(after, limit, s) => api.adjustmentItems(id, after, limit, s)}
+        key={filter}
+        load={(after, limit, s) => api.adjustmentItems(id, after, limit, s, filter === 'all' ? undefined : filter)}
         columns={[{ label: 'Subscriber' }, { label: 'Amount', right: true }, { label: 'Batch', right: true }, { label: 'State' }]}
         row={(it: AdjustmentItem) => (
           <tr key={it.sub_token}>

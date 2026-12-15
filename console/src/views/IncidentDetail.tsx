@@ -42,7 +42,10 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   const im = stored && (stored.subscribers || stored.amount_over || stored.amount_under) ? stored : inc.impact;
 
   // 原因が決まる前は、1位の原因の Confirm が次の一手。是正が出ている間は、新しい提案を主にしない
-  const causeFirst = !closeFirst && !inc.confirmed_cause && inc.causes.length > 0;
+  // 書式を開いている間は、その送信だけが主の操作
+  const [withdrawing, setWithdrawing] = useState(false);
+  const formOpen = proposing || closing || withdrawing;
+  const causeFirst = !formOpen && !closeFirst && !inc.confirmed_cause && inc.causes.length > 0;
   const proposedAlready = inc.adjustments.some((a) => a.status === 'proposed' || a.status === 'approved');
 
   function openPropose() {
@@ -78,10 +81,10 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
             canAct &&
             !done && (
               <div className="head-actions">
-                <button type="button" className={`btn${closeFirst ? ' primary' : ' quiet'}`} onClick={() => setClosing(true)}>
+                <button type="button" className={`btn${closeFirst && !formOpen ? ' primary' : ' quiet'}`} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
-                <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready ? '' : ' primary'}`} onClick={openPropose}>
+                <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen ? '' : ' primary'}`} onClick={openPropose}>
                   Propose adjustment
                 </button>
               </div>
@@ -91,7 +94,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         {inc.closure && <Closure inc={inc} />}
         {closing && !done && <CloseForm inc={inc} onDone={reload} onCancel={() => setClosing(false)} />}
         <Summary inc={inc} im={im} />
-        <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} leadConfirm={causeFirst} />
+        <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} leadConfirm={causeFirst} withdrawing={withdrawing} setWithdrawing={setWithdrawing} />
         <Breakdown inc={inc} im={im} view={impact.data} />
         <Actions inc={inc} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
         {inc.restricted_notes !== undefined && <FraudNotes inc={inc} canWrite={hasRole(me, 'fraud_investigator') && !done} onChanged={reload} />}
@@ -222,7 +225,7 @@ function CloseForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: () 
         </label>
         <InlineError error={close.error} />
         <div className="actions">
-          <button type="submit" className="btn" disabled={close.busy || note.trim().length < 10}>
+          <button type="submit" className="btn primary" disabled={close.busy || note.trim().length < 10}>
             Close incident
           </button>
           <button type="button" className="btn quiet" onClick={onCancel}>
@@ -274,13 +277,26 @@ function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'
   );
 }
 
-function Causes({ inc, onChanged, canConfirm, leadConfirm }: { inc: IncidentDetail; onChanged: () => void; canConfirm: boolean; leadConfirm: boolean }) {
+function Causes({
+  inc,
+  onChanged,
+  canConfirm,
+  leadConfirm,
+  withdrawing,
+  setWithdrawing,
+}: {
+  inc: IncidentDetail;
+  onChanged: () => void;
+  canConfirm: boolean;
+  leadConfirm: boolean;
+  withdrawing: boolean;
+  setWithdrawing: (v: boolean) => void;
+}) {
   const api = useApi();
   const confirm = useAction(async (cause: string) => {
     await api.confirmCause(inc.incident_id, cause);
     onChanged();
   });
-  const [withdrawing, setWithdrawing] = useState(false);
   const [why, setWhy] = useState('');
   const withdraw = useAction(async () => {
     await api.withdrawCause(inc.incident_id, why.trim());
@@ -348,7 +364,7 @@ function Causes({ inc, onChanged, canConfirm, leadConfirm }: { inc: IncidentDeta
             <textarea required rows={2} minLength={10} maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus />
           </label>
           <div className="actions">
-            <button type="submit" className="btn" disabled={withdraw.busy || why.trim().length < 10}>
+            <button type="submit" className="btn primary" disabled={withdraw.busy || why.trim().length < 10}>
               Withdraw confirmation
             </button>
             <button type="button" className="btn quiet" onClick={() => setWithdrawing(false)}>

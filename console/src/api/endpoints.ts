@@ -699,10 +699,12 @@ export function makeApi(c: ApiClient) {
       };
     },
     /** 是正の対象の全員を、ページ送りでたどる。 */
-    async adjustmentItems(id: string, after: string | null, limit: number, signal?: AbortSignal): Promise<Page<AdjustmentItem>> {
-      const o = obj(await c.request(`/adjustments/${enc(id)}/items`, { query: { after: after ?? undefined, limit }, signal }));
+    /** state を渡すと、その状態の対象だけ(例: failed)。total もその件数。 */
+    async adjustmentItems(id: string, after: string | null, limit: number, signal?: AbortSignal, state?: AdjustmentItem['state']): Promise<Page<AdjustmentItem>> {
+      const o = obj(await c.request(`/adjustments/${enc(id)}/items`, { query: { after: after ?? undefined, limit, state }, signal }));
+      const counts = obj(o.item_states);
       return {
-        total: num(o.subscriber_count),
+        total: state ? num(counts[state]) : num(o.subscriber_count),
         next_after: strOrNull(o.next_after),
         items: arr(o.items).map((x) => {
           const io = obj(x);

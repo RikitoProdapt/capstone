@@ -82,7 +82,7 @@ export function Incidents() {
                 <th scope="col" className="r">Subscribers</th>
                 <th scope="col" className="r">Overcharge</th>
                 <th scope="col" className="r">Leakage</th>
-                <th scope="col" className="r">Alarms</th>
+                <th scope="col" className="r opt">Alarms</th>
                 <th scope="col" className="r">Age</th>
                 <th scope="col">Owner</th>
               </tr>
@@ -133,7 +133,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
       <td className="r">
         <Amount value={i.impact.amount_under} side="under" />
       </td>
-      <td className="r num">{formatCount(i.alarm_count)}</td>
+      <td className="r num opt">{formatCount(i.alarm_count)}</td>
       <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && i.status !== 'closed' ? ' aging' : ''}`}>{since(i.first_alarm_at)}</td>
       <td className="mono small">{i.assigned_to ?? <span className="faint">—</span>}</td>
     </tr>

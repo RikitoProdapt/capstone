@@ -7,6 +7,7 @@ import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/
 import { controlLabel, formatAmount, formatCount, formatQuantity, formatSignedAmount, formatTime, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, seesFullBill, visibleViews } from '../lib/logic';
 import { Answer, Async, InlineError, PageHead } from '../components/bits';
+import { CoveredNotice, CoveringCredits } from '../components/Drafts';
 
 export function BillView({ token }: { token: string }) {
   const [input, setInput] = useState(token);
@@ -120,12 +121,16 @@ function BillBody({ token }: { token: string }) {
           <>
             <section className="block sub-head" aria-labelledby="h-sub">
               <div>
-                <h2 id="h-sub" className="mono">
-                  {b.sub_token}
-                </h2>
+                {/* 本人の確認(B1)は番号の隣に固定。開いても、ほかの操作の並びは動かない */}
+                <div className="id-row">
+                  <h2 id="h-sub" className="mono">
+                    {b.sub_token}
+                  </h2>
+                  {canUnmask(me) && <Unmask token={b.sub_token} />}
+                </div>
                 <p className="dim num">
                   {b.circle ?? /CIRCLE\d{2}/.exec(b.sub_token)?.[0] ?? '—'}
-                  {b.period && ` · ${formatTime(b.period.from)} – ${formatTime(b.period.to)} UTC`}
+                  {b.recharges_only && b.period && ` · ${formatTime(b.period.from)} – ${formatTime(b.period.to)} UTC`}
                   {b.recharges_only && <span className="tag">Recharges only</span>}
                 </p>
               </div>
@@ -135,15 +140,14 @@ function BillBody({ token }: { token: string }) {
                     <label className="sr-only" htmlFor="bill-from">
                       From
                     </label>
-                    <input id="bill-from" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+                    <input id="bill-from" type="date" value={from || b.period?.from.slice(0, 10) || ''} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
                     <span aria-hidden="true">–</span>
                     <label className="sr-only" htmlFor="bill-to">
                       To
                     </label>
-                    <input id="bill-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+                    <input id="bill-to" type="date" value={to || b.period?.to.slice(0, 10) || ''} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
                   </span>
                 )}
-                {canUnmask(me) && <Unmask token={b.sub_token} />}
                 {canCredit && !crediting && (
                   <button type="button" className="btn" onClick={() => setCrediting(true)}>
                     Propose credit
@@ -178,7 +182,11 @@ function BillBody({ token }: { token: string }) {
             )}
             {b.credits && b.credits.length > 0 && <Credits credits={b.credits} />}
             {crediting && <SingleCredit bill={b} onClose={() => setCrediting(false)} />}
-            {!b.recharges_only && <Explain token={b.sub_token} />}
+            {!b.recharges_only && (
+              <CoveringCredits.Provider value={coveringBulk(b)}>
+                <Explain token={b.sub_token} />
+              </CoveringCredits.Provider>
+            )}
             {b.usage_summary.length > 0 && (
               <section className="block" aria-labelledby="h-usage">
                 <h2 id="h-usage">Usage by service</h2>
@@ -415,20 +423,9 @@ function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
             void submit.run();
           }}
         >
-          {covering.length > 0 && (
-            <div className="notice warn" role="note">
-              <strong>Already covered by a bulk credit</strong>
-              <span>
-                {covering.map((c) => `${c.incident_id ?? 'Bulk'} · ${formatAmount(c.amount)} · ${PAY_STATE[c.state].text}`).join(', ')}
-              </span>
-              <label className="check">
-                <input type="checkbox" checked={separate} onChange={(e) => setSeparate(e.target.checked)} />
-                This is a separate issue
-              </label>
-            </div>
-          )}
+          {covering.length > 0 && <CoveredNotice covering={covering} separate={separate} setSeparate={setSeparate} />}
           <label>
-            Amount (₹){cap !== null && <span className="dim"> · your limit {formatAmount(cap)}</span>}
+            {cap !== null ? `Amount (₹) · limit ${formatAmount(cap)}` : 'Amount (₹)'}
             <input type="number" min="0.01" max={cap ?? 100000} step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} />
           </label>
           <label>
