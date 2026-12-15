@@ -1,10 +1,10 @@
 // 承認。承認者が「根拠は十分か、承認するか」を決める画面。人の手を待っているものと、済んだものに分ける。
 // 1件の中で下す判断(console/WORKFLOWS.md): P2 承認・却下、P3 実行の結果、P4 やり直し、P5 取り消しの依頼、P6 取り消しの承認・却下。
 import { useMemo, useState } from 'react';
-import type { Adjustment, AdjustmentItem, Incident, Me } from '../api/types';
+import type { Adjustment, AdjustmentItem, Incident, Me, TariffChange } from '../api/types';
 import type { AdjustmentAction } from '../api/endpoints';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { adjustmentTarget, formatAmount, formatCount, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { adjustmentTarget, formatAmount, formatCount, formatDuration, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { approveGate, awaitsPeople, canRetry, canReverse, hasRole, reversalGate, roleLabel, satisfies, statusTimeline } from '../lib/logic';
 import { Async, InlineError, PageHead } from '../components/bits';
 import { PagedList } from '../components/PagedList';
@@ -49,12 +49,16 @@ export function Approvals({ focus }: { focus: string | null }) {
   // 是正の元のインシデントの影響(料金の巻き戻しと保留にも、規模を同じ場所に出す)。読めない役割は出さない
   const seesIncidents = hasRole(me, 'ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance');
   const incidents = useAsync((s) => (seesIncidents ? api.incidents(s) : Promise.resolve([] as Incident[])), [seesIncidents]);
+  const needsChanges = all.some((a) => a.kind === 'tariff_rollback');
+  const changes = useAsync((s) => (needsChanges ? api.tariffChanges(30, s) : Promise.resolve([] as TariffChange[])), [needsChanges]);
+  const firstAlarmOf = useMemo(() => new Map((incidents.data ?? []).map((i) => [i.incident_id, i.first_alarm_at])), [incidents.data]);
   const impactOf = useMemo(() => new Map((incidents.data ?? []).map((i) => [i.incident_id, i.impact])), [incidents.data]);
   const list = all.filter((a) => (current === 'pending' ? awaitsPeople(a) : !awaitsPeople(a)));
   // Open は「自分の番」を先に。ほかの人を待っているものは畳む
   // 自分の番の中では、止まった実行(要確認・失敗)を先に
   const stuck = (a: Adjustment) => (a.needs_attention || a.status === 'failed' ? 0 : 1);
   const mine = current === 'pending' ? list.filter((a) => myTurn(a, me)).sort((x, y) => stuck(x) - stuck(y)) : list;
+  const leadId = mine.find((a) => hasPrimary(a, me))?.adjustment_id;
   const waiting = current === 'pending' ? list.filter((a) => !myTurn(a, me)) : [];
   const counts = { pending: all.filter(awaitsPeople).length, done: all.filter((a) => !awaitsPeople(a)).length };
 
@@ -78,13 +82,14 @@ export function Approvals({ focus }: { focus: string | null }) {
             {current === 'pending' && <h2 className="group-label">Your turn <span className="num">{formatCount(mine.length)}</span></h2>}
             {mine.length > 0 ? (
               <ul className="proposals">
-                {mine.map((a, i) => (
+                {mine.map((a) => (
                   <Proposal
                     key={a.adjustment_id}
                     a={a}
                     impact={a.incident_id ? impactOf.get(a.incident_id) : undefined}
+                    release={rolloutOf(a, changes.data ?? [], firstAlarmOf)}
                     focused={a.adjustment_id === focus}
-                    lead={focus ? a.adjustment_id === focus : i === 0}
+                    lead={focus ? a.adjustment_id === focus : a.adjustment_id === leadId}
                     onChanged={state.reload}
                   />
                 ))}
@@ -97,7 +102,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                 <h2 className="group-label">Waiting on others <span className="num">{formatCount(waiting.length)}</span></h2>
                 <ul className="proposals">
                   {waiting.map((a) => (
-                    <Proposal key={a.adjustment_id} a={a} impact={a.incident_id ? impactOf.get(a.incident_id) : undefined} focused={a.adjustment_id === focus} compact onChanged={state.reload} />
+                    <Proposal key={a.adjustment_id} a={a} impact={a.incident_id ? impactOf.get(a.incident_id) : undefined} release={rolloutOf(a, changes.data ?? [], firstAlarmOf)} focused={a.adjustment_id === focus} compact onChanged={state.reload} />
                   ))}
                 </ul>
               </>
@@ -107,6 +112,30 @@ export function Approvals({ focus }: { focus: string | null }) {
       </Async>
     </>
   );
+}
+
+/** 料金の巻き戻し: 戻す前の版(いちばん新しい設定の配布)と、それが最初のアラームの何秒前か。 */
+type Release = { tariff: string; version: string; at: string; beforeAlarm: number | null };
+function rolloutOf(a: Adjustment, changes: TariffChange[], firstAlarm: Map<string, string>): Release | undefined {
+  if (a.kind !== 'tariff_rollback') return undefined;
+  const tariff = String((a.params as Record<string, unknown>).tariff_id ?? '');
+  const last = changes
+    .filter((c) => c.tariff_id === tariff && c.kind !== 'document')
+    .sort((x, y) => y.changed_at.localeCompare(x.changed_at))[0];
+  if (!last) return undefined;
+  const alarm = a.incident_id ? firstAlarm.get(a.incident_id) : undefined;
+  return { tariff, version: last.version, at: last.changed_at, beforeAlarm: alarm ? (Date.parse(alarm) - Date.parse(last.changed_at)) / 1000 : null };
+}
+
+/** やり直しで直る見込みのある件数と、やり直しても同じ結果になる件数(番号が無い、加入者が見つからない)。 */
+function retryCounts(a: Adjustment): { stuckPermanent: number; retryable: number } {
+  const stuckPermanent = Object.entries(a.item_issues.failed).filter(([r]) => PERMANENT.has(r)).reduce((n, [, c]) => n + c, 0);
+  return { stuckPermanent, retryable: Math.max(0, a.item_states.failed + a.item_states.held - stuckPermanent) };
+}
+
+/** 画面の主の操作(塗りのボタン)を持てるか。持てるカードの先頭に塗りを渡す。 */
+function hasPrimary(a: Adjustment, me: Me): boolean {
+  return approveGate(a, me).allowed || (canRetry(a, me) && retryCounts(a).retryable > 0) || (a.reversal?.state === 'requested' && reversalGate(a, me).allowed);
 }
 
 /** 自分が手を動かす番か(承認・やり直し・取り消しの承認)。並べる順と、畳むかどうかに使う。 */
@@ -128,6 +157,7 @@ function waitingFor(a: Adjustment, me: Me): string {
 function Proposal({
   a,
   impact,
+  release,
   focused,
   compact = false,
   lead = false,
@@ -135,6 +165,7 @@ function Proposal({
 }: {
   a: Adjustment;
   impact?: Incident['impact'];
+  release?: Release;
   focused: boolean;
   compact?: boolean;
   lead?: boolean;
@@ -152,10 +183,7 @@ function Proposal({
       : impact
         ? { label: 'Incident impact', amount: impact.amount_over + impact.amount_under, subs: impact.subscribers }
         : null;
-  // 失敗の理由のうち、やり直しても同じ結果になるもの
-  const permanent = Object.entries(a.item_issues.failed).filter(([r]) => PERMANENT.has(r)).reduce((n, [, c]) => n + c, 0);
-  const stuckPermanent = Object.keys(a.item_issues.failed).length ? permanent : 0;
-  const retryable = Math.max(0, a.item_states.failed + a.item_states.held - stuckPermanent);
+  const { stuckPermanent, retryable } = retryCounts(a);
   const hasItems = items.done > 0 || items.failed > 0 || items.pending > 0 || items.held > 0 || items.reversed > 0;
 
   return (
@@ -177,6 +205,15 @@ function Proposal({
         </ol>
       </div>
       <p className="target mono">{adjustmentTarget(a)}</p>
+      {release && (
+        <p className="small num">
+          <span className="tag">
+            {release.tariff} {release.version} released {formatTime(release.at)}
+            {release.beforeAlarm !== null && release.beforeAlarm >= 0 && ` · ${formatDuration(release.beforeAlarm)} before the first alarm`}
+          </span>{' '}
+          <a href={`#/tariffs?plan=${encodeURIComponent(release.tariff)}`}>Tariff changes</a>
+        </p>
+      )}
       {!open ? (
         <p className="compact-line">
           <span className="tag">{waitingFor(a, me)}</span>
@@ -265,12 +302,13 @@ function Proposal({
           {a.reconciliation && (
             <>
               {a.reconciliation.clean === false ? <span className="tag attn">Mismatch</span> : a.reconciliation.clean === true ? <span className="tag ok">Matched</span> : null}
-              <span className="mono dim small">
-                {Object.entries(a.reconciliation)
-                  .filter(([k, v]) => k !== 'clean' && (typeof v === 'number' || typeof v === 'string'))
-                  .map(([k, v]) => `${RECON[k] ?? k} ${String(v)}`)
-                  .join(' · ')}
-              </span>
+              {Object.entries(a.reconciliation)
+                .filter(([k, v]) => !['clean', 'items_done', 'items_failed', 'items_held'].includes(k) && (typeof v === 'number' || typeof v === 'string'))
+                .map(([k, v]) => (
+                  <span key={k} className="dim small num">
+                    {RECON[k] ?? k} {k === 'amount_credited' ? formatAmount(Number(v)) : String(v)}
+                  </span>
+                ))}
             </>
           )}
           {a.failure && (
@@ -281,17 +319,27 @@ function Proposal({
           )}
         </div>
       )}
-      {/* 止まった実行は、やり直しを対象の一覧の前に置く(P4)。直る見込みの無い失敗だけなら、主の操作にしない */}
-      {canRetry(a, me) && (
+      {/* 止まった実行は、やり直しを対象の一覧の前に置く(P4)。直る見込みが無ければ、やり直しは出さない */}
+      {canRetry(a, me) && retryable > 0 && (
         <ActionBar
           id={a.adjustment_id}
           label="Retry"
-          title={retryable > 0 ? `Retry ${formatCount(retryable)} item${retryable > 1 ? 's' : ''}` : 'Retry will not fix these'}
+          title={`Retry ${formatCount(retryable)} item${retryable > 1 ? 's' : ''}`}
           comment={{ label: 'Comment', min: 0 }}
-          actions={[{ action: 'retry', text: retryable > 0 ? `Retry ${formatCount(retryable)}` : 'Retry anyway', primary: lead && retryable > 0 }]}
-          note={stuckPermanent > 0 ? `${formatCount(stuckPermanent)} need a fix first (number or subscriber missing). Reverse them or fix the record.` : undefined}
+          actions={[{ action: 'retry', text: `Retry ${formatCount(retryable)}`, primary: lead }]}
           onChanged={onChanged}
         />
+      )}
+      {canRetry(a, me) && stuckPermanent > 0 && (
+        <div className="notice warn" role="note">
+          <strong>{formatCount(stuckPermanent)} cannot be fixed by retrying</strong>
+          <span>The subscriber or number is missing. Fix the record, then retry.</span>
+          {!showItems && (
+            <button type="button" className="btn small-btn" onClick={() => setShowItems(true)}>
+              Show failed items
+            </button>
+          )}
+        </div>
       )}
       {showItems && <Items a={a} />}
       <div className="cols">
@@ -346,8 +394,8 @@ function Proposal({
       {a.reversal && <ReversalBlock a={a} lead={lead} onChanged={onChanged} />}
       {canReverse(a, me) && !reversing && (
         <p className="decide">
-          <button type="button" className="btn quiet" onClick={() => setReversing(true)}>
-            {a.kind === 'settlement_hold' ? 'Request release…' : 'Request reversal…'}
+          <button type="button" className="btn outlined" onClick={() => setReversing(true)}>
+            {a.kind === 'settlement_hold' ? 'Request release…' : a.kind === 'credit' ? 'Reverse the whole credit…' : 'Request reversal…'}
           </button>
         </p>
       )}

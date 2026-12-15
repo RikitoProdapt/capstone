@@ -1721,8 +1721,19 @@ tr.dead > * {
   color: var(--text-3);
   margin-left: 6px;
 }
-.proposal.alert {
-  box-shadow: inset 4px 0 0 var(--md-error);
+/* 要確認のカード: 左に赤い帯。角丸に沿って曲がらないよう、内側に収めた帯で描く */
+.proposal {
+  position: relative;
+}
+.proposal.alert::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 24px;
+  bottom: 24px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--md-error);
 }
 .proposal.compact {
   gap: 6px;
@@ -1815,7 +1826,8 @@ tr.match > * {
 
 /* 狭い幅では、判断に要らない列を外す(表が面からはみ出さないように) */
 @media (max-width: 1200px) {
-  table.board .opt {
+  table.board .opt,
+  table.ranking .opt {
     display: none;
   }
 }
@@ -1936,4 +1948,43 @@ tr.match > * {
 /* 中で巻く一覧は、下が薄くなって続きがあると分かる */
 .scroll-box {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+
+/* インシデントの詳細の是正の行 */
+.adj-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.adj-row .tag {
+  margin-left: 0;
+}
+/* 承認の履歴の日時は折り返さない */
+.approvals .dim.small,
+.approvals .num {
+  white-space: nowrap;
+}
+/* 主役のまとまりは、幅によらず横に並べる(広い画面で縦に積まない)。列は中身の幅で、間を均等に */
+.figures.summary {
+  grid-template-columns: repeat(4, auto);
+  justify-content: space-between;
+}
+.block.lead .figures.summary dd {
+  font-size: 24px;
+  line-height: 32px;
+}
+@media (max-width: 1100px) {
+  .figures.summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.narrow-only {
+  display: none;
+}
+@media (max-width: 1200px) {
+  .narrow-only {
+    display: inline-block;
+  }
 }

@@ -125,7 +125,7 @@ function TableBlock({
             <th scope="col">Value</th>
             <th scope="col" className="r">Now</th>
             {bases.map((b) => (
-              <th key={b} scope="col" className="r">
+              <th key={b} scope="col" className={b === rankBy ? 'r' : 'r opt'}>
                 {basisLabel(b)}
               </th>
             ))}
@@ -152,7 +152,7 @@ function TableBlock({
                 </th>
                 <td className="r num">{r.now === null ? '—' : formatNumber(r.now)}</td>
                 {bases.map((b) => (
-                  <td key={b} className="r num dim">
+                  <td key={b} className={b === rankBy ? 'r num dim' : 'r num dim opt'}>
                     <Yard now={r.now} y={r.bases[b]} />
                   </td>
                 ))}

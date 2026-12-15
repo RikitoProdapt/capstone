@@ -156,7 +156,10 @@ function FraudNotes({ inc, canWrite, onChanged }: { inc: IncidentDetail; canWrit
           }}
         >
           <label>
-            Add a note
+            <span>
+              Add a note
+              <span className="req"> · 10+ characters</span>
+            </span>
             <textarea required rows={2} minLength={10} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} />
           </label>
           <InlineError error={add.error} />
@@ -248,7 +251,10 @@ function MergeForm({ inc, onCancel }: { inc: IncidentDetail; onCancel: () => voi
           </select>
         </label>
         <label>
-          Reason
+          <span>
+            Reason
+            <span className="req"> · 10+ characters</span>
+          </span>
           <textarea required rows={2} minLength={10} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
         </label>
         <InlineError error={merge.error ?? others.error} />
@@ -324,7 +330,10 @@ function SplitForm({ inc, onCancel }: { inc: IncidentDetail; onCancel: () => voi
           </span>
         </p>
         <label>
-          Reason
+          <span>
+            Reason
+            <span className="req"> · 10+ characters</span>
+          </span>
           <textarea required rows={2} minLength={10} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
         </label>
         <InlineError error={split.error} />
@@ -366,7 +375,10 @@ function CloseForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: () 
         }}
       >
         <label>
-          Note
+          <span>
+            Note
+            <span className="req"> · 10+ characters</span>
+          </span>
           <textarea required rows={2} minLength={10} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Credits reconciled, no new alarms for 24 hours" />
         </label>
         <InlineError error={close.error} />
@@ -506,7 +518,10 @@ function Causes({
           }}
         >
           <label>
-            Why withdraw
+            <span>
+              Why withdraw
+              <span className="req"> · 10+ characters</span>
+            </span>
             <textarea required rows={2} minLength={10} maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus />
           </label>
           <div className="actions">
@@ -897,11 +912,17 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
         </div>
       )}
       <label>
-        Reason
+        <span>
+          Reason
+          <span className="req"> · 10+ characters</span>
+        </span>
         <textarea required rows={2} minLength={10} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       <label>
-        Rollback plan
+        <span>
+          Rollback plan
+          <span className="req"> · 10+ characters</span>
+        </span>
         <textarea required rows={2} minLength={10} maxLength={1000} value={plan} onChange={(e) => setPlan(e.target.value)} />
       </label>
       <p className="small">

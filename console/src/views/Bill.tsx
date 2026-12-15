@@ -365,7 +365,7 @@ export function Unmask({ token, label = 'Unmask' }: { token: string; label?: str
       <label className="sr-only" htmlFor="unmask-reason">
         Reason
       </label>
-      <input id="unmask-reason" required minLength={10} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (audited)" autoFocus />
+      <input id="unmask-reason" required minLength={10} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason · 10+ characters (audited)" autoFocus />
       <button type="submit" className="btn" disabled={unmask.busy}>
         Unmask
       </button>
@@ -430,7 +430,10 @@ function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
             <input type="number" min="0.01" max={cap ?? 100000} step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} />
           </label>
           <label>
-            Reason
+            <span>
+              Reason
+              <span className="req"> · 10+ characters</span>
+            </span>
             <textarea required rows={2} minLength={10} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
           </label>
           <InlineError error={submit.error} />

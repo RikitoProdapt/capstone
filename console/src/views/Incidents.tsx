@@ -104,7 +104,7 @@ export function Incidents() {
                 <th scope="col" className="r">Subscribers</th>
                 <th scope="col" className="r">Overcharge</th>
                 <th scope="col" className="r">Leakage</th>
-                <th scope="col">Remediation</th>
+                <th scope="col" className="opt">Remediation</th>
                 <th scope="col" className="r opt">Alarms</th>
                 <th scope="col" className="r">Age</th>
                 <th scope="col">Owner</th>
@@ -133,6 +133,8 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         </a>
         <div className="row-sub">
           {fresh && <span className="tag attn">New</span>}
+          {/* 狭い幅では、是正の状態の列を外し、件名の下に出す */}
+          {i.remediation && <span className={`tag narrow-only ${REMEDIATION[i.remediation.top].tone}`}>{REMEDIATION[i.remediation.top].text}</span>}
           {i.status !== 'open' && i.status !== 'merged' && <span className={statusTag(i.status)}>{statusLabel(i.status)}</span>}
           {i.status === 'merged' && i.merged_into && (
             <a className="tag" href={href('incidents', i.merged_into)}>
@@ -153,7 +155,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         )}
       </td>
       <td className="r num">
-        {formatCount(i.impact.subscribers)}
+        {i.impact.subscribers ? formatCount(i.impact.subscribers) : <span className="faint">—</span>}
         {i.impact.estimated && <Est />}
       </td>
       <td className="r">
@@ -162,8 +164,8 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
       <td className="r">
         <Amount value={i.impact.amount_under} side="under" />
       </td>
-      <td>{i.remediation ? <span className={`tag ${REMEDIATION[i.remediation.top].tone}`}>{REMEDIATION[i.remediation.top].text}</span> : <span className="faint">—</span>}</td>
-      <td className="r num opt">{formatCount(i.alarm_count)}</td>
+      <td className="opt">{i.remediation ? <span className={`tag ${REMEDIATION[i.remediation.top].tone}`}>{REMEDIATION[i.remediation.top].text}</span> : <span className="faint">—</span>}</td>
+      <td className="r num opt">{i.alarm_count ? formatCount(i.alarm_count) : <span className="faint">—</span>}</td>
       <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && ['open', 'confirmed', 'mitigated'].includes(i.status) ? ' aging' : ''}`}>{since(i.first_alarm_at)}</td>
       <td className="mono small">{i.assigned_to ?? <span className="faint">—</span>}</td>
     </tr>
