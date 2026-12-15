@@ -2,7 +2,7 @@
 # develop からの PR だけ。VM は1台で、最後に載せたもので上書きされる。手順は手で載せるときと同じ deploy/azure/deploy.sh。
 #
 # 要る秘密: AZURE_CLIENT_ID、AZURE_CLIENT_SECRET(サービスプリンシパル example-vm-deployer。deploy/azure/README.md)。
-name: staging に載せる
+name: deploy-staging
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - name: VM に載せる
+      - name: Deploy to VM
         env:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}

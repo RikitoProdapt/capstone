@@ -3,7 +3,7 @@
 # (deploy-staging.yml)。develop への push では回さない(テストは開発の中で手元で回す)。
 #
 # 要る秘密: OPENAI_API_KEY(copilot と、AI 品質の採点役)。
-name: PR の関門
+name: pr-gates
 
 on:
   pull_request:
@@ -28,31 +28,34 @@ jobs:
         with: { node-version: "22", cache: npm, cache-dependency-path: console/package-lock.json }
       - uses: astral-sh/setup-uv@v6
       # 試験用の DB と画面の依存は ci/gates.py が用意する(手元で回すときと同じ)
-      - name: "関門 1: functional"
+      - name: "Gate 1: functional"
         run: python3 ci/gates.py --only functional --label functional
-      - name: "関門 2: security"
+      - name: "Gate 2: security"
         if: ${{ !cancelled() }}
         run: python3 ci/gates.py --only security --label security
-      - name: 試験用の DB を片付ける(ランナーのメモリを次の環境に回す)
+      # ランナーのメモリを次の環境に回す
+      - name: Stop test databases
         if: ${{ !cancelled() }}
         run: docker compose -p racopilot-test -f deploy/compose.yaml down -v
 
-      - name: 試験用の環境を起こし、縮小版のデータセットを流す
+      # 試験用の環境を起こし、縮小版のデータセットを流す
+      - name: Start stack and load scaled dataset
         if: ${{ !cancelled() }}
         env: { OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}" }
         run: ci/pr_stack.sh
-      - name: "関門 3: AI 品質"
+      - name: "Gate 3: AI quality"
         if: ${{ !cancelled() }}
         env: { OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}" }
         run: python3 ci/gates.py --only ai_quality --label ai_quality
 
-      - name: 環境の記録(落ちたとき)
+      # 落ちたときの環境の記録
+      - name: Collect stack state
         if: ${{ failure() }}
         run: |
           mkdir -p .work/ci/stack
           docker compose -f deploy/compose.yaml ps -a > .work/ci/stack/ps.txt 2>&1 || true
           docker compose -f deploy/compose.yaml logs --no-color --tail 300 > .work/ci/stack/logs.txt 2>&1 || true
-      - name: 記録を残す
+      - name: Upload records
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:

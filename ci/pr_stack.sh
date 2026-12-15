@@ -18,27 +18,30 @@ GEN="python -m opsim.generate --seed 7 --scale $SCALE --out /data/generated --la
 say() { echo "$(date -u +%H:%M:%S) $*"; }
 sim() { $C run --rm --no-deps -v "$PWD/data:/data" --entrypoint sh ocs -c "$1"; }   # 送り手のイメージで1回流す
 
-say "1. 受ける側を起こす(OCS の代役は、初期状態ができてから)"
+# OCS の代役は、初期状態ができてから起こす
+say "1. start the receiving side"
 bash deploy/secrets.sh
 mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
 $C up -d --wait --scale ocs=0
 
-say "2. 世界、台帳、参照表、タリフの文書を作る"
+say "2. prepare: world, ledger, reference tables, tariff documents"
 sim "$GEN --phase prepare --peak-rate $PEAK_RATE"
 
-say "3. seed と docintake(台帳とタリフを先に。料金の検査がタリフを要る)"
+# 台帳とタリフを先に取り込む(料金の検査がタリフを要る)
+say "3. seed and docintake"
 $C --profile jobs run --rm seed
 $C --profile jobs run --rm docintake
 
-say "4. 過去の期間を作り、受け口と Kafka に届ける"
+say "4. history: deliver to the inbox and Kafka"
 sim "python -m opsim.generate --phase history --out /data/generated --inbox /data/runtime/inbox --kafka kafka:9092 --max-backlog 2000"
 
-say "5. 苦情、正解、OCS の初期状態を作る → docintake(苦情)、OCS の代役を起こす"
+# 苦情、正解、OCS の初期状態を作り、苦情を取り込み、OCS の代役を起こす
+say "5. finish, docintake (complaints), start ocs"
 sim "$GEN --phase finish"
 $C --profile jobs run --rm docintake
 $C up -d --wait ocs
 
-say "6. 検知が落ち着くまで待つ"
+say "6. wait until detection settles"
 lag() {   # 読む側(loader)の遅れと、読む先の終わりの位置の合計
   $C exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe \
     --group racopilot-loader 2>/dev/null | awk '$5 ~ /^[0-9]+$/ {end += $5; lag += $6} END {print lag + 0, end + 0}'
@@ -47,15 +50,15 @@ deadline=$((SECONDS + SETTLE_TIMEOUT)); last=""; still=0
 while :; do
   inbox=$(find data/runtime/inbox -type f | wc -l)
   read -r behind end < <(lag)
-  say "   inbox $inbox 件、loader の遅れ $behind、ra.* の終わり $end"
+  say "   inbox=$inbox loader_lag=$behind ra_end=$end"
   if [ "$inbox" -eq 0 ] && [ "$behind" -eq 0 ] && [ "$end" = "$last" ]; then still=$((still + 1)); else still=0; fi
   [ "$still" -ge 3 ] && break   # 30秒おきに3回続けて動かない
   last=$end
-  if [ "$SECONDS" -ge "$deadline" ]; then say "落ち着かない(${SETTLE_TIMEOUT}秒)"; $C ps; exit 1; fi
+  if [ "$SECONDS" -ge "$deadline" ]; then say "not settled within ${SETTLE_TIMEOUT}s"; $C ps; exit 1; fi
   sleep 30
 done
 # 部品が落ちていても Kafka は増えなくなる。動いていない部品があれば「落ち着いた」とは言わない(1回流して終わる kafka-topics は除く)
 down=$($C ps -a --format '{{.Service}} {{.State}}' | awk '$1 != "kafka-topics" && $2 != "running" {print $1 "(" $2 ")"}')
-if [ -n "$down" ]; then say "動いていない部品がある: $down"; exit 1; fi
+if [ -n "$down" ]; then say "services not running: $down"; exit 1; fi
 python3 -c 'import json; print(json.load(open("data/generated/manifest.json"))["counts"])'
-say "落ち着いた"
+say "settled"
