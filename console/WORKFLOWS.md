@@ -74,7 +74,7 @@ flowchart LR
     D7["D7 料金をどの版に戻すか<br/>○ できる"]:::ok
     D8["D8 仲介・網の装置の不具合を、装置の担当に直させるか<br/>○ できる"]:::ok
     D4["D4 この件は終わったか<br/>○ できる"]:::ok
-    D5["D5 誰が持つか<br/>× 画面が無い"]:::ui
+    D5["D5 誰が持つか<br/>○ できる"]:::ok
     D9["D9 別々のインシデントは同じ件か<br/>— API も無い"]:::none
   end
   subgraph S2["Deviations(程度側の表)"]
@@ -179,7 +179,7 @@ flowchart LR
 | D7 | 料金をどの版に戻すか | 分析担当 | 料金変更の一覧(版、時刻、最初のアラームとの差) | 版を指定して巻き戻しを提案する | ○ 記録にある設定の版(`config_release` / `rollback`)から選べ、手でも入れられる(`ProposeForm`、`GET /tariffs/changes`) |
 | D8 | 仲介・網の装置の不具合を、装置の担当に直させるか | 分析担当 | 原因の根拠(中継の入出の差、ファイルの欠け)、装置のトークン | 装置のトークンのマスクを外し(理由つき、監査記録に残る)、装置の担当に伝える | ○ unmask の権限があれば、詳細の見出しで装置のトークンを外せる(`IncidentDetail.tsx`、`Bill.tsx` の `Unmask`) |
 | D4 | この件は終わったか | 分析担当 | 是正の結果、新しいアラームが出ていないか | 閉じる | ○ 見出しの Close incident(是正済みなら主な操作)。理由を書いて閉じ、閉じた記録を出す(`IncidentDetail.tsx` の `CloseForm`・`Closure`、`POST /incidents/{id}/close`) |
-| D5 | 誰が持つか | 分析担当(取りまとめ役) | 担当、負荷 | 担当を決める | × API(`PUT /incidents/{id}/assignee`、候補と負荷は `GET /incidents/assignees`、一覧の絞り込みは `assignee` / `unassigned`)はあるが、画面が無い |
+| D5 | 誰が持つか | 分析担当(取りまとめ役) | 担当、負荷 | 担当を決める | ○ 詳細の見出しの Owner で、担当にできる人を、いま持っている件数と一緒に選ぶ(`IncidentDetail.tsx` の `Owner`、`PUT /incidents/{id}/assignee`、`GET /incidents/assignees`)。一覧で All / Mine / Unassigned に絞れる |
 | D9 | 別々のインシデントは同じ件か | 分析担当 | 特徴、時刻、原因の根拠 | まとめる / 分ける | — まとめ方は検知が自動で決める(`detector/bundling.py`)。人が直す API が無い |
 
 統合された(merged)インシデントを開くと、見出しに統合先へのリンクが出る(○ `IncidentDetail.tsx`)。一覧からは開けない(L1)。
