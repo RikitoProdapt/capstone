@@ -83,7 +83,7 @@ function AuditTable({ rows, onPick }: { rows: AuditEvent[]; onPick?: (traceId: s
           <th scope="col">Result</th>
           <th scope="col">Object</th>
           <th scope="col">Detail</th>
-          <th scope="col">Trace</th>
+          {onPick && <th scope="col">Trace</th>}
         </tr>
       </thead>
       <tbody>
@@ -112,19 +112,17 @@ function AuditTable({ rows, onPick }: { rows: AuditEvent[]; onPick?: (traceId: s
                 .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
                 .join('  ')}
             </td>
-            <td className="mono small trace-cell">
-              {a.trace_id && onPick ? (
-                <button type="button" className="btn quiet small-btn mono" title={a.trace_id} onClick={() => onPick(a.trace_id!)}>
-                  {a.trace_id.slice(0, 10)}…
-                </button>
-              ) : a.trace_id ? (
-                <span className="mono small" title={a.trace_id}>
-                  {a.trace_id.slice(0, 10)}…
-                </span>
-              ) : (
-                '—'
-              )}
-            </td>
+            {onPick && (
+              <td className="mono small trace-cell">
+                {a.trace_id ? (
+                  <button type="button" className="btn quiet small-btn mono" title={a.trace_id} onClick={() => onPick(a.trace_id!)}>
+                    {a.trace_id.slice(0, 10)}…
+                  </button>
+                ) : (
+                  '—'
+                )}
+              </td>
+            )}
           </tr>
         ))}
       </tbody>

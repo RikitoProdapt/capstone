@@ -2370,3 +2370,19 @@ td.nowrap {
 .chip-btn.on .chip-k {
   color: var(--text);
 }
+table.board col.c-subs {
+  width: 112px;
+}
+table.board .row-link {
+  overflow-wrap: anywhere;
+}
+/* 特徴の札は、欄より長ければ省略(欄の外に出さない) */
+.chips {
+  max-width: 100%;
+}
+.chips .chip {
+  min-width: 0;
+}
+table.board td > div > .tag {
+  margin-left: 0;
+}

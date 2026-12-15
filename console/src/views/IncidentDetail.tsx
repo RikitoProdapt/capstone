@@ -117,11 +117,11 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                   <div className="row">
                     {canMergeLater && (
                       <>
-                        <button type="button" className="btn quiet" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setMerging(true)}>
+                        <button type="button" className="btn outlined" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setMerging(true)}>
                           Merge
                         </button>
                         {inc.alarms.filter((a) => a.status === 'open').length > 1 && (
-                          <button type="button" className="btn quiet" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setSplitting(true)}>
+                          <button type="button" className="btn outlined" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setSplitting(true)}>
                             Split
                           </button>
                         )}
@@ -1239,12 +1239,13 @@ function formatSpan(min: number): string {
 
 /** Copilot の問いの候補。最有力の原因に合う問いを3つ目に。閉じた件には出さない。 */
 function suggestionsFor(inc: IncidentDetail): string[] {
-  if (inc.status === 'closed') return ['Why was this incident closed?', 'What did the adjustments change?'];
+  if (inc.status === 'closed') return ['Why was this incident closed?', ...(inc.adjustments.length ? ['What did the adjustments change?'] : [])];
   if (inc.status === 'merged') return [];
   const cause = inc.confirmed_cause ?? inc.causes[0]?.cause;
   const third: Record<string, string> = {
     tariff: 'Which tariff changes in the last 7 days match?',
-    mediation: 'Which network element or files are missing?',
+    // 仲介は、重複か欠損かで聞くことが違う(アラームの種類で分ける)
+    mediation: inc.alarms.some((a) => a.control === 'DUPLICATE_CHARGE') ? 'Which files or elements sent the duplicates?' : 'Which network element or files are missing?',
     partner: 'How do the partner counts differ from ours?',
     fraud: 'Which subscribers or cells drive the usage?',
   };

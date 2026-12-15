@@ -101,7 +101,7 @@ export function Incidents() {
             <colgroup>
               <col className="c-title" />
               <col className="c-cause opt-narrow" />
-              <col className="c-num opt-narrow" />
+              <col className="c-subs opt-narrow" />
               <col className="c-amount" />
               <col className="c-amount" />
               <col className="c-state" />
@@ -174,7 +174,8 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           <>
             <CauseMark cause={i.confirmed_cause ?? top.cause} />
             {/* 詳細と同じ書き分け: 確定前は likely を添える */}
-            {!i.confirmed_cause ? <span className="dim small"> · likely</span> : <span className="tag ok">Confirmed</span>}
+            {/* 確定か推定かは、どちらも原因の名前の下の行に */}
+            <div>{i.confirmed_cause ? <span className="tag ok">Confirmed</span> : <span className="dim small">likely</span>}</div>
 
           </>
         ) : (

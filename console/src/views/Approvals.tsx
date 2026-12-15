@@ -116,7 +116,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                       source={a.incident_id ? incidentOf.get(a.incident_id) : undefined}
                       focused={a.adjustment_id === focus}
                       lead={focus ? a.adjustment_id === focus : a.adjustment_id === leadId}
-                      compact={!!focus && a.adjustment_id !== focus}
+                      compact={focus ? a.adjustment_id !== focus : a.adjustment_id !== leadId && !hasPrimary(a, me)}
                       onChanged={state.reload}
                     />
                   ))}
@@ -356,7 +356,7 @@ function Proposal({
                 {a.kind === 'credit' && <span className="dim small"> · {formatCount(a.subscriber_count)} subs</span>}
               </span>
               {/* どの種類でも、元のインシデントの影響額を同じ色で並べる(定額と1人あたりの取りすぎを比べる材料) */}
-              {impact && impact.amount_over > 0 && (
+              {impact && impact.amount_over > 0 && a.scope !== 'single' && (
                 <span className="num">
                   <span className="dim small">Incident overcharge</span> <span className="over">{formatAmount(impact.amount_over)}</span>
                 </span>

@@ -52,11 +52,11 @@ async function rules(page) {
           if (w > 2 && h > 2) out.push(`重なり: 「${kids[i].textContent.trim().slice(0, 20)}」と「${kids[j].textContent.trim().slice(0, 20)}」`);
         }
     }
-    // 欄の幅より中身が広い(細い列で文字がはみ出し、隣とくっつく)。省略(ellipsis)や横に巻く欄は除く
+    // 欄の幅より中身が広い(細い列で文字がはみ出し、隣とくっつく)。省略(ellipsis)と、欄そのものが巻くものは除く(横に巻く表の中の欄は調べる)
     for (const el of document.querySelectorAll('li > *, td, th, .figures dd')) {
       if (!visible(el) || el.clientWidth === 0) continue;
       const st = getComputedStyle(el);
-      if (st.overflowX !== 'visible' || st.textOverflow === 'ellipsis' || el.closest('.board-scroll, .scroll-box')) continue;
+      if (st.overflowX !== 'visible' || st.textOverflow === 'ellipsis') continue;
       if (el.scrollWidth > el.clientWidth + 2) out.push(`欄からあふれる(${el.scrollWidth}>${el.clientWidth}): 「${(el.textContent || '').trim().slice(0, 30)}」`);
     }
     return [...new Set(out)];
@@ -289,8 +289,8 @@ test('8b. 運用の承認者: 失敗した実行のやり直し、取り消し�
   B = browser;
   const s = await session('ops01');
   await s.go('#/approvals');
-  // 要対応は役割を問わず開いて出る。失敗した対象を見せる
-  await s.page.locator('li.proposal', { hasText: 'Needs attention' }).getByRole('button', { name: 'Show', exact: true }).click();
+  // 運用の承認者に打つ手の無い要対応は畳まれる。畳んだ行から、失敗した対象を見せる
+  await s.page.locator('li.proposal', { hasText: 'Needs attention' }).getByRole('button', { name: 'Show failed items' }).click();
   await s.page.getByRole('tab', { name: /^Failed/ }).waitFor();
   await s.page.waitForTimeout(500);
   await s.page.screenshot({ path: `${OUT}31-approvals-ops-full.png`, fullPage: true });
