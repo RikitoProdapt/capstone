@@ -409,13 +409,13 @@ function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'
         <div>
           <dt>Overcharge</dt>
           <dd>
-            <Amount value={im.amount_over} side="over" whole />
+            <Amount value={im.amount_over} side="over" />
           </dd>
         </div>
         <div>
           <dt>Leakage</dt>
           <dd>
-            <Amount value={im.amount_under} side="under" whole />
+            <Amount value={im.amount_under} side="under" />
           </dd>
         </div>
       </dl>

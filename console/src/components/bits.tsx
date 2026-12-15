@@ -2,7 +2,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { ApiError, messageFor } from '../api/client';
 import type { Citation, CopilotReply, DimPair } from '../api/types';
-import { causeLabel, columnLabel, formatAmount, formatAmountWhole, kindLabel } from '../lib/format';
+import { causeLabel, columnLabel, formatAmount, kindLabel } from '../lib/format';
 import { useSession, type AsyncState } from '../lib/app';
 import { Drafts } from './Drafts';
 import { tariffDocHref } from '../lib/links';
@@ -77,11 +77,11 @@ export function InlineError({ error }: { error: unknown }) {
 }
 
 /** 金額。over は取りすぎ(加入者に返す)、under は取り漏れ(失った収益)。系列の色で分ける。0 は「—」。 */
-export function Amount({ value, side, estimated, whole }: { value: number; side: 'over' | 'under'; estimated?: boolean; whole?: boolean }) {
+export function Amount({ value, side, estimated }: { value: number; side: 'over' | 'under'; estimated?: boolean }) {
   const zero = !value;
   return (
-    <span className={`num ${zero ? 'faint' : side}`} title={zero || !whole ? undefined : formatAmount(Math.abs(value))}>
-      {zero ? '—' : whole ? formatAmountWhole(Math.abs(value)) : formatAmount(Math.abs(value))}
+    <span className={`num ${zero ? 'faint' : side}`}>
+      {zero ? '—' : formatAmount(Math.abs(value))}
       {!zero && estimated && <Est />}
     </span>
   );

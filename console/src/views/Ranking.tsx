@@ -109,8 +109,8 @@ function TableBlock({
   // 同じ軸の同じ値を特徴に持つ、対応中のインシデント(この変化を調べた先。V1 → D2)
   const related = (value: string) => incidents.filter((i) => i.signature.some((p) => p.column === t.axis && p.value === value));
   const id = `d-${t.watch}-${t.measure}-${t.axis}`;
-  const finite = t.rows.map((r) => deviation(r.bases[rankBy])).filter((x) => Number.isFinite(x) && x > 0);
-  const scale = finite.length ? Math.max(...finite) : 1;
+  // 物差しはどの表でも同じ(z 100 で端)。表ごとの最大で割ると、小さな変化も端まで伸びる
+  const scale = 100;
   return (
     <section className="block" aria-labelledby={id}>
       <h2 id={id}>
@@ -137,7 +137,8 @@ function TableBlock({
         <tbody>
           {t.rows.map((r) => {
             const dev = deviation(r.bases[rankBy]);
-            const widthPct = dev === Infinity ? 100 : dev > 0 ? Math.min(100, (dev / scale) * 100) : 0;
+            // 長さは対数(z 3 と z 100 を同じ欄で比べられるように)。向きは中央から右(増えた)・左(減った)
+            const widthPct = dev === Infinity ? 100 : dev > 0 ? Math.min(100, (Math.log1p(dev) / Math.log1p(scale)) * 100) : 0;
             const z = r.bases[rankBy]?.z;
             return (
               <tr key={r.value}>
@@ -160,7 +161,7 @@ function TableBlock({
                     className={`bar ${(z ?? 0) < 0 || (r.now ?? 0) < (r.bases[rankBy]?.median ?? 0) ? 'neg' : 'pos'}${outsidePast(r.now, r.bases[rankBy]) ? ' out' : ''}`}
                     aria-hidden="true"
                   >
-                    <span style={{ width: `${widthPct}%` }} />
+                    <span style={{ width: `${widthPct / 2}%` }} />
                   </span>
                 </td>
               </tr>

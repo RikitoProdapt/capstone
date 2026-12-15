@@ -1,11 +1,11 @@
 // 承認。承認者が「根拠は十分か、承認するか」を決める画面。人の手を待っているものと、済んだものに分ける。
 // 1件の中で下す判断(console/WORKFLOWS.md): P2 承認・却下、P3 実行の結果、P4 やり直し、P5 取り消しの依頼、P6 取り消しの承認・却下。
 import { useMemo, useState } from 'react';
-import type { Adjustment, AdjustmentItem, Me } from '../api/types';
+import type { Adjustment, AdjustmentItem, Incident, Me } from '../api/types';
 import type { AdjustmentAction } from '../api/endpoints';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { formatAmount, formatCount, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
-import { approveGate, awaitsPeople, canRetry, canReverse, reversalGate, roleLabel, satisfies, statusTimeline } from '../lib/logic';
+import { approveGate, awaitsPeople, canRetry, canReverse, hasRole, reversalGate, roleLabel, satisfies, statusTimeline } from '../lib/logic';
 import { Async, InlineError, PageHead } from '../components/bits';
 import { PagedList } from '../components/PagedList';
 
@@ -44,6 +44,10 @@ export function Approvals({ focus }: { focus: string | null }) {
   const [tab, setTab] = useState<'pending' | 'done' | null>(null);
   const current = tab ?? (focused && !awaitsPeople(focused) ? 'done' : 'pending');
   const { me } = useSession();
+  // 是正の元のインシデントの影響(料金の巻き戻しと保留にも、規模を同じ場所に出す)。読めない役割は出さない
+  const seesIncidents = hasRole(me, 'ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance');
+  const incidents = useAsync((s) => (seesIncidents ? api.incidents(s) : Promise.resolve([] as Incident[])), [seesIncidents]);
+  const impactOf = useMemo(() => new Map((incidents.data ?? []).map((i) => [i.incident_id, i.impact])), [incidents.data]);
   const list = all.filter((a) => (current === 'pending' ? awaitsPeople(a) : !awaitsPeople(a)));
   // Open は「自分の番」を先に。ほかの人を待っているものは畳む
   // 自分の番の中では、止まった実行(要確認・失敗)を先に
@@ -76,6 +80,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                   <Proposal
                     key={a.adjustment_id}
                     a={a}
+                    impact={a.incident_id ? impactOf.get(a.incident_id) : undefined}
                     focused={a.adjustment_id === focus}
                     lead={focus ? a.adjustment_id === focus : i === 0}
                     onChanged={state.reload}
@@ -90,7 +95,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                 <h2 className="group-label">Waiting on others <span className="num">{formatCount(waiting.length)}</span></h2>
                 <ul className="proposals">
                   {waiting.map((a) => (
-                    <Proposal key={a.adjustment_id} a={a} focused={a.adjustment_id === focus} compact onChanged={state.reload} />
+                    <Proposal key={a.adjustment_id} a={a} impact={a.incident_id ? impactOf.get(a.incident_id) : undefined} focused={a.adjustment_id === focus} compact onChanged={state.reload} />
                   ))}
                 </ul>
               </>
@@ -130,12 +135,14 @@ function waitingFor(a: Adjustment, me: Me): string {
 // lead: 画面の主な操作を持つカード(塗りのボタンは画面に1つ)
 function Proposal({
   a,
+  impact,
   focused,
   compact = false,
   lead = false,
   onChanged,
 }: {
   a: Adjustment;
+  impact?: Incident['impact'];
   focused: boolean;
   compact?: boolean;
   lead?: boolean;
@@ -146,6 +153,12 @@ function Proposal({
   const [showItems, setShowItems] = useState(false);
   const headId = `adj-${a.adjustment_id}`;
   const items = a.item_states;
+  const scale =
+    a.kind === 'credit'
+      ? { label: 'Total credit', amount: a.total_amount, subs: a.subscriber_count }
+      : impact
+        ? { label: 'Incident impact', amount: impact.amount_over + impact.amount_under, subs: impact.subscribers }
+        : null;
   const hasItems = items.done > 0 || items.failed > 0 || items.pending > 0 || items.held > 0 || items.reversed > 0;
 
   return (
@@ -170,7 +183,11 @@ function Proposal({
       {!open ? (
         <p className="compact-line">
           <span className="tag">{waitingFor(a, me)}</span>
-          {a.kind === 'credit' && <span className="num">{formatAmount(a.total_amount)}</span>}
+          {scale && (
+            <span className="num">
+              {formatAmount(scale.amount)} <span className="dim small">· {formatCount(scale.subs)} subscribers</span>
+            </span>
+          )}
           <span className="dim small num">
             {a.requested_by} · waiting {since(a.created_at)}
           </span>
@@ -194,11 +211,20 @@ function Proposal({
             </dd>
           </div>
         )}
-        {(a.kind === 'credit' || a.total_amount > 0) && (
+        {a.kind === 'credit' || a.total_amount > 0 ? (
           <div>
             <dt>{a.kind === 'credit' ? 'Total credit' : 'Amount'}</dt>
             <dd className="num">{formatAmount(a.total_amount)}</dd>
           </div>
+        ) : (
+          scale && (
+            <div>
+              <dt>Incident impact</dt>
+              <dd className="num">
+                {formatAmount(scale.amount)} <span className="dim small">· {formatCount(scale.subs)} subscribers</span>
+              </dd>
+            </div>
+          )
         )}
         <div>
           <dt>Requested by</dt>

@@ -11,13 +11,6 @@ export function formatAmount(v: number | null | undefined): string {
   return `${sign}₹${amountFmt.format(Math.abs(v))}`;
 }
 
-const wholeFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-/** 金額を 1 ルピー単位に丸める。要約の大きな数字に使う(正確な値は表に出す)。 */
-export function formatAmountWhole(v: number | null | undefined): string {
-  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
-  return `${v < 0 ? '−' : ''}₹${wholeFmt.format(Math.round(Math.abs(v)))}`;
-}
-
 /** 符号つきの金額。差を示すときに使う。 */
 export function formatSignedAmount(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
