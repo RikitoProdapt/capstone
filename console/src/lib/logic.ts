@@ -86,10 +86,13 @@ const APPROVERS = ['approver_ops', 'approver_finance'];
 /** 取り消しを依頼できるか(サーバーの adjustment.reverse と同じ: 分析担当・不正調査・承認者)。 */
 export function canReverse(a: Adjustment, me: Me): boolean {
   // サーバーの adjust.request_reversal と同じ: 照合済み、または一部だけ実行できた補償(実行できた分)
-  const reversible = a.status === 'reconciled' || (a.status === 'executed' && a.kind === 'credit' && a.item_states.done > 0);
+  // 精算の保留の取り消しは、止めた精算を解くこと(P7)
+  const reversible =
+    a.status === 'reconciled' ||
+    (a.status === 'executed' && a.kind === 'credit' && a.item_states.done > 0) ||
+    (a.status === 'executed' && a.kind === 'settlement_hold');
   return (
     reversible &&
-    a.kind !== 'settlement_hold' &&
     !a.reversal_requested &&
     me.roles.some((r) => r === 'ra_analyst' || r === 'fraud_investigator' || APPROVERS.includes(r))
   );

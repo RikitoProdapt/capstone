@@ -498,7 +498,7 @@ function Credits({ credits }: { credits: BillCredit[] }) {
                 <span className={`tag${PAY_STATE[c.state].tone}`}>{PAY_STATE[c.state].text}</span>
               </td>
               <td className="r num">
-                <span className={c.live ? 'credit' : 'faint'}>{formatAmount(c.amount)}</span>
+                <span className={c.live ? '' : 'faint'}>{formatAmount(c.amount)}</span>
                 {c.netted > 0 && <div className="dim small">after {formatAmount(c.netted)} already paid</div>}
               </td>
             </tr>

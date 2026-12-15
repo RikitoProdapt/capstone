@@ -131,7 +131,8 @@ export function CopilotPanel({
             }
           }}
         />
-        <button type="submit" className="btn primary" disabled={thinking || !text.trim()}>
+        {/* AI の窓の送るボタンは、画面の主の操作にしない */}
+        <button type="submit" className="btn" disabled={thinking || !text.trim()}>
           {thinking ? 'Thinking' : 'Send'}
         </button>
         </div>

@@ -70,7 +70,7 @@ function Draft({ d }: { d: ProposalDraft }) {
         </p>
       ) : !open ? (
         <p className="actions">
-          {covering.length > 0 && <span className="tag ok">Already covered by a bulk credit</span>}
+          {covering.length > 0 && <span className="tag warn">Already covered by a bulk credit</span>}
           {/* 覆われているときは、次の一手ではない */}
           <button type="button" className={`btn${covering.length ? ' quiet' : ' primary'}`} onClick={() => setOpen(true)}>
             Review and propose

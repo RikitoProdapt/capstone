@@ -312,6 +312,8 @@ export interface Citation {
   /** 出典(文書名とページ・条項、苦情 ID など)。 */
   source_ref: string | null;
   ref_id: string | null;
+  /** 文書の引用(例: tariff:T-014:v3:c3)。タリフの全文を開いて、その条項を示すのに使う。 */
+  doc_id: string | null;
 }
 
 export interface ToolNote {
@@ -597,4 +599,31 @@ export interface SearchQuery {
   circle?: string;
   date_from?: string;
   date_to?: string;
+}
+
+/** GET /incidents/{id}/credit-preview。提案の前に、実際に払う人数と合計(サーバーが提案と同じ計算で数える)。 */
+export interface CreditPreview {
+  overcharged_subscribers: number;
+  /** 単発で払い済みの人を差し引いた、払う人の数。 */
+  subscriber_count: number;
+  total_amount: number;
+  netted: { subscribers: number } | null;
+  overlapping_adjustments: string[];
+  within_my_limit: boolean;
+  limit_reason: string | null;
+}
+
+/** GET /tariffs/{tariff_id}/document。文書の順(料金表、条項の番号順)。 */
+export interface TariffDocument {
+  tariff_id: string;
+  version: string;
+  name: string | null;
+  effective_from: string | null;
+  source_doc: string | null;
+  circles: string[];
+  pack_price: number | null;
+  rates: { service: string; rating_group: string; unit: string; unit_size: number; price_per_unit: number }[];
+  zero_rated_groups: string[];
+  sections: { doc_id: string; title: string; body: string; source_ref: string | null }[];
+  versions: { version: string; effective_from: string | null }[];
 }

@@ -5,6 +5,7 @@ import type { Citation, CopilotReply, DimPair } from '../api/types';
 import { causeLabel, columnLabel, formatAmount, formatAmountWhole, kindLabel } from '../lib/format';
 import { useSession, type AsyncState } from '../lib/app';
 import { Drafts } from './Drafts';
+import { tariffDocHref } from '../lib/links';
 
 export function Loading({ label = 'Loading' }: { label?: string }) {
   return (
@@ -170,7 +171,9 @@ export function Citations({ items }: { items: Citation[] }) {
             {cur.source_ref && (
               <>
                 <dt>Source</dt>
-                <dd className="mono">{cur.source_ref}</dd>
+                <dd className="mono">
+                  {cur.doc_id && tariffDocHref(cur.doc_id) ? <a href={tariffDocHref(cur.doc_id)!}>{cur.source_ref}</a> : cur.source_ref}
+                </dd>
               </>
             )}
             {cur.ref_id && (

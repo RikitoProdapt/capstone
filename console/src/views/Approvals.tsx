@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import type { Adjustment, AdjustmentItem, Me } from '../api/types';
 import type { AdjustmentAction } from '../api/endpoints';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { formatAmount, formatCount, formatTime, kindLabel, statusLabel, statusTag } from '../lib/format';
+import { formatAmount, formatCount, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { approveGate, awaitsPeople, canRetry, canReverse, reversalGate, roleLabel, satisfies, statusTimeline } from '../lib/logic';
 import { Async, InlineError, PageHead } from '../components/bits';
 import { PagedList } from '../components/PagedList';
@@ -162,7 +162,7 @@ function Proposal({
           <span className="tag">{waitingFor(a, me)}</span>
           {a.kind === 'credit' && <span className="num">{formatAmount(a.total_amount)}</span>}
           <span className="dim small num">
-            {a.requested_by} · {formatTime(a.created_at)}
+            {a.requested_by} · waiting {since(a.created_at)}
           </span>
           <button type="button" className="btn quiet small-btn" onClick={() => setOpen(true)}>
             Details
@@ -305,10 +305,10 @@ function Proposal({
       {canReverse(a, me) && (
         <ActionBar
           id={a.adjustment_id}
-          label="Reverse"
-          title="Request a reversal"
-          comment={{ label: 'Reason for reversal', min: 10 }}
-          actions={[{ action: 'reverse', text: 'Request reversal' }]}
+          label={a.kind === 'settlement_hold' ? 'Release' : 'Reverse'}
+          title={a.kind === 'settlement_hold' ? 'Release the held settlement' : 'Request a reversal'}
+          comment={{ label: a.kind === 'settlement_hold' ? 'Why release (e.g. partner re-sent the file)' : 'Reason for reversal', min: 10 }}
+          actions={[{ action: 'reverse', text: a.kind === 'settlement_hold' ? 'Request release' : 'Request reversal' }]}
           onChanged={onChanged}
         />
       )}
@@ -353,7 +353,7 @@ function ReversalBlock({ a, lead, onChanged }: { a: Adjustment; lead: boolean; o
   return (
     <div className="sub-block">
       <h3>
-        Reversal <span className="tag warn">{r.state === 'approved' ? 'Approved · running' : 'Requested'}</span>
+        {a.kind === 'settlement_hold' ? 'Release' : 'Reversal'} <span className="tag warn">{r.state === 'approved' ? 'Approved · running' : 'Requested'}</span>
       </h3>
       <p>
         <span className="mono">{r.requested_by}</span> · {r.reason}

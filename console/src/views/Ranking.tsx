@@ -1,8 +1,8 @@
 // 程度側の表。見るもの × 軸 ごとに、指定した幅の値を過去と比べて並べる。線(しきい値)も良し悪しの色もない。
 // 幅・終わり・時点はここで決めて問い合わせる(サーバーは表を持たない)。見張りのエージェントも同じ表を読む。
 import { useMemo, useState } from 'react';
-import type { DegreeTable, DegreeYardstick } from '../api/types';
-import { useApi, useAsync } from '../lib/app';
+import type { DegreeTable, DegreeYardstick, Incident } from '../api/types';
+import { href, useApi, useAsync } from '../lib/app';
 import { basisLabel, columnLabel, formatNumber, formatTime, measureLabel, watchLabel } from '../lib/format';
 import { deviation, outsidePast } from '../lib/logic';
 import { Async, PageHead } from '../components/bits';
@@ -27,6 +27,8 @@ export function RankingView() {
   const query = { width_minutes: width, end: toIso(end), as_of: toIso(asOf), watch: watch || undefined, limit: 10 };
   // 終わりを指定しないときは「いま」なので、少しずつ読み直す
   const state = useAsync((s) => api.degreeTables(query, s), [query], end ? undefined : 60_000);
+  const incidents = useAsync((s) => api.incidents(s), []);
+  const open = (incidents.data ?? []).filter((i) => i.status !== 'closed' && i.status !== 'merged');
   const d = state.data;
   const tables = useMemo(() => {
     if (!d) return [];
@@ -82,7 +84,7 @@ export function RankingView() {
         {() => (
           <>
             {tables.map((t) => (
-              <TableBlock key={`${t.watch}/${t.measure}/${t.axis}`} t={t} bases={d!.bases} rankBy={d!.rank_by} periods={d!.periods[t.watch] ?? {}} />
+              <TableBlock key={`${t.watch}/${t.measure}/${t.axis}`} t={t} bases={d!.bases} rankBy={d!.rank_by} periods={d!.periods[t.watch] ?? {}} incidents={open} />
             ))}
           </>
         )}
@@ -91,7 +93,21 @@ export function RankingView() {
   );
 }
 
-function TableBlock({ t, bases, rankBy, periods }: { t: DegreeTable; bases: string[]; rankBy: string; periods: Record<string, number> }) {
+function TableBlock({
+  t,
+  bases,
+  rankBy,
+  periods,
+  incidents,
+}: {
+  t: DegreeTable;
+  bases: string[];
+  rankBy: string;
+  periods: Record<string, number>;
+  incidents: Incident[];
+}) {
+  // 同じ軸の同じ値を特徴に持つ、対応中のインシデント(この変化を調べた先。V1 → D2)
+  const related = (value: string) => incidents.filter((i) => i.signature.some((p) => p.column === t.axis && p.value === value));
   const id = `d-${t.watch}-${t.measure}-${t.axis}`;
   const finite = t.rows.map((r) => deviation(r.bases[rankBy])).filter((x) => Number.isFinite(x) && x > 0);
   const scale = finite.length ? Math.max(...finite) : 1;
@@ -125,8 +141,13 @@ function TableBlock({ t, bases, rankBy, periods }: { t: DegreeTable; bases: stri
             const z = r.bases[rankBy]?.z;
             return (
               <tr key={r.value}>
-                <th scope="row" className="mono">
+                <th scope="row" className="mono nw">
                   {r.value || '(empty)'}
+                  {related(r.value).map((i) => (
+                    <a key={i.incident_id} className="tag" href={href('incidents', i.incident_id)}>
+                      {i.incident_id}
+                    </a>
+                  ))}
                 </th>
                 <td className="r num">{r.now === null ? '—' : formatNumber(r.now)}</td>
                 {bases.map((b) => (

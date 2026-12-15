@@ -8,7 +8,7 @@ Google のデザインの決まり **Material 3 Expressive**(m3.material.io、20
 - 色の値は手で選ばない。Google の公式の道具 **Material Color Utilities**(npm `@material/material-color-utilities` 0.4.0、仕様 `2025`)で生成した値を `src/styles.css` の `:root` に置く。
 - 地・面・文字: `SchemeMonochrome`(元の色 #4285F4、暗い表示)。無彩色。
 - 主役の色: `SchemeVibrant`(元の色 #4285F4、暗い表示)の primary / secondary-container / primary-container / tertiary。
-- 系列の色: 各色(#FF8A3D、#24C1E0、#4285F4、#34A853、#FBBC04、#EA4335)を元の色にした `SchemeVibrant` の primary。
+- 系列の色: 各色(#FF8A3D、#24C1E0)を元の色にした `SchemeVibrant` の primary。
 - 状態の色: error は `SchemeMonochrome` の error。注意(warning、#FBBC04 の色相)と済み(success、#34A853 の色相)は、error と同じ段(色 80、上の文字 20、面 30、面の上の文字 90)を TonalPalette から取る。
 - 色を変える時は、同じ道具で生成し直す。
 
@@ -19,7 +19,7 @@ Google のデザインの決まり **Material 3 Expressive**(m3.material.io、20
 | 種類 | 何に | 色 |
 |---|---|---|
 | 主役 | 主な操作(塗りのボタン)、選択中の案内、リンク、進行中の段、各画面のいちばん大事なまとまり(`.block.lead`、主役の色を薄く混ぜた面)、次の一手のまとまり(`.block.next`、主役の色の面) | 青(Vibrant の primary 系) |
-| 系列 | 同じ画面の中で種類を見分ける。金額の2系列(取りすぎ・取り漏れ)、原因の4分類。名前と必ず一緒に出す | 橙・水色・青・緑・黄・赤。割り当ては仮で、後で詰める |
+| 系列 | 金額の2系列(取りすぎ・取り漏れ)だけ。名前と必ず一緒に出す。原因の分類は名前で見分け、色は付けない(緑・赤・黄・青を当てると、状態の色や主役の色と読み違える)。原因の順位は、いちばん有力な候補の棒だけを主役の色にする | 橙・水色 |
 | 状態 | 要対応(失敗、拒否、エラー、新規)・注意(古いデータ、AI の答えの劣化)・済み(確定、照合済み、承認済み) | 赤・黄・緑 |
 | AI | Copilot の窓(tertiary を薄く混ぜた面)。考えている間だけ、入力欄の縁と画面の下端に光(energy)。新しいインシデントの行に一度だけ光が通る | 桃(tertiary)と energy |
 

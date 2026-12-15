@@ -14,6 +14,7 @@ import { Approvals } from './views/Approvals';
 import { CopilotView } from './views/Copilot';
 import { Ops } from './views/Ops';
 import { TariffsView } from './views/Tariffs';
+import { TariffDocView } from './views/TariffDoc';
 import { AuditView } from './views/Audit';
 
 export function App({ ctx }: { ctx: AppCtx }) {
@@ -76,7 +77,7 @@ export function App({ ctx }: { ctx: AppCtx }) {
   if (!allowed) body = <Empty>{views.length ? 'Not available for your role' : 'No screens for your role'}</Empty>;
   else if (key === 'incidents') body = route.parts[1] ? <IncidentDetailView id={route.parts[1]} /> : <Incidents />;
   else if (key === 'ranking') body = <RankingView />;
-  else if (key === 'tariffs') body = <TariffsView query={route.query} />;
+  else if (key === 'tariffs') body = route.parts[1] ? <TariffDocView id={route.parts[1]} query={route.query} /> : <TariffsView query={route.query} />;
   else if (key === 'bill') body = <BillView token={route.parts[1] ?? ''} />;
   else if (key === 'search') body = <SearchView />;
   else if (key === 'approvals') body = <Approvals focus={route.query.get('id')} />;

@@ -39,6 +39,7 @@ const CODE_MESSAGES: Record<string, string> = {
   idempotency_key_reused: 'Already submitted with different content. Reload.',
   idempotency_in_progress: 'Already being processed. Wait a moment.',
   vault_unavailable: 'Unmasking is unavailable right now',
+  bundling_in_progress: 'Incidents are being regrouped. Try again in a minute.',
   covered_by_bulk_credit: 'A bulk credit already covers this subscriber. Mark it as a separate issue only if it is unrelated.',
 };
 
@@ -81,7 +82,8 @@ export interface ClientOptions {
 
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-  query?: Record<string, string | number | boolean | null | undefined>;
+  /** 配列は同じ名前で繰り返す(?status=closed&status=merged)。 */
+  query?: Record<string, string | number | boolean | string[] | null | undefined>;
   body?: unknown;
   /** 同じ操作をやり直すときに同じキーを渡す。渡さなければ書き込みごとに新しく作る。 */
   idempotencyKey?: string;
@@ -188,7 +190,8 @@ export class ApiClient {
     const method = opts.method ?? 'GET';
     const url = new URL(this.baseUrl + path, typeof location !== 'undefined' ? location.origin : 'http://localhost');
     for (const [k, v] of Object.entries(opts.query ?? {})) {
-      if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+      if (Array.isArray(v)) v.forEach((x) => url.searchParams.append(k, x));
+      else if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
     }
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;

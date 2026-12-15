@@ -179,6 +179,22 @@ const incidents: Record<string, unknown>[] = [
     confirmed_cause: null,
     confirmed_by: null,
   },
+  {
+    // 装置ごとに別々に検知された重複課金を、人が INC-FX-0003 にまとめたもの
+    incident_id: 'INC-FX-0006',
+    status: 'merged',
+    merged_into: 'INC-FX-0003',
+    title: '₹199 pack charged twice · NE_FIXTUREMEDB',
+    signature: [{ column: 'service', value: 'data' }, { column: 'circle', value: 'CIRCLE07' }],
+    opened_at: ago(1460),
+    first_alarm_at: ago(1462),
+    updated_at: ago(600),
+    alarm_count: 0,
+    causes: [{ cause: 'mediation', score: 0.66, evidence: [] }],
+    impact: { subscribers: 0, amount_over: 0, amount_under: 0, estimated: false, by_circle: [] },
+    confirmed_cause: null,
+    confirmed_by: null,
+  },
 ];
 
 const lateIncident = {
@@ -664,19 +680,28 @@ export const fixtureTransport: Transport = async (url, init) => {
       Object.assign(lateIncident, { opened_at: t, first_alarm_at: t, updated_at: t });
       incidents.push(lateIncident);
     }
+    // 状態(繰り返し可。省けば merged と cleared を除く)と担当で絞る。counts は担当の絞り込みだけを効かせる
+    const want = u.searchParams.getAll('status');
+    const who = u.searchParams.get('assignee');
+    const unassigned = u.searchParams.get('unassigned') === 'true';
+    const owned = incidents.filter((i) => (who ? i.assigned_to === who : unassigned ? !i.assigned_to : true));
+    const counts: Record<string, number> = {};
+    for (const i of owned) counts[String(i.status)] = (counts[String(i.status)] ?? 0) + 1;
+    const listed = owned.filter((i) => (want.length ? want.includes('all') || want.includes(String(i.status)) : !['merged', 'cleared'].includes(String(i.status))));
     return json(200, {
-      items: incidents.map((i) => {
+      counts,
+      items: listed.map((i) => {
         const causes = i.causes as { cause: string; score: number }[];
         const im = i.impact as Record<string, unknown>;
         const { causes: _c, confirmed_by: _b, ...rest } = i;
         return {
-          ...rest,
           merged_into: null,
+          ...rest,
           top_cause: causes[0] ? { cause: causes[0].cause, score: causes[0].score } : null,
           impact: { subscribers: im.subscribers, amount_over: im.amount_over, amount_under: im.amount_under, estimated: im.estimated },
         };
       }),
-      total: incidents.length,
+      total: listed.length,
       limit: 200,
       offset: 0,
     });
@@ -758,6 +783,37 @@ export const fixtureTransport: Transport = async (url, init) => {
     return json(200, degree);
   }
   if (path === '/tariffs/changes') return json(200, { days: 7, as_of: ago(0), changes: tariffChanges });
+  if ((m = /^\/tariffs\/([^/]+)\/document$/.exec(path))) {
+    const id = decodeURIComponent(m[1]!);
+    const docs: Record<string, { name: string; versions: string[]; rate: number }> = {
+      'T-014': { name: 'Data Saver 2GB', versions: ['2', '3'], rate: 0.1 },
+      'T-007': { name: 'Smart Pack 199', versions: ['4'], rate: 0.25 },
+      'T-022': { name: 'Roam Asia 7d', versions: ['4', '5'], rate: 0.5 },
+    };
+    const d = docs[id];
+    if (!d) return notFound();
+    const v = u.searchParams.get('version') ?? d.versions.at(-1)!;
+    if (!d.versions.includes(v)) return notFound();
+    const sec = (n: string, title: string, body: string, ref: string) => ({ doc_id: `tariff:${id}:v${v}:${n}`, title, body, source_ref: `${id}_v${v}.pdf ${ref}` });
+    return json(200, {
+      tariff_id: id, version: v, doc_version: v, name: d.name, effective_from: ago(60 * 24 * (d.versions.length - d.versions.indexOf(v)) * 10),
+      source_doc: `${id}_v${v}.pdf`, circles: ['CIRCLE01', 'CIRCLE03', 'CIRCLE07'], pack_price: 199,
+      rates: [
+        { service: 'data', rating_group: 'default', unit: 'MB', unit_size: 1, price_per_unit: d.rate },
+        { service: 'data', rating_group: 'zr-social', unit: 'MB', unit_size: 1, price_per_unit: 0 },
+        { service: 'voice', rating_group: 'local', unit: 'sec', unit_size: 60, price_per_unit: 0.6 },
+        { service: 'sms', rating_group: 'sms', unit: 'count', unit_size: 1, price_per_unit: 0.5 },
+      ],
+      zero_rated_groups: ['zr-social'],
+      sections: [
+        sec('rates', `${d.name} · rate table`, `Data ₹${d.rate.toFixed(2)}/MB after the pack allowance. Voice ₹0.60/min, billed per second. SMS ₹0.50 each.`, 'p.1 rate table'),
+        sec('c2', `${d.name} · clause 2 · Allowance`, 'The pack includes 2 GB of data valid for 28 days from activation. Unused data does not carry over.', 'p.2 §2'),
+        sec('c3', `${d.name} · clause 3 · Charging after the allowance`, `After the allowance, data is charged at ₹${d.rate.toFixed(2)} per MB in 10 KB steps. Social apps in the zr-social group are not charged.`, 'p.2 §3.1'),
+        sec('c4', `${d.name} · clause 4 · Duplicate charges`, 'A pack charged more than once for the same activation is refunded to the main balance within 48 hours.', 'p.3 §4'),
+      ],
+      versions: d.versions.map((x, i) => ({ version: x, effective_from: ago(60 * 24 * (d.versions.length - i) * 10) })),
+    });
+  }
 
   if ((m = /^\/subscribers\/([^/]+)\/(bill|explain|recharges)$/.exec(path))) {
     const token = decodeURIComponent(m[1]!);
@@ -852,6 +908,22 @@ export const fixtureTransport: Transport = async (url, init) => {
     inc.closure = { closed_at: new Date().toISOString(), closed_by: me.user_id, resolution: from === 'mitigated' ? 'remediated' : 'no_action', note: String(body.note) };
     return json(200, inc);
   }
+  if ((m = /^\/incidents\/([^/]+)\/merge$/.exec(path)) && method === 'POST') {
+    if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
+    const inc = incidents.find((i) => i.incident_id === m![1]);
+    const into = incidents.find((i) => i.incident_id === body.into);
+    if (!inc || !into) return notFound();
+    if (inc === into) return fail(422, 'validation_error', 'same incident');
+    if (String(body.reason ?? '').trim().length < 10) return fail(422, 'validation_error', 'invalid input', [{ path: 'body.reason', reason: 'string_too_short' }]);
+    if (![inc.status, into.status].every((st) => ['open', 'confirmed'].includes(String(st)))) return fail(409, 'illegal_transition', 'not mergeable');
+    if (adjustments.some((x) => x.incident_id === inc.incident_id && ['proposed', 'approved', 'executed'].includes(String(x.status))))
+      return fail(409, 'adjustment_in_progress', 'adjustment in progress');
+    into.alarm_count = Number(into.alarm_count) + Number(inc.alarm_count);
+    inc.status = 'merged';
+    inc.merged_into = into.incident_id;
+    inc.alarm_count = 0;
+    return json(200, into);
+  }
   // 全件をたどる一覧(合成)。並びはトークンの順で、after の次から limit 件
   const pageOf = <T extends { sub_token: string }>(all: T[]) => {
     const after = u.searchParams.get('after');
@@ -860,6 +932,27 @@ export const fixtureTransport: Transport = async (url, init) => {
     const items = start < 0 ? [] : all.slice(start, start + limit);
     return { items, next_after: start >= 0 && start + limit < all.length ? items[items.length - 1]!.sub_token : null };
   };
+  if ((m = /^\/incidents\/([^/]+)\/credit-preview$/.exec(path))) {
+    if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
+    const inc = incidents.find((x) => x.incident_id === m![1]);
+    if (!inc) return notFound();
+    const im = inc.impact as { subscribers: number; amount_over: number };
+    const mode = u.searchParams.get('amount_mode') ?? 'overcharged';
+    const amount = Number(u.searchParams.get('amount') ?? 0);
+    if (mode === 'fixed' && !(amount > 0)) return fail(422, 'invalid_proposal', 'amount');
+    if (!im.amount_over) return fail(422, 'no_affected_subscribers', 'none');
+    // 取り漏れだけの加入者を除いた、取りすぎの加入者(合成: 影響の人数の 97%)。単発で払い済みの 12 人を差し引く
+    const over = Math.round(im.subscribers * 0.97);
+    const pay = over - 12;
+    const total = mode === 'fixed' ? amount * pay : Math.round((im.amount_over * pay) / Math.max(1, im.subscribers));
+    const overlapping = adjustments.filter((a) => a.incident_id === inc.incident_id && a.kind === 'credit' && a.scope === 'bulk' && !['rejected', 'reversed', 'failed'].includes(String(a.status))).map((a) => a.adjustment_id);
+    return json(200, {
+      incident_id: inc.incident_id, amount_mode: mode, amount: mode === 'fixed' ? amount : null,
+      overcharged_subscribers: over, subscriber_count: pay, total_amount: total, max_per_subscriber: mode === 'fixed' ? amount : 199,
+      netted: { subscribers: 12, amount: '1188.00', excluded: 0, against: [] },
+      overlapping_adjustments: overlapping, within_my_limit: total <= 10_000_000, limit_reason: total <= 10_000_000 ? null : 'limit_exceeded',
+    });
+  }
   if ((m = /^\/incidents\/([^/]+)\/affected$/.exec(path))) {
     const inc = incidents.find((i) => i.incident_id === m![1]);
     if (!inc) return notFound();

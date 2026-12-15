@@ -1,8 +1,8 @@
 // インシデントの詳細。分析担当が「原因はこれか・影響はいくらか・何をするか」を決める画面。
 // 並び: 見出し(主な操作) → 要約(最有力の原因と影響額) → 原因の順位と根拠 → 影響の内訳 → 是正 → 根拠の表(畳む)。
 import { useRef, useState, type FormEvent } from 'react';
-import type { AdjustmentKind, Alarm, Evidence, ImpactView, IncidentDetail } from '../api/types';
-import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
+import type { AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
+import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
 import { Unmask } from './Bill';
@@ -32,6 +32,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   const canAct = hasRole(me, 'ra_analyst', 'fraud_investigator');
   const [proposing, setProposing] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [merging, setMerging] = useState(false);
   const actionsRef = useRef<HTMLElement>(null);
   const done = inc.status === 'closed' || inc.status === 'merged';
   // 是正が済んだら、次の一手は「閉じる」。それまでは「是正を提案」。
@@ -44,7 +45,9 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   // 原因が決まる前は、1位の原因の Confirm が次の一手。是正が出ている間は、新しい提案を主にしない
   // 書式を開いている間は、その送信だけが主の操作
   const [withdrawing, setWithdrawing] = useState(false);
-  const formOpen = proposing || closing || withdrawing;
+  const formOpen = proposing || closing || withdrawing || merging;
+  // まとめられるのは、対応中で、終わっていない是正が無いもの(D9)
+  const mergeable = (inc.status === 'open' || inc.status === 'confirmed') && !inc.adjustments.some((a) => ['proposed', 'approved', 'executed'].includes(a.status));
   const causeFirst = !formOpen && !closeFirst && !inc.confirmed_cause && inc.causes.length > 0;
   const proposedAlready = inc.adjustments.some((a) => a.status === 'proposed' || a.status === 'approved');
 
@@ -81,7 +84,12 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
             canAct &&
             !done && (
               <div className="head-actions">
-                <button type="button" className={`btn${closeFirst && !formOpen ? ' primary' : ' quiet'}`} onClick={() => setClosing(true)}>
+                {mergeable && (
+                  <button type="button" className="btn quiet" onClick={() => setMerging(true)}>
+                    Merge
+                  </button>
+                )}
+                <button type="button" className={`btn${closeFirst && !formOpen ? ' primary' : ' outlined'}`} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
                 <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen ? '' : ' primary'}`} onClick={openPropose}>
@@ -93,6 +101,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         />
         {inc.closure && <Closure inc={inc} />}
         {closing && !done && <CloseForm inc={inc} onDone={reload} onCancel={() => setClosing(false)} />}
+        {merging && mergeable && <MergeForm inc={inc} onCancel={() => setMerging(false)} />}
         <Summary inc={inc} im={im} />
         <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} leadConfirm={causeFirst} withdrawing={withdrawing} setWithdrawing={setWithdrawing} />
         <Breakdown inc={inc} im={im} view={impact.data} />
@@ -191,6 +200,58 @@ function Closure({ inc }: { inc: IncidentDetail }) {
         <span className="mono">{c.closed_by}</span> <span className="dim num">· {formatTime(c.closed_at)}</span>
       </p>
       <p>{c.note}</p>
+    </section>
+  );
+}
+
+/** D9: 別々に検知されたが同じ件か。まとめ先と理由を決めて、まとめる。 */
+function MergeForm({ inc, onCancel }: { inc: IncidentDetail; onCancel: () => void }) {
+  const api = useApi();
+  const others = useAsync((s) => api.incidentPage({ status: ['open', 'confirmed'] }, s), []);
+  const [into, setInto] = useState('');
+  const [reason, setReason] = useState('');
+  const merge = useAction(async () => {
+    await api.mergeIncident(inc.incident_id, into, reason.trim());
+    navigate(href('incidents', into));
+  });
+  const shared = (o: Incident) => o.signature.filter((p) => inc.signature.some((q) => q.column === p.column && q.value === p.value)).length;
+  const candidates = (others.data?.items ?? []).filter((o) => o.incident_id !== inc.incident_id).sort((a, b) => shared(b) - shared(a));
+  return (
+    <section className="block next" aria-labelledby="h-merge">
+      <h2 id="h-merge">Merge into another incident</h2>
+      <form
+        className="form wide"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void merge.run();
+        }}
+      >
+        <label>
+          Merge into
+          <select required value={into} onChange={(e) => setInto(e.target.value)}>
+            <option value="">Choose</option>
+            {candidates.map((o) => (
+              <option key={o.incident_id} value={o.incident_id}>
+                {o.incident_id} · {o.title}
+                {shared(o) > 0 ? ` · ${shared(o)} shared` : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Reason
+          <textarea required rows={2} minLength={10} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </label>
+        <InlineError error={merge.error ?? others.error} />
+        <div className="actions">
+          <button type="submit" className="btn primary" disabled={merge.busy || !into || reason.trim().length < 10}>
+            Merge
+          </button>
+          <button type="button" className="btn quiet" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </form>
     </section>
   );
 }
@@ -603,7 +664,12 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
   });
 
   const amt = Number(amount);
-  const total = kind === 'credit' ? (mode === 'overcharged' ? inc.impact.amount_over : amt > 0 ? amt * inc.impact.subscribers : null) : null;
+  // 実際に払う人数と合計は、サーバーが提案と同じ計算で数える(取り漏れだけの人と、単発で払い済みの人を除く)
+  const ready = kind === 'credit' && (mode === 'overcharged' || amt > 0);
+  const preview = useAsync((s) => (ready ? api.creditPreview(inc.incident_id, mode, mode === 'fixed' ? amt : null, s) : Promise.resolve(null)), [ready, mode, amount]);
+  const pv = preview.data ?? null;
+  const total = pv ? pv.total_amount : null;
+  const overlapping = (pv?.overlapping_adjustments.length ?? 0) > 0;
   const needs = requiredApprovals(kind, kind === 'settlement_hold' ? 'single' : 'bulk');
 
   function onSubmit(e: FormEvent) {
@@ -638,14 +704,17 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
           )}
           <dl className="figures compact">
             <div>
-              <dt>Subscribers{inc.impact.estimated && <Est />}</dt>
-              <dd className="num">{formatCount(inc.impact.subscribers)}</dd>
+              <dt>Subscribers to credit</dt>
+              <dd className="num">
+                {pv ? formatCount(pv.subscriber_count) : '—'}
+                {pv?.netted && pv.netted.subscribers > 0 && <span className="tag">{formatCount(pv.netted.subscribers)} already paid</span>}
+              </dd>
             </div>
             <div>
               <dt>Total</dt>
               <dd className="num">
                 {total === null ? '—' : formatAmount(total)}
-                {limit && limit.total !== null && total !== null && total > limit.total && <span className="tag attn">Over your limit</span>}
+                {pv && !pv.within_my_limit && <span className="tag attn">Over your limit</span>}
               </dd>
             </div>
             {limit !== undefined && (
@@ -659,6 +728,17 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
               </div>
             )}
           </dl>
+          {overlapping && (
+            <p className="notice warn" role="note">
+              <strong>A bulk credit for this incident is already open</strong>
+              {pv!.overlapping_adjustments.map((id) => (
+                <a key={id} href={`#/approvals?id=${encodeURIComponent(id)}`}>
+                  Open in approvals
+                </a>
+              ))}
+            </p>
+          )}
+          <InlineError error={preview.error} />
         </>
       )}
       {kind === 'tariff_rollback' && (
@@ -734,7 +814,7 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
       </p>
       <InlineError error={submit.error} />
       <div className="actions">
-        <button type="submit" className="btn primary" disabled={submit.busy}>
+        <button type="submit" className="btn primary" disabled={submit.busy || (kind === 'credit' && (overlapping || (pv !== null && !pv.within_my_limit)))}>
           {submit.busy ? 'Submitting' : 'Submit for approval'}
         </button>
         <button type="button" className="btn quiet" onClick={onCancel}>
