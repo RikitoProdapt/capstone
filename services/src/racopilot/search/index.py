@@ -111,13 +111,16 @@ class VectorIndex:
 def reindex(pg_dsn: str, index: VectorIndex, batch: int = 64) -> int:
     """`indexed_at IS NULL` の文書を索引に入れ、入れた時刻を書く。入れた件数を返す。
 
-    索引が空から作り直されたとき(Qdrant のデータが消えた後の復旧)は、全文書を入れ直す。
-    途中で索引が落ちたら例外が出る。入れ終わった分だけ `indexed_at` が付き、残りは次の呼び出しで入る。
+    索引が中身を失ったとき(Qdrant のデータが消えた後の復旧)は、全文書を入れ直す。失ったかは、索引の中の点の数が
+    「入れた」と記録した文書の数より少ないかで決める(入れ物を作ったかどうかの合図は、ほかの呼び出しが先に作ると消えるので
+    使わない)。途中で索引が落ちたら例外が出る。入れ終わった分だけ `indexed_at` が付き、残りは次の呼び出しで入る。
     """
     done = 0
-    created = index.ensure_collection()
+    index.ensure_collection()
     with psycopg.connect(pg_dsn, row_factory=dict_row, autocommit=True) as conn:
-        if created:
+        recorded = conn.execute("SELECT count(*) AS n FROM document WHERE indexed_at IS NOT NULL").fetchone()["n"]
+        if recorded and index.count() < recorded:
+            log.warning("search index: holds fewer documents than recorded (%d); indexing everything again", recorded)
             conn.execute("UPDATE document SET indexed_at = NULL WHERE indexed_at IS NOT NULL")
         while True:
             rows = conn.execute(
