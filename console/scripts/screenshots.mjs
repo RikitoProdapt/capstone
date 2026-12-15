@@ -98,6 +98,12 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByRole('heading', { name: 'Revenue' }).waitFor();
   await s.shot('14-ops-analyst');
 
+  await s.go('#/tariffs');
+  await s.page.getByRole('heading', { name: 'Tariff changes' }).waitFor();
+  await s.page.getByRole('tab', { name: '30 days' }).click();
+  await s.page.waitForTimeout(600);
+  await s.shot('32-tariffs');
+
   await s.go('#/search');
   await s.page.getByLabel('Keywords').fill('data rate');
   await s.page.getByRole('button', { name: 'Search' }).click();

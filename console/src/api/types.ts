@@ -84,6 +84,8 @@ export interface Incident {
   impact: Impact;
   confirmed_cause: string | null;
   confirmed_by: string | null;
+  /** status=merged のとき、統合先のインシデント。 */
+  merged_into: string | null;
 }
 
 export interface Alarm {

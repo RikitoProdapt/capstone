@@ -18,6 +18,7 @@ const inc = (id: string, over: number, under: number, subs: number, first = '202
   impact: { subscribers: subs, amount_over: over, amount_under: under, estimated: true, by_circle: [], measured: null, estimate: null },
   confirmed_cause: null,
   confirmed_by: null,
+  merged_into: null,
 });
 
 describe('金額と時刻の整形', () => {
@@ -139,8 +140,8 @@ describe('承認', () => {
   it('役割ごとの画面', () => {
     expect(visibleViews(me('p', 'partner_agent'))).toEqual(['bill', 'copilot']);
     expect(visibleViews(me('s', 'security_admin'))).toEqual(['ops', 'audit']);
-    expect(visibleViews(me('a', 'ra_analyst'))).toEqual(['incidents', 'ranking', 'bill', 'search', 'approvals', 'copilot', 'ops']);
-    expect(visibleViews(me('f', 'approver_finance'))).toEqual(['incidents', 'approvals', 'ops']);
+    expect(visibleViews(me('a', 'ra_analyst'))).toEqual(['incidents', 'ranking', 'bill', 'search', 'tariffs', 'approvals', 'copilot', 'ops']);
+    expect(visibleViews(me('f', 'approver_finance'))).toEqual(['incidents', 'tariffs', 'approvals', 'ops']);
     expect(visibleViews(me('n'))).toEqual([]);
   });
 });

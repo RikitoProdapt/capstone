@@ -48,6 +48,11 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
           sub={
             <>
               <span className={statusTag(inc.status)}>{statusLabel(inc.status)}</span>
+              {inc.merged_into && (
+                <a className="mono" href={href('incidents', inc.merged_into)}>
+                  → {inc.merged_into}
+                </a>
+              )}
               <span className="meta num">
                 {formatCount(inc.alarm_count)} alarms · started {since(inc.first_alarm_at)} ago
               </span>

@@ -103,6 +103,7 @@ export function normalizeIncident(v: unknown): Incident {
     impact: normalizeImpact(o.impact),
     confirmed_cause: strOrNull(o.confirmed_cause),
     confirmed_by: strOrNull(o.confirmed_by),
+    merged_into: strOrNull(o.merged_into),
   };
 }
 

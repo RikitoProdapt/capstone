@@ -1,10 +1,21 @@
 // 検索。タリフ文書・過去のインシデント・苦情を、プラン・サークル・日付で絞って探す。
 import { useState, type FormEvent } from 'react';
 import type { SearchQuery } from '../api/types';
-import { useApi, useAsync } from '../lib/app';
+import { href, useApi, useAsync } from '../lib/app';
+import type { SearchResult } from '../api/types';
 import { Async, PageHead } from '../components/bits';
 
 const KIND: Record<string, string> = { tariff_clause: 'Tariff', complaint: 'Complaint', incident: 'Incident', fraud_note: 'Fraud note' };
+
+/** 結果から開く先。インシデントは詳細、タリフはタリフの画面。苦情は開く先が無い(苦情の画面が無い)。 */
+function link(d: SearchResult): string | null {
+  if (d.kind === 'incident') {
+    const id = d.source_ref ?? d.doc_id.replace(/^incident:/, '');
+    return /^INC-/.test(id) ? href('incidents', id) : null;
+  }
+  if (d.kind === 'tariff_clause' && d.plan) return `#/tariffs?plan=${encodeURIComponent(d.plan)}`;
+  return null;
+}
 
 export function SearchView() {
   const [f, setF] = useState({ q: '', kind: '', plan: '', circle: '', date_from: '', date_to: '' });
@@ -77,7 +88,7 @@ function Results({ query }: { query: SearchQuery }) {
               {r.results.map((d) => (
                 <li key={d.doc_id}>
                   <p>
-                    <strong>{d.title}</strong>
+                    <strong>{link(d) ? <a href={link(d)!}>{d.title}</a> : d.title}</strong>
                     <span className="tag">{KIND[d.kind] ?? d.kind}</span>
                   </p>
                   <p className="dim">{d.snippet}</p>
