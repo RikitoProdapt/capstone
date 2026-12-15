@@ -35,7 +35,7 @@
 
 ### 計測中に観測用の部品だけを載せ替える
 
-Prometheus の設定と Grafana のダッシュボードは、イメージに焼いてある(`deploy/compose.yaml`)。`vm-deploy.sh` は載せるたびに
+Prometheus の設定と Grafana のダッシュボードは、イメージに焼いてある(`deploy/compose.yaml`。ClickHouse と caddy の設定も同じ)。`vm-deploy.sh` は載せるたびに
 コードのフォルダを置き換えるので、bind で渡すと、作り直されなかったコンテナが古いフォルダを読み続けるため。
 
 計測中の部品を止めずに、観測用の部品だけを新しいコミットにするには、名前を渡して載せる。

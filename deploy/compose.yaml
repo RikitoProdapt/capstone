@@ -251,21 +251,27 @@ services:
       FLYWAY_PASSWORD_FILE: /run/secrets/vault_pg_password
       FLYWAY_LOCATIONS: filesystem:/flyway/migrations/vault
 
+  # 設定ファイルは、bind で渡さずイメージに焼く(clickhouse、caddy、prometheus、grafana も同じ)。vm-deploy.sh は載せるたびに
+  # コードのフォルダを置き換えるので、bind だと、作り直されなかったコンテナは古いフォルダの設定を読み続ける
+  # (設定を変えても効かず、フォルダは次の次に載せると消える)。焼けば、中身が変わったときだけ作り直される
   clickhouse-keeper:
-    image: clickhouse/clickhouse-keeper:26.9.55
+    build:
+      context: ./clickhouse
+      dockerfile_inline: "FROM clickhouse/clickhouse-keeper:26.9.55\nCOPY keeper-server.xml /etc/clickhouse-keeper/keeper_config.d/keeper.xml\n"
     restart: unless-stopped
     networks: [masked]
-    volumes: [keeper:/var/lib/clickhouse, ./clickhouse/keeper-server.xml:/etc/clickhouse-keeper/keeper_config.d/keeper.xml:ro]
+    volumes: [keeper:/var/lib/clickhouse]
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.9.55
+    build:
+      context: ./clickhouse
+      dockerfile_inline: "FROM clickhouse/clickhouse-server:26.9.55\nCOPY keeper.xml system-logs.xml /etc/clickhouse-server/config.d/\n"
     restart: unless-stopped
     networks: [masked]
     depends_on: [clickhouse-keeper]
     environment: { CLICKHOUSE_DB: ra, CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "0", CLICKHOUSE_SKIP_USER_SETUP: "1" }
     ulimits: { nofile: { soft: 262144, hard: 262144 } }
-    volumes: [clickhouse:/var/lib/clickhouse, ./clickhouse/keeper.xml:/etc/clickhouse-server/config.d/keeper.xml:ro,
-              ./clickhouse/system-logs.xml:/etc/clickhouse-server/config.d/system-logs.xml:ro]
+    volumes: [clickhouse:/var/lib/clickhouse]
     healthcheck: { test: ["CMD-SHELL", "clickhouse-client -q 'select 1' >/dev/null 2>&1"], interval: 5s, timeout: 5s, retries: 30 }
 
   qdrant:
@@ -422,7 +428,7 @@ services:
     ports: ["127.0.0.1:8080:8080"]   # 手元(と SSH のトンネル)から見る口。外からは caddy を通す。ほかのコンポーネントはポートを公開しない
 
   caddy:   # 外からの入り口。HTTPS を終えて console に渡す。PUBLIC_HOST(公開する名前)が要るので、VM でだけ起こす
-    image: caddy:2.11.9-alpine
+    build: { context: ./docker, dockerfile_inline: "FROM caddy:2.11.9-alpine\nCOPY Caddyfile /etc/caddy/Caddyfile\n" }
     profiles: [public]
     restart: unless-stopped
     networks: [edge]
@@ -430,9 +436,7 @@ services:
     ports: ["443:443"]
     environment:
       PUBLIC_HOST: ${PUBLIC_HOST:-}   # profile public を起こさないときは使わない(手元では空のまま)
-    volumes:
-      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy:/data
+    volumes: [caddy:/data]
 
   # ---------- 取り込みの進み具合を眺める(読むだけ。profile observe、VM では起こす) ----------
   # Kafka の列の末尾と、係が読み終えた位置を数える。画面は Grafana(https://<名前>/grafana/、deploy/observe/)
@@ -457,9 +461,7 @@ services:
               "--disable_metrics=disk,diskIO,network,tcp,udp,percpu,sched,process,hugetlb,referenced_memory,cpu_topology,resctrl"]
     volumes: [/:/rootfs:ro, /var/run:/var/run:ro, /sys:/sys:ro, /var/lib/docker/:/var/lib/docker:ro, /dev/disk/:/dev/disk:ro]
 
-  # 設定とダッシュボードはイメージに焼く。vm-deploy.sh は載せるたびにコードのフォルダを置き換えるので、bind で渡すと、
-  # 作り直されなかったコンテナは古いフォルダ(次の次に載せると消える)を読み続ける。焼けば、中身が変わったときだけ作り直される
-  prometheus:
+  prometheus:   # 設定とダッシュボードはイメージに焼く(clickhouse-keeper の上の説明)
     build: { context: ./observe, dockerfile_inline: "FROM prom/prometheus:v3.8.1\nCOPY prometheus.yml /etc/prometheus/prometheus.yml\n" }
     profiles: [observe]
     restart: unless-stopped
