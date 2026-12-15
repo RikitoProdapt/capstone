@@ -207,6 +207,25 @@ class SubscriberChecksTest {
         assertEquals("R-orig", out.get(0).finding.detail.get("first_record_id"));
     }
 
+    @Test
+    void resendAndDuplicateAreRememberedOnlyWithinTheWindow() throws Exception {
+        tariff(Fixtures.t100());
+        long hour = 3_600_000L;
+        progress(0);
+        in(ev(voice("W1", "2026-12-11T10:00:00Z", "125", "1.50")), 0);
+        // 窓(6時間)の中: 再送は捨て、同じ内容で別の ID は重複課金
+        in(ev(voice("W1", "2026-12-11T10:00:00Z", "125", "1.50")), 5 * hour);
+        assertEquals(List.of(), fresh(), "再送はアラームにしない");
+        in(ev(voice("W2", "2026-12-11T10:00:00Z", "125", "1.50")), 5 * hour);
+        assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(fresh()));
+        // 窓を過ぎると、再送の確かめも指紋も捨てる(ADR 0011。遅れた複製は流れの中では拾わない)
+        progress(12 * hour);
+        in(ev(voice("W9", "2026-12-11T09:00:00Z", "60", "0.50")), 12 * hour); // 掃除を起こすための別の記録
+        progress(19 * hour);
+        in(ev(voice("W3", "2026-12-11T10:00:00Z", "125", "1.50")), 19 * hour);
+        assertEquals(List.of(), fresh(), "窓より遅れて届いた複製は、流れの中では重複課金にしない");
+    }
+
     // --- チャージ ---
 
     @Test
@@ -420,13 +439,19 @@ class SubscriberChecksTest {
 
         tariff(Fixtures.tariff("T100", "v2", "2026-12-11T10:00:00Z", "0.80"));
         out = fresh();
-        // v2 の有効期間に入る利用だけを判定し直す: AFTER は合っていた(解消)。WRONG は v1 の金額のままなので不一致。
-        assertEquals(List.of("RATING_MISMATCH:resolved", "RATING_MISMATCH:open"), controls(out).stream().sorted(
-                java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList()));
-        FindingUpdate resolved = out.stream().filter(u -> u.countDelta < 0).findFirst().get();
+        // finding を出している AFTER は、状態にあるのでここで判定し直す: v2 では合っていた(解消)。
+        assertEquals(List.of("RATING_MISMATCH:resolved"), controls(out));
+        FindingUpdate resolved = out.get(0);
         assertEquals("AFTER", resolved.finding.refId);
         assertEquals(bd("0.30"), resolved.prevDelta);
-        FindingUpdate opened = out.stream().filter(u -> u.countDelta > 0).findFirst().get();
+
+        // 正常と判定して捨てた利用は、流し直しの係が ClickHouse から引いて流し直す(v2 の有効開始より後のもの全部)。
+        // WRONG は v1 の金額のままなので不一致になる。AFTER はもう正常なので何も出ない。
+        in(SubEvent.rerateOf(voice("AFTER", "2026-12-11T10:05:00Z", "60", "0.80")));
+        in(SubEvent.rerateOf(voice("WRONG", "2026-12-11T10:06:00Z", "60", "0.50")));
+        out = fresh();
+        assertEquals(List.of("RATING_MISMATCH:open"), controls(out));
+        FindingUpdate opened = out.get(0);
         assertEquals("WRONG", opened.finding.refId);
         assertEquals(bd("-0.30"), opened.finding.delta);
         assertEquals("v2", opened.finding.detail.get("doc_version"));
