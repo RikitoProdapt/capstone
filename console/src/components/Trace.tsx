@@ -70,7 +70,7 @@ function Waterfall({ traceId }: { traceId: string }) {
                       <tr key={x.span_id}>
                         <th scope="row" className="mono">
                           {x.name}
-                          {tone === 'slowest' && <span className="tag active">Slowest step</span>}
+                          {tone === 'slowest' && <span className="tag">Slowest step</span>}
                           {tone === 'failed' && <span className="tag attn">Failed</span>}
                         </th>
                         <td className="r num">+{formatCount(off)} ms</td>

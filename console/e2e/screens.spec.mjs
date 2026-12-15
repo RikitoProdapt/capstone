@@ -226,6 +226,8 @@ test('8d. 分析担当: 確定した原因を取り消す', async ({ browser }) 
   await s.page.getByRole('button', { name: 'Withdraw' }).click();
   await s.page.getByLabel('Why withdraw').fill('The duplicate feed was a replay test, not production');
   await s.shot('37-incident-withdraw');
+  // この件には是正が出ているので、残ることを分かったうえでだけ取り消せる
+  await s.page.getByLabel(/Withdraw anyway/).check();
   await s.page.getByRole('button', { name: 'Withdraw confirmation' }).click();
   await s.page.getByRole('button', { name: 'Confirm' }).first().waitFor();
   await s.close();

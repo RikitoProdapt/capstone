@@ -352,7 +352,7 @@ function Proposal({
               Show failed items
             </button>
           )}
-          <span>Export them for the subscriber records team. Retry returns once a record is fixed.</span>
+          <span>Export the list for the records team. Retry returns once a record is fixed.</span>
         </div>
       )}
       {showItems && <Items a={a} />}
