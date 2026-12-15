@@ -94,11 +94,11 @@ function AuditTable({ rows, onPick }: { rows: AuditEvent[]; onPick?: (traceId: s
             <td className="mono">{a.actor}</td>
             <td>{a.event === 'approval_rejected' && a.outcome === 'denied' ? 'Approval refused' : eventLabel(a.event)}</td>
             <td>
-              {/* 仕組みが防いだもの(漏洩・注入の阻止)は無彩色の Blocked。人が調べる拒否だけ赤 */}
+              {/* 仕組みが防いだもの(漏洩・注入の阻止)は注意の Blocked。人が調べる拒否は赤 */}
               {a.outcome === 'allowed' ? (
                 <span className="dim">{OUTCOME[a.outcome]}</span>
               ) : a.event === 'leakage_blocked' || a.event === 'injection_blocked' ? (
-                <span className="tag">Blocked</span>
+                <span className="tag warn">Blocked</span>
               ) : (
                 <span className="tag attn">{OUTCOME[a.outcome] ?? a.outcome}</span>
               )}
@@ -117,8 +117,10 @@ function AuditTable({ rows, onPick }: { rows: AuditEvent[]; onPick?: (traceId: s
                 <button type="button" className="btn quiet small-btn mono" title={a.trace_id} onClick={() => onPick(a.trace_id!)}>
                   {a.trace_id.slice(0, 10)}…
                 </button>
+              ) : a.trace_id ? (
+                <span title={a.trace_id}>{a.trace_id.slice(0, 10)}…</span>
               ) : (
-                (a.trace_id?.slice(0, 10) ?? '—')
+                '—'
               )}
             </td>
           </tr>

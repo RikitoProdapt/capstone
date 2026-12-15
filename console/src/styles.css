@@ -2266,12 +2266,14 @@ tr.match > td:last-child {
 .adj-row .r {
   text-align: right;
 }
-/* 承認の区切り(自分の番、ほかを待つもの)も面の中に */
+/* 承認の区切り(自分の番、ほかを待つもの)は、カードの並びの上の見出し(面にしない。空のカードに見えないように) */
 .group-label {
-  margin: 12px 0 8px;
-  padding: 10px 28px;
-  border-radius: var(--r-m);
-  background: var(--md-surface-container-low);
+  margin: 20px 4px 8px;
+  font-size: 16px;
+  color: var(--text);
+}
+.group-label.in-block {
+  margin: 0 0 6px;
 }
 
 /* 是正の行の提案者と時刻は2行目(中身の列を削らない) */
@@ -2300,4 +2302,12 @@ tr.match > td:last-child {
 .chip-btn[aria-expanded='true'] {
   background: var(--md-secondary-container);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.steps li.current.warn {
+  color: var(--md-warning);
+}
+
+td.nowrap {
+  white-space: nowrap;
 }

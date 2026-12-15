@@ -123,7 +123,11 @@ export function Approvals({ focus }: { focus: string | null }) {
                 </ul>
               </>
             )}
-            {current === 'pending' && <h2 className="group-label">Your turn <span className="num">{formatCount(mine.length)}</span></h2>}
+            {current === 'pending' && mine.length > 0 && (
+              <h2 className="group-label">
+                Your turn <span className="num">{formatCount(mine.length)}</span>
+              </h2>
+            )}
             {mine.length > 0 ? (
               <ul className="proposals">
                 {mine.map((a) => (
@@ -142,7 +146,12 @@ export function Approvals({ focus }: { focus: string | null }) {
                 ))}
               </ul>
             ) : (
-              <p className="block dim">Nothing for you right now</p>
+              <section className="block">
+                <h2 className="group-label in-block">
+                  Your turn <span className="num">0</span>
+                </h2>
+                <p className="dim">Nothing for you right now</p>
+              </section>
             )}
             {waiting.length > 0 && (
               <>
@@ -280,6 +289,11 @@ function Proposal({
               {statusLabel(s.key)}
             </li>
           ))}
+          {a.reversal && (
+            <li className="current warn" aria-current="step">
+              {a.kind === 'settlement_hold' ? 'Release' : 'Reversal'}
+            </li>
+          )}
         </ol>
       </div>
       <p className="target">{adjustmentTarget(a)}</p>

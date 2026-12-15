@@ -147,6 +147,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           <span className="cause-line">
             Cause {causeLabel(i.confirmed_cause ?? top.cause)}
             {!i.confirmed_cause && ' · likely'} · {formatCount(i.impact.subscribers)} subscribers
+            {i.impact.estimated && <Est />}
           </span>
         )}
         <div className="row-sub">
@@ -162,7 +163,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           <SigChips pairs={i.signature} />
         </div>
       </th>
-      <td className="opt-narrow">
+      <td className="opt-narrow nowrap">
         {top ? (
           <>
             <CauseMark cause={i.confirmed_cause ?? top.cause} />

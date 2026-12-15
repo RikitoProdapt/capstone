@@ -123,6 +123,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                     {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
                   </a>
                 )}
+                {openAdj > 0 && <span className="why-not">Close after they finish</span>}
                 <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} disabled={openAdj > 0} aria-describedby={openAdj > 0 ? 'open-adj' : undefined} title={openAdj > 0 ? 'Close after the open adjustments finish' : undefined} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
@@ -583,13 +584,26 @@ function Causes({
             <textarea required rows={2} minLength={10} maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus />
           </label>
           <div className="actions">
-            <button type="submit" className="btn primary" disabled={withdraw.busy || why.trim().length < 10 || (live.length > 0 && !understood)}>
+            <button
+              type="submit"
+              className="btn primary"
+              disabled={withdraw.busy || why.trim().length < 10 || (live.length > 0 && !understood)}
+              aria-describedby={why.trim().length < 10 || (live.length > 0 && !understood) ? 'withdraw-why' : undefined}
+            >
               Withdraw confirmation
             </button>
             <button type="button" className="btn quiet" onClick={() => setWithdrawing(false)}>
               Cancel
             </button>
           </div>
+          {(why.trim().length < 10 || (live.length > 0 && !understood)) && (
+            <span className="why-not" id="withdraw-why">
+              To withdraw,{' '}
+              {[why.trim().length < 10 && 'give a reason of 10+ characters', live.length > 0 && !understood && 'tick Withdraw anyway']
+                .filter(Boolean)
+                .join(' and ')}
+            </span>
+          )}
         </form>
       )}
       <InlineError error={confirm.error ?? withdraw.error} />
