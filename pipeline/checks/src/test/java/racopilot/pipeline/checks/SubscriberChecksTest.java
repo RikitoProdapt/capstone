@@ -59,8 +59,18 @@ class SubscriberChecksTest {
         return out;
     }
 
+    /** 最後に知らせた進み具合。 */
+    long watermark = Long.MIN_VALUE;
+
+    /**
+     * いまの時計の時刻に届いた記録として流し、入力がそこまで進んだと知らせる(ふだんの、溜まりの無い流れ)。
+     * 残高のつながりの判定は、進み具合がチャージの届いた時刻に達してから行われる。
+     */
     void in(SubEvent e) throws Exception {
         h.processElement(e, CLOCK.get());
+        watermark = Math.max(watermark + 1, CLOCK.get());
+        h.processWatermark(watermark);
+        h.processBroadcastWatermark(watermark);
     }
 
     void tariff(TariffVersion t) throws Exception {
@@ -325,8 +335,10 @@ class SubscriberChecksTest {
         in(ev(voice("N-last", "2026-12-10T12:00:00Z", "60", "0.50")), 9 * DAY);
         // 1.50 + 20 * 0.50 + 0.50 = 12.00
         in(recharge("RC2", "2026-12-10T13:00:00Z", "50.00", "88.00", "138.00"), 9 * DAY);
+        progress(9 * DAY + 1);
         assertEquals(List.of(), fresh(), "畳んだあとも残高はつながる");
-        in(recharge("RC3", "2026-12-10T14:00:00Z", "50.00", "130.00", "180.00"), 9 * DAY);
+        in(recharge("RC3", "2026-12-10T14:00:00Z", "50.00", "130.00", "180.00"), 9 * DAY + 1);
+        progress(9 * DAY + 2);
         assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()));
         // 保持期間より前に届いた record_id は忘れている(同じ ID がもう一度届くと、新しい記録として検査される)
         in(ev(voice("R1", "2026-12-01T10:00:00Z", "125", "9.00")), 9 * DAY);
@@ -334,8 +346,27 @@ class SubscriberChecksTest {
     }
 
     @Test
-    void backlogReadOutOfOrderDoesNotLoseTheOtherSide() throws Exception {
-        // 止まっていたあとのまとめ読み。チャージのトピックが 14日分先に読まれ、利用は後から届く。
+    void backlogReadingRechargesAheadOfUsageRaisesNothing() throws Exception {
+        // 止まっていたあとのまとめ読みで、チャージのトピックが先に読まれた。利用はチャージより前に届いていた
+        // (届いた時刻が早い)が、読むのが後になった。チャージより前に届いた記録を読み終えるまで判定しないので、
+        // 「間の利用が 0」と見て鳴ることはない。
+        tariff(Fixtures.t100());
+        progress(0);
+        in(recharge("RC1", "2026-11-30T09:00:00Z", "100.00", "0.00", "100.00"), 10);
+        in(recharge("RC2", "2026-12-02T09:00:00Z", "50.00", "98.50", "148.50"), 11);
+        in(recharge("RC3", "2026-12-06T09:00:00Z", "50.00", "148.00", "198.00"), 12);
+        in(recharge("RC4", "2026-12-13T09:00:00Z", "50.00", "197.50", "247.50"), 13);
+        assertEquals(List.of(), fresh(), "利用のトピックがまだ追いついていない");
+        in(ev(voice("U1", "2026-12-01T10:00:00Z", "125", "1.50")), 1);
+        in(ev(voice("U2", "2026-12-04T10:00:00Z", "60", "0.50")), 2);
+        in(ev(voice("U3", "2026-12-10T10:00:00Z", "60", "0.50")), 3);
+        progress(14);
+        assertEquals(List.of(), fresh());
+    }
+
+    @Test
+    void usageArrivingAfterTheRechargeRevisesTheVerdict() throws Exception {
+        // 利用がチャージより後に届いた(本当に遅れた)。チャージの時点で判定して鳴り、利用が届いたら解消する。
         // 記録の時刻は 14日に広がっているが、届いた時刻はどれもほぼ同じなので、状態は消えない。
         tariff(Fixtures.t100());
         progress(0);
@@ -343,9 +374,10 @@ class SubscriberChecksTest {
         in(recharge("RC2", "2026-12-02T09:00:00Z", "50.00", "98.50", "148.50"), 2);
         in(recharge("RC3", "2026-12-06T09:00:00Z", "50.00", "148.00", "198.00"), 3);
         in(recharge("RC4", "2026-12-13T09:00:00Z", "50.00", "197.50", "247.50"), 4);
+        assertEquals(List.of(), fresh(), "チャージより前に届いた記録を読み終えるまでは判定しない");
+        progress(5);
         assertEquals(List.of("BALANCE_CONTINUITY:open", "BALANCE_CONTINUITY:open", "BALANCE_CONTINUITY:open"),
                 controls(fresh()));
-        progress(5);
         // 新しい日の利用が先に、古い日の利用が後に届く
         in(ev(voice("U3", "2026-12-10T10:00:00Z", "60", "0.50")), 6);
         in(ev(voice("U2", "2026-12-04T10:00:00Z", "60", "0.50")), 7);
@@ -361,12 +393,14 @@ class SubscriberChecksTest {
         in(recharge("RC1", "2026-12-01T09:00:00Z", "100.00", "0.00", "100.00"), 0);
         in(recharge("RC2", "2026-12-02T09:00:00Z", "50.00", "98.50", "148.50"), DAY);
         in(recharge("RC3", "2026-12-03T09:00:00Z", "50.00", "148.50", "198.50"), 2 * DAY);
+        progress(2 * DAY + 1);
         assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()));
         // 10日たっても届かない。RC1 は畳まれ、RC2 の finding は開いたまま残る
         progress(12 * DAY);
         in(recharge("RC4", "2026-12-13T09:00:00Z", "50.00", "198.50", "248.50"), 12 * DAY);
         progress(14 * DAY);
         in(recharge("RC5", "2026-12-15T09:00:00Z", "50.00", "248.50", "298.50"), 14 * DAY);
+        progress(14 * DAY + 1);
         assertEquals(List.of(), fresh());
         // 保持期間を過ぎてから届いた課金では、判定をやり直さない(黙って解消しない)
         in(ev(voice("U1", "2026-12-01T10:00:00Z", "125", "1.50")), 14 * DAY);

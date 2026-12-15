@@ -159,6 +159,8 @@ services:
     command: standalone-job --job-classname racopilot.pipeline.checks.ChecksJob
     environment:
       <<: *flink-env
+      # 作り直したら、置き場にある最新のチェックポイントから続ける(無ければ先頭から)。
+      CHECKS_RESTORE_PATH: latest
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: checks-jobmanager
         execution.checkpointing.dir: file:///checkpoints

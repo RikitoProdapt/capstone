@@ -1,6 +1,14 @@
 package racopilot.pipeline.common;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Comparator;
+import java.util.Optional;
+import java.util.stream.Stream;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 
@@ -28,9 +36,47 @@ public final class EnvFactory {
         // Kryo に落ちる型を作らない。型が合わなければ起動時に失敗させる。
         c.setString("pipeline.generic-types", "false");
         if (s.restorePath != null && !s.restorePath.isBlank()) {
-            c.setString("execution.state-recovery.path", toUri(s.restorePath));
+            String from = LATEST.equals(s.restorePath)
+                    ? latestCheckpoint(s.checkpointDir, jobName).map(Path::toString).orElse(null)
+                    : s.restorePath;
+            if (from != null) {
+                c.setString("execution.state-recovery.path", toUri(from));
+            }
         }
         return c;
+    }
+
+    /** RESTORE_PATH にこれを書くと、このジョブの置き場にある最新のチェックポイントから続ける(1つも無ければ新規)。 */
+    public static final String LATEST = "latest";
+
+    /**
+     * このジョブの置き場(checkpointDir/ジョブ名/ジョブ ID/chk-N)で、書き終えた(_metadata がある)チェックポイントのうち
+     * 最も新しいもの。置き場はファイルのパスか file: の URI だけを扱う。
+     */
+    public static Optional<Path> latestCheckpoint(String checkpointDir, String jobName) {
+        String base = toUri(checkpointDir);
+        if (!base.startsWith("file:")) {
+            throw new IllegalArgumentException("RESTORE_PATH=latest は、ファイルの置き場のときだけ使える: " + base);
+        }
+        Path root = Paths.get(URI.create(base)).resolve(jobName);
+        if (!Files.isDirectory(root)) {
+            return Optional.empty();
+        }
+        try (Stream<Path> found = Files.find(root, 3, (p, a) -> a.isRegularFile()
+                && p.getFileName().toString().equals("_metadata")
+                && p.getParent().getFileName().toString().startsWith("chk-"))) {
+            return found.max(Comparator.comparing(EnvFactory::modified)).map(Path::getParent);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static long modified(Path p) {
+        try {
+            return Files.getLastModifiedTime(p).toMillis();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** クラスタに投入するとき。 */
