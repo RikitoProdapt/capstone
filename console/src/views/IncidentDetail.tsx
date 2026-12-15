@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
 import { Unmask } from './Bill';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips } from '../components/bits';
@@ -33,6 +33,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   const [proposing, setProposing] = useState(false);
   const [closing, setClosing] = useState(false);
   const [merging, setMerging] = useState(false);
+  const [splitting, setSplitting] = useState(false);
   const actionsRef = useRef<HTMLElement>(null);
   const done = inc.status === 'closed' || inc.status === 'merged';
   // 是正が済んだら、次の一手は「閉じる」。それまでは「是正を提案」。
@@ -45,7 +46,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   // 原因が決まる前は、1位の原因の Confirm が次の一手。是正が出ている間は、新しい提案を主にしない
   // 書式を開いている間は、その送信だけが主の操作
   const [withdrawing, setWithdrawing] = useState(false);
-  const formOpen = proposing || closing || withdrawing || merging;
+  const formOpen = proposing || closing || withdrawing || merging || splitting;
   // まとめられるのは、対応中で、終わっていない是正が無いもの(D9)
   const mergeable = (inc.status === 'open' || inc.status === 'confirmed') && !inc.adjustments.some((a) => ['proposed', 'approved', 'executed'].includes(a.status));
   const causeFirst = !formOpen && !closeFirst && !inc.confirmed_cause && inc.causes.length > 0;
@@ -85,9 +86,16 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
             !done && (
               <div className="head-actions">
                 {mergeable && (
-                  <button type="button" className="btn quiet" onClick={() => setMerging(true)}>
-                    Merge
-                  </button>
+                  <>
+                    <button type="button" className="btn quiet" onClick={() => setMerging(true)}>
+                      Merge
+                    </button>
+                    {inc.alarms.filter((a) => a.status === 'open').length > 1 && (
+                      <button type="button" className="btn quiet" onClick={() => setSplitting(true)}>
+                        Split
+                      </button>
+                    )}
+                  </>
                 )}
                 <button type="button" className={`btn${closeFirst && !formOpen ? ' primary' : ' outlined'}`} onClick={() => setClosing(true)}>
                   Close incident
@@ -102,6 +110,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         {inc.closure && <Closure inc={inc} />}
         {closing && !done && <CloseForm inc={inc} onDone={reload} onCancel={() => setClosing(false)} />}
         {merging && mergeable && <MergeForm inc={inc} onCancel={() => setMerging(false)} />}
+        {splitting && mergeable && <SplitForm inc={inc} onCancel={() => setSplitting(false)} />}
         <Summary inc={inc} im={im} />
         <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} leadConfirm={causeFirst} withdrawing={withdrawing} setWithdrawing={setWithdrawing} />
         <Breakdown inc={inc} im={im} view={impact.data} />
@@ -246,6 +255,82 @@ function MergeForm({ inc, onCancel }: { inc: IncidentDetail; onCancel: () => voi
         <div className="actions">
           <button type="submit" className="btn primary" disabled={merge.busy || !into || reason.trim().length < 10}>
             Merge
+          </button>
+          <button type="button" className="btn quiet" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+/** D9: 1つにまとめられたが別の問題か。検査と場所の値で、分けるアラームを決める。 */
+function SplitForm({ inc, onCancel }: { inc: IncidentDetail; onCancel: () => void }) {
+  const api = useApi();
+  const open = inc.alarms.filter((a) => a.status === 'open');
+  const controls = [...new Set(open.map((a) => a.control))];
+  // 値が分かれている場所の列だけを、分ける条件の候補にする
+  const columns = [...new Set(open.flatMap((a) => Object.keys(a.dims)))].filter((c) => new Set(open.map((a) => a.dims[c] ?? '')).size > 1);
+  const [control, setControl] = useState('');
+  const [dims, setDims] = useState<Record<string, string>>({});
+  const [reason, setReason] = useState('');
+  const matches = open.filter((a) => (!control || a.control === control) && Object.entries(dims).every(([k, v]) => !v || a.dims[k] === v)).length;
+  const chosen = Object.fromEntries(Object.entries(dims).filter(([, v]) => v));
+  const usable = (control || Object.keys(chosen).length > 0) && matches > 0 && matches < open.length;
+  const split = useAction(async () => {
+    const into = await api.splitIncident(inc.incident_id, { ...(control ? { control } : {}), ...(Object.keys(chosen).length ? { dims: chosen } : {}) }, reason.trim());
+    navigate(href('incidents', into));
+  });
+  return (
+    <section className="block next" aria-labelledby="h-split">
+      <h2 id="h-split">Split alarms into a new incident</h2>
+      <form
+        className="form wide"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void split.run();
+        }}
+      >
+        {controls.length > 1 && (
+          <label>
+            Check
+            <select value={control} onChange={(e) => setControl(e.target.value)}>
+              <option value="">Any</option>
+              {controls.map((c) => (
+                <option key={c} value={c}>
+                  {controlLabel(c)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {columns.map((c) => (
+          <label key={c}>
+            {columnLabel(c)}
+            <select value={dims[c] ?? ''} onChange={(e) => setDims({ ...dims, [c]: e.target.value })}>
+              <option value="">Any</option>
+              {[...new Set(open.map((a) => a.dims[c]).filter((v): v is string => !!v))].map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+        <p className="num">
+          <span className={`tag${usable ? ' active' : ''}`}>
+            {formatCount(matches)} of {formatCount(open.length)} alarms
+          </span>
+        </p>
+        <label>
+          Reason
+          <textarea required rows={2} minLength={10} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </label>
+        <InlineError error={split.error} />
+        <div className="actions">
+          <button type="submit" className="btn primary" disabled={split.busy || !usable || reason.trim().length < 10}>
+            Split
           </button>
           <button type="button" className="btn quiet" onClick={onCancel}>
             Cancel

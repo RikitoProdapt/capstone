@@ -790,6 +790,11 @@ export function makeApi(c: ApiClient) {
     async mergeIncident(id: string, into: string, reason: string): Promise<void> {
       await c.request(`/incidents/${enc(id)}/merge`, { method: 'POST', body: { into, reason } });
     },
+    /** 条件(検査・場所の値)に合う開いたアラームを、別のインシデントに分ける。分けた先の ID を返す。 */
+    async splitIncident(id: string, match: { control?: string; dims?: Record<string, string> }, reason: string): Promise<string> {
+      const o = obj(await c.request(`/incidents/${enc(id)}/split`, { method: 'POST', body: { ...match, reason } }));
+      return str(obj(o.into).incident_id);
+    },
     async closeIncident(id: string, note: string): Promise<void> {
       await c.request(`/incidents/${enc(id)}/close`, { method: 'POST', body: { note } });
     },

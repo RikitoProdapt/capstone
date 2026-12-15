@@ -924,6 +924,19 @@ export const fixtureTransport: Transport = async (url, init) => {
     inc.alarm_count = 0;
     return json(200, into);
   }
+  if ((m = /^\/incidents\/([^/]+)\/split$/.exec(path)) && method === 'POST') {
+    if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
+    const inc = incidents.find((i) => i.incident_id === m![1]);
+    if (!inc) return notFound();
+    if (String(body.reason ?? '').trim().length < 10) return fail(422, 'validation_error', 'invalid input', [{ path: 'body.reason', reason: 'string_too_short' }]);
+    if (!['open', 'confirmed'].includes(String(inc.status))) return fail(409, 'illegal_transition', 'not splittable');
+    const id = `INC-FX-${String(100 + incidents.length)}`;
+    const dims = (body.dims ?? {}) as Record<string, string>;
+    const t = new Date().toISOString();
+    incidents.push({ ...inc, incident_id: id, status: 'open', title: `${inc.title} · ${Object.values(dims).join(' ') || String(body.control)}`, signature: Object.entries(dims).map(([column, value]) => ({ column, value })), alarm_count: 1, opened_at: t, updated_at: t, confirmed_cause: null, confirmed_by: null, assigned_to: null });
+    inc.alarm_count = Math.max(1, Number(inc.alarm_count) - 1);
+    return json(200, { from: inc, into: incidents.at(-1) });
+  }
   // 全件をたどる一覧(合成)。並びはトークンの順で、after の次から limit 件
   const pageOf = <T extends { sub_token: string }>(all: T[]) => {
     const after = u.searchParams.get('after');

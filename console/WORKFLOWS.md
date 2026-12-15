@@ -75,7 +75,7 @@ flowchart LR
     D8["D8 仲介・網の装置の不具合を、装置の担当に直させるか<br/>○ できる"]:::ok
     D4["D4 この件は終わったか<br/>○ できる"]:::ok
     D5["D5 誰が持つか<br/>○ できる"]:::ok
-    D9["D9 別々のインシデントは同じ件か<br/>△ まとめるはできる(分けるは × 画面が無い)"]:::part
+    D9["D9 別々のインシデントは同じ件か<br/>○ できる"]:::ok
   end
   subgraph S2["Deviations(程度側の表)"]
     V1["V1 この変化は調べる価値があるか<br/>△ 一部だけ"]:::part
@@ -180,7 +180,7 @@ flowchart LR
 | D8 | 仲介・網の装置の不具合を、装置の担当に直させるか | 分析担当 | 原因の根拠(中継の入出の差、ファイルの欠け)、装置のトークン | 装置のトークンのマスクを外し(理由つき、監査記録に残る)、装置の担当に伝える | ○ unmask の権限があれば、詳細の見出しで装置のトークンを外せる(`IncidentDetail.tsx`、`Bill.tsx` の `Unmask`) |
 | D4 | この件は終わったか | 分析担当 | 是正の結果、新しいアラームが出ていないか | 閉じる | ○ 見出しの Close incident(是正済みなら主な操作)。理由を書いて閉じ、閉じた記録を出す(`IncidentDetail.tsx` の `CloseForm`・`Closure`、`POST /incidents/{id}/close`) |
 | D5 | 誰が持つか | 分析担当(取りまとめ役) | 担当、負荷 | 担当を決める | ○ 詳細の見出しの Owner で、担当にできる人を、いま持っている件数と一緒に選ぶ(`IncidentDetail.tsx` の `Owner`、`PUT /incidents/{id}/assignee`、`GET /incidents/assignees`)。一覧で All / Mine / Unassigned に絞れる |
-| D9 | 別々のインシデントは同じ件か | 分析担当 | 特徴、時刻、原因の根拠 | まとめる / 分ける | △ まとめるは、詳細の見出しの Merge で、まとめ先(特徴の重なる順)と理由を決めてまとめる(`IncidentDetail.tsx` の `MergeForm`、`POST /incidents/{id}/merge`)。× 分ける API(`POST /incidents/{id}/split`)はあるが、画面が無い |
+| D9 | 別々のインシデントは同じ件か | 分析担当 | 特徴、時刻、原因の根拠 | まとめる / 分ける | ○ 詳細の見出しの Merge で、まとめ先(特徴の重なる順)と理由を決めてまとめる(`MergeForm`、`POST /incidents/{id}/merge`)。Split で、検査と場所の値で分けるアラームを選び、合う件数を見ながら新しいインシデントに分ける(`SplitForm`、`POST /incidents/{id}/split`) |
 
 統合された(merged)インシデントを開くと、見出しに統合先へのリンクが出る(○ `IncidentDetail.tsx`)。一覧からは開けない(L1)。
 
