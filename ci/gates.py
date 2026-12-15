@@ -1,17 +1,15 @@
-"""リリースの関門。build から staging に上げてよいかを、3つの関門で決める。
+"""リリースの関門。3つの関門(functional、security、ai_quality)を回し、通ったか落ちたかを決める。
 
-    python ci/gates.py                 # 全部の関門を回し、全部通った時だけ staging に上げる
-    python ci/gates.py --only security # 1つの関門だけ回す(上げない)
-    python ci/gates.py --quick         # 遅い結合テストを省く(上げない。手元で形を確かめる用)
+    python3 ci/gates.py --only functional   # 機能のテスト(試験用の DB と画面の依存は、無ければここで用意する)
+    python3 ci/gates.py --only security     # 静的解析、依存と秘密の検査、漏れの試験、権限の否定テスト
+    python3 ci/gates.py --only ai_quality   # 動いている環境(既定 127.0.0.1:8080 と data/)に対する AI 品質の評価
+    python3 ci/gates.py                     # 全部
+    python3 ci/gates.py --quick             # 遅い結合テストを省く(形を確かめる用。関門としては「回していない」)
 
-- 関門は functional → security → ai_quality の順に回す。1つでも落ちたら、そこで「上げない」と決める
-  (残りの関門も回して、何が落ちるかを全部見せる)。
-- 「上げる」とは、`releases/staging/<コミット>.json` を書くこと。このファイルが無いコミットは staging に出さない。
-  【未実装】このファイルがあるコミットだけをビルドして起動する仕組みは、まだ無い。
-- 実行の記録は `evidence/ci/<実行ID>/` に残す(検査ごとのログと、まとめの summary.json)。
-- 作業ツリーに未コミットの変更がある時は、関門が通っても上げない(何を検査したかが定まらないため)。
-
-どこで回すときも、同じこのファイルを回す。
+- staging に上げるかを決めるのは、develop → main の PR で回す GitHub Actions(.github/workflows/pr-gates.yml)だけ。
+  全部の関門が通った PR を main に取り込むと、staging(VM)に載る。手元で回すのは、個別に確かめるため。
+- 関門は functional → security → ai_quality の順に回す。1つ落ちても残りを回して、何が落ちるかを全部見せる。
+- 実行の記録は `.work/ci/<実行ID>/` に書く(検査ごとのログと、まとめの summary.json。git には入れない。Actions では成果物に残す)。
 """
 from __future__ import annotations
 
@@ -56,7 +54,7 @@ class Summary:
     started_at: str
     results: list[Result] = field(default_factory=list)
     gates: dict[str, str] = field(default_factory=dict)
-    promoted: bool = False
+    passed: bool = False
     reason: str = ""
 
 
@@ -113,8 +111,23 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False).stdout.strip()
 
 
-def prepare(log_dir: Path) -> None:
-    """依存の検査に渡す一覧を、ロックファイルから作る(入れ直さない)。"""
+def prepare(log_dir: Path, gates: list[str]) -> None:
+    """関門を回す前の用意。どの環境でも、このファイル1つを流せば回るようにする。
+    - functional・security: 試験用の PostgreSQL・ClickHouse(dev/up.sh。TEST_POSTGRES_URL が無いとき)と、画面の依存(npm ci。
+      node_modules が無いとき)
+    - 依存の検査に渡す一覧を、ロックファイルから作る(入れ直さない)"""
+    if {"functional", "security"} & set(gates):
+        if not os.environ.get("TEST_POSTGRES_URL"):
+            out = subprocess.run(["bash", "dev/up.sh"], cwd=ROOT, capture_output=True, text=True, check=False)
+            (log_dir / "prepare-db.log").write_text(out.stderr, encoding="utf-8")
+            for line in out.stdout.splitlines():
+                if line.startswith("export ") and "=" in line:
+                    k, v = line[len("export "):].split("=", 1)
+                    os.environ[k] = v
+        if not (ROOT / "console" / "node_modules").is_dir():
+            out = subprocess.run([shutil.which("npm") or "npm", "ci", "--no-audit", "--no-fund"], cwd=ROOT / "console",
+                                 capture_output=True, text=True, check=False)
+            (log_dir / "prepare-console.log").write_text(out.stdout + out.stderr, encoding="utf-8")
     cache = ROOT / "ci" / ".cache"
     cache.mkdir(exist_ok=True)
     out = subprocess.run(["uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--no-hashes", "--extra", "embed"],
@@ -156,10 +169,10 @@ def main() -> int:
     dirty = bool(git("status", "--porcelain"))
     now = datetime.now(timezone.utc)
     run_id = now.strftime("%Y%m%dT%H%M%SZ") + "-" + commit[:8] + (f"-{args.label}" if args.label else "")
-    log_dir = ROOT / "evidence" / "ci" / run_id
+    log_dir = ROOT / ".work" / "ci" / run_id
     log_dir.mkdir(parents=True, exist_ok=True)
     summary = Summary(run_id, commit, dirty, now.isoformat(timespec="seconds"))
-    prepare(log_dir)
+    prepare(log_dir, [args.only] if args.only else list(GATES))
 
     for gate, checks in GATES.items():
         if args.only and gate != args.only:
@@ -174,26 +187,14 @@ def main() -> int:
                                "incomplete" if "skipped" in statuses else "passed")
 
     failed = [g for g, s in summary.gates.items() if s == "failed"]
-    if failed:
-        summary.reason = "関門が落ちた: " + ", ".join(failed)
-    elif args.only or args.quick or any(s != "passed" for s in summary.gates.values()) or len(summary.gates) < len(GATES):
-        summary.reason = "全部の関門を回していない(--only / --quick)"
-    elif dirty:
-        summary.reason = "未コミットの変更がある"
-    else:
-        summary.promoted = True
-        summary.reason = "全部の関門が通った"
-        target = ROOT / "releases" / "staging"
-        target.mkdir(parents=True, exist_ok=True)
-        (target / f"{commit}.json").write_text(json.dumps(
-            {"commit": commit, "promoted_at": now.isoformat(timespec="seconds"), "run_id": run_id,
-             "gates": summary.gates}, indent=2), encoding="utf-8")
-
+    summary.passed = not failed and all(s == "passed" for s in summary.gates.values())
+    summary.reason = ("関門が落ちた: " + ", ".join(failed) if failed else
+                      "通った" if summary.passed else "全部は回していない(--quick)")
     (log_dir / "summary.json").write_text(json.dumps(asdict(summary), indent=2, ensure_ascii=False), encoding="utf-8")
     print()
-    print(("PROMOTED to staging: " if summary.promoted else "BLOCKED: ") + summary.reason)
-    print(f"記録: evidence/ci/{run_id}/summary.json")
-    return 0 if summary.promoted or (not failed and (args.only or args.quick)) else 1
+    print(("PASSED: " if summary.passed else "NOT PASSED: ") + summary.reason)
+    print(f"記録: .work/ci/{run_id}/summary.json")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

@@ -1,0 +1,29 @@
+# main に入ったコミットを staging(VM。example-vm)に載せる。main に入るのは、関門(pr-gates.yml)が全部通った
+# develop からの PR だけ。VM は1台で、最後に載せたもので上書きされる。手順は手で載せるときと同じ deploy/azure/deploy.sh。
+#
+# 要る秘密: AZURE_CLIENT_ID、AZURE_CLIENT_SECRET(サービスプリンシパル example-vm-deployer。deploy/azure/README.md)。
+name: staging に載せる
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false   # 載せている途中で止めない。後から来たものは順番を待つ
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: VM に載せる
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: deploy/azure/deploy.sh "$GITHUB_SHA"
