@@ -9,7 +9,8 @@
 | `deploy/azure/run.sh [スクリプト]` | VM(`example-rg` / `example-vm`)の上でシェルスクリプトを root で実行し、出力を返す(Managed Run Command。ほかのスレッドと同時に実行できる。`AS_USER=vmuser` でその利用者として実行) |
 | `deploy/azure/deploy.sh [コミット] [コンポーネント …]` | push 済みのコミットを VM にデプロイして作り直す(VM の上でロックを取り、再デプロイは同時に1つずつ) |
 | `deploy/azure/rebuild.sh <イメージのタグ>` | VM の中身(volume、data/runtime、data/generated、data/landing)を空にし、事業者側(Container Apps)で過去の14日を作り直して受ける側の入り口(SFTP と Kafka)に届け、その続きの送り手を起こす。量は `PEAK_RATE` `SUBSCRIBERS` `REPLICAS` などで決める。**データを消すので、本人の許可を得てから** |
-| `deploy/azure/fe-preview.sh` | 作業中の画面(console)をビルドして、確認用の置き場(ストレージ `examplefrontend` の静的サイト、https://examplefrontend.z00.web.core.windows.net/ )に載せる。VM には触らない。画面は公開中の API を呼ぶ。確認用で、デモと提出は VM の画面を使う |
+| `deploy/azure/fe-preview.sh` | 作業中の画面(console)をビルドして、確認用の置き場(ストレージ `examplefrontend` の静的サイト、https://examplefrontend.z00.web.core.windows.net/ )に載せる。VM には触らない。画面は画面の確かめ用の環境の API を呼ぶ(下の「画面の確かめ用の環境」)。確認用で、デモと提出は VM の画面を使う |
+| `deploy/azure/ui-env.sh <サブコマンド>` | 画面の確かめ用の環境(`example-ui-vm`)を作る・載せる・固定のデータに戻す。下の「画面の確かめ用の環境」 |
 | `deploy/azure/sender-aca.sh <サブコマンド>` | 送り手(通信会社の代わり、`opsim-engine`)を Azure Container Apps(環境 `opsim-env`、受ける側の VNet の中)で動かす。作る(`create`)・イメージを作る(`build`。ACR Tasks は無料試用で使えないので Container Apps のジョブで作る)・SFTP の鍵をつなぐ(`connect`)・共有に置く(`upload`)・起こす/止める(`up`/`down`)・過去の分のジョブ(`job`)・障害の指示(`inject`)・ログ(`logs`)・消す(`delete`)。使い方はスクリプトの冒頭 |
 
 ## 画面の公開
@@ -18,6 +19,60 @@
 - 名前は公開 IP `example-vmPublicIP` の DNS ラベル `racopilot`。NSG `capstone-nsg` は `allow-https`(443、Internet から)と `allow-ssh-home`(22、自宅の IP から)だけを開ける。
 - HTTPS を終えるのは compose の `caddy`(profile `public`、`deploy/docker/Caddyfile`)。証明書は Let's Encrypt から TLS-ALPN-01 で取るので 80 番は開けない。証明書は volume `caddy` に残す。
 - 送り元のアドレスは caddy → console(nginx、ネットワーク `edge` からだけ信用)→ api(`FORWARDED_ALLOW_IPS`)と引き継ぐ。監査記録と認証の失敗の間引きはこれで送り元ごとに効く。
+
+## 画面の確かめ用の環境
+
+計測に使う VM(`example-vm`)で画面を触ると、API の呼び出しや是正・承認が計測の数字と DB を汚す。画面に組み込んだ合成データ
+(`console/src/api/fixtures.ts`)では、サーバーの本当の動き(権限、上限、Copilot、エラー、DB の形)を通らない。そこで、本番と
+同じ作りから流し続ける部分を抜いた小さな環境を別に置き、決まった種で作った固定のデータを入れる(2026-12-15、本人の判断)。
+
+- 画面: https://ui.example.com 。門はアプリのログイン。利用者は計測の VM と同じく `seed` が作り、
+  パスワードはこの VM の `~/capstone-v2/.secrets/demo-users.json` にある(読むには `AZ_VM=example-ui-vm deploy/azure/run.sh`)。
+  固定のデータに戻しても、パスワードは変わらない。
+- 動かす部品: api、console、caddy、PostgreSQL、ClickHouse(と keeper)、保管庫(vault、vault-postgres)、qdrant、executor、
+  OCS の代役。取り込み(Kafka、Flink の intake・checks、collector、loader)、送り手、degree-refresh は動かさない。
+  選ぶのは VM の `~/capstone.env` の `SERVICES`(`vm-deploy.sh` が読む。compose は計測の VM と同じファイルのまま)。
+- 古い記録を消す決まり(`ANALYTICS_RETENTION`)は off。固定のデータの日付(2026-11-30〜12-13)は過ぎていくので、on だと消える。
+- 置き場所: 別の地域(`exampleregion`)。the region は、このサブスクリプションでは小さな大きさが作れない
+  (2026-12-15、全部 `NotAvailableForSubscription`。B シリーズの割り当ては残っているが在庫が無い)。
+  本番の VNet とは別の VNet(`example-ui-vnet`)に置き、本番の VM の Kafka・OCS の口には届かない。NSG(`example-ui-nsg`)は 443 だけ。
+- Copilot は計測の VM と同じ OpenAI の鍵を使う(Key Vault の `openai-api-key` の読み取りを、この VM の ID にもその秘密だけ与えた)。
+- 確認用の置き場(`fe-preview.sh`)は、この環境の API を呼ぶ。push 前の画面はそこで、push 済みの画面はこの環境の画面で確かめる。
+
+| 資源(`example-rg`) | 大きさ | 月の費用(定価、2026-12-15) |
+|---|---|---|
+| VM `example-ui-vm` | Standard_D2as_v6(2 vCPU・8 GB) | 約 $93.4($0.128/時) |
+| OS ディスク | Standard SSD E6(64 GB) | 約 $5.5 |
+| 公開 IP `example-ui-ip`(DNS ラベル `example-ui`) | Standard 静的 | 約 $3.7 |
+| VNet・NSG・NIC | | 0 |
+| 固定のデータとコード(`examplestorage` のコンテナ `ui-fixture`) | 数百 MB | $0.1 未満 |
+| 合計 | | **約 $103/月**。`ui-env.sh stop` で止めると、VM の分($93)は掛からない |
+
+### 使い方
+
+```bash
+deploy/azure/ui-env.sh create              # 一度だけ(済み)。VM と周りを作り、Docker と ~/capstone.env を置く
+deploy/azure/ui-env.sh deploy [コミット]    # push 済みのコミットを載せる(既定 HEAD)。データは変えない
+deploy/azure/ui-env.sh reset               # 固定のデータに戻す(数分)。触って変わった状態(是正、承認、確定、メモ、Copilot の会話、監査)は消える
+deploy/azure/ui-env.sh stop | start        # 使わない間は止める
+```
+
+- VM は GitHub の deploy key を持たない。`deploy` は、そのコミットの `git archive` を `ui-fixture/code/` に置き、短い期限の
+  読むだけの SAS の URL を `deploy.sh`(`CODE_URL`)に渡す。VM はそれを取り、中に書かれたコミットが合うか確かめてから載せる。
+- `reset` は、部品を止め、DB の volume(PostgreSQL、保管庫の PostgreSQL、ClickHouse、keeper、qdrant)を固定のデータに
+  入れ替え、OCS の代役を初期状態(`ocs_seed.json`)から起こし直し、いま載っているコミットで `deploy` をもう一度流す
+  (DB の形もそこで当たる)。最後に `seed` で利用者を入れ直す。
+
+### 固定のデータ
+
+- 作り方: このセッションのコンテナ(`dev/up.sh` の Docker)で、計測の VM と同じ構成の一式を起こし、
+  `opsim.generate --seed 7` のデータ(加入者 7,043 人、過去 14 日、山で毎秒 50 件)を取り込みの一式に一度だけ通した
+  (`docs/live-operator.md` の「手元で動かす」の 1〜5)。流し終えて止めたあとの DB の volume を、`ui-env.sh snapshot <名前>` で
+  `ui-fixture/fixture/<名前>.tar` に置いた。`ui-fixture/fixture/CURRENT` が、`reset` が使うものを指す。
+- 中には、このデータを読むのに要る鍵(PostgreSQL のパスワード 2 つと、保管庫の鍵)も入る。このデータのためだけに作った鍵で、
+  計測の VM の鍵とは違う。データと同じ所にしか意味が無いので、一緒に置く。
+- 手元の一式で作ったのは、Azure の小さな VM では取り込み(Flink、Kafka)を流せず、計測の VM では計測を汚すため。
+  作り直すのは、データの作りや検知が変わって、画面で見るものが古くなったとき。
 
 ## 入り方
 

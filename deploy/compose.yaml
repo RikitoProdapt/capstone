@@ -353,7 +353,7 @@ services:
       PG_HOST: postgres
       PG_PASSWORD_FILE: /run/secrets/pg_password
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
-      ANALYTICS_RETENTION: "on"   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる
+      ANALYTICS_RETENTION: ${ANALYTICS_RETENTION:-on}   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる。日付の決まったデータを置く所(画面の確かめ用の環境)は off
 
   degree-refresh:   # 程度側のキャッシュのリフレッシュ。取り込みとは別に、新しく入った行の区切りを作り直す
     <<: *services
@@ -363,7 +363,7 @@ services:
     command: python -m racopilot.degree.refresh
     environment:
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
-      ANALYTICS_RETENTION: "on"   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる
+      ANALYTICS_RETENTION: ${ANALYTICS_RETENTION:-on}   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる。日付の決まったデータを置く所(画面の確かめ用の環境)は off
       DEGREE_REFRESH_SECONDS: "60"
 
   api:
@@ -379,7 +379,7 @@ services:
       PG_HOST: postgres
       PG_PASSWORD_FILE: /run/secrets/pg_password
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
-      ANALYTICS_RETENTION: "on"   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる
+      ANALYTICS_RETENTION: ${ANALYTICS_RETENTION:-on}   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる。日付の決まったデータを置く所(画面の確かめ用の環境)は off
       QDRANT_URL: http://qdrant:6333
       JWT_KEY_FILE: /run/secrets/jwt_key
       VAULT_URL: http://vault:8091
