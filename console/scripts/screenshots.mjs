@@ -159,6 +159,19 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.close();
 }
 
+// 8d. 分析担当: 確定した原因を取り消す
+{
+  const s = await session('analyst01');
+  await s.go('#/incidents/INC-FX-0003');
+  await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
+  await s.page.getByRole('button', { name: 'Withdraw' }).click();
+  await s.page.getByLabel('Why withdraw').fill('The duplicate feed was a replay test, not production');
+  await s.shot('37-incident-withdraw');
+  await s.page.getByRole('button', { name: 'Withdraw confirmation' }).click();
+  await s.page.getByRole('button', { name: 'Confirm' }).first().waitFor();
+  await s.close();
+}
+
 // 8c. 分析担当: 是正の無いインシデントを閉じる(誤検知として)
 {
   const s = await session('analyst01');

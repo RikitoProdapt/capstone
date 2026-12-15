@@ -216,6 +216,14 @@ function Causes({ inc, onChanged, canConfirm }: { inc: IncidentDetail; onChanged
     await api.confirmCause(inc.incident_id, cause);
     onChanged();
   });
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [why, setWhy] = useState('');
+  const withdraw = useAction(async () => {
+    await api.withdrawCause(inc.incident_id, why.trim());
+    setWithdrawing(false);
+    setWhy('');
+    onChanged();
+  });
   const max = inc.causes.reduce((m, c) => Math.max(m, c.score), 0) || 1;
 
   return (
@@ -237,9 +245,14 @@ function Causes({ inc, onChanged, canConfirm }: { inc: IncidentDetail; onChanged
                   </span>
                   <span className="num">{formatScore(c.score)}</span>
                   {confirmed && <span className="tag ok">Confirmed · {inc.confirmed_by ?? '—'}</span>}
-                  {canConfirm && !inc.confirmed_cause && (
+                  {canConfirm && !confirmed && (
                     <button type="button" className="btn quiet" disabled={confirm.busy} onClick={() => void confirm.run(c.cause)}>
-                      Confirm
+                      {inc.confirmed_cause ? 'Confirm instead' : 'Confirm'}
+                    </button>
+                  )}
+                  {canConfirm && confirmed && !withdrawing && (
+                    <button type="button" className="btn quiet" onClick={() => setWithdrawing(true)}>
+                      Withdraw
                     </button>
                   )}
                 </div>
@@ -258,7 +271,27 @@ function Causes({ inc, onChanged, canConfirm }: { inc: IncidentDetail; onChanged
           })}
         </ol>
       )}
-      <InlineError error={confirm.error} />
+      {withdrawing && (
+        <form
+          className="decide"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void withdraw.run();
+          }}
+        >
+          <label>
+            Why withdraw
+            <input required minLength={10} maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus />
+          </label>
+          <button type="submit" className="btn" disabled={withdraw.busy || why.trim().length < 10}>
+            Withdraw confirmation
+          </button>
+          <button type="button" className="btn quiet" onClick={() => setWithdrawing(false)}>
+            Cancel
+          </button>
+        </form>
+      )}
+      <InlineError error={confirm.error ?? withdraw.error} />
     </section>
   );
 }

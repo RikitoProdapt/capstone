@@ -705,6 +705,16 @@ export const fixtureTransport: Transport = async (url, init) => {
       computed_at: new Date().toISOString(),
     });
   }
+  if ((m = /^\/incidents\/([^/]+)\/confirm\/withdraw$/.exec(path))) {
+    if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
+    const inc = incidents.find((i) => i.incident_id === decodeURIComponent(m![1]!));
+    if (!inc) return notFound();
+    if (!inc.confirmed_cause) return fail(409, 'not_confirmed', 'not confirmed');
+    inc.confirmed_cause = null;
+    inc.confirmed_by = null;
+    if (inc.status === 'confirmed') inc.status = 'open';
+    return json(200, inc);
+  }
   if ((m = /^\/incidents\/([^/]+)\/confirm$/.exec(path))) {
     if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
     const inc = incidents.find((i) => i.incident_id === decodeURIComponent(m![1]!));

@@ -34,6 +34,7 @@ const CODE_MESSAGES: Record<string, string> = {
   unknown_tariff_version: 'Unknown tariff version',
   invalid_proposal: 'Check the proposal',
   adjustment_in_progress: 'Finish or reverse the open adjustments first',
+  not_confirmed: 'No confirmed cause to withdraw',
   idempotency_key_reused: 'Already submitted with different content. Reload.',
   idempotency_in_progress: 'Already being processed. Wait a moment.',
   vault_unavailable: 'Unmasking is unavailable right now',
