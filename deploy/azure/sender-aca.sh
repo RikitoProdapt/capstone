@@ -430,7 +430,8 @@ inject)   # 障害の指示(opsim.inject の引数そのまま)。送り手と�
   NAME=$(JOB_NAME=opsim-inject SENDER_CPU=0.5 SENDER_MEMORY=1Gi "$0" job "$TAGNOW" sh -c \
     "OPSIM_LIVE_STATE=/state KAFKA_BOOTSTRAP=$(receiver_ip):29092 python -m opsim.inject$ARGS" | sed -n 's/^走らせた: //p')
   JOB_NAME=opsim-inject "$0" job-wait "$NAME" >/dev/null || true
-  JOB_NAME=opsim-inject LOG_WAIT=5 "$0" logs job "$NAME" 50 | grep -v '^== '
+  # ログストリームの行から、コマンド自身の出力だけを出す(「<時刻> stdout F <本文>」の本文)
+  JOB_NAME=opsim-inject LOG_WAIT=5 "$0" logs job "$NAME" 50 | sed -n 's/^[^ ]* std\(out\|err\) F //p'
   ;;
 job-wait)   # 最後の(か、名前を渡した)ジョブの実行が終わるまで待つ。失敗なら 1 で終わる
   EXEC=${2:-$("$ARM" GET "$JOB/executions?$APPV" | python3 -c '
