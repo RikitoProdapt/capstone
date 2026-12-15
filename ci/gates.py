@@ -34,6 +34,7 @@ class Check:
     cmd: list[str]
     slow: bool = False          # --quick で省く
     minimum: str = ""           # 課題文のどの最低条件にあたるか
+    required: bool = False      # 落ちたら、同じ関門の残りの検査を回さない(後の検査が無駄になるとき)
 
 
 @dataclass
@@ -99,6 +100,9 @@ GATES: dict[str, list[Check]] = {
     ],
     # 課題文: 原因の正解率、影響の見積もりの誤差、請求の説明の正しさの、ラベル付きの集合に対するしきい値
     "ai_quality": [
+        # 動いている環境の検知が正解の表と合わなければ、LLM の評価に費用をかけない
+        Check("detection matches the labelled set (no LLM)", ".", [sys.executable, "ci/truth_check.py"],
+              minimum="5 labelled incidents", required=True),
         Check("labelled set: root cause, impact error, bill explanation", "services",
               uv("python", "-m", "racopilot.evalset", "--gate"), minimum="AI quality thresholds"),
     ],
@@ -186,10 +190,16 @@ def main() -> int:
         if args.only and gate != args.only:
             continue
         print(f"== {gate}")
+        blocked = ""
         for check in checks:
-            result = run_check(gate, check, log_dir, args.quick)
+            if blocked:
+                result = Result(gate, check.name, "skipped", 0.0, "", check.minimum)
+            else:
+                result = run_check(gate, check, log_dir, args.quick)
+                if result.status == "failed" and check.required:
+                    blocked = check.name
             summary.results.append(result)
-            print(f"   {result.status:8} {result.seconds:7.1f}s  {check.name}")
+            print(f"   {result.status:8} {result.seconds:7.1f}s  {check.name}" + (f"(前の「{blocked}」が落ちたので回さない)" if result.status == "skipped" and blocked else ""))
         statuses = [r.status for r in summary.results if r.gate == gate]
         summary.gates[gate] = ("failed" if "failed" in statuses else
                                "incomplete" if "skipped" in statuses else "passed")
