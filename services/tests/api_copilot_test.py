@@ -716,9 +716,11 @@ def test_api_copilot_keeps_what_the_model_saw_for_each_answer_except_blocked_one
     answers = [m for m in e.get("analyst1", f"/copilot/sessions/{sid}", context="true").json()["messages"]
                if m["role"] == "assistant"]
     seen = answers[0]["context"]
-    assert [c["tool"] for c in seen] == ["get_incident_status", "get_tariff_changes"]   # 最初に動かすものも入る
-    assert seen[0]["output"]["incident_id"] == INCIDENT and seen[1]["input"] == {"days": 7}
-    assert any(ch["tariff_id"] == "PP199" for ch in seen[1]["output"]["changes"])
+    # 会話の前提(範囲、呼んだ人、データの時点)と、最初に動かすものも入る
+    assert [c["tool"] for c in seen] == ["session_context", "get_incident_status", "get_tariff_changes"]
+    assert seen[0]["output"]["session_scope"] == {"type": "incident", "id": INCIDENT} and seen[0]["output"]["data_as_of"]
+    assert seen[1]["output"]["incident_id"] == INCIDENT and seen[2]["input"] == {"days": 7}
+    assert any(ch["tariff_id"] == "PP199" for ch in seen[2]["output"]["changes"])
     assert answers[1]["context"] == []                                                      # 止めた回
     assert MSISDN_7A not in json.dumps(e.sql("SELECT content FROM copilot_message"), default=str)
     assert e.get("care07u", f"/copilot/sessions/{sid}", context="true").status_code == 403

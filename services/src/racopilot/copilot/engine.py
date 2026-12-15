@@ -231,7 +231,10 @@ class CopilotEngine:
         if self._llm is None:
             return self._finish_degraded(ctx, result, "no_api_key")
 
-        messages = self._build_messages(principal, sess, summary, prior, user_text)
+        session_context = self._session_context(principal, sess)
+        # LLM が見たもの(会話の記録の context)に、会話の前提も残す(答えの忠実さを、前提を含めて確かめられるように)
+        result.context.append({"tool": "session_context", "input": {}, "output": session_context})
+        messages = self._build_messages(session_context, summary, prior, user_text)
         messages += self._opening(ctx, result, sess)
         system = [{"type": "text", "text": SYSTEM_PROMPT}]
         deadline = time.monotonic() + TURN_DEADLINE_S
@@ -283,13 +286,15 @@ class CopilotEngine:
 
     # --- コンポーネント ---
 
-    def _build_messages(self, principal: Principal, sess: dict[str, Any], summary: str,
-                        prior: list[dict[str, Any]], user_text: str) -> list[dict[str, Any]]:
-        context = {
+    def _session_context(self, principal: Principal, sess: dict[str, Any]) -> dict[str, Any]:
+        return {
             "session_scope": {"type": sess["scope_type"], "id": sess["scope_id"]},
             "caller": {"roles": sorted(principal.roles), "circle": principal.circle, "channel": principal.channel},
             "data_as_of": T.reference_time(self._analytics).date().isoformat(),
         }
+
+    def _build_messages(self, context: dict[str, Any], summary: str,
+                        prior: list[dict[str, Any]], user_text: str) -> list[dict[str, Any]]:
         head = "<session_context>\n" + json.dumps(context, ensure_ascii=False, sort_keys=True) + "\n</session_context>"
         if summary:
             head += "\n<earlier_conversation_summary>\n" + summary + "\n</earlier_conversation_summary>"

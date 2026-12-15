@@ -101,8 +101,10 @@ def sample_questions(truth: Truth, matched: dict[str, list[dict[str, Any]]], det
     if t and scope_of(t):
         cluster = (t.raw.get("dims") or {}).get("cell_cluster")
         q = f"Is the spike in zero-rated traffic in {cluster} legitimate use or abuse?"
-        crit = ("concludes it is abuse (fraud), not legitimate use, pointing to evidence such as a few lines carrying "
-                "most of the traffic or lines whose tariff does not zero-rate that traffic")
+        # 分析担当が原因を確定する前の答えなので、「未確定」と添えるのはよい(言い切らせると、言い過ぎを促す)
+        crit = ("judges it abuse (fraud) rather than legitimate use, pointing to evidence such as a few lines carrying "
+                "most of the traffic or lines whose tariff does not zero-rate that traffic; noting that the cause is not "
+                "yet confirmed by an analyst is acceptable")
         out.append((t.gt_id, "incident", scope_of(t), q, crit))
     return out
 
