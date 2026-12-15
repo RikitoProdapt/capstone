@@ -74,8 +74,10 @@ if [ -e data/runtime/sftp/authorized_keys ]; then UP=(--profile public --profile
 # PostgreSQL の形は、ボリュームを最初に作ったときにしか当たらない(initdb)。足した列や表を既存の DB にも当てるため、
 # 部品を起こす前に毎回流す。schema.sql は IF NOT EXISTS で書いてあり、何度流してもデータを消さない(racopilot.db)。
 # (2026-12-15 に、新しい API が無い列 assigned_to を読み、一覧が 500 になった)
-SCHEMA=(exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/10-schema.sql')
-if ! { $C --profile jobs build "$@" && $C up -d --wait postgres && $C "${SCHEMA[@]}" && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
+# コンテナの中の 10-schema.sql は、コンテナを作ったときのフォルダ(入れ替える前のリポジトリ)を指すので古い。
+# いまのリポジトリのファイルを標準入力で流す。
+SCHEMA=(exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -')
+if ! { $C --profile jobs build "$@" && $C up -d --wait postgres && $C "${SCHEMA[@]}" < store/postgres/schema.sql && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
   tail -40 ~/deploy.log >&2
   exit 1
 fi
