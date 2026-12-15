@@ -57,8 +57,8 @@ flowchart LR
 
     subgraph masked["Masked zone / 隠した後"]
       mq["masked-queue<br/>Kafka ra.*"]
-      checks["revenue-assurance-checks<br/>Detects billing anomalies<br/>課金の異常を検査する<br/>7,000/s per core"]
-      loader["store-loader ★<br/>Writes results to stores<br/>結果をストアに入れる<br/>3,400/s at 0.6 core"]
+      checks["revenue-assurance-checks ★<br/>Detects billing anomalies<br/>課金の異常を検査する<br/>7,000/s per core"]
+      loader["store-loader<br/>Writes results to stores<br/>結果をストアに入れる<br/>11,000/s per core"]
       builder["incident-builder<br/>Groups alarms into incidents<br/>アラームをまとめる"]
       ch[("analytics-store<br/>ClickHouse")]
       pg[("case-db<br/>PostgreSQL")]

@@ -3,7 +3,7 @@
 受ける側のコンポーネントごとに、いまの throughput と、利用記録を毎秒 2 万件さばくために増やすものを書く。
 **実測**は手元(4 コア、15GB)で測った値、**推定**は計算した値、**未測定**はまだ測っていないもの。
 測った記録は `evidence/load/2026-12-15-checks-bottleneck.md`、`evidence/load/2026-12-15-checks-throughput.md`、
-`evidence/load/2026-12-15-checks-vm-20k.md`(VM で全段を同時に動かした)。
+`evidence/load/2026-12-15-checks-vm-20k.md`(VM で全段を同時に動かした)、`evidence/load/2026-12-15-store-loader-20k.md`。
 2026-12-15 時点。測り直したら、ここを書き換える。
 
 前提:
@@ -56,8 +56,9 @@ incident-builder、case-db、document-search、analyst-api、copilot-agent、rem
 
 ### store-loader → analytics-store(ClickHouse)
 
-- 実測(VM): 毎秒約 3,400 件(0.56 コア)。毎秒 2 万件の通り道で、いまいちばん遅い。いまは Python の 1 プロセス。
-  複数起こして分けられる作りかは確かめていない。
+- 実測(VM): 1 プロセスで毎秒約 1.1 万件(1 コア)。同じ consumer group で 4 プロセス動かし、約 4.5 万件
+  (`evidence/load/2026-12-15-store-loader-20k.md`)。1 回に読む件数は 20,000(ClickHouse は小さな insert を何度もすると遅い)。
+- 増やすもの: プロセス(1 つで 1 コア、約 1.1 万件)。パーティションの数まで。
 - ClickHouse(推定): 利用を 14 日残すと、毎秒 2 万件で約 240 億行。1 行 30〜50 バイトに圧縮できるとして、ディスク約 1TB。
 
 ## 全体の目安(推定)
@@ -72,6 +73,5 @@ VM は 2026-12-15 に Standard_E4as_v5(4 コア、32GB)から Standard_E8s_v5(8 
 
 ## まだ確かめていないこと
 
-- store-loader を毎秒 2 万件にする方法。
 - 状態が頭打ちになった後、検査の throughput が一定に保たれるか(入力を途切れさせずに、5,000 万人を見終えるまで流す。数時間)。
 - window 6 時間を満たした後の検査の速さ(VM では流し始めて約 70 分まで)。
