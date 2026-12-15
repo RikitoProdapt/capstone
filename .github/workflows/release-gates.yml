@@ -2,6 +2,7 @@
 # main に取り込む(無料のプランで枝の保護が使えないので、取り込みは決まりとして守る。CLAUDE.md)。main に入ったものが
 # staging(VM)に載る(deploy-staging.yml)。develop への push では回さない(テストは開発の中で手元で回す)。
 # ジョブはそれぞれ別のランナーで並んで動く。PR の画面には関門ごとに1行出る。
+# 下書き(draft)の PR では回さない。回すときは「レビュー可能」にする。
 #
 # 要る秘密: OPENAI_API_KEY(copilot と、AI 品質の採点役)。
 name: release-gates
@@ -9,6 +10,7 @@ name: release-gates
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
   group: release-gates-${{ github.event.pull_request.number }}
@@ -20,6 +22,7 @@ permissions:
 jobs:
   # 機能のテスト。試験用の DB と画面の依存は ci/gates.py が用意する(手元で回すときと同じ)
   functional:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -41,6 +44,7 @@ jobs:
 
   # 静的解析、依存と秘密の検査、漏れの試験、権限の否定テスト
   security:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -62,6 +66,7 @@ jobs:
 
   # AI 品質。ランナーの中に試験用の環境を起こし、縮小版のデータセットを流してから評価する
   ai-quality:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env: { OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}" }
