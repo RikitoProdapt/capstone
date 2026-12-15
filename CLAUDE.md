@@ -31,3 +31,4 @@ CLAUDE.md は、本人の承認なしに書き換えない。変える前に、�
 ## 図の見せ方
 - 図は Mermaid で書き、Mermaid Live Editor の表示専用ページのリンクを渡す。
 - 手順:Mermaid のソースを一時ファイル(`.mmd`)に書く → `python .claude/tools/mermaid_link.py <ファイル>...` で URL を作る → 1図につき1つのリンクを返答に載せる。
+- 構成図は `docs/architecture.md` にある。コンポーネントや通り道を変えたとき、測り直したときは、同じ変更の中でこの図も直す。
