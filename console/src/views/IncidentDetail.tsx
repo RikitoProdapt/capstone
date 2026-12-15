@@ -68,7 +68,11 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
           sub={
             <>
               <span className={statusTag(inc.status)}>{statusLabel(inc.status)}</span>
-              {stuck && <span className="tag attn">{stuck.needs_attention ? 'Needs attention' : 'Failed'}</span>}
+              {stuck && (
+                <a className="tag attn link-attn" href={`#/approvals?id=${encodeURIComponent(stuck.adjustment_id)}`}>
+                  {stuck.needs_attention ? 'Needs attention' : 'Failed'} · {formatCount(stuck.item_states.failed)} failed
+                </a>
+              )}
               {inc.merged_into && (
                 <a className="mono" href={href('incidents', inc.merged_into)}>
                   → {inc.merged_into}
@@ -106,7 +110,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                     )}
                   </>
                 )}
-                <button type="button" className={`btn${closeFirst && !formOpen ? ' primary' : ' outlined'}`} onClick={() => setClosing(true)}>
+                <button type="button" className={`btn${closeFirst && !formOpen && !proposedAlready ? ' primary' : proposedAlready ? ' quiet' : ' outlined'}`} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
                 <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen || stuck ? '' : ' primary'}`} onClick={openPropose}>
@@ -125,7 +129,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         <Breakdown inc={inc} im={im} view={impact.data} />
         <Actions inc={inc} fulls={fulls.data ?? []} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
         {inc.restricted_notes !== undefined && <FraudNotes inc={inc} canWrite={hasRole(me, 'fraud_investigator') && !done} onChanged={reload} />}
-        <Alarms alarms={inc.alarms} />
+        <Alarms alarms={inc.alarms} total={inc.alarm_count} />
         <TariffChanges inc={inc} />
       </div>
       <aside className="split-side" aria-label="Copilot for this incident">
@@ -372,9 +376,16 @@ function CloseForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: () 
     <section className="block next" aria-labelledby="h-close">
       <h2 id="h-close">Close incident</h2>
       {open.length > 0 && (
-        <p className="small">
-          <span className="tag warn">{open.length} open adjustment{open.length > 1 ? 's' : ''}</span>
-        </p>
+        <div className="notice warn" role="note">
+          <strong>
+            Finish or reject {open.length} open adjustment{open.length > 1 ? 's' : ''} first
+          </strong>
+          {open.map((a) => (
+            <a key={a.adjustment_id} href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>
+              {kindLabel(a.kind)} · {statusLabel(a.status)}
+            </a>
+          ))}
+        </div>
       )}
       <form
         className="form wide"
@@ -392,7 +403,7 @@ function CloseForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: () 
         </label>
         <InlineError error={close.error} />
         <div className="actions">
-          <button type="submit" className="btn primary" disabled={close.busy || note.trim().length < 10}>
+          <button type="submit" className="btn primary" disabled={close.busy || note.trim().length < 10 || open.length > 0}>
             Close incident
           </button>
           <button type="button" className="btn quiet" onClick={onCancel}>
@@ -745,7 +756,14 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
   const { me } = useSession();
   const limit = myLimit(me, 'propose', 'credit', 'bulk');
   const sig = Object.fromEntries(inc.signature.map((p) => [p.column, p.value]));
-  const [kind, setKind] = useState<AdjustmentKind>('credit');
+  // 同じ種類の是正が承認待ち・実行中なら、その種類は選べない(重なり)。補償は、生きている一括の補償があれば選べない。
+  // 既定は、選べる最初の種類
+  const KINDS = ['credit', 'tariff_rollback', 'settlement_hold'] as const;
+  const busyKind = (k: AdjustmentKind) =>
+    inc.adjustments.some((a) =>
+      a.kind === k && (k === 'credit' ? a.scope === 'bulk' && !['rejected', 'reversed', 'failed'].includes(a.status) : a.status === 'proposed' || a.status === 'approved'),
+    );
+  const [kind, setKind] = useState<AdjustmentKind>(KINDS.find((k) => !busyKind(k)) ?? 'credit');
   // 巻き戻しのタリフと保留の相手先。インシデントの特徴にあればそれを、無ければここで選ぶ。
   const [tariffId, setTariffId] = useState(sig.tariff_id ?? '');
   const [partnerId, setPartnerId] = useState(sig.partner_id ?? '');
@@ -799,9 +817,18 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
   return (
     <form className="form wide" onSubmit={onSubmit}>
       <div className="segmented" role="radiogroup" aria-label="Type">
-        {(['credit', 'tariff_rollback', 'settlement_hold'] as const).map((k) => (
-          <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>
+        {KINDS.map((k) => (
+          <button
+            key={k}
+            type="button"
+            role="radio"
+            aria-checked={kind === k}
+            className={kind === k ? 'on' : ''}
+            disabled={busyKind(k)}
+            onClick={() => setKind(k)}
+          >
             {kindLabel(k)}
+            {busyKind(k) && <span> · in progress</span>}
           </button>
         ))}
       </div>
@@ -954,12 +981,12 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
   );
 }
 
-function Alarms({ alarms }: { alarms: Alarm[] }) {
+function Alarms({ alarms, total }: { alarms: Alarm[]; total: number }) {
   return (
     <details className="block fold">
       <summary>
         <h2>Alarms</h2>
-        <span className="dim num">{formatCount(alarms.length)}</span>
+        <span className="dim num">{alarms.length < total ? `${formatCount(alarms.length)} of ${formatCount(total)}` : formatCount(total)}</span>
       </summary>
       {alarms.length === 0 ? (
         <Empty>None</Empty>
