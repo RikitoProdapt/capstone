@@ -63,3 +63,19 @@ cd simulator && uv run python -m opsim.generate --seed 7
 - 毎日の作業は `develop` に取り込む。`main` に入るのは、`develop` から切った `release/<日時>` の枝の PR だけ。
 - PR では GitHub Actions(`.github/workflows/release-gates.yml`)が3つの関門を回し、全部通ったものだけを取り込む。
 - `main` に入ったものは staging(Azure の VM)に載る(`.github/workflows/deploy-staging.yml` → `deploy/azure/deploy.sh`)。
+
+## 課題文の項目から広げたところ
+
+詳しい形は `docs/contracts.md`(事業者側が出すもの 4章、マスク済みの記録 5章)と `docs/api.md`。
+
+- **利用記録**: 課題文の項目(`msisdn`、`service`、`start_time`、`duration_or_volume`、`cell_id`、`tariff_id`、`rated_amount`、
+  `gt_incident_id`)に、`record_id`(重複を除く鍵)、`imsi`、`imei`、`rating_group`(料金の区分。単位もこれで決まる)、
+  `partner_id`(ローミングの相手先)を足した。`duration_or_volume` は `quantity`(単位は `rating_group` ごと)にした。
+  届き方は、仲介の装置ごとのファイル(CSV と固定長の2つの書式)で、先頭と末尾の行に装置・連番・件数を持つ(連番の抜けと件数の
+  差を検査するため)。空の `rated_amount` は未課金。`gt_incident_id` は評価だけが使い、取り込みで切り離す。
+- **チャージ**: 課題文の項目のまま(`recharge_id`、`msisdn`、`channel`、`amount`、`balance_before`、`balance_after`、`timestamp`)。
+- **是正(監査)**: 課題文の項目に、`kind`(補償、料金の巻き戻し、精算の保留)、根拠(`evidence`)、戻し方(`rollback_plan`)、
+  承認ごとの役割と時刻、対象ごとの状態、突き合わせの結果、取り消しを足した。状態に `failed`(課金システムが断り、何も
+  実行されなかった)を足した。
+- **ほかに作るもの**: 相手先の精算ファイル、仲介・課金システムのログ、加入者の台帳、参照表(番号帯、セル、網の装置)、
+  苦情(文とメール)、料金表の文書(PDF)、課金システムの代役の初期状態、正解の表と、仕込んだ平文の値の一覧。
