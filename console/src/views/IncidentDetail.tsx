@@ -859,16 +859,17 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
       : kind === 'tariff_rollback'
         ? tariffId.trim() !== '' && toVersion.trim() !== ''
         : partnerId.trim() !== '' && usageDate !== '' && allAdj.data !== undefined && !allAdj.loading && sameHold.length === 0);
+  // 送れない間は、次にすることを文で(何が足りないかを、利用者の手の言葉で)
   const missing = [
-    reason.trim().length < 10 && 'reason (10+ characters)',
-    plan.trim().length < 10 && 'rollback plan (10+ characters)',
-    kind === 'credit' && mode === 'fixed' && !(amt > 0) && 'amount',
-    kind === 'credit' && overlapping && 'no open bulk credit',
-    kind === 'credit' && pv !== null && !pv.within_my_limit && 'within your limit',
-    kind === 'tariff_rollback' && (!tariffId.trim() || !toVersion.trim()) && 'tariff and version',
-    kind === 'settlement_hold' && (!partnerId.trim() || !usageDate) && 'partner and usage date',
-    kind === 'settlement_hold' && partnerId.trim() && usageDate && (allAdj.data === undefined || allAdj.loading) && 'checking existing holds',
-    kind === 'settlement_hold' && sameHold.length > 0 && 'not already held',
+    reason.trim().length < 10 && 'write a reason (10+ characters)',
+    plan.trim().length < 10 && 'write a rollback plan (10+ characters)',
+    kind === 'credit' && mode === 'fixed' && !(amt > 0) && 'enter an amount',
+    kind === 'credit' && overlapping && 'wait for the open bulk credit',
+    kind === 'credit' && pv !== null && !pv.within_my_limit && 'lower the amount to your limit',
+    kind === 'tariff_rollback' && (!tariffId.trim() || !toVersion.trim()) && 'pick a tariff and version',
+    kind === 'settlement_hold' && (!partnerId.trim() || !usageDate) && 'pick a partner and usage date',
+    kind === 'settlement_hold' && partnerId.trim() && usageDate && (allAdj.data === undefined || allAdj.loading) && 'wait while existing holds are checked',
+    kind === 'settlement_hold' && sameHold.length > 0 && 'pick another partner or date',
   ].filter(Boolean) as string[];
   const needs = requiredApprovals(kind, kind === 'settlement_hold' ? 'single' : 'bulk');
 
@@ -1056,8 +1057,12 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
       </p>
       <InlineError error={submit.error} />
       <div className="actions">
-        {!complete && missing.length > 0 && <span className="why-not">Needs {missing.join(', ')}</span>}
-        <button type="submit" className="btn primary" disabled={submit.busy || !complete}>
+        {!complete && missing.length > 0 && (
+          <span className="why-not" id="propose-why">
+            To submit, {missing.join(', ')}
+          </span>
+        )}
+        <button type="submit" className="btn primary" disabled={submit.busy || !complete} aria-describedby={!complete ? 'propose-why' : undefined}>
           {submit.busy ? 'Submitting' : 'Submit for approval'}
         </button>
         <button type="button" className="btn quiet" onClick={onCancel}>
