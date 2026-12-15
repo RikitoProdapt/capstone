@@ -59,7 +59,7 @@ function Body({ m }: { m: OpsMetrics }) {
           </div>
           <div>
             <dt>Leakage stopped</dt>
-            <dd className="num">{formatAmount(r.leakage_recovered.undercharge_stopped)}</dd>
+            <dd className="num under">{formatAmount(r.leakage_recovered.undercharge_stopped)}</dd>
           </div>
           <div>
             <dt>Credits reconciled · {formatCount(r.leakage_recovered.credited_subscribers)}</dt>
@@ -192,8 +192,15 @@ function Body({ m }: { m: OpsMetrics }) {
       {m.complaints && <Complaints c={m.complaints} />}
 
       <div className="cols two">
-        <Counts id="h-sec" title="Security events · 24h" rows={Object.entries(m.security_24h).map(([k, n]) => [eventLabel(k), n, k.includes(':denied') || k.includes('denied') || k.includes('blocked')])} />
-        <Counts id="h-adj" title="Adjustments" rows={Object.entries(m.adjustments_by_status).map(([k, n]) => [statusLabel(k), n, false])} />
+        {/* 色は監査の記録と同じ: 人が調べる拒否は赤、守りが止めたものは注意 */}
+        <Counts id="h-sec" title="Security events · 24h" rows={Object.entries(m.security_24h).map(([k, n]) => [eventLabel(k), n, k.includes('denied') ? 'bad' : k.includes('blocked') ? 'warn-text' : null])} />
+        {/* 止まった是正は赤、取り消しの依頼は注意(承認の画面と同じ) */}
+        <Counts
+          id="h-adj"
+          title="Adjustments"
+          link="#/approvals"
+          rows={Object.entries(m.adjustments_by_status).map(([k, n]) => [statusLabel(k), n, k === 'failed' || k === 'needs_attention' ? 'bad' : k === 'reversal_requested' ? 'warn-text' : null])}
+        />
       </div>
     </>
   );
@@ -277,19 +284,26 @@ function ChangeTable({ title, rows }: { title: string; rows: { key: string; labe
 const shown = (rate: number | null, limit = 0.01) => !!rate && rate > limit && formatShare(rate) !== '0.0%';
 
 
-function Counts({ id, title, rows }: { id: string; title: string; rows: [string, number, boolean][] }) {
+function Counts({ id, title, rows, link }: { id: string; title: string; rows: [string, number, 'bad' | 'warn-text' | null][]; link?: string }) {
   return (
     <section className="block" aria-labelledby={id}>
-      <h2 id={id}>{title}</h2>
+      <h2 id={id}>
+        {title}
+        {link && (
+          <a className="small head-link" href={link}>
+            Open
+          </a>
+        )}
+      </h2>
       {rows.length === 0 ? (
         <p className="dim">None</p>
       ) : (
         <table className="rows narrow">
           <tbody>
-            {rows.map(([label, n, bad]) => (
+            {rows.map(([label, n, tone]) => (
               <tr key={label}>
                 <th scope="row">{label}</th>
-                <td className={`r num${bad && n > 0 ? ' bad' : ''}`}>{formatCount(n)}</td>
+                <td className={`r num${tone && n > 0 ? ` ${tone}` : ''}`}>{formatCount(n)}</td>
               </tr>
             ))}
           </tbody>

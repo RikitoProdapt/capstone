@@ -250,6 +250,8 @@ function Closure({ inc }: { inc: IncidentDetail }) {
     <section className="block" aria-label="Closure">
       <p>
         <span className={c.resolution === 'remediated' ? 'tag ok' : 'tag'}>{c.resolution === 'remediated' ? 'Closed · remediated' : 'Closed · no action'}</span>{' '}
+        {/* 原因を確定しないまま閉じたことも、閉じた記録に残す */}
+        {!inc.confirmed_cause && inc.causes.length > 0 && <span className="tag warn">Cause not confirmed</span>}{' '}
         <span className="mono">{c.closed_by}</span> <span className="dim num">· {formatTime(c.closed_at)}</span>
       </p>
       <p>{c.note}</p>
@@ -732,6 +734,8 @@ function Breakdown({ inc, im, view }: { inc: IncidentDetail; im: IncidentDetail[
           <button type="button" className="btn" aria-expanded={all} onClick={() => setAll(!all)}>
             {all ? 'Hide all subscribers' : `All ${formatCount(view?.affected_total)} subscribers`}
           </button>
+          {/* 全員の一覧はページで読むため、加入者の順(額の順は上の上位だけ) */}
+          {all && <span className="dim small"> In subscriber order · the top list above is by amount</span>}
         </p>
       )}
       {all && (

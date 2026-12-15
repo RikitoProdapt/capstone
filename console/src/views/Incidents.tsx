@@ -154,8 +154,11 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
             ) : (
               ' · likely'
             )}{' '}
-            · {formatCount(i.impact.subscribers)} subscribers
-            {i.impact.estimated && <Est />}
+            ·{' '}
+            <span className="nw">
+              {formatCount(i.impact.subscribers)} subscribers
+              {i.impact.estimated && <Est />}
+            </span>
           </span>
         )}
         <div className="row-sub">

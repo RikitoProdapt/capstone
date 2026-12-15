@@ -2395,3 +2395,20 @@ table.board td > div > .tag {
   color: var(--md-error);
   font-weight: 600;
 }
+/* 特徴の札は値を省略しない(装置名などは見分けに要る)。欄に入らなければ札の中で折り返す */
+.chips .chip {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.chips .chip .chip-v {
+  overflow: visible;
+}
+/* Copilot: 会話が無いうちは、例の分だけの高さ */
+.copilot-log:has(> .copilot-empty:only-child) {
+  min-height: 0;
+}
+.head-link {
+  margin-left: 12px;
+  font-weight: 500;
+}
