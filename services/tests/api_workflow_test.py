@@ -248,3 +248,38 @@ def test_api_assign_incident_to_an_analyst_and_filter_the_list(env):
     r = assign("fraud1", None)                                                 # 担当を外す
     assert r.status_code == 200 and (r.json()["assigned_to"], r.json()["assigned_at"]) == (None, None)
     assert env.get("ops1", "/incidents", unassigned=True).json()["total"] == 1
+
+
+# --- 一括の補償の人数と合計を、提案の前に数える(D6) ---
+
+def test_api_credit_preview_counts_the_real_targets_like_the_proposal(env):
+    from decimal import Decimal  # noqa: F401
+
+    path = f"/incidents/{INCIDENT}/credit-preview"
+    r = env.get("analyst1", path, amount_mode="fixed", amount=50)
+    assert r.status_code == 200, r.text
+    pv = r.json()
+    assert (pv["overcharged_subscribers"], pv["subscriber_count"], pv["total_amount"], pv["max_per_subscriber"]) == (
+        13, 13, 650.0, 50.0)
+    assert pv["netted"] is None and pv["overlapping_adjustments"] == [] and pv["within_my_limit"] is True
+    assert env.get("analyst1", path, amount_mode="overcharged").json()["total_amount"] == 260.0
+    over = env.get("analyst1", path, amount_mode="fixed", amount=501).json()   # 分析担当の一括の上限は1人 500
+    assert (over["within_my_limit"], over["limit_reason"]) == (False, "limit_exceeded")
+    r = env.get("analyst1", path, amount_mode="fixed")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_proposal"
+    assert env.get("analyst1", "/incidents/INC-9999/credit-preview", amount=50).status_code == 404
+    # 何も書かない
+    assert env.sql("SELECT count(*) AS n FROM adjustment")[0]["n"] == 0
+    # 提案と同じ数になる。単発で払った分の差し引きも同じ
+    single = env.post("care07", "/adjustments", {**SINGLE, "amount": 20}).json()["adjustment_id"]
+    assert env.post("ops1", f"/adjustments/{single}/approve").status_code == 200
+    pv = env.get("analyst1", path, amount=50).json()
+    made = env.post("analyst1", "/adjustments", BULK).json()
+    assert (pv["subscriber_count"], pv["total_amount"]) == (made["subscriber_count"], made["total_amount"]) == (13, 630.0)
+    assert pv["netted"] == made["params"]["netted"]
+    assert env.get("analyst1", path, amount=50).json()["overlapping_adjustments"] == [made["adjustment_id"]]
+    # 一括を提案できない役割には数えさせない(インシデントがあるかどうかも教えない)
+    for inc in (INCIDENT, "INC-9999"):
+        r = env.get("care07", f"/incidents/{inc}/credit-preview", amount=50)
+        assert r.status_code == 403 and r.json()["error"]["reason"] == "no_limit_for_role"
+    assert env.get("ops1", path, amount=50).status_code == 403

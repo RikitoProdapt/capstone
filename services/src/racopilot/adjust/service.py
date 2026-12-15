@@ -175,6 +175,68 @@ def _paid_singles(conn, tokens: list[str]) -> dict[str, tuple[Decimal, list[str]
     return {r["sub_token"]: (Decimal(r["s"]), list(r["ids"])) for r in rows}
 
 
+def _bulk_targets(conn, analytics, incident_id: str, amount_mode: str,
+                  amount: Decimal | None) -> tuple[list[tuple[str, Decimal]], dict[str, Any]]:
+    """一括の補償の対象: インシデントで取りすぎになった加入者と、1人あたりの額。(対象, 最初に取りすぎた時刻)"""
+    if amount_mode == "fixed" and amount is None:
+        raise WorkflowError("invalid_proposal", "amount_mode=fixed には amount が要る", 422)
+    _require_incident(conn, incident_id)
+    items: list[tuple[str, Decimal]] = []
+    charged_from: dict[str, Any] = {}
+    for row in analytics.affected_subscribers(incident_scopes(conn, incident_id)):
+        over = _money(row.get("amount_over") or 0)
+        if over <= 0:
+            continue        # 補償するのは取りすぎた加入者だけ
+        items.append((row["sub_token"], _money(amount) if amount_mode == "fixed" else over))
+        charged_from[row["sub_token"]] = row.get("first_over_at")
+    if not items:
+        raise WorkflowError("no_affected_subscribers", "取りすぎの加入者が見つからない", 422)
+    if len(items) > MAX_BULK_SUBSCRIBERS:
+        raise WorkflowError("too_many_subscribers", "1回の提案で扱える人数を超えている", 422)
+    return items, charged_from
+
+
+def _net_paid_singles(conn, items: list[tuple[str, Decimal]]
+                      ) -> tuple[list[tuple[str, Decimal]], dict[str, Decimal], dict[str, Any] | None]:
+    """既に払う単発の補償を差し引く。(残る対象, 加入者 -> 差し引いた額, まとめ。差し引きが無ければ None)"""
+    paid = _paid_singles(conn, [t for t, _ in items])
+    if not paid:
+        return items, {}, None
+    kept, netted = [], {}
+    for tok, amt in items:
+        already = paid.get(tok, (Decimal("0"), []))[0]
+        if already:
+            netted[tok] = min(already, amt)
+        if amt - already > 0:
+            kept.append((tok, amt - already))
+    return kept, netted, {"subscribers": len(netted), "amount": str(sum(netted.values(), Decimal("0"))),
+                          "excluded": len(items) - len(kept),
+                          "against": sorted({i for _, ids in paid.values() for i in ids})}
+
+
+def preview_bulk_credit(conn, principal: Principal, analytics, incident_id: str, amount_mode: str,
+                        amount: Decimal | None) -> dict[str, Any]:
+    """一括の補償を提案したら、誰にいくらになるかを、提案と同じ計算で数える(何も書かない)。"""
+    enforce(principal, "adjustment.propose", object_type="incident", object_id=incident_id)
+    if not _limit_roles(conn, principal, "propose", "credit", "bulk", Decimal("0"), Decimal("0"))[0]:
+        raise Denied("adjustment.propose", "no_limit_for_role", "incident", incident_id,
+                     {"kind": "credit", "scope": "bulk"})
+    targets, _ = _bulk_targets(conn, analytics, incident_id, amount_mode, amount)
+    items, _, summary = _net_paid_singles(conn, targets)
+    total = sum((a for _, a in items), Decimal("0"))
+    per_sub = max((a for _, a in items), default=Decimal("0"))
+    overlapping = sorted({i for _, ids in _live_credits(conn, incident_id, [t for t, _ in items]).values()
+                          for i in ids})
+    within, over = _limit_roles(conn, principal, "propose", "credit", "bulk", per_sub, total)
+    return {"incident_id": incident_id, "amount_mode": amount_mode,
+            "amount": float(amount) if amount is not None else None,
+            "overcharged_subscribers": len(targets), "subscriber_count": len(items),
+            "total_amount": float(total), "max_per_subscriber": float(per_sub),
+            "netted": summary, "overlapping_adjustments": overlapping,
+            "within_my_limit": bool(within), "limit_reason": None if within else (
+                "limit_exceeded" if over else "no_limit_for_role")}
+
+
 def _max_item_amount(conn, adjustment_id: str, incident_id: str | None = None) -> Decimal:
     """1加入者あたりの額の最大。同じインシデントの生きているほかの補償を足した額で見る(小分けで上限をくぐれない)。"""
     row = conn.execute(
@@ -216,20 +278,7 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
     elif p.kind == "credit" and p.scope == "bulk":
         if not p.incident_id:
             raise WorkflowError("invalid_proposal", "一括の補償には incident_id が要る", 422)
-        if p.amount_mode == "fixed" and p.amount is None:
-            raise WorkflowError("invalid_proposal", "amount_mode=fixed には amount が要る", 422)
-        _require_incident(conn, p.incident_id)
-        affected = analytics.affected_subscribers(incident_scopes(conn, p.incident_id))
-        for row in affected:
-            over = _money(row.get("amount_over") or 0)
-            if over <= 0:
-                continue        # 補償するのは取りすぎた加入者だけ
-            items.append((row["sub_token"], _money(p.amount) if p.amount_mode == "fixed" else over))
-            charged_from[row["sub_token"]] = row.get("first_over_at")
-        if not items:
-            raise WorkflowError("no_affected_subscribers", "取りすぎの加入者が見つからない", 422)
-        if len(items) > MAX_BULK_SUBSCRIBERS:
-            raise WorkflowError("too_many_subscribers", "1回の提案で扱える人数を超えている", 422)
+        items, charged_from = _bulk_targets(conn, analytics, p.incident_id, p.amount_mode, p.amount)
         params["amount_mode"] = p.amount_mode
         if not any(e.get("type") == "incident" and e.get("ref") == p.incident_id for e in evidence):
             evidence.append({"type": "incident", "ref": p.incident_id, "note": "Source of the affected subscribers"})
@@ -275,21 +324,11 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
             if covering:
                 params["overlaps_bulk"] = covering
         else:
-            paid = _paid_singles(conn, [t for t, _ in items])
-            if paid:
-                kept = []
-                for tok, amt in items:
-                    already = paid.get(tok, (Decimal("0"), []))[0]
-                    if already:
-                        netted[tok] = min(already, amt)
-                    if amt - already > 0:
-                        kept.append((tok, amt - already))
-                params["netted"] = {"subscribers": len(netted), "amount": str(sum(netted.values(), Decimal("0"))),
-                                    "excluded": len(items) - len(kept),
-                                    "against": sorted({i for _, ids in paid.values() for i in ids})}
-                items = kept
-                if not items:
-                    raise WorkflowError("no_affected_subscribers", "取りすぎの加入者は、全員が単発の補償で返されている", 422)
+            items, netted, summary = _net_paid_singles(conn, items)
+            if summary:
+                params["netted"] = summary
+            if not items:
+                raise WorkflowError("no_affected_subscribers", "取りすぎの加入者は、全員が単発の補償で返されている", 422)
     total = sum((a for _, a in items), Decimal("0"))
     per_sub = max((a for _, a in items), default=Decimal("0"))
     if p.kind == "credit":

@@ -4,6 +4,7 @@
 """
 
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request
@@ -505,6 +506,13 @@ def build_router(deps: Deps) -> APIRouter:
             usage_date=body.usage_date, separate=body.separate)
         return idempotent(deps, request, p, body.model_dump(),
                           lambda: _workflow(lambda conn: (201, adjust.propose(conn, p, proposal, deps.analytics))))
+
+    @r.get("/incidents/{incident_id}/credit-preview")
+    def credit_preview(p: P, incident_id: IncidentId, amount_mode: Literal["fixed", "overcharged"] = "fixed",
+                       amount: Decimal | None = Query(None, gt=0, le=100000, decimal_places=2)) -> dict[str, Any]:
+        """一括の補償を提案する前に、実際の対象(取りすぎた加入者)の人数と合計を、提案と同じ計算で数える。"""
+        return _workflow(lambda conn: (200, adjust.preview_bulk_credit(conn, p, deps.analytics, incident_id,
+                                                                       amount_mode, amount)))[1]
 
     @r.get("/adjustments")
     def adjustments(p: P, status: ADJ_STATUSES | None = None,

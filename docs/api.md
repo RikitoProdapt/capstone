@@ -516,6 +516,23 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
   - 巻き戻し: `tariff_id`、`expected_version`、`actual_version`、`previous_version`。
   - 精算の保留: `partner_id`、`usage_date`、`hold_ref`。
 
+### `GET /incidents/{incident_id}/credit-preview?amount_mode=fixed&amount=`(一括の補償を提案できる役割)
+一括の補償を提案する前に、実際の対象(取りすぎた加入者)の人数と合計を、`POST /adjustments` と同じ計算で数える。何も書かない。
+```json
+{"incident_id": "INC-0001", "amount_mode": "fixed", "amount": 50.0,
+ "overcharged_subscribers": 13, "subscriber_count": 13, "total_amount": 630.0, "max_per_subscriber": 50.0,
+ "netted": {"subscribers": 1, "amount": "20.00", "excluded": 0, "against": ["…"]},
+ "overlapping_adjustments": [], "within_my_limit": true, "limit_reason": null}
+```
+- `overcharged_subscribers`: インシデントで取りすぎになった加入者(取り漏れだけの加入者は入らない)。`subscriber_count`: そこから
+  既に払った単発の補償を差し引いて、払う人が残った数。`netted` は差し引きのまとめ(無ければ `null`)。
+- `overlapping_adjustments`: 同じインシデントの、生きている一括の補償(あれば提案は `409 overlapping_adjustment`)。
+- `within_my_limit`: 自分の役割の上限(`approval_limit` の提案の行)に収まるか。収まらなければ `limit_reason` が
+  `limit_exceeded` か `no_limit_for_role`。
+- `amount_mode=fixed` で `amount` が無ければ `422 invalid_proposal`、取りすぎの加入者がいなければ `422 no_affected_subscribers`。
+- 一括の補償の上限の行が無い役割は、インシデントがあってもなくても `403`(`reason: no_limit_for_role`)。提案の役割が無ければ `403`。
+- 提案までの間に検査結果が増えれば、提案のときの数は変わりうる(提案の応答の `subscriber_count` `total_amount` が正)。
+
 ### `GET /adjustments?status=&incident_id=&limit=50&offset=0`
 `{"items": [是正の形], "limit": 50, "offset": 0}`。`care_agent` には自分が出した分だけが返る。
 
