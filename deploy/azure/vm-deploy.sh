@@ -85,6 +85,7 @@ echo "VNET_IP=$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)" > dep
 # 部品を作り直しても API が置き場からの呼び出しを断らない(2026-12-15 に、作り直しで消えて画面が Server unreachable になった)
 echo "CONSOLE_ORIGINS=$CONSOLE_ORIGINS" >> deploy/.env
 echo "ANALYTICS_RETENTION=$ANALYTICS_RETENTION" >> deploy/.env   # 同じ理由で、古い記録を消す決まりも
+echo "GRAFANA_ROOT_URL=https://$PUBLIC_HOST/grafana/" >> deploy/.env   # 進み具合の画面(Grafana)の外からの名前
 # コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次にデプロイする時に移せない)
 mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
 # 作るのは、1回流すコンポーネント(profile jobs: seed、docintake)のイメージも含めて全部(SERVICES があれば、その部品と seed)。
@@ -92,17 +93,17 @@ mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/re
 # 送り手(通信会社の代わり)は Container Apps で動かす(deploy/azure/sender-aca.sh)。SFTP の鍵
 # data/runtime/sftp/authorized_keys があれば、受け口の sftp を起こす。
 # 部品を名前で渡さなければ、この VM の部品(SERVICES。空なら全部)。名前で起こすと、それが待つ部品(depends_on)も起きる
-# 外からの入り口(caddy)も起こす
+# 外からの入り口(caddy)と、進み具合の画面(profile observe: Grafana など)も起こす
 BUILD=(${1:+"$@" migrate vault-migrate})
 if [ $# -eq 0 ] && [ -n "$SERVICES" ]; then
   read -ra PARTS <<< "$SERVICES caddy"; set -- "${PARTS[@]}"
   BUILD=("$@" migrate vault-migrate seed)   # 1回流す seed(利用者)も、この VM で使うので新しいコードにそろえる
 fi
-UP=(--profile public up -d)
-if [ -e data/runtime/sftp/authorized_keys ]; then UP=(--profile public --profile sender up -d); fi
+UP=(--profile public --profile observe up -d)
+if [ -e data/runtime/sftp/authorized_keys ]; then UP=(--profile public --profile observe --profile sender up -d); fi
 # PostgreSQL の形は、compose の migrate と vault-migrate(Flyway)が、DB を使う部品より先に当てる(store/postgres/README.md)。
 # 版はイメージに焼くので、コンポーネントを選んで載せるときも、migrate と vault-migrate は作り直す(選んだ部品が新しい版を要るとき)。
-if ! { $C --profile jobs --profile public build "${BUILD[@]}" && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
+if ! { $C --profile jobs --profile public --profile observe build "${BUILD[@]}" && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
   tail -40 ~/deploy.log >&2
   exit 1
 fi

@@ -203,7 +203,7 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
 {
   const s = await session('ops01');
   await s.go('#/approvals');
-  await s.page.getByRole('button', { name: 'Retry failed items' }).waitFor();
+  await s.page.getByRole('button', { name: 'Retry failed and held items' }).waitFor();
   await s.page.getByRole('button', { name: 'View list' }).first().click();
   await s.page.getByText('500 of 82,140').waitFor();
   await s.page.screenshot({ path: `${OUT}31-approvals-ops-full.png`, fullPage: true });

@@ -45,6 +45,7 @@ secrets:
   vault_service_token: { file: ../.secrets/vault-service.token }
   pg_password: { file: ../.secrets/pg.password }
   vault_pg_password: { file: ../.secrets/vault-pg.password }
+  grafana_password: { file: ../.secrets/grafana.password }
 
 networks:
   clear:
@@ -62,6 +63,8 @@ volumes:
   ckpt_intake: {}
   ckpt_checks: {}
   ocs: {}
+  prometheus: {}
+  grafana: {}
   caddy: {}   # 証明書と ACME のアカウント(作り直しのたびに取り直すと Let's Encrypt の回数の上限に当たる)
 
 services:
@@ -413,6 +416,48 @@ services:
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
+
+  # ---------- 取り込みの進み具合を眺める(読むだけ。profile observe、VM では起こす) ----------
+  # Kafka の列の末尾と、係が読み終えた位置を数える。画面は Grafana(https://<名前>/grafana/、deploy/observe/)
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.9.0
+    profiles: [observe]
+    restart: unless-stopped
+    networks: [masked]
+    depends_on: { kafka: { condition: service_healthy } }
+    command: ["--kafka.server=kafka:9092", "--kafka.version=3.9.0", "--group.filter=^(ra-intake|ra-checks|racopilot-loader)$$"]
+
+  prometheus:
+    image: prom/prometheus:v3.8.1
+    profiles: [observe]
+    restart: unless-stopped
+    networks: [masked]
+    depends_on: [kafka-exporter]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=14d"]
+    volumes: [./observe/prometheus.yml:/etc/prometheus/prometheus.yml:ro, prometheus:/prometheus]
+
+  grafana:
+    image: grafana/grafana:12.3.1
+    profiles: [observe]
+    restart: unless-stopped
+    networks: [masked, edge]   # edge: caddy から /grafana/ で届く
+    depends_on: [prometheus]
+    secrets: [grafana_password]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000/grafana/}   # VM では https://<PUBLIC_HOST>/grafana/(vm-deploy.sh)
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"   # 外の plugin を取りに行かない(使うのは同梱の Prometheus だけ)
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/intake.json
+    ports: ["127.0.0.1:3000:3000"]   # 手元(と SSH のトンネル)から見る口
+    volumes:
+      - ./observe/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observe/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
 
   seed:   # 利用者と承認の上限の初期値。パスワードは .secrets/demo-users.json に書き、表示しない
     <<: *services
