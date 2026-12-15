@@ -137,7 +137,10 @@ def main() -> int:
                        cites=len(out["citations"]), proposals=len(out["proposals"]),
                        drafts=len(out["proposal_drafts"]), answer=out["answer"][:160])
             if row["secs"] > 8:
-                row["breakdown"] = breakdown(api, trace_id)
+                try:
+                    row["breakdown"] = breakdown(api, trace_id)
+                except (urllib.error.URLError, TimeoutError) as exc:   # 内訳が取れなくても、答えの記録は残す
+                    row["breakdown"] = {"error": str(getattr(exc, "code", exc))}
             rows.append(row)
 
     secs = [r["secs"] for r in rows]
