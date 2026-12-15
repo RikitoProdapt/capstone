@@ -38,10 +38,27 @@ LEDGER = ["msisdn", "imsi", "imei", "account_no", "name", "address", "id_doc_no"
           "activation_date", "status", "email", "segment", "preferred_channel", "src_ref"]
 
 
+_built: Path | None = None
+
+
 def engine_path() -> Path:
-    """送り手のプログラム。OPSIM_ENGINE で変えられる(既定は simulator/engine の release の組み立て)。"""
+    """送り手のプログラム。OPSIM_ENGINE で変えられる(イメージの中など)。無ければ simulator/engine を release で組み立てて
+    から使う(済んでいればすぐ終わる。ソースを変えたあとに古いものを使う事故も防ぐ)。組み立ては1つのプロセスで1回。"""
+    global _built
     p = os.environ.get("OPSIM_ENGINE")
-    return Path(p) if p else resolve("simulator/engine/target/release/opsim-engine")
+    if p:
+        return Path(p)
+    if _built is None:
+        manifest = resolve("simulator/engine/Cargo.toml")
+        try:
+            r = subprocess.run(["cargo", "build", "--release", "--quiet", "--manifest-path", str(manifest)],
+                               capture_output=True, text=True, check=False)
+        except FileNotFoundError:
+            raise SystemExit("送り手を組み立てる cargo が無い(Rust を入れるか、OPSIM_ENGINE で組み立て済みのものを指す)") from None
+        if r.returncode != 0:
+            raise SystemExit(f"送り手を組み立てられない:\n{r.stderr[-4000:]}")
+        _built = resolve("simulator/engine/target/release/opsim-engine")
+    return _built
 
 
 def _write(path: Path, text: str) -> None:
