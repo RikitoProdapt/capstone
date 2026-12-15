@@ -21,7 +21,7 @@ public class ChecksSettings extends JobSettings {
      * これより遅れて届いた記録は、流れの中の検査には反映されない(ADR 0011)。仮の値で、本番の値は事業者の遅延と再送の実態で決める。
      * 状態の大きさはこの長さ × 毎秒の件数で決まる。
      */
-    public long subscriberWindowHours = 6;
+    public long subscriberWindowMinutes = 360;
     /**
      * 加入者ごとの状態を、実時間でいつまで残すか。記録が来なくなった加入者の状態を片付けるためだけのもの。
      * 保持期間の2倍以上にする(それより短い値は起動時に断る)。
@@ -47,7 +47,7 @@ public class ChecksSettings extends JobSettings {
     }
 
     public long subscriberWindowMs() {
-        return subscriberWindowHours * 3_600_000L;
+        return subscriberWindowMinutes * 60_000L;
     }
 
     public static ChecksSettings fromEnv(Map<String, String> env) {
@@ -61,14 +61,14 @@ public class ChecksSettings extends JobSettings {
         s.transactionTimeoutMs = base.transactionTimeoutMs;
         s.restorePath = str(env, "CHECKS_RESTORE_PATH", base.restorePath);
         s.retentionHours = num(env, "CHECKS_RETENTION_HOURS", s.retentionHours);
-        s.subscriberWindowHours = num(env, "CHECKS_SUBSCRIBER_WINDOW_HOURS", s.subscriberWindowHours);
+        s.subscriberWindowMinutes = num(env, "CHECKS_SUBSCRIBER_WINDOW_MINUTES", s.subscriberWindowMinutes);
         s.settlementTtlDays = num(env, "CHECKS_SETTLEMENT_TTL_DAYS", s.settlementTtlDays);
         s.alarmTtlDays = num(env, "CHECKS_ALARM_TTL_DAYS", s.alarmTtlDays);
         s.rejectTtlDays = num(env, "CHECKS_REJECT_TTL_DAYS", s.rejectTtlDays);
         s.stateTtlDays = num(env, "CHECKS_STATE_TTL_DAYS", s.stateTtlDays);
         if (s.stateTtlMs() < 2 * Math.max(s.retentionMs(), s.subscriberWindowMs())) {
             throw new IllegalArgumentException(
-                    "CHECKS_STATE_TTL_DAYS は CHECKS_RETENTION_HOURS と CHECKS_SUBSCRIBER_WINDOW_HOURS の2倍以上にする");
+                    "CHECKS_STATE_TTL_DAYS は CHECKS_RETENTION_HOURS と CHECKS_SUBSCRIBER_WINDOW_MINUTES の2倍以上にする");
         }
         s.startFrom = str(env, "CHECKS_START_FROM", s.startFrom).toLowerCase();
         if (!s.startFrom.equals("earliest") && !s.startFrom.equals("committed")) {
