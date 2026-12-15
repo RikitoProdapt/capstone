@@ -39,7 +39,7 @@ flowchart LR
     課金["billing-system-stub<br/>課金システム(OCS)の代役<br/>残高・料金設定の版"]
   end
 
-  subgraph 受ける側["受ける側の VM(4 コア)"]
+  subgraph 受ける側["受ける側の VM(8 コア、64GB。Standard_E8s_v5)"]
     direction LR
     subgraph 平文["Clear zone(番号を隠す前)"]
       受け口["file-inbox<br/>利用記録と精算のファイル<br/>台帳・タリフの文書・苦情"]

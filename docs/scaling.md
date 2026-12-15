@@ -64,7 +64,7 @@ incident-builder、case-db、document-search、analyst-api、copilot-agent、rem
 | メモリ | revenue-assurance-checks 10〜20GB + ClickHouse・Kafka・ほか 16GB 前後で約 32〜40GB | 検査の台数に比例 |
 | ディスク | revenue-assurance-checks 50GB + Kafka 50GB〜 + ClickHouse 約 1TB | 同じ |
 
-いまの VM(4 コア、32GB)では、コアが足りない。
+VM は 2026-12-15 に Standard_E4as_v5(4 コア、32GB)から Standard_E8s_v5(8 コア、64GB)にした。revenue-assurance-checks は並列度 4、処理役 10GB。8 コアで毎秒 2 万件をふだん流す目安には届くが、取り戻しの余裕(2 倍)には足りない見込み。
 
 ## まだ確かめていないこと
 

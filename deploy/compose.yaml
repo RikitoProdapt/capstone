@@ -161,6 +161,9 @@ services:
       <<: *flink-env
       # 作り直したら、置き場にある最新のチェックポイントから続ける(無ければ先頭から)。
       CHECKS_RESTORE_PATH: latest
+      # revenue-assurance-checks が最初に詰まる(docs/scaling.md)。VM の 8 コアのうち 4 を使う。並列度は Kafka の
+      # パーティションの数(4)を超えても伸びないので、それ以上にするときはパーティションも増やす。
+      PIPELINE_PARALLELISM: "4"
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: checks-jobmanager
         execution.checkpointing.dir: file:///checkpoints
@@ -173,10 +176,13 @@ services:
     command: taskmanager
     environment:
       <<: *flink-env
+      PIPELINE_PARALLELISM: "4"
+      # 状態(RocksDB)は window の分だけ持つ(ADR 0011)。2g では RocksDB に回るのが約 0.6GB で、状態の増加とともに遅くなった。
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: checks-jobmanager
-        taskmanager.numberOfTaskSlots: 2
-        taskmanager.memory.process.size: 2g
+        taskmanager.numberOfTaskSlots: 4
+        taskmanager.memory.process.size: 10g
+        taskmanager.memory.managed.fraction: 0.7
     volumes: [ckpt_checks:/checkpoints]
 
   # ---------- ストア ----------
