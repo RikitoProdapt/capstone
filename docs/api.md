@@ -35,6 +35,23 @@
 ```
 `fields` は `validation_error` のときだけ。入力された値は返さない。
 
+`403 forbidden` のうち、本人の権限の範囲についての拒否だけは、理由を `reason` で返す(画面が理由を示せるように)。
+```json
+{"error": {"code": "forbidden", "message": "この操作は許可されていない", "trace_id": "…", "reason": "limit_exceeded"}}
+```
+| `reason` | いつ |
+|---|---|
+| `limit_exceeded` | 役割の上限の行はあるが、額が上限を超える(1加入者あたりか合計。下の「上限の数え方」) |
+| `no_limit_for_role` | その種類(`kind` × `scope`)の是正を、自分の役割では提案・承認できない(上限の行が無い) |
+| `self_approval` | 自分が提案した是正、自分が依頼した取り消しを承認しようとした |
+| `already_approved_by_same_person` | 同じ人が2回承認しようとした |
+| `role_already_covered` | 2人の承認が要る是正で、自分の役割の承認は既にそろっている(もう一方の役割が要る) |
+
+ほかの拒否(役割が無い、担当の circle の外、本人の分でない、マスクの解除の権限が無い、など)には `reason` が無い。
+これらは対象があるかどうかや、どこにあるかを表しうるので、理由は監査記録にだけ書く。
+上限の数え方: 1加入者あたりの額は、同じインシデント(インシデントなしどうしも同じ扱い)の、生きているほかの補償と
+合わせた額で見る。取り消しの承認は、取り消す額(実行できた分)で見る。自分の上限は `GET /me` の `limits`。
+
 | HTTP | code | いつ |
 |---|---|---|
 | 400 | `idempotency_key_required` `idempotency_key_invalid` | 書き込みにキーが無い・形が違う |
@@ -87,7 +104,16 @@
 本文なし。200 `{"ok": true}`。そのセッションは以後 401 になる。
 
 ### `GET /me`
-200: `login` の `user` と同じ形。画面の出し分けに使う(判定そのものはサーバが行う)。
+200: `login` の `user` と同じ形に、自分の役割の是正の上限(`limits`)が加わる。画面の出し分けに使う(判定そのものはサーバが行う)。
+```json
+{"user_id": "care07", "display_name": "…", "roles": ["care_agent"], "entitlements": [], "circle": "CIRCLE07",
+ "channel": null,
+ "limits": [{"role": "care_agent", "action": "propose", "kind": "credit", "scope": "single",
+             "max_per_subscriber": 500.0, "max_total": 500.0}]}
+```
+- `limits` は役割ごとの行(`action`: `propose|approve`)。どれか1つの役割の行に、1加入者あたりと合計の両方が収まれば通る。
+  `null` はその軸に上限なし。行が無い `kind` × `scope` は、提案・承認できない(`403` の `reason: no_limit_for_role`)。
+- `login` の応答の `user` には `limits` は入らない。
 
 ## 3. インシデント
 

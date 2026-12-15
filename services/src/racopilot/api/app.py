@@ -23,7 +23,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from racopilot import db, tracing
-from racopilot.api.core import BodyTooLarge, FORBIDDEN_MESSAGE, ApiError, Deps, audit_denied, error_response
+from racopilot.api.core import (EXPLAINED_DENIALS, FORBIDDEN_MESSAGE, ApiError, BodyTooLarge, Deps, audit_denied,
+                                error_response)
 from racopilot.api.routes import build_router
 from racopilot.auth.policy import Denied
 from racopilot.config import Settings, read_key
@@ -200,7 +201,8 @@ def _install_error_handlers(app: FastAPI, deps: Deps) -> None:
     async def _denied(request: Request, exc: Denied):
         principal = getattr(request.state, "principal", None)
         await anyio.to_thread.run_sync(audit_denied, deps, request, principal, exc)
-        return error_response(403, "forbidden", FORBIDDEN_MESSAGE)
+        return error_response(403, "forbidden", FORBIDDEN_MESSAGE,
+                              reason=exc.reason if exc.reason in EXPLAINED_DENIALS else None)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError):

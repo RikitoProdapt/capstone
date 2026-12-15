@@ -107,6 +107,15 @@ def _check_limit(conn, principal: Principal, action: str, row_or_kind: Any, scop
     return ok
 
 
+def limits_for(conn, principal: Principal) -> list[dict[str, Any]]:
+    """その人の役割の上限の行(役割ごと)。どれか1つの役割の行に収まれば通る。上限の値が null は、その軸に上限なし。"""
+    rows = conn.execute(
+        """SELECT role, action, kind, scope, max_per_subscriber, max_total FROM approval_limit
+           WHERE role = ANY(%s) ORDER BY action, kind, scope, role""", (sorted(principal.roles),)).fetchall()
+    return [{**r, "max_per_subscriber": float(r["max_per_subscriber"]) if r["max_per_subscriber"] is not None else None,
+             "max_total": float(r["max_total"]) if r["max_total"] is not None else None} for r in rows]
+
+
 _LIVE_OTHERS = """
     SELECT i2.sub_token, sum(i2.amount) AS s, array_agg(DISTINCT a2.adjustment_id::text) AS ids
     FROM adjustment_item i2 JOIN adjustment a2 USING (adjustment_id)
@@ -135,8 +144,18 @@ def _max_item_amount(conn, adjustment_id: str, incident_id: str | None = None) -
 
 # --- 提案 ---
 
+VALID_KINDS = frozenset({("credit", "single"), ("credit", "bulk"), ("tariff_rollback", "bulk"),
+                         ("settlement_hold", "single")})
+
+
 def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any]:
     enforce(principal, "adjustment.propose")
+    if (p.kind, p.scope) not in VALID_KINDS:
+        raise WorkflowError("invalid_proposal", "kind と scope の組み合わせが正しくない", 422)
+    # その種類の上限の行が1つも無い役割は、対象(インシデント、加入者)を見に行く前に断る
+    # (見に行ってから断ると、404 か 403 かで、読めないインシデントがあるかどうかが分かってしまう)
+    if not _limit_roles(conn, principal, "propose", p.kind, p.scope, Decimal("0"), Decimal("0"))[0]:
+        raise Denied("adjustment.propose", "no_limit_for_role", "adjustment", None, {"kind": p.kind, "scope": p.scope})
     items: list[tuple[str, Decimal]] = []
     params: dict[str, Any] = {}
     evidence = list(p.evidence)

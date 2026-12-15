@@ -89,3 +89,51 @@ def test_api_close_incident_without_remediation_is_no_action(env):
     r = env.post("analyst1", f"/incidents/{INCIDENT}/close", {"note": "false positive: test traffic from the lab"})
     assert r.status_code == 200 and r.json()["closure"]["resolution"] == "no_action"
     assert env.audit("incident_closed", "allowed", "analyst1")[-1]["detail"]["from_status"] == "open"
+
+
+# --- 断られた理由と、自分の上限(B5、P2) ---
+
+SINGLE = {"kind": "credit", "scope": "single", "sub_token": S7A, "amount": 100,
+          "reason": "refund of over-charge found by RATING_MISMATCH", "rollback_plan": "reverse the credit in OCS",
+          "evidence": [{"type": "finding", "ref": "F-7A-1", "note": "expected 10.00, charged 30.00"}]}
+
+
+def _reason(r):
+    assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden", r.text
+    return r.json()["error"].get("reason")
+
+
+def test_api_denial_reason_is_returned_only_for_the_callers_own_authority(env):
+    assert _reason(env.post("care07", "/adjustments", {**SINGLE, "amount": 500.01})) == "limit_exceeded"
+    assert _reason(env.post("care07", "/adjustments", BULK)) == "no_limit_for_role"
+    aid = env.post("dual", "/adjustments", SINGLE).json()["adjustment_id"]
+    assert _reason(env.post("dual", f"/adjustments/{aid}/approve")) == "self_approval"
+    bulk = env.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    assert env.post("ops1", f"/adjustments/{bulk}/approve").status_code == 200
+    assert _reason(env.post("ops1", f"/adjustments/{bulk}/approve")) == "already_approved_by_same_person"
+    assert _reason(env.post("ops2", f"/adjustments/{bulk}/approve")) == "role_already_covered"
+
+    # 役割が無い、担当の circle の外、本人の分でない: 理由は返さない(監査記録にだけ残る)
+    for r in (env.get("partner1", f"/subscribers/{S7A}/bill"), env.get("care07", "/incidents"),
+              env.get("care03", f"/adjustments/{aid}"), env.post("care03", "/adjustments", SINGLE)):
+        assert _reason(r) is None
+    assert env.audit("access_denied", "denied", "care03")[-1]["detail"]["reason"] == "other_circle"
+
+
+def test_api_bulk_proposal_without_a_limit_row_is_refused_before_the_incident_is_looked_up(env):
+    """上限の行が無い役割には、インシデントがあっても無くても同じ 403(404 との違いで、あるかどうかを教えない)。"""
+    for incident in (INCIDENT, "INC-9999"):
+        assert _reason(env.post("care07", "/adjustments", {**BULK, "incident_id": incident})) == "no_limit_for_role"
+    assert env.post("analyst1", "/adjustments", {**BULK, "incident_id": "INC-9999"}).status_code == 404
+    r = env.post("analyst1", "/adjustments", {**SINGLE, "scope": "bulk", "kind": "settlement_hold"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_proposal"
+
+
+def test_api_me_returns_the_limits_of_the_users_roles(env):
+    limits = env.get("care07", "/me").json()["limits"]
+    assert limits == [{"role": "care_agent", "action": "propose", "kind": "credit", "scope": "single",
+                       "max_per_subscriber": 500.0, "max_total": 500.0}]
+    fin = {(x["action"], x["kind"], x["scope"]): x for x in env.get("fin1", "/me").json()["limits"]}
+    assert fin[("approve", "credit", "single")]["max_total"] == 5000.0
+    assert fin[("approve", "tariff_rollback", "bulk")]["max_per_subscriber"] is None
+    assert env.get("partner1", "/me").json()["limits"] == []

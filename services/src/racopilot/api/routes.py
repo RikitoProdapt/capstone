@@ -80,7 +80,9 @@ def build_router(deps: Deps) -> APIRouter:
 
     @r.get("/me")
     def me(p: P) -> dict[str, Any]:
-        return auth_service.user_view(p)
+        """利用者と、その役割の是正の上限(`limits`)。画面が、提案や承認の前に上限を示すのに使う。"""
+        with deps.pool.connection() as conn:
+            return {**auth_service.user_view(p), "limits": adjust.limits_for(conn, p)}
 
     # ------------------------------------------------------------------ インシデント
 
