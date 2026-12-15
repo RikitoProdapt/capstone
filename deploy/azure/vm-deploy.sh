@@ -59,16 +59,14 @@ C="docker compose -f deploy/compose.yaml"
 # Kafka の VNET の口と SFTP は、この VM のプライベート IP にだけ開く(deploy/compose.yaml)
 echo "VNET_IP=$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)" > deploy/.env
 # コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次にデプロイする時に移せない)
-mkdir -p data/runtime/live data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
-# 作るのは、1回流すコンポーネント(profile jobs: seed、docintake)と通信会社の代わり(profile live)のイメージも含めて全部。
+mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
+# 作るのは、1回流すコンポーネント(profile jobs: seed、docintake)のイメージも含めて全部。
 # 含めないと、それらだけ古いコードのまま残る。
 # 送り手(通信会社の代わり)は Container Apps で動かす(deploy/azure/sender-aca.sh)。SFTP の鍵
-# data/runtime/sftp/authorized_keys があれば、受け口の sftp を起こす。手元の送り手 live は、状態 data/runtime/live が
-# あって鍵が無いとき(VM の上で送り手を動かしていたとき)だけ起こす。2か所で送ると、同じ記録が2回届く。
+# data/runtime/sftp/authorized_keys があれば、受け口の sftp を起こす。
 UP=(--profile public up -d)   # 外からの入り口(caddy)も起こす
-if [ -e data/runtime/sftp/authorized_keys ]; then UP=(--profile public --profile sender up -d)
-elif [ -e data/runtime/live/state.json ]; then UP=(--profile public --profile live up -d); fi
-if ! { $C --profile jobs --profile live build "$@" && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
+if [ -e data/runtime/sftp/authorized_keys ]; then UP=(--profile public --profile sender up -d); fi
+if ! { $C --profile jobs build "$@" && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
   tail -40 ~/deploy.log >&2
   exit 1
 fi

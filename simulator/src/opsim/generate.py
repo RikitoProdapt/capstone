@@ -616,8 +616,9 @@ def main(argv: list[str] | None = None) -> None:
     a = ap.parse_args(argv)
     out = resolve(a.out)
     landing = resolve(a.landing) if a.landing else out.parent / "landing"
-    deliver = ({"inbox": a.inbox, "kafka": a.kafka, "max-backlog": a.max_backlog, "inbox-key": a.inbox_key,
-                "known-hosts": a.known_hosts} if (a.inbox or a.kafka) else None)
+    local = lambda x: x and (x if x.startswith("sftp://") else str(resolve(x)))   # ほかのパスと同じく、リポジトリの根から
+    deliver = ({"inbox": local(a.inbox), "kafka": a.kafka, "max-backlog": a.max_backlog, "inbox-key": local(a.inbox_key),
+                "known-hosts": local(a.known_hosts)} if (a.inbox or a.kafka) else None)
     raw, derived = resolve(a.raw), resolve(a.derived)
     if a.phase == "all":
         generate(a.seed, out, landing, raw, derived, a.scale, a.quiet, a.peak_rate, a.subscribers, a.replicas,

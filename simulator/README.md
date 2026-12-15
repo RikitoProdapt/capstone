@@ -71,13 +71,13 @@ uv run uvicorn opsim.ocs:app --port 8090
 
 ```
 engine/target/release/opsim-engine live --world ../data/generated/world.json --init ../data/generated --state /tmp/s \
-    --inbox ../data/runtime/inbox --kafka localhost:9092 --ocs http://localhost:8090      # --dry-run out.jsonl で Kafka なし
+    --inbox ../data/runtime/inbox --kafka 127.0.0.1:29092 --ocs http://127.0.0.1:8090    # --dry-run out.jsonl で Kafka なし
 uv run python -m opsim.inject --state /tmp/s start fraud                          # 起こす(種類か、場面の名前)
 uv run python -m opsim.inject --state /tmp/s stop all
-uv run python -m opsim.inject report --bootstrap localhost:9092                   # 何分で見つかったか
+uv run python -m opsim.inject report --bootstrap 127.0.0.1:29092                 # 何分で見つかったか
 ```
 
-中身、届け方、障害の種類、`eval.label` に書くもの、Azure(Container Apps)での動かし方、量の変え方は `docs/live-operator.md`。
+中身、届け方、障害の種類、`eval.label` に書くもの、Azure(Container Apps)と手元の compose につないだときの動かし方、量の変え方は `docs/live-operator.md`。
 
 ## 何ができるか
 

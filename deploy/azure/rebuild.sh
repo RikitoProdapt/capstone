@@ -54,14 +54,14 @@ set -euo pipefail
 cd ~/capstone-v2
 export PUBLIC_HOST=app.example.com   # vm-deploy.sh と同じ
 C="docker compose -f deploy/compose.yaml"
-$C --profile live --profile jobs --profile sender --profile public down --remove-orphans >/dev/null 2>&1
+$C --profile jobs --profile sender --profile public down --remove-orphans >/dev/null 2>&1
 P=$($C config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
 for v in kafka pg vault_pg clickhouse keeper qdrant ckpt_intake ckpt_checks ocs; do docker volume rm -f "${P}_$v" >/dev/null; done
 # コンテナ(root)が書いた物があるので、コンテナの中で消す。SFTP の鍵(data/runtime/sftp)は残す
 $C run --rm --no-deps -v "$PWD/data:/data" --entrypoint sh ocs -c \
   'find /data/runtime -mindepth 1 -maxdepth 1 ! -name sftp -exec rm -rf {} +; rm -rf /data/generated/* /data/landing/*'
 # 付ける場所は先に vmuser で作る(無いと Docker が root で作り、SFTP の受け口から書けない)
-mkdir -p data/runtime/live data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
+mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
 $C --profile public --profile sender up -d >/dev/null 2>&1
 $C ps --format '{{.Service}}\t{{.Status}}' | sort
 SH

@@ -53,16 +53,43 @@ deploy/azure/sender-aca.sh down | up <タグ>          # 止める・起こす(�
 受け口と Kafka に直接届ける(受け口に溜まった利用ファイルが `MAX_BACKLOG` を超えたら待つ)→ ジョブで苦情・正解・
 OCS の初期状態を作って置く → 受ける側の docintake(苦情)と OCS の代役の起こし直し → 送り手を過去の終わりから起こす。
 
-手元で試すとき:
+## 手元で動かす(受ける側を手元の compose で起こしたとき)
+
+手元でも、上と同じ段取りで、同じ入り口に届ける。Azure と違うのは次の2つだけ。新しい compose の重ね書きや、
+入力を作る別の道具は作らない。
+
+- 送り手はイメージにしない。ビルド済みのバイナリ `simulator/engine/target/release/opsim-engine`(`dev/setup.sh` が作る)を
+  そのまま動かす。`opsim.generate` もこれを呼ぶ。
+- SFTP は通らない。利用記録と精算は collector が読むディレクトリ `data/runtime/inbox` に直接置く。Kafka は `127.0.0.1:29092`、
+  OCS の代役は `127.0.0.1:8090`(compose は `VNET_IP` が無ければ 127.0.0.1 に開く。設定は要らない)。
+
+受ける側は先に起こしておく(`deploy/compose.yaml` の頭の使い方)。リポジトリの直下で:
 
 ```bash
-cd simulator/engine && cargo build --release && cd ..
-uv run python -m opsim.generate --seed 7 --scale 0.2 --peak-rate 2     # data/generated にデータセットとして書く
-engine/target/release/opsim-engine live --world ../data/generated/world.json --init ../data/generated \
-  --state /tmp/s --inbox /tmp/inbox --dry-run /tmp/m.jsonl                # Kafka なし
+C="docker compose -f deploy/compose.yaml"
+G="uv run --directory simulator python -m opsim.generate --seed 7"
+Q=""                                                       # 量。本番は "--subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000"
+
+$G $Q --phase prepare                                      # 1. 世界・台帳・参照表・タリフの文書(data/generated、data/landing)
+$C --profile jobs run --rm seed && $C --profile jobs run --rm docintake        # 2. 台帳とタリフを先に取り込む(料金の検査が要る)
+$G $Q --phase history --inbox data/runtime/inbox --kafka 127.0.0.1:29092 --max-backlog 2000
+                                                           # 3. 過去の期間を、受ける側の速さに合わせて届ける
+$G $Q --phase finish                                       # 4. 苦情・正解・OCS の初期状態
+$C --profile jobs run --rm docintake                       # 5. 苦情を取り込み、OCS の代役を新しい初期状態で起こし直す
+$C rm -sf ocs && docker volume rm -f racopilot_ocs && $C up -d ocs
+simulator/engine/target/release/opsim-engine live --world data/generated/world.json --init data/generated \
+  --state data/runtime/live --inbox data/runtime/inbox --kafka 127.0.0.1:29092 --ocs http://127.0.0.1:8090
+                                                           # 6. 続きを「いま」で(障害は opsim.inject。--state の既定が同じ場所)
 ```
 
-compose の `--profile live` の `live` も同じものを VM の上で動かせる(受け口は手元のディレクトリ)。
+- **受ける側がどこまで受けられるかを測るとき**は、1〜3 だけでよい。3 は受け口に溜まった利用ファイルが `--max-backlog` を
+  超えると待つので、送り手は受ける側の速さで進む。量を本番(`Q`)にすれば、加入者の数と1人あたりの濃さも本番どおりになる。
+  本番の量の過去14日(約 210 億件)は手元では流し切れないので、測れたら止める(Ctrl-C。利用ファイルは隠した名前
+  `.*.part` で書いてから付け替えるので、半端なファイルは collector に拾われない)。
+- **過去から「いま」まで通すとき**は、流し切れる量で(`Q` は空。山で毎秒 50 件、加入者 7,043 人)。
+- 作り直す前は、受ける側を空にする(`rebuild.sh` の 1 と同じ: compose の volume と `data/runtime`)。前の世界の続きが混ざる。
+- 受ける側を通さずに送り手だけ試すとき: `--phase` を付けずに流すと `data/generated` にデータセットとして書く。
+  `live` は `--dry-run <ファイル>` で Kafka なし、`--clock-start <エポック秒> --speed <倍率>` で時計を進められる(`simulator/tests/test_live.py`)。
 
 ## 障害を起こす(デモ中に1コマンドで)
 
