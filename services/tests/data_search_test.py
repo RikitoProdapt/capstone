@@ -168,3 +168,18 @@ def test_search_rebuilds_an_index_that_lost_its_data(docs):
     client.delete("ra_documents", points_selector=models.PointIdsList(points=[VectorIndex.point_id("complaint:C1")]))
     search.search("charged twice for data session")
     assert VectorIndex(client, HashingEmbedder()).count() == full
+
+
+def test_large_reindex_runs_in_the_background_and_search_answers_by_keyword_meanwhile(docs, monkeypatch):
+    """索引がデータを失って戻った後の入れ直しが多いと、検索の要求の中では入れない(利用者の検索が時間切れになる)。
+    裏で入れ直し、その間はキーワードだけで答える。終われば意味の検索に戻る。"""
+    import racopilot.search.query as q
+
+    monkeypatch.setattr(q, "INLINE_LIMIT", 1)          # 試験の文書は少ないので、「多い」の線を下げる
+    client = open_qdrant("local:///:memory:")
+    search = HybridSearch(docs, VectorIndex(client, HashingEmbedder()))
+    first = search.search("charged twice for data session")
+    assert first["mode"] == "keyword" and first["results"]           # 待たずに、キーワードで答える
+    search._rebuilding.join(timeout=30)
+    assert VectorIndex(client, HashingEmbedder()).count() == len(DOCS)
+    assert search.search("charged twice for data session")["mode"] == "hybrid"
