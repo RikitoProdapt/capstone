@@ -403,6 +403,8 @@ def build_router(deps: Deps) -> APIRouter:
         facts = T.bill_facts(p, deps.analytics, sub_token, start, end, detail_rows=rows)
         facts.pop("_usage_by_id")
         facts["circle"] = stored
+        with deps.pool.connection() as conn:
+            facts["credits"] = adjust.credits_of(conn, sub_token)
         return facts
 
     @r.get("/subscribers/{sub_token}/recharges")
@@ -500,7 +502,7 @@ def build_router(deps: Deps) -> APIRouter:
             evidence=[e.model_dump() for e in body.evidence], sub_token=body.sub_token,
             incident_id=body.incident_id, amount=body.amount, amount_mode=body.amount_mode,
             tariff_id=body.tariff_id, to_version=body.to_version, partner_id=body.partner_id,
-            usage_date=body.usage_date)
+            usage_date=body.usage_date, separate=body.separate)
         return idempotent(deps, request, p, body.model_dump(),
                           lambda: _workflow(lambda conn: (201, adjust.propose(conn, p, proposal, deps.analytics))))
 

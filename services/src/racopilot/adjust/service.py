@@ -67,6 +67,7 @@ class Proposal:
     to_version: str | None = None
     partner_id: str | None = None
     usage_date: date | None = None
+    separate: bool = False                # 単発の補償: インシデントの取りすぎとは別件だと明示した
 
 
 def required_roles(kind: str, scope: str) -> tuple[str, ...]:
@@ -132,6 +133,48 @@ def _live_credits(conn, incident_id: str | None, tokens: list[str]) -> dict[str,
     return {r["sub_token"]: (Decimal(r["s"]), list(r["ids"])) for r in rows}
 
 
+# 単発と一括の重なり(WORKFLOWS.md の B3)。お金を二重に払うと取り戻せないので、迷うときは払いすぎない側に倒し、
+# 人が明示すれば通せるようにする。
+#
+# - 一括が先: その加入者を含む生きている一括の補償があると、単発は提案も承認もできない(`covered_by_bulk_credit`)。
+#   別件だと明示した(`separate`)ときだけ通し、重なっている一括を `overlaps_bulk` に残して承認者に見せる。
+# - 単発が先: 一括は、その加入者に既に払う単発の補償(承認済み以降、インシデントなし、別件と明示していないもの)を
+#   1人あたりの額から差し引き、差し引いた額を対象の `netted` に残す。0 以下になる加入者は対象から外す。
+#   まだ提案のままの単発は差し引かない(上の決まりで、その単発の承認が止まる)。
+# - 単発どうし、同じインシデントの一括どうしは、これまでどおり(単発は合計で上限を見る、一括は断る)。
+_LIVE_ITEM = """a.kind = 'credit' AND a.status <> ALL(%(dead)s) AND i.state NOT IN ('failed','reversed')"""
+
+
+def _covering_bulks(conn, sub_token: str) -> list[str]:
+    """その加入者を含む、生きている一括の補償の ID。"""
+    rows = conn.execute(
+        f"""SELECT DISTINCT a.adjustment_id::text AS id FROM adjustment_item i JOIN adjustment a USING (adjustment_id)
+            WHERE {_LIVE_ITEM} AND a.scope = 'bulk' AND i.sub_token = %(tok)s ORDER BY 1""",   # noqa: S608 固定の文
+        {"dead": list(DEAD_STATUSES), "tok": sub_token}).fetchall()
+    return [r["id"] for r in rows]
+
+
+def _require_not_covered(conn, sub_token: str, separate: bool) -> list[str]:
+    covering = _covering_bulks(conn, sub_token)
+    if covering and not separate:
+        raise WorkflowError("covered_by_bulk_credit",
+                            "この加入者は、生きている一括の補償に入っている: " + ", ".join(covering[:5])
+                            + "。別件なら separate を true にする", 409)
+    return covering
+
+
+def _paid_singles(conn, tokens: list[str]) -> dict[str, tuple[Decimal, list[str]]]:
+    """既に払う単発の補償(承認済み以降、インシデントなし、別件と明示していない)。加入者 -> (合計, 是正の ID)。"""
+    rows = conn.execute(
+        f"""SELECT i.sub_token, sum(i.amount) AS s, array_agg(DISTINCT a.adjustment_id::text) AS ids
+            FROM adjustment_item i JOIN adjustment a USING (adjustment_id)
+            WHERE {_LIVE_ITEM} AND a.scope = 'single' AND a.status <> 'proposed' AND a.incident_id IS NULL
+              AND NOT COALESCE((a.params ->> 'separate')::boolean, false)
+              AND i.sub_token = ANY(%(tokens)s) GROUP BY i.sub_token""",   # noqa: S608 固定の文
+        {"dead": list(DEAD_STATUSES), "tokens": tokens}).fetchall()
+    return {r["sub_token"]: (Decimal(r["s"]), list(r["ids"])) for r in rows}
+
+
 def _max_item_amount(conn, adjustment_id: str, incident_id: str | None = None) -> Decimal:
     """1加入者あたりの額の最大。同じインシデントの生きているほかの補償を足した額で見る(小分けで上限をくぐれない)。"""
     row = conn.execute(
@@ -157,6 +200,7 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
     if not _limit_roles(conn, principal, "propose", p.kind, p.scope, Decimal("0"), Decimal("0"))[0]:
         raise Denied("adjustment.propose", "no_limit_for_role", "adjustment", None, {"kind": p.kind, "scope": p.scope})
     items: list[tuple[str, Decimal]] = []
+    netted: dict[str, Decimal] = {}          # sub_token -> 差し引いた単発の補償の額(一括の補償)
     charged_from: dict[str, Any] = {}        # sub_token -> 最初に取りすぎた記録の時刻(一括の補償)
     params: dict[str, Any] = {}
     evidence = list(p.evidence)
@@ -219,11 +263,36 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
     else:
         raise WorkflowError("invalid_proposal", "kind と scope の組み合わせが正しくない", 422)
 
+    if p.separate and (p.kind, p.scope) != ("credit", "single"):
+        raise WorkflowError("invalid_proposal", "separate は単発の補償だけ", 422)
+    if p.kind == "credit":
+        # 補償の提案は1本に並べる(同時に2つ出して、互いを見ずに通るのを防ぐ。単発と一括も互いを見るので、鍵は1つ)
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('credit'))")
+        if p.scope == "single":
+            covering = _require_not_covered(conn, p.sub_token, p.separate)
+            if p.separate:
+                params["separate"] = True
+            if covering:
+                params["overlaps_bulk"] = covering
+        else:
+            paid = _paid_singles(conn, [t for t, _ in items])
+            if paid:
+                kept = []
+                for tok, amt in items:
+                    already = paid.get(tok, (Decimal("0"), []))[0]
+                    if already:
+                        netted[tok] = min(already, amt)
+                    if amt - already > 0:
+                        kept.append((tok, amt - already))
+                params["netted"] = {"subscribers": len(netted), "amount": str(sum(netted.values(), Decimal("0"))),
+                                    "excluded": len(items) - len(kept),
+                                    "against": sorted({i for _, ids in paid.values() for i in ids})}
+                items = kept
+                if not items:
+                    raise WorkflowError("no_affected_subscribers", "取りすぎの加入者は、全員が単発の補償で返されている", 422)
     total = sum((a for _, a in items), Decimal("0"))
     per_sub = max((a for _, a in items), default=Decimal("0"))
     if p.kind == "credit":
-        # 同じインシデントの補償の提案は1本に並べる(同時に2つ出して、互いを見ずに通るのを防ぐ)
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("credit:" + (p.incident_id or "-"),))
         live = _live_credits(conn, p.incident_id, [t for t, _ in items])
         if live:
             others = sorted({i for _, ids in live.values() for i in ids})
@@ -245,9 +314,9 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
         items.sort()
         with conn.cursor() as cur:
             cur.executemany(
-                "INSERT INTO adjustment_item (adjustment_id, sub_token, amount, batch_no, charged_from) "
-                "VALUES (%s,%s,%s,%s,%s)",
-                [(adjustment_id, tok, amt, i // BATCH_SIZE, charged_from.get(tok))
+                "INSERT INTO adjustment_item (adjustment_id, sub_token, amount, batch_no, charged_from, netted) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                [(adjustment_id, tok, amt, i // BATCH_SIZE, charged_from.get(tok), netted.get(tok, 0))
                  for i, (tok, amt) in enumerate(items)])
     audit.write(conn, actor=principal.user_id, roles=principal.roles, event="adjustment_proposed",
                 outcome="allowed", object_type="adjustment", object_id=adjustment_id,
@@ -295,6 +364,15 @@ def approve(conn, principal: Principal, adjustment_id: str, comment: str = "") -
                            (adjustment_id,)).fetchall()
     if any(d["approver"] == principal.user_id for d in decided):
         raise Denied("adjustment.approve", "already_approved_by_same_person", "adjustment", adjustment_id)
+    if row["kind"] == "credit" and row["scope"] == "single":
+        # 提案の後に、この加入者を含む一括の補償が出ていれば、別件と明示していない限り通さない
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('credit'))")
+        tok = conn.execute("SELECT sub_token FROM adjustment_item WHERE adjustment_id=%s",
+                           (adjustment_id,)).fetchone()["sub_token"]
+        covering = _require_not_covered(conn, tok, bool((row["params"] or {}).get("separate")))
+        if covering != (row["params"] or {}).get("overlaps_bulk", []):     # 承認者に見せる重なりを、いまのものにする
+            conn.execute("UPDATE adjustment SET params = params || %s WHERE adjustment_id=%s",
+                         (Jsonb({"overlaps_bulk": covering}), adjustment_id))
     within = _check_limit(conn, principal, "approve", row["kind"], row["scope"],
                           _max_item_amount(conn, adjustment_id, row["incident_id"]), Decimal(row["total_amount"]),
                           adjustment_id)
@@ -525,9 +603,9 @@ def _view(conn, row: dict[str, Any], with_items: int = 0) -> dict[str, Any]:
     if with_items:
         out["items"] = [
             {"sub_token": r["sub_token"], "amount": float(r["amount"]), "batch_no": r["batch_no"],
-             "state": r["state"], "held_reason": r["held_reason"]}
+             "state": r["state"], "held_reason": r["held_reason"], "netted": float(r["netted"])}
             for r in conn.execute(
-                "SELECT sub_token, amount, batch_no, state, held_reason FROM adjustment_item WHERE adjustment_id=%s"
+                "SELECT sub_token, amount, batch_no, state, held_reason, netted FROM adjustment_item WHERE adjustment_id=%s"
                 " ORDER BY batch_no, sub_token LIMIT %s", (aid, with_items))]
     return out
 
@@ -547,6 +625,20 @@ def get_for(conn, principal: Principal, adjustment_id: str, with_items: int = 0)
     return out
 
 
+def credits_of(conn, sub_token: str, limit: int = 50) -> list[dict[str, Any]]:
+    """1加入者への補償(単発も一括も、新しい順)。請求の画面で「一括の補償に任せるか」を決めるのに使う。
+
+    呼ぶ側が、その加入者を読めることを確かめてから呼ぶ。是正の中身(理由、根拠、ほかの対象)は返さない。"""
+    rows = conn.execute(
+        """SELECT a.adjustment_id::text AS adjustment_id, a.scope, a.incident_id, a.status, a.created_at,
+                  i.amount, i.netted, i.state, COALESCE((a.params ->> 'separate')::boolean, false) AS separate
+           FROM adjustment_item i JOIN adjustment a USING (adjustment_id)
+           WHERE a.kind = 'credit' AND i.sub_token = %s ORDER BY a.created_at DESC, a.adjustment_id LIMIT %s""",
+        (sub_token, limit)).fetchall()
+    return [{**r, "amount": float(r["amount"]), "netted": float(r["netted"]),
+             "live": r["status"] not in DEAD_STATUSES and r["state"] not in ("failed", "reversed")} for r in rows]
+
+
 def items_for(conn, principal: Principal, adjustment_id: str, after: str | None, limit: int,
               state: str | None = None) -> dict[str, Any]:
     """是正の対象を、トークンの順に `after` の次から `limit` 人。読める人は `get_for` と同じ。"""
@@ -557,10 +649,10 @@ def items_for(conn, principal: Principal, adjustment_id: str, after: str | None,
     if state:
         where.append("state = %s"); args.append(state)                        # noqa: E702
     rows = conn.execute(
-        f"SELECT sub_token, amount, batch_no, state, held_reason FROM adjustment_item WHERE {' AND '.join(where)}"  # noqa: S608
+        f"SELECT sub_token, amount, batch_no, state, held_reason, netted FROM adjustment_item WHERE {' AND '.join(where)}"  # noqa: S608
         " ORDER BY sub_token LIMIT %s", (*args, limit)).fetchall()
     items = [{"sub_token": r["sub_token"], "amount": float(r["amount"]), "batch_no": r["batch_no"],
-              "state": r["state"], "held_reason": r["held_reason"]} for r in rows]
+              "state": r["state"], "held_reason": r["held_reason"], "netted": float(r["netted"])} for r in rows]
     return {"adjustment_id": head["adjustment_id"], "subscriber_count": head["subscriber_count"],
             "item_states": head["item_states"], "items": items,
             "next_after": items[-1]["sub_token"] if len(items) == limit else None}

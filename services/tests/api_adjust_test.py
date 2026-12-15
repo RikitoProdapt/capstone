@@ -10,7 +10,7 @@ from datetime import timedelta
 
 import pytest
 
-from api_support import (BULK_MSISDNS, BULK_TOKENS, INCIDENT, MSISDN_7A, S3A, S7A, START_BALANCE, T0, env,  # noqa: F401
+from api_support import (BULK_MSISDNS, BULK_TOKENS, INCIDENT, MSISDN_7A, S3A, S7A, S7B, START_BALANCE, T0, env,  # noqa: F401
                          make_env)
 from racopilot.adjust import service as adjust
 from racopilot.executor import Executor, ExecutorError, OcsClient
@@ -570,3 +570,74 @@ def test_api_adjust_same_compensation_cannot_be_split_or_repeated(env):
     assert again.status_code == 409 and again.json()["error"]["code"] == "overlapping_adjustment"
     env.post("ops1", f"/adjustments/{first.json()['adjustment_id']}/reject", {"comment": "wrong amount"})
     assert env.post("analyst1", "/adjustments", BULK).status_code == 201
+
+
+def _approve_all(e, aid):
+    assert e.post("ops1", f"/adjustments/{aid}/approve").status_code == 200
+    if e.get("ops1", f"/adjustments/{aid}").json()["status"] == "proposed":
+        assert e.post("fin1", f"/adjustments/{aid}/approve").status_code == 200
+
+
+def test_api_adjust_single_is_stopped_by_a_live_bulk_unless_declared_separate(env):
+    """一括が先: その加入者を含む生きている一括があると、単発は止まる。別件と明示すれば通る(B3)。"""
+    bulk = env.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    r = env.post("care07", "/adjustments", SINGLE)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "covered_by_bulk_credit"
+    assert bulk in r.json()["error"]["message"]
+    # お客様対応は請求の画面で、その一括を見て「一括に任せる」と決められる
+    credits = env.get("care07", f"/subscribers/{S7A}/bill").json()["credits"]
+    assert [(c["adjustment_id"], c["scope"], c["incident_id"], c["amount"], c["live"]) for c in credits] == [
+        (bulk, "bulk", INCIDENT, 50.0, True)]
+    assert env.get("care07", f"/subscribers/{S7B}/bill").json()["credits"] == []
+    # 別件だと明示すれば通り、承認もできる(承認者には重なりが見える)
+    r = env.post("care07", "/adjustments", {**SINGLE, "separate": True, "reason": "goodwill for a dropped call"})
+    assert r.status_code == 201 and r.json()["params"] == {"separate": True, "overlaps_bulk": [bulk]}
+    assert env.post("ops1", f"/adjustments/{r.json()['adjustment_id']}/approve").status_code == 200
+    assert env.post("analyst1", "/adjustments", {**BULK, "separate": True}).status_code == 422
+
+
+def test_api_adjust_pending_single_cannot_be_approved_after_a_bulk_covers_the_subscriber(env):
+    single = env.post("care07", "/adjustments", SINGLE).json()["adjustment_id"]
+    bulk = env.post("analyst1", "/adjustments", BULK).json()
+    assert bulk["subscriber_count"] == 13 and "netted" not in bulk["params"]   # 提案のままの単発は差し引かない
+    r = env.post("ops1", f"/adjustments/{single}/approve")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "covered_by_bulk_credit"
+    assert env.get("ops1", f"/adjustments/{single}").json()["status"] == "proposed"
+    # 一括が却下されれば、単発は承認できる
+    env.post("ops1", f"/adjustments/{bulk['adjustment_id']}/reject", {"comment": "wrong scope"})
+    assert env.post("ops1", f"/adjustments/{single}/approve").status_code == 200
+
+
+def test_api_adjust_bulk_nets_off_singles_already_paid(env):
+    """単発が先: 一括は、既に払った単発の額を1人あたりの額から差し引き、差し引いた額を残す(B3)。"""
+    small = env.post("care07", "/adjustments", {**SINGLE, "amount": 20}).json()["adjustment_id"]
+    _approve_all(env, small)
+    assert env.get("ops1", f"/adjustments/{small}").json()["status"] == "reconciled"
+    r = env.post("analyst1", "/adjustments", BULK)
+    assert r.status_code == 201, r.text
+    adj = r.json()
+    assert adj["subscriber_count"] == 13 and adj["total_amount"] == 650.0 - 20
+    assert adj["params"]["netted"] == {"subscribers": 1, "amount": "20.00", "excluded": 0, "against": [small]}
+    items = {i["sub_token"]: i for i in env.get("analyst1", f"/adjustments/{adj['adjustment_id']}", items=100).json()["items"]}
+    assert (items[S7A]["amount"], items[S7A]["netted"]) == (30.0, 20.0)
+    _approve_all(env, adj["adjustment_id"])
+    assert env.balance(MSISDN_7A) == START_BALANCE + 50                       # 単発 20 + 一括 30
+    assert env.balance(BULK_MSISDNS[0]) == START_BALANCE + 50
+
+
+def test_api_adjust_bulk_excludes_subscribers_already_paid_in_full_and_keeps_declared_separate_singles(env):
+    big = env.post("care07", "/adjustments", {**SINGLE, "amount": 60}).json()["adjustment_id"]
+    _approve_all(env, big)
+    adj = env.post("analyst1", "/adjustments", BULK).json()
+    assert adj["subscriber_count"] == 12 and adj["params"]["netted"]["excluded"] == 1
+    items = env.get("analyst1", f"/adjustments/{adj['adjustment_id']}", items=100).json()["items"]
+    assert S7A not in {i["sub_token"] for i in items}
+    env.post("ops1", f"/adjustments/{adj['adjustment_id']}/reject", {"comment": "retry with separate"})
+    # 別件と明示した単発(一括が出る前でも)は差し引かない
+    sep = env.post("care07", "/adjustments", {**SINGLE, "amount": 15, "reason": "goodwill for a dropped call",
+                                              "separate": True}).json()["adjustment_id"]
+    _approve_all(env, sep)
+    bulk2 = env.post("analyst1", "/adjustments", {**BULK, "reason": "Rs 50 to every subscriber, second proposal"}).json()
+    assert bulk2["params"]["netted"]["against"] == [big] and bulk2["subscriber_count"] == 12
+    credits = env.get("care07", f"/subscribers/{S7A}/bill").json()["credits"]
+    assert {c["adjustment_id"]: c["separate"] for c in credits if c["scope"] == "single"} == {big: False, sep: True}

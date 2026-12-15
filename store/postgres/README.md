@@ -37,4 +37,5 @@
 |---|---|
 | ra V1 | 初めの形。2026-12-15 のコミット 1ae616b の `schema.sql` が当てていた形と同じ(VM の DB はここで baseline した) |
 | ra V2 | 番号の割り当て直し: `subscriber_profile.holder_since` `deactivated_at`、`adjustment_item.charged_from` `held_reason`、状態 `held` |
+| ra V3 | 単発と一括の補償の重なり: `adjustment_item.netted`(一括が差し引いた、既に払う単発の補償の額) |
 | vault V1 | 初めの形(`token_map`、`subscriber_kyc`) |

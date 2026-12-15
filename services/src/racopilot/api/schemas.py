@@ -78,6 +78,14 @@ class AdjustmentIn(Body):
     to_version: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,32}$")
     partner_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,32}$")
     usage_date: date | None = Field(default=None, strict=False)
+    # 単発の補償で、インシデントの取りすぎ(一括の補償)とは別件だと明示する(お詫び、別の問題の補償など)
+    separate: bool = False
+
+    @model_validator(mode="after")
+    def _separate_only_single(self) -> "AdjustmentIn":
+        if self.separate and (self.kind, self.scope) != ("credit", "single"):
+            raise ValueError("separate は単発の補償だけ")
+        return self
 
 
 class DecisionIn(Body):

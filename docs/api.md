@@ -58,7 +58,7 @@
 | 401 | `unauthenticated` `invalid_credentials` | ログインしていない / ログインの失敗 |
 | 403 | `forbidden` | 権限が無い(役割、担当の circle、上限、本人の承認など。理由は監査記録だけに書く) |
 | 404 | `not_found` | 対象が無い、経路が無い |
-| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` `adjustment_in_progress` `not_confirmed` | |
+| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` `adjustment_in_progress` `not_confirmed` `covered_by_bulk_credit` | |
 | 413 | `payload_too_large` | 本文が 64 KiB を超える(読みながら数える。`Content-Length` の無い chunked の本文にも効く) |
 | 422 | `validation_error` `clear_identifier_in_query` `unknown_tariff_version` `not_assignable` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある / 巻き戻し先の版の記録が無い |
 | 500 | `internal_error` | 中身は返さない |
@@ -316,8 +316,13 @@
  "usage": [{"record_id": "U-1", "service": "data", "rating_group": "default", "unit": "KB", "start_time": "…",
             "quantity": 2048.0, "tariff_id": "PP199", "rated_amount": 30.0, "cell_cluster": "C-118",
             "partner_id": null}],
- "usage_truncated": false}
+ "usage_truncated": false,
+ "credits": [{"adjustment_id": "…", "scope": "bulk", "incident_id": "INC-0001", "status": "proposed", "created_at": "…",
+              "amount": 30.0, "netted": 20.0, "state": "pending", "separate": false, "live": true}]}
 ```
+- `credits`: この加入者への補償(単発も一括も、新しい順に 50 件まで)。お客様対応が「個別に返すか、一括の補償に任せるか」を決めるのに
+  使う。`amount` はこの加入者に払う額、`netted` は一括が差し引いた単発の額、`live` は払う(払った)ものか(却下・取り消し・失敗でない)。
+  是正の理由・根拠・ほかの対象は入らない。`incident_id` は ID だけ(お客様対応はインシデントを読めない)。
 - `care_agent` は担当の circle の加入者だけ。トークンに書いてある circle と、ストアに記録されている circle の両方で確かめる。
 - `partner_agent` `retail_agent` は 403。
 - 位置は `cell_cluster` まで。セル、端末、IMSI のトークンは返さない。
@@ -449,7 +454,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 
 | kind / scope | 要る項目 |
 |---|---|
-| `credit` / `single` | `sub_token`、`amount` |
+| `credit` / `single` | `sub_token`、`amount`、(`separate`: インシデントの取りすぎとは別件なら `true`。既定 `false`) |
 | `credit` / `bulk` | `incident_id`、`amount_mode`(`fixed` なら `amount` を全員に、`overcharged` なら各加入者の取りすぎた額) |
 | `tariff_rollback` / `bulk` | `tariff_id`、`to_version`、(`incident_id`) |
 | `settlement_hold` / `single` | `partner_id`、`usage_date`、(`incident_id`) |
@@ -493,6 +498,16 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 - 1加入者あたりの上限は、同じインシデント(インシデントなしどうしも同じ扱い)の、生きている(`rejected` `reversed` `failed` でなく、
   対象が失敗・取り消し済みでない)ほかの補償と合わせた額に効く。提案のときも、承認のときも同じ。小分けにして上限をくぐれない。
 - 一括の補償は、同じインシデントの同じ加入者に生きている補償が既にあると `409 overlapping_adjustment`。
+- **単発と一括の重なり**(お金を二重に払わないため。迷うときは払いすぎない側に倒し、人が明示すれば通す):
+  - 一括が先: その加入者を含む生きている一括の補償があると、単発は `409 covered_by_bulk_credit`(本文の `message` に一括の
+    是正の ID)。`separate: true`(別件: お詫び、別の問題の補償など)なら通り、重なっている一括の ID が `params.overlaps_bulk`
+    に入る。承認のときも確かめ直す(提案の後に一括が出ていれば、`separate` でない単発は `409 covered_by_bulk_credit` で承認できない。
+    その一括が却下されれば承認できる)。
+  - 単発が先: 一括の補償は、各加入者に既に払う単発の補償(承認済み以降、インシデントなし、`separate` でないもの)を1人あたりの額
+    から差し引く。差し引いた額は対象ごとの `netted`、まとめは `params.netted`
+    `{"subscribers": 1, "amount": "20.00", "excluded": 0, "against": ["<単発の是正の ID>"]}`。差し引いて 0 以下になる加入者は
+    対象から外す(`excluded`)。提案のままの単発は差し引かない(上の決まりで、その単発の承認が止まる)。
+  - 補償の提案と単発の承認の確かめは1本に並ぶ(同時に出しても、互いを見ずに通らない)。
 - 料金の巻き戻しの `to_version` は、`tariff_change` に記録のある設定の版(`config_release` / `rollback`)か、番号が整数なら
   記録にあるいちばん新しい版より小さい番号だけ。それ以外は `422 unknown_tariff_version`。
 - `reconciliation`(突き合わせの結果)は実行のあとに入る。どの種類にも `kind`、`checked_at`、`clean`(食い違いが無い)がある。
@@ -507,7 +522,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ### `GET /adjustments/{adjustment_id}?items=100`(契約への追加)
 是正の形に、`items`(0〜1000 件)が加わる。
 ```json
-{"items": [{"sub_token": "…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null}]}
+{"items": [{"sub_token": "…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null, "netted": 0.0}]}
 ```
 
 `items` は最初の 1000 人まで。全員は次の `/items` でたどる。
@@ -519,7 +534,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ```json
 {"adjustment_id": "…", "subscriber_count": 13,
  "item_states": {"pending": 0, "done": 12, "failed": 1, "held": 0, "reversed": 0},
- "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null}],
+ "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null, "netted": 0.0}],
  "next_after": null}
 ```
 対象は提案のときに決まり、増えも減りもしない(`state` だけが動く)。
