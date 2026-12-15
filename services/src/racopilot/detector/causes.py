@@ -78,7 +78,7 @@ def _last_event(alarms: Sequence[dict[str, Any]]) -> datetime | None:
 
 def _controls_text(alarms: Sequence[dict[str, Any]]) -> str:
     counts = Counter(a["control"] for a in alarms)
-    return "、".join(f"{c} {n}件" for c, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+    return ", ".join(f"{c} {n}" for c, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 def tariff_evidence(alarms: Sequence[dict[str, Any]], conn: Any) -> list[dict[str, Any]]:
@@ -86,18 +86,18 @@ def tariff_evidence(alarms: Sequence[dict[str, Any]], conn: Any) -> list[dict[st
     rating = [a for a in alarms if a["control"] in RATING and not (a["control"] == "UNRATED_USAGE" and _is_roaming(a))]
     if rating:
         out.append(_item("rating_controls", _share(rating, alarms),
-                         f"料金の検査がアラーム {len(alarms)} 件のうち {len(rating)} 件({_controls_text(rating)})", rating))
+                         f"{len(rating)} of {len(alarms)} alarms are rating checks ({_controls_text(rating)})", rating))
     tariff, n = _top(alarms, "tariff_id")
     if tariff is None:
         return out
     on_tariff = [a for a in alarms if _dims(a).get("tariff_id") == tariff]
-    out.append(_item("one_tariff", n / len(alarms), f"tariff_id={tariff} がアラーム {len(alarms)} 件のうち {n} 件", on_tariff))
+    out.append(_item("one_tariff", n / len(alarms), f"{n} of {len(alarms)} alarms are on tariff_id={tariff}", on_tariff))
     elements = Counter(_dims(a)["ne_token"] for a in on_tariff if _dims(a).get("ne_token"))
     if len(elements) >= 2:
         spread = 1 - max(elements.values()) / sum(elements.values())
         out.append(_item("across_elements", spread,
-                         f"tariff_id={tariff} のアラームは {len(elements)} 台の装置にまたがる(最大の1台で "
-                         f"{max(elements.values())}/{sum(elements.values())} 件)。装置ではなくタリフの側に偏っている", on_tariff))
+                         f"tariff_id={tariff} alarms span {len(elements)} network elements (largest has "
+                         f"{max(elements.values())}/{sum(elements.values())}); concentrated on the tariff, not an element", on_tariff))
     first = _first_event(on_tariff)
     if first is not None and conn is not None:
         change = rows(conn, "SELECT kind, version, changed_at, source FROM tariff_change WHERE tariff_id = %s "
@@ -106,15 +106,15 @@ def tariff_evidence(alarms: Sequence[dict[str, Any]], conn: Any) -> list[dict[st
         if change:
             gap = first - aware(change[0]["changed_at"])
             out.append(_item("recent_change", 1 - gap / LOOKBACK,
-                             f"tariff_id={tariff} の変更({change[0]['kind']}、版 {change[0]['version']}、"
-                             f"{aware(change[0]['changed_at']).strftime('%Y-%m-%d %H:%M')}Z)が、最初の事象の "
-                             f"{_hours(gap)} 前にある"))
+                             f"tariff_id={tariff} changed {_hours(gap)} before the first event "
+                             f"({change[0]['kind']}, version {change[0]['version']}, "
+                             f"{aware(change[0]['changed_at']).strftime('%Y-%m-%d %H:%M')}Z)"))
     return out
 
 
 def _hours(gap: timedelta) -> str:
     hours = gap.total_seconds() / 3600
-    return f"{hours:.1f} 時間" if hours < 48 else f"{hours / 24:.1f} 日"
+    return f"{hours:.1f} h" if hours < 48 else f"{hours / 24:.1f} days"
 
 
 def mediation_evidence(alarms: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -122,21 +122,21 @@ def mediation_evidence(alarms: Sequence[dict[str, Any]]) -> list[dict[str, Any]]
     mediation = [a for a in alarms if a["control"] in MEDIATION]
     if mediation:
         out.append(_item("mediation_controls", _share(mediation, alarms),
-                         f"ファイル・中継の検査がアラーム {len(alarms)} 件のうち {len(mediation)} 件({_controls_text(mediation)})",
+                         f"{len(mediation)} of {len(alarms)} alarms are file/mediation checks ({_controls_text(mediation)})",
                          mediation))
     element, n = _top(alarms, "ne_token")
     if element is None:
         return out
     on_element = [a for a in alarms if _dims(a).get("ne_token") == element]
-    out.append(_item("one_element", n / len(alarms), f"ne_token={element} がアラーム {len(alarms)} 件のうち {n} 件", on_element))
+    out.append(_item("one_element", n / len(alarms), f"{n} of {len(alarms)} alarms are on ne_token={element}", on_element))
     with_tariff = [a for a in on_element if _dims(a).get("tariff_id")]
     tariffs = Counter(_dims(a)["tariff_id"] for a in with_tariff)
     without = len(on_element) - len(with_tariff)
     spread = (without + (len(with_tariff) - max(tariffs.values()) if len(tariffs) >= 2 else 0)) / len(on_element)
     if spread > 0:
         out.append(_item("across_tariffs", spread,
-                         f"ne_token={element} のアラーム {len(on_element)} 件は1つのタリフに偏っていない"
-                         f"(タリフを持たないもの {without} 件、タリフは {len(tariffs)} 種類)", on_element))
+                         f"{len(on_element)} alarms on ne_token={element} are not tied to one tariff "
+                         f"({without} without a tariff, {len(tariffs)} tariffs)", on_element))
     return out
 
 
@@ -146,17 +146,17 @@ def partner_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | N
                or (a["control"] == "UNRATED_USAGE" and _is_roaming(a))]
     if partner:
         out.append(_item("partner_controls", _share(partner, alarms),
-                         f"精算・ローミング未課金の検査がアラーム {len(alarms)} 件のうち {len(partner)} 件"
+                         f"{len(partner)} of {len(alarms)} alarms are settlement/unrated-roaming checks "
                          f"({_controls_text(partner)})", partner))
     roaming = [a for a in alarms if _is_roaming(a)]
     if roaming:
-        out.append(_item("roaming", _share(roaming, alarms), f"ローミングのアラームが {len(alarms)} 件のうち {len(roaming)} 件",
+        out.append(_item("roaming", _share(roaming, alarms), f"{len(roaming)} of {len(alarms)} alarms are roaming",
                          roaming))
     who, n = _top(alarms, "partner_id")
     if who is None:
         return out
     on_partner = [a for a in alarms if _dims(a).get("partner_id") == who]
-    out.append(_item("one_partner", n / len(alarms), f"partner_id={who} がアラーム {len(alarms)} 件のうち {n} 件", on_partner))
+    out.append(_item("one_partner", n / len(alarms), f"{n} of {len(alarms)} alarms are on partner_id={who}", on_partner))
     failed = []
     first, last = _first_event(alarms), _last_event(alarms)
     if store is not None and first is not None:
@@ -167,7 +167,7 @@ def partner_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | N
         failed = [e for e in events if (e.get("attrs") or {}).get("partner") == who
                   and str((e.get("attrs") or {}).get("status", "")).lower() not in ("ok", "success", "")]
     if failed:
-        out.append(_item("partner_sync_failed", 1.0, f"partner_id={who} の同期の失敗(PARTNER_SYNC)がログに {len(failed)} 件"))
+        out.append(_item("partner_sync_failed", 1.0, f"{len(failed)} failed syncs for partner_id={who} in the logs (PARTNER_SYNC)"))
     return out
 
 
@@ -176,7 +176,7 @@ def fraud_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | Non
     fraud = [a for a in alarms if a["control"] in FRAUD]
     if fraud:
         out.append(_item("fraud_controls", _share(fraud, alarms),
-                         f"残高・zero-rating の検査がアラーム {len(alarms)} 件のうち {len(fraud)} 件({_controls_text(fraud)})",
+                         f"{len(fraud)} of {len(alarms)} alarms are balance/zero-rating checks ({_controls_text(fraud)})",
                          fraud))
     concentration, detail = 0.0, ""
     if store is not None:
@@ -185,20 +185,20 @@ def fraud_evidence(alarms: Sequence[dict[str, Any]], store: AnalyticsStore | Non
         if total and len(subs) >= 1:
             concentration = sum((s["findings"] / total) ** 2 for s in subs)
             top = max(s["findings"] for s in subs)
-            detail = f"finding {total} 件が加入者 {len(subs)} 人に分かれ、最多の1人で {top} 件(集中度 {concentration:.3f})"
+            detail = f"{total} findings across {len(subs)} subscribers, top subscriber has {top} (concentration {concentration:.3f})"
     else:
         findings = sum(int(a["count"] or 0) for a in alarms)
         subs_n = sum(int(a["subscribers"] or 0) for a in alarms)
         if findings and subs_n:
             concentration = max(0.0, 1 - subs_n / findings)
-            detail = f"finding {findings} 件に対して加入者は概数で {subs_n} 人"
+            detail = f"{findings} findings across about {subs_n} subscribers"
     if concentration > 0:
         out.append(_item("few_subscribers", concentration, detail, alarms))
     cluster, n = _top(alarms, "cell_cluster")
     if cluster is not None:
         on_cluster = [a for a in alarms if _dims(a).get("cell_cluster") == cluster]
         out.append(_item("one_cell_cluster", n / len(alarms),
-                         f"cell_cluster={cluster} がアラーム {len(alarms)} 件のうち {n} 件", on_cluster))
+                         f"{n} of {len(alarms)} alarms are in cell_cluster={cluster}", on_cluster))
     return out
 
 
@@ -247,8 +247,8 @@ def rank_causes(alarms: Sequence[dict[str, Any]], signature: Sequence[dict[str, 
         score = base * (1 + prior.get(cause, 0.0)) / (1 + top_prior)
         if prior.get(cause) and base > 0:
             items = [*items, _item("feedback", prior[cause],
-                                   f"共通点の似た過去の確認 {info['similar']} 件のうち {info['by_cause'][cause]} 件が "
-                                   f"{cause} と確認されている")]
+                                   f"{info['by_cause'][cause]} of {info['similar']} past confirmations with a similar signature "
+                                   f"were {cause}")]
         out.append({"cause": cause, "score": round(score, 4), "evidence_score": round(base, 4), "evidence": items})
     out.sort(key=lambda c: (-c["score"], CAUSES.index(c["cause"])))
     return out

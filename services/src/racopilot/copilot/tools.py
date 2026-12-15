@@ -75,9 +75,9 @@ def period(analytics, date_from: date | None, date_to: date | None) -> tuple[dat
     else:
         start = datetime.combine(date_from, time.min, tzinfo=timezone.utc)
     if start >= end:
-        raise ToolInputError("date_from は date_to より前にする")
+        raise ToolInputError("date_from must be before date_to")
     if end - start > timedelta(days=MAX_PERIOD_DAYS + 1):
-        raise ToolInputError(f"期間は {MAX_PERIOD_DAYS} 日まで")
+        raise ToolInputError(f"the period can be at most {MAX_PERIOD_DAYS} days")
     return start, end
 
 
@@ -304,19 +304,19 @@ def get_usage_summary(ctx: ToolContext, a: SubscriberPeriodIn) -> dict[str, Any]
     facts["totals"].pop("recharged_amount", None)
     key = letter_digest(f"{a.sub_token}|{start.isoformat()}|{end.isoformat()}")
     facts["cite"] = ctx.cite(f"usage-summary:{key}", "usage_summary",
-                             f"利用の集計 {start.date()}〜{(end - timedelta(seconds=1)).date()}",
+                             f"Usage summary {start.date()} to {(end - timedelta(seconds=1)).date()}",
                              sub_token=a.sub_token)
     findings = [f for f in facts["findings"] if f["ref_type"] != "recharge"][:30]
     evidence_records = []
     for f in findings:
-        f["cite"] = ctx.cite(f"finding:{f['finding_id']}", "finding", f"検査結果 {f['control']}",
+        f["cite"] = ctx.cite(f"finding:{f['finding_id']}", "finding", f"Finding {f['control']}",
                              ref_id=f["ref_id"], sub_token=a.sub_token)
         rec = by_id.get(f["ref_id"]) if f["ref_type"] == "usage" else None
         if rec is not None and len(evidence_records) < 10:
             view = _usage_view(rec)
             if not ctx.principal.has("subscriber.location"):
                 view.pop("cell_cluster", None)
-            view["cite"] = ctx.cite(f"usage:{rec['record_id']}", "usage_record", f"利用記録 {rec['record_id']}",
+            view["cite"] = ctx.cite(f"usage:{rec['record_id']}", "usage_record", f"Usage record {rec['record_id']}",
                                     sub_token=a.sub_token)
             evidence_records.append(view)
     facts["findings"] = findings
@@ -340,7 +340,7 @@ def recharge_facts(ctx: ToolContext, sub_token: str, start: datetime, end: datet
     recharges = []
     for r in rows[:50]:
         view = _recharge_view(r)
-        view["cite"] = ctx.cite(f"recharge:{r['recharge_id']}", "recharge", f"チャージ {r['recharge_id']}",
+        view["cite"] = ctx.cite(f"recharge:{r['recharge_id']}", "recharge", f"Recharge {r['recharge_id']}",
                                 sub_token=sub_token)
         recharges.append(view)
     out: dict[str, Any] = {"sub_token": sub_token, "period": {"from": start.isoformat(), "to": end.isoformat()},
@@ -352,7 +352,7 @@ def recharge_facts(ctx: ToolContext, sub_token: str, start: datetime, end: datet
         findings = [_finding_view(f) for f in ctx.analytics.findings_for_subscriber(sub_token, start, end)
                     if f.get("ref_type") == "recharge"][:20]
         for f in findings:
-            f["cite"] = ctx.cite(f"finding:{f['finding_id']}", "finding", f"検査結果 {f['control']}",
+            f["cite"] = ctx.cite(f"finding:{f['finding_id']}", "finding", f"Finding {f['control']}",
                                  ref_id=f["ref_id"], sub_token=sub_token)
         out["findings"] = findings
     return out
@@ -429,7 +429,7 @@ def get_incident_status(ctx: ToolContext, a: IncidentIn) -> dict[str, Any]:
         g["amount_under"] = round(g["amount_under"] + (al["amount_under"] or 0), 2)
     samples = []
     for al in inc["alarms"][:5]:
-        samples.append({"cite": ctx.cite(f"alarm:{al['alarm_id']}", "alarm", f"アラーム {al['control']}",
+        samples.append({"cite": ctx.cite(f"alarm:{al['alarm_id']}", "alarm", f"Alarm {al['control']}",
                                          incident_id=a.incident_id),
                         "control": al["control"], "dims": al["dims"], "bucket_start": _iso(al["bucket_start"]),
                         "count": al["count"], "amount_over": al["amount_over"], "amount_under": al["amount_under"]})
@@ -499,14 +499,14 @@ def get_traffic_aggregate(ctx: ToolContext, a: TrafficIn) -> dict[str, Any]:
     enforce(ctx.principal, "traffic.aggregate")
     bad = [c for c in [*a.group_by, *(f.column for f in a.filters)] if c not in SLICE_COLUMNS]
     if bad:
-        raise ToolInputError(f"使えるカラムは {', '.join(SLICE_COLUMNS)}")
+        raise ToolInputError(f"allowed columns: {', '.join(SLICE_COLUMNS)}")
     start, end = period(ctx.analytics, a.date_from, a.date_to)
     path = [(f.column, f.value) for f in a.filters]
     rows = ctx.analytics.usage_summary(start, end, a.group_by, path)
     rows = sorted(rows, key=lambda r: -(_num(r.get("count")) or 0))
     key = letter_digest(repr((start, end, a.group_by, path)))
     return {"cite": ctx.cite(f"traffic:{key}", "traffic_aggregate",
-                             f"利用の集計 {','.join(a.group_by)} {start.date()}〜{end.date()}"),
+                             f"Usage summary by {','.join(a.group_by)} {start.date()} to {end.date()}"),
             "period": {"from": start.isoformat(), "to": end.isoformat()}, "group_by": a.group_by,
             "filters": [f.model_dump() for f in a.filters],
             "rows": [{k: (_num(v) if isinstance(v, Decimal) else v) for k, v in r.items()} for r in rows[:50]],
@@ -517,7 +517,7 @@ def propose_adjustment(ctx: ToolContext, a: ProposeIn) -> dict[str, Any]:
     enforce(ctx.principal, "adjustment.propose")
     unknown = [c for c in a.evidence_cites if c not in ctx.evidence]
     if unknown:
-        raise ToolInputError("evidence_cites は、道具の結果に付いていた cite の ID だけにする")
+        raise ToolInputError("evidence_cites must only contain cite IDs from tool results")
     if a.sub_token:
         _check_session_subscriber(ctx, a.sub_token)
     draft = {
@@ -542,7 +542,7 @@ def propose_adjustment(ctx: ToolContext, a: ProposeIn) -> dict[str, Any]:
         created = adjust.propose(conn, ctx.principal, proposal, ctx.analytics)
     ctx.proposals.append({"adjustment_id": created["adjustment_id"], "kind": created["kind"],
                           "scope": created["scope"], "status": created["status"]})
-    return {"cite": ctx.cite(f"adjustment:{created['adjustment_id']}", "adjustment", "是正の提案"),
+    return {"cite": ctx.cite(f"adjustment:{created['adjustment_id']}", "adjustment", "Adjustment proposal"),
             "adjustment_id": created["adjustment_id"], "status": created["status"],
             "subscriber_count": created["subscriber_count"], "total_amount": created["total_amount"],
             "missing_approvals": created["missing_approvals"],
@@ -574,7 +574,7 @@ def get_degree_tables(ctx: ToolContext, a: DegreeIn) -> dict[str, Any]:
                "rows": [{"value": r["value"], "now": r["now"], **{b: _short(r[b]) for b in out["bases"]}}
                         for r in t["rows"]]} for t in out["tables"]]
     return {"cite": ctx.cite(f"degree:{key}", "degree_tables",
-                             f"程度側の表 {end.isoformat()} 幅{a.width_minutes}分"),
+                             f"Degree tables {end.isoformat()} width {a.width_minutes} min"),
             "end": end.isoformat(), "as_of": out["as_of"].isoformat(), "width_minutes": a.width_minutes,
             "bases": out["bases"], "rank_by": out["rank_by"], "periods": out["periods"], "tables": tables[:40],
             "truncated": len(tables) > 40}

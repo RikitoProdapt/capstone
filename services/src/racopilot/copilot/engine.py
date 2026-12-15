@@ -52,9 +52,9 @@ OPENING_TOOLS: dict[str, tuple[tuple[str, str, str], ...]] = {
                    ("get_recharge_history", "subscriber.recharge", "sub_token")),
 }
 
-BLOCKED_INPUT = ("入力に、マスクされていない識別子(電話番号、メールアドレス、IP アドレスなど)らしいものが含まれている。"
-                 "LLM には送っていない。トークン(例: 98XX-CIRCLE07-SUB_…)で指定し直してほしい。")
-BLOCKED_OUTPUT = "回答の候補に、マスクされていない識別子らしいものが含まれていたため、表示を止めた。この件は監査記録に残した。"
+BLOCKED_INPUT = ("The input appears to contain an unmasked identifier (phone number, email address, IP address, etc.). "
+                 "It was not sent to the language model. Please use a token instead (e.g. 98XX-CIRCLE07-SUB_…).")
+BLOCKED_OUTPUT = "The draft answer appeared to contain an unmasked identifier, so it was withheld. This has been recorded in the audit log."
 
 SYSTEM_PROMPT = """You are the revenue assurance copilot of a prepaid mobile operator. You help revenue \
 assurance analysts understand incidents (root cause, affected subscribers, revenue at risk) and help care \
@@ -252,7 +252,7 @@ class CopilotEngine:
                 return self._finish_blocked(ctx, result)
             stop = getattr(response, "stop_reason", None)
             if stop == "refusal":
-                result.answer, result.abstained = "この質問には答えられない(モデルが応答を控えた)。", True
+                result.answer, result.abstained = "This question cannot be answered (the model declined to respond).", True
                 return self._finish(ctx, result)
             if stop == "max_tokens":
                 return self._finish_degraded(ctx, result, "max_tokens")
@@ -350,7 +350,7 @@ class CopilotEngine:
                      usage.input_tokens if usage else 0, usage.output_tokens if usage else 0,
                      usage.cost_usd if usage else 0, latency, outcome[:60]))
         except Exception as exc:  # noqa: BLE001 記録のために回答を止めない。ただし、記録が落ちたことは残す
-            log.warning("llm_call を記録できなかった: %s", type(exc).__name__)
+            log.warning("could not record llm_call: %s", type(exc).__name__)
 
     def _run_tool(self, ctx: T.ToolContext, result: TurnResult, block: Any, opening: bool = False) -> dict[str, Any]:
         name, tool_input = getattr(block, "name", ""), getattr(block, "input", None)

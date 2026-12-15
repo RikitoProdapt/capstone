@@ -167,7 +167,7 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
             raise WorkflowError("too_many_subscribers", "1回の提案で扱える人数を超えている", 422)
         params["amount_mode"] = p.amount_mode
         if not any(e.get("type") == "incident" and e.get("ref") == p.incident_id for e in evidence):
-            evidence.append({"type": "incident", "ref": p.incident_id, "note": "影響を受けた加入者の出どころ"})
+            evidence.append({"type": "incident", "ref": p.incident_id, "note": "Source of the affected subscribers"})
     elif p.kind == "tariff_rollback" and p.scope == "bulk":
         if not p.tariff_id or not p.to_version:
             raise WorkflowError("invalid_proposal", "料金の巻き戻しには tariff_id と to_version が要る", 422)

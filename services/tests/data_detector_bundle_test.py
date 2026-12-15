@@ -133,7 +133,7 @@ def test_tariff_cause(analytics, pg):
     (inc,) = incidents(pg)
     assert inc["alarm_count"] == 12 and inc["signature"][0] == {"column": "tariff_id", "value": "T7"}
     assert {"column": "service", "value": "data"} in inc["signature"]           # 全員が持ち、偶然では説明できない
-    assert "tariff_id=T7" in inc["title"] and "RATING_MISMATCH" in inc["title"]
+    assert inc["title"].startswith("Rating mismatch · tariff T7")
     causes = inc["causes"]
     assert [c["cause"] for c in causes][0] == "tariff" and causes[0]["score"] > 0.9
     assert kinds(causes[0]) == {"rating_controls", "one_tariff", "across_elements", "recent_change"}
@@ -275,7 +275,7 @@ def test_fraud_cause(analytics, pg):
     assert causes[0]["cause"] == "fraud" and causes[0]["score"] > 0.7
     assert kinds(causes[0]) == {"fraud_controls", "few_subscribers", "one_cell_cluster"}
     few = next(e for e in causes[0]["evidence"] if e["kind"] == "few_subscribers")
-    assert few["strength"] > 0.5 and "2 人" in few["text"]
+    assert few["strength"] > 0.5 and "2 subscribers" in few["text"]
     assert causes[1]["score"] < causes[0]["score"] - 0.2
     impact = inc["impact"]
     assert impact["subscribers"] == 2 and impact["amount_under"] == 200.0 and impact["estimated"] is False
@@ -342,15 +342,15 @@ def test_same_place_joins_over_days_and_other_dims_do_not_split_it(analytics, pg
     noise = [alarm("BALANCE_CONTINUITY", dict(circle=f"CIRCLE0{i % 5 + 1}", channel=("wallet", "retail")[i % 2]),
                    hour=(-48, 0, 1, 2)[i % 4]) for i in range(20)]
     send(analytics, pg, alarms + noise)
-    by_title = {i["title"].split(":")[0]: i for i in incidents(pg)}
+    by_title = {i["title"]: i for i in incidents(pg)}
     assert len(by_title) == 2
-    tariff = next(i for i in by_title.values() if "RATING_MISMATCH" in i["title"])
+    tariff = next(i for i in by_title.values() if i["title"].startswith("Rating mismatch"))
     assert tariff["alarm_count"] == 40 and set(tariff["alarms"]) == {a["alarm_id"] for a in alarms}
     assert tariff["signature"][0] == {"column": "tariff_id", "value": "T7"}
     assert {p["column"] for p in tariff["signature"]} == {"tariff_id", "rating_group", "service"}
     # 偏りの無い検査は、検査ごとに1つ。circle ごとに分けない。割合の分からない項目(channel)でも分けない
-    other = next(i for i in by_title.values() if "BALANCE_CONTINUITY" in i["title"])
-    assert other["alarm_count"] == 20 and other["signature"] == [] and "場所の共通点なし" in other["title"]
+    other = next(i for i in by_title.values() if i["title"].startswith("Balance discontinuity"))
+    assert other["alarm_count"] == 20 and other["signature"] == [] and "no common scope" in other["title"]
 
 
 def test_recurrence_after_mitigation_is_a_new_incident(analytics, pg):
@@ -401,7 +401,7 @@ def test_incident_follows_its_open_alarms(analytics, pg):
     send(analytics, pg, restate(alarms[4:], "cleared", 1))
     (inc,) = incidents(pg)
     assert (inc["incident_id"], inc["status"], inc["alarm_count"]) == (incident_id, "open", 4)
-    assert "アラーム 4 件" in inc["title"] and inc["impact"]["findings"] == 20
+    assert inc["alarm_count"] == 4 and not inc["title"].startswith("Cleared") and inc["impact"]["findings"] == 20
     assert len(inc["alarms"]) == 12                                              # 消えたアラームも履歴として残る
 
     # 残りも取り下げられる: 開いている一覧から外れる(行は残る)
@@ -410,10 +410,10 @@ def test_incident_follows_its_open_alarms(analytics, pg):
     assert touched == [incident_id] and (inc["status"], inc["alarm_count"]) == ("cleared", 0)
     # いまの題・影響・原因は、消えたアラームをいまのことのように見せない。消える前の姿は last_open に残る
     assert inc["signature"][0] == {"column": "tariff_id", "value": "T7"}
-    assert "開いているアラームなし" in inc["title"] and "アラーム 4 件" not in inc["title"]
+    assert inc["title"].startswith("Cleared")
     assert inc["impact"]["findings"] == 0 and inc["impact"]["amount_over"] == 0 and inc["causes"] == []
     last = inc["last_open"]
-    assert "アラーム 4 件" in last["title"] and last["alarm_count"] == 4 and last["impact"]["findings"] == 20
+    assert not last["title"].startswith("Cleared") and last["alarm_count"] == 4 and last["impact"]["findings"] == 20
     assert last["causes"][0]["cause"] == "tariff"
     assert on_alarms_changed(analytics, pg, now=WALL) == []                      # もう一度まとめても変わらない
 
@@ -421,7 +421,7 @@ def test_incident_follows_its_open_alarms(analytics, pg):
     send(analytics, pg, restate(alarms[:6], "open", 3))
     (inc,) = incidents(pg)
     assert (inc["incident_id"], inc["status"], inc["alarm_count"]) == (incident_id, "open", 6)
-    assert "アラーム 6 件" in inc["title"] and inc["impact"]["findings"] == 30 and inc["causes"]
+    assert inc["alarm_count"] == 6 and inc["impact"]["findings"] == 30 and inc["causes"]
     evidence = inc["causes"][0]["evidence"][0]                                  # 根拠: 本当の件数と、見本の ID(5件まで)
     assert evidence["alarm_count"] == 6 and len(evidence["alarm_ids"]) == 5
 

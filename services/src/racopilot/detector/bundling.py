@@ -326,12 +326,31 @@ def _new_id(members: Sequence[dict[str, Any]], taken: set[str]) -> str:
         seed += "+"
 
 
+# 題名に出す名前(画面の言葉にそろえる。console/src/lib/format.ts の CONTROL_LABEL・COLUMN_LABEL と同じ)
+_CONTROL_NAME = {
+    "UNRATED_USAGE": "Unrated usage", "RATING_MISMATCH": "Rating mismatch", "INVALID_ZERO_RATING": "Invalid zero rating",
+    "DUPLICATE_CHARGE": "Duplicate charge", "RECHARGE_ARITHMETIC": "Recharge arithmetic",
+    "BALANCE_CONTINUITY": "Balance discontinuity", "FILE_SEQUENCE_GAP": "File sequence gap",
+    "FILE_COUNT_MISMATCH": "File count mismatch", "MEDIATION_IN_OUT_DIFF": "Mediation in/out gap",
+    "SETTLEMENT_MISMATCH": "Settlement mismatch", "PARSE_REJECT": "Unparseable lines",
+}
+_COLUMN_NAME = {
+    "tariff_id": "tariff", "ne_token": "element", "partner_id": "partner", "circle": "", "cell_cluster": "cell cluster",
+    "service": "", "rating_group": "rating group", "format": "format", "source_file": "file",
+}
+
+
+def _scope(pairs: Sequence[tuple[str, Any]]) -> str:
+    """「tariff T-014 · data · rating group default」の形。サークルとサービスは値だけで分かるので名前を付けない。"""
+    return " · ".join(f"{_COLUMN_NAME.get(c, c)} {v}".strip() for c, v in pairs)
+
+
 def _title(signature: Sequence[Pair], members: Sequence[dict[str, Any]]) -> str:
-    where = "、".join(f"{c}={v}" for c, v in signature[:3]) or "場所の共通点なし"
     controls = Counter(a["control"] for a in members)
     top = sorted(controls.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-    more = f" ほか {len(controls) - 1} 種類" if len(controls) > 1 else ""
-    return f"{where}: {top}{more}(アラーム {len(members)} 件)"
+    what = _CONTROL_NAME.get(top, top) + (f" +{len(controls) - 1}" if len(controls) > 1 else "")
+    where = _scope(list(signature)[:3])
+    return f"{what} · {where}" if where else f"{what} · no common scope"
 
 
 def _background(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any]]) -> Background:
@@ -343,8 +362,8 @@ def _background(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any]]) 
 
 
 def _cleared_title(signature: Sequence[dict[str, Any]]) -> str:
-    place = "、".join(f"{p['column']}={p['value']}" for p in signature) or "場所の共通点なし"
-    return f"{place}: 開いているアラームなし(解消)"
+    place = _scope([(p["column"], p["value"]) for p in signature]) or "no common scope"
+    return f"Cleared · {place}"
 
 
 # まとめ直しを同時に2つ動かさないための勧告ロック。監査記録の鎖のロック(audit._LOCK_KEY)とは別の番号にする。

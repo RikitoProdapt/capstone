@@ -130,7 +130,7 @@ def test_api_copilot_discards_answer_when_citations_never_resolve(make_env):
     out = _ask(e, "care07", _session(e, "care07", "subscriber", S7A), "Was Rs 199 deducted twice?")
     assert out["degraded"] and out["degraded_reason"] == "citation_validation_failed"
     assert "made-up" not in out["answer"] and "deducted twice, as the tariff says" not in out["answer"]
-    assert out["answer"].startswith("【縮退モード】") and out["citations"]
+    assert out["answer"].startswith("[Fallback]") and out["citations"]
     assert all(c["id"] in out["answer"] for c in out["citations"])
 
 
@@ -485,7 +485,7 @@ def test_api_copilot_degraded_mode_without_api_key(env):
     r = env.post("care07", f"/subscribers/{S7A}/explain", {"question": "Why was Rs 30 deducted?"})
     out = r.json()
     assert r.status_code == 200 and out["degraded"] is True and out["degraded_reason"] == "no_api_key"
-    assert out["answer"].startswith("【縮退モード】")
+    assert out["answer"].startswith("[Fallback]")
     ids = [c["id"] for c in out["citations"]]
     assert "finding:F-7A-1" in ids and "doc:tariff:PP199:v2:c3" in ids and "recharge:R-7A-0" in ids
     clause = next(c for c in out["citations"] if c["id"] == "doc:tariff:PP199:v2:c3")
@@ -501,7 +501,7 @@ def test_api_copilot_degraded_mode_without_api_key(env):
     partner = _ask(env, "partner1", _session(env, "partner1", "subscriber", S7A), "call history please")
     assert partner["degraded"] and [c["id"] for c in partner["citations"]] == ["recharge:R-7A-1"]
     assert "U-7A" not in partner["answer"] and "C-118" not in partner["answer"]
-    assert "履歴と位置は返せない" in partner["answer"]
+    assert "usage history or location" in partner["answer"]
 
 
 @pytest.mark.parametrize("failure", [LLMUnavailable("timeout"), LLMUnavailable("http_529"), RuntimeError("boom")])
@@ -512,7 +512,7 @@ def test_api_copilot_degraded_mode_when_llm_fails(make_env, failure):
     r = e.post("care07", f"/copilot/sessions/{_session(e, 'care07', 'subscriber', S7A)}/messages",
                {"message": "Explain the charges"})
     out = r.json()
-    assert r.status_code == 200 and out["degraded"] is True and out["answer"].startswith("【縮退モード】")
+    assert r.status_code == 200 and out["degraded"] is True and out["answer"].startswith("[Fallback]")
     assert "finding:F-7A-1" in [c["id"] for c in out["citations"]]
     calls = e.sql("SELECT outcome FROM llm_call ORDER BY call_id")
     assert calls[0]["outcome"] == "tool_use" and calls[1]["outcome"].startswith("error:")
