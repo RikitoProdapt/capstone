@@ -302,3 +302,22 @@ def test_api_incident_list_takes_several_statuses_and_returns_counts_per_status(
     assert env.get("analyst1", "/incidents", status="all").json()["total"] == 2
     assert env.get("analyst1", "/incidents", status="nope").status_code == 422
     assert env.get("analyst1", "/incidents", status="merged", assignee="fraud1").json()["counts"] == {}
+
+
+# --- タリフ文書の全文(B2、T1) ---
+
+def test_api_tariff_document_full_text_by_version_or_date(env):
+    doc = env.get("care07", "/tariffs/PP199/document")
+    assert doc.status_code == 200, doc.text
+    d = doc.json()
+    assert (d["version"], d["name"], d["source_doc"]) == ("2", "Smart Pack 199", "PP199_v2.pdf")
+    assert [s["doc_id"] for s in d["sections"]] == ["tariff:PP199:v2:c3", "tariff:PP199:v2:c4"]
+    assert d["sections"][0]["source_ref"] == "PP199_v2.pdf p.2 §3" and "Rs 5.00 per 1024 KB" in d["sections"][0]["body"]
+    assert d["rates"][0]["price_per_unit"] == 5.0 and d["versions"] == [{"version": "2", "effective_from": d["effective_from"]}]
+    assert env.get("care07", "/tariffs/PP199/document", at="2026-12-12").json()["version"] == "2"
+    assert env.get("care07", "/tariffs/PP199/document", at="2026-10-01").status_code == 404   # まだ効いていない
+    assert env.get("care07", "/tariffs/PP199/document", version="9").status_code == 404
+    assert env.get("care07", "/tariffs/NOPE/document").status_code == 404
+    assert env.get("care07", "/tariffs/PP199/document", version="2", at="2026-12-12").status_code == 422
+    assert env.get("partner1", "/tariffs/PP199/document").status_code == 200       # 公開文書。tariff.read の役割
+    assert env.get("secadmin", "/tariffs/PP199/document").status_code == 403

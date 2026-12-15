@@ -492,6 +492,50 @@ def build_router(deps: Deps) -> APIRouter:
             rows = T.tariff_changes(conn, days, as_of)
         return {"days": days, "as_of": as_of, "changes": rows}
 
+    @r.get("/tariffs/{tariff_id}/document")
+    def tariff_document(p: P, tariff_id: Annotated[str, Path(pattern=r"^[A-Za-z0-9_.-]{1,32}$")],
+                        version: str | None = Query(None, pattern=r"^[A-Za-z0-9_.-]{1,32}$"),
+                        at: date | None = None) -> dict[str, Any]:
+        """タリフ文書の全文(料金表と条項を、取り込んだ文書の順に)。`version` か、`at` の日に効いていた版。省けば最新。"""
+        enforce(p, "tariff.read", object_type="tariff", object_id=tariff_id)
+        if version and at:
+            raise ApiError(422, "validation_error", "version と at は片方だけ")
+        with deps.pool.connection() as conn:
+            versions = conn.execute(
+                """SELECT c.version, t.doc_version, t.effective_from, t.name, t.source_doc, t.circles, t.pack_price,
+                          t.rates, t.zero_rated_groups
+                   FROM tariff_change c JOIN tariff t
+                     ON t.tariff_id = c.tariff_id AND t.doc_version = COALESCE(c.detail ->> 'doc_version', c.version)
+                   WHERE c.tariff_id = %s AND c.kind = 'document' ORDER BY t.effective_from, c.version""",
+                (tariff_id,)).fetchall()
+            if version:
+                chosen = next((v for v in versions if v["version"] == version), None)
+            elif at:
+                end_of_day = datetime.combine(at + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+                chosen = next((v for v in reversed(versions) if v["effective_from"] < end_of_day), None)
+            else:
+                chosen = versions[-1] if versions else None
+            if chosen is None:
+                raise ApiError(404, "not_found", "このタリフの、その版の文書は無い")
+            sections = conn.execute(
+                """SELECT doc_id, title, body, source_ref FROM document
+                   WHERE kind = 'tariff_clause' AND doc_id LIKE %s ORDER BY doc_id""",
+                (f"tariff:{tariff_id}:v{chosen['version']}:%",)).fetchall()
+
+        def order(s: dict[str, Any]) -> tuple:
+            part = s["doc_id"].rsplit(":", 1)[1]           # rates が先、条項は番号の順
+            if part == "rates":
+                return (0, ())
+            return (1, tuple(int(x) if x.isdigit() else x for x in part.lstrip("c").split(".")))
+
+        return {"tariff_id": tariff_id, "version": chosen["version"], "doc_version": chosen["doc_version"],
+                "name": chosen["name"], "effective_from": chosen["effective_from"], "source_doc": chosen["source_doc"],
+                "circles": chosen["circles"], "pack_price": float(chosen["pack_price"])
+                if chosen["pack_price"] is not None else None,
+                "rates": chosen["rates"], "zero_rated_groups": chosen["zero_rated_groups"],
+                "sections": sorted(sections, key=order),
+                "versions": [{"version": v["version"], "effective_from": v["effective_from"]} for v in versions]}
+
     # ------------------------------------------------------------------ 是正
 
     def _workflow(fn) -> tuple[int, Any]:

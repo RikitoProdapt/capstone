@@ -374,6 +374,21 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ```
 `kind`: `document|config_release|rollback`。新しい順。`days` は 1〜90。
 
+### `GET /tariffs/{tariff_id}/document?version=&at=`(`tariff.read`)
+タリフ文書の全文。料金表と条項を、文書の順(料金表、条項の番号順)に返す。`version`(`tariff_change` の `document` の版)か、
+`at`(日付。その日の終わりまでに効力の始まった最新の版 = その日に効いていた版)のどちらか。省けば最新の版。両方は 422。
+```json
+{"tariff_id": "PP199", "version": "2", "doc_version": "2", "name": "Smart Pack 199", "effective_from": "2026-11-01T00:00:00Z",
+ "source_doc": "PP199_v2.pdf", "circles": ["CIRCLE07", "CIRCLE03"], "pack_price": 199.0,
+ "rates": [{"service": "data", "rating_group": "default", "unit": "KB", "unit_size": 1024, "price_per_unit": 5.0}],
+ "zero_rated_groups": ["zr-edu"],
+ "sections": [{"doc_id": "tariff:PP199:v2:rates", "title": "… rate table", "body": "…", "source_ref": "PP199_v2.pdf p.1 rate table"},
+              {"doc_id": "tariff:PP199:v2:c3", "title": "… clause 3", "body": "…", "source_ref": "PP199_v2.pdf p.2 §3"}],
+ "versions": [{"version": "2", "effective_from": "…"}]}
+```
+- `sections[].doc_id` は、検索の結果と copilot の引用の `doc_id` と同じ。引用から開いた条項を全文の中で示すのに使う。
+- 文は取り込みのときに掃除したもの(検索・copilot に渡すものと同じ)。PDF の原本は返さない。
+- 版が無い・その日に効いていた版が無い → 404。
 ### `POST /copilot/sessions`
 ```json
 {"scope_type": "incident", "scope_id": "INC-0001"}
