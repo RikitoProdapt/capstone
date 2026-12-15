@@ -11,7 +11,6 @@
 """
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 from dataclasses import dataclass
@@ -19,6 +18,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from ..copilot.guard import letter_digest, passes
 from ..masking import NAME, REMOVED, Masker
 from ..vault import Vault
 
@@ -110,9 +110,10 @@ def mask_complaint(path: Path, masker: Masker, vault: Vault | None, vocabulary: 
         return scrub_name_runs(text, vocabulary)
 
     complaint_id = headers.get("complaint_id", "")
-    if not _ID.fullmatch(complaint_id):
-        # ID が無い、または ID として使えない文字を含む: ファイル名から作る(ファイル名も平文かもしれないのでハッシュ)
-        complaint_id = "F-" + hashlib.sha256(path.name.encode("utf-8")).hexdigest()[:12]
+    if not (_ID.fullmatch(complaint_id) and passes(complaint_id)):
+        # ID が無い、ID として使えない文字を含む、または番号に見える(10桁以上の数字。平文の番号かもしれず、答えに
+        # 書くと外に出す文の検査が止める): ファイル名から作る(ファイル名も平文かもしれないのでハッシュ)
+        complaint_id = "F-" + letter_digest(path.name, 12)
     channel = headers.get("channel", "")
     channel = channel if _LABEL.fullmatch(channel) else "unknown"
     plan = headers.get("plan", "")

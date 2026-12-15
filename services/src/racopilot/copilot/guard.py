@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from decimal import Decimal
@@ -33,6 +34,23 @@ _PATTERNS: dict[str, re.Pattern[str]] = {
 
 # UUID(是正や会話の ID)は検査の対象から外す。末尾の12桁が数字だけになることがあり、番号と見分けがつかないため。
 _UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+
+
+_LETTERS = "abcdefghijklmnop"
+
+
+def letter_digest(text: str, n: int = 10) -> str:
+    """`text` のハッシュを英字(a〜p、16進の1桁を1文字)だけで書いたもの。ハッシュから ID を作るときに使う。
+
+    16進で書くと、たまたま数字だけが並んだとき(10桁なら約1%)に番号に見え、この検査がその ID を含む答えを止める。
+    英字だけなら、この検査のどの形(番号、IP、PAN)にも当たらない。"""
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
+    return "".join(_LETTERS[b >> 4] + _LETTERS[b & 15] for b in digest)[:n]
+
+
+def passes(text: str) -> bool:
+    """`text` がこの検査に当たらないか(ID を受け入れる前の確かめに使う)。"""
+    return not OutboundGuard().scan(text)
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 
-import hashlib
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
@@ -20,6 +19,7 @@ from typing import Any, Callable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from racopilot.adjust import service as adjust
+from racopilot.copilot.guard import letter_digest
 from racopilot.analytics.base import SLICE_COLUMNS
 from racopilot.api.ports import search_for
 from racopilot.auth.policy import (CHANNEL_BOUND_ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
@@ -302,7 +302,7 @@ def get_usage_summary(ctx: ToolContext, a: SubscriberPeriodIn) -> dict[str, Any]
     facts.pop("recharges", None)
     facts["totals"].pop("recharge_count", None)
     facts["totals"].pop("recharged_amount", None)
-    key = hashlib.sha256(f"{a.sub_token}|{start.isoformat()}|{end.isoformat()}".encode()).hexdigest()[:10]
+    key = letter_digest(f"{a.sub_token}|{start.isoformat()}|{end.isoformat()}")
     facts["cite"] = ctx.cite(f"usage-summary:{key}", "usage_summary",
                              f"利用の集計 {start.date()}〜{(end - timedelta(seconds=1)).date()}",
                              sub_token=a.sub_token)
@@ -504,7 +504,7 @@ def get_traffic_aggregate(ctx: ToolContext, a: TrafficIn) -> dict[str, Any]:
     path = [(f.column, f.value) for f in a.filters]
     rows = ctx.analytics.usage_summary(start, end, a.group_by, path)
     rows = sorted(rows, key=lambda r: -(_num(r.get("count")) or 0))
-    key = hashlib.sha256(repr((start, end, a.group_by, path)).encode()).hexdigest()[:10]
+    key = letter_digest(repr((start, end, a.group_by, path)))
     return {"cite": ctx.cite(f"traffic:{key}", "traffic_aggregate",
                              f"利用の集計 {','.join(a.group_by)} {start.date()}〜{end.date()}"),
             "period": {"from": start.isoformat(), "to": end.isoformat()}, "group_by": a.group_by,
@@ -569,7 +569,7 @@ def get_degree_tables(ctx: ToolContext, a: DegreeIn) -> dict[str, Any]:
                                           axis=a.axis, limit=8)
     except ValueError as exc:
         raise ToolInputError(str(exc)) from None
-    key = hashlib.sha256(repr((end, a.width_minutes, a.as_of, a.watch, a.measure, a.axis)).encode()).hexdigest()[:10]
+    key = letter_digest(repr((end, a.width_minutes, a.as_of, a.watch, a.measure, a.axis)))
     tables = [{"watch": t["watch"], "measure": t["measure"], "axis": t["axis"], "values": t["values"],
                "rows": [{"value": r["value"], "now": r["now"], **{b: _short(r[b]) for b in out["bases"]}}
                         for r in t["rows"]]} for t in out["tables"]]

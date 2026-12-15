@@ -201,6 +201,23 @@ def test_intake_survives_search_index_outage(landing, parts, pg_dsn):
         assert conn.execute("SELECT count(*) FROM document WHERE indexed_at IS NULL").fetchone()[0] == 18
 
 
+def test_complaint_ids_that_look_like_numbers_are_replaced(tmp_path):
+    """苦情の ID は答えに書かれる。番号に見える ID(10桁以上の数字)は平文の番号かもしれず、書けば外に出す文の
+    検査が答えを止めるので、使わずにファイル名のハッシュで作る。ふつうの ID はそのまま。"""
+    from racopilot.copilot.guard import passes
+    from racopilot.docintake.complaints import mask_complaint
+    masker = Masker(MASK_KEY)
+    ids = {}
+    for name, cid in [("a.txt", "CMP-000001"), ("b.txt", "SR-9820012345"), ("c.txt", "")]:
+        path = tmp_path / name
+        path.write_text(f"complaint_id: {cid}\nchannel: app\n\nMy balance was cut twice.\n", encoding="utf-8")
+        ids[name] = mask_complaint(path, masker, None, set()).doc_id
+    assert ids["a.txt"] == "complaint:CMP-000001"
+    assert "9820012345" not in ids["b.txt"] and ids["b.txt"].startswith("complaint:F-")
+    assert ids["c.txt"].startswith("complaint:F-") and ids["b.txt"] != ids["c.txt"]
+    assert all(passes(v) for v in ids.values())
+
+
 def test_tariff_parser_rejections_carry_no_content(tmp_path):
     base = ["Tariff ID: PP1\nVersion: 1\nEffective From: 2026-01-01\nService Rating Group Unit Unit Size Price Per Unit\n"
             "voice local sec 60 0.50\n"]
