@@ -60,6 +60,9 @@ export CONSOLE_ORIGINS=http://localhost:8080,https://examplefrontend.z00.web.cor
 C="docker compose -f deploy/compose.yaml"
 # Kafka の VNET の口と SFTP は、この VM のプライベート IP にだけ開く(deploy/compose.yaml)
 echo "VNET_IP=$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)" > deploy/.env
+# 置き場のオリジンは .env にも書く。compose は毎回 .env を読むので、vm-deploy.sh 以外(rebuild.sh、手で起こし直すなど)で
+# 部品を作り直しても API が置き場からの呼び出しを断らない(2026-12-15 に、作り直しで消えて画面が Server unreachable になった)
+echo "CONSOLE_ORIGINS=$CONSOLE_ORIGINS" >> deploy/.env
 # コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次にデプロイする時に移せない)
 mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
 # 作るのは、1回流すコンポーネント(profile jobs: seed、docintake)のイメージも含めて全部。
