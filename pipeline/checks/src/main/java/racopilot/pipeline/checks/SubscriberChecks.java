@@ -251,6 +251,11 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     public void open(OpenContext openContext) {
         // 実時間の TTL は片付けのためだけ。判定に使う期限(stateTtlMs)より1日長くし、判定より先に切れないようにする。
         StateTtlConfig ttl = StateTtlConfig.newBuilder(Duration.ofMillis(stateTtlMs + 86_400_000L)).build();
+        // 1件ごとに持つもの(再送の確かめ、重複の指紋)は、窓で要らなくなる。窓で捨てる作業(prune)は、その加入者に次の記録が
+        // 届いたときにしか動かないので、それだけだと記録の来ない加入者の分が上の TTL(30 日)まで残る。項目ごとの実時間の TTL を
+        // 窓の2倍にして、加入者に記録が来なくても RocksDB の整理(compaction)で捨てる。2倍は、届いた時刻(窓の基準)と実時間の
+        // ずれの余裕。溜まりを読むときは届いた時刻が実時間より速く進むので、TTL のほうが遅く切れる(早く捨てて見落とすことはない)。
+        StateTtlConfig windowTtl = StateTtlConfig.newBuilder(Duration.ofMillis(2 * windowMs)).build();
         // 名前は前の版(中身を持っていた状態)と分ける。前の版のチェックポイントから戻しても、古い形の状態は読まない。
         MapStateDescriptor<Long, Long> seenD = new MapStateDescriptor<>("seen-recharge-ids", Types.LONG, Types.LONG);
         MapStateDescriptor<Long, Long> seenUD = new MapStateDescriptor<>("seen-usage-ids", Types.LONG, Types.LONG);
@@ -262,10 +267,10 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         MapStateDescriptor<Long, LedgerEntry> ledgerD =
                 new MapStateDescriptor<>("usage-ledger", Types.LONG, TypeInformation.of(LedgerEntry.class));
         ValueStateDescriptor<SubMeta> metaD = new ValueStateDescriptor<>("meta", SubMeta.class);
-        seenD.enableTimeToLive(ttl);
-        seenUD.enableTimeToLive(ttl);
+        seenD.enableTimeToLive(windowTtl);
+        seenUD.enableTimeToLive(windowTtl);
         flaggedDescriptor.enableTimeToLive(ttl);
-        fpD.enableTimeToLive(ttl);
+        fpD.enableTimeToLive(windowTtl);
         rcD.enableTimeToLive(ttl);
         ledgerD.enableTimeToLive(ttl);
         metaD.enableTimeToLive(ttl);
