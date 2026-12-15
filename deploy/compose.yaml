@@ -406,6 +406,7 @@ services:
       FORWARDED_ALLOW_IPS: 172.16.0.0/12,10.0.0.0/8,192.168.0.0/16   # console(nginx)の付けた送り元を信用する。api には Docker の中からしか届かない
       KEY_VAULT_URL: ${KEY_VAULT_URL:-}            # OpenAI の API キー(秘密 openai-api-key)のストア。無ければ copilot は縮退モード
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}         # 直接渡すとき(PR の関門の Actions の秘密)。空なら Key Vault から読む
+      COPILOT_MODEL: ${COPILOT_MODEL:-}           # copilot のモデル。空なら既定(copilot/llm.py の DEFAULT_MODEL)
       CONSOLE_ORIGINS: ${CONSOLE_ORIGINS:-http://localhost:8080}   # 別のオリジンから API を呼ぶ画面(VM では確認用の置き場も。vm-deploy.sh)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]

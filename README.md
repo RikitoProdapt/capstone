@@ -1,0 +1,65 @@
+# Revenue Assurance Copilot(プリペイド課金の収益保証)
+
+通信事業者のプリペイド課金で起きる取り漏れ・取りすぎを、届いた記録から検知してインシデントにまとめ、原因と影響を示し、
+分析担当の質問に根拠つきで答え、承認の流れを通して補償や料金の巻き戻しを行う試作。課題文は
+`references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`。
+
+## 中身
+
+| 場所 | 中身 |
+|---|---|
+| `pipeline/` | 取り込みとマスク(Flink の intake)、収益保証の検査(Flink の checks)。Java |
+| `services/` | ストアへの書き込み(loader)、検知(まとめ・原因・影響)、検索、copilot、API、是正の実行、保管庫、評価。Python |
+| `console/` | 画面(インシデント、影響、請求の説明、承認、copilot、運用)。TypeScript |
+| `simulator/` | 事業者側の代役(データの生成と送り手、課金システムの代役)。本番には無い。Rust と Python |
+| `store/` | PostgreSQL の版(Flyway)と ClickHouse の表 |
+| `deploy/` | compose(`deploy/compose.yaml`)、Docker のイメージ、Azure の道具(`deploy/azure/README.md`) |
+| `ci/` | リリースの関門(`ci/gates.py`)と、その道具 |
+| `docs/` | 構成図(`architecture.md`)、ADR(`adr/`)、API(`api.md`)、取り決め(`contracts.md`)、規模(`scaling.md`)、確認事項(`to-confirm.md`)、計画(`plan.md`) |
+| `evidence/` | 日付つきの記録(測定、障害の模擬、漏れの見回り、要件の突き合わせ) |
+
+## 動かす(手元の Docker)
+
+要るもの: Docker(compose v2)、Python 3.12 と [uv](https://docs.astral.sh/uv/)、Java 17 と Maven、Node 22、Rust(データの生成)。
+
+```bash
+ci/stack_up.sh
+```
+全部の部品を起こし、課題文の目安の量のデータ(加入者 約7,000、合計 約10万件、正解つきのインシデント5件)を作って受け口と
+Kafka に流し、検知が落ち着くまで待つ(10〜15分)。鍵とパスワードは `.secrets/` に作られる(`deploy/secrets.sh`)。
+
+- 画面: http://localhost:8080 。利用者とパスワードは `.secrets/demo-users.json`(役割ごとの見本の利用者)。
+- copilot に LLM を使うときは、起こす前に `OPENAI_API_KEY` を渡す(無ければ縮退モードで答える)。モデルは `COPILOT_MODEL`(空なら `services/src/racopilot/copilot/llm.py` の既定)。
+- 止める: `docker compose -f deploy/compose.yaml down`(データも消すなら `-v`)。
+
+## 試験
+
+```bash
+python3 ci/gates.py --only functional
+```
+```bash
+python3 ci/gates.py --only security
+```
+```bash
+python3 ci/gates.py --only ai_quality
+```
+- functional: 全部の単体と結合の試験(Java、Python、画面)と、生成したデータを取り込みと検査に通す e2e。試験用の
+  PostgreSQL・ClickHouse(`dev/up.sh`)と、e2e のデータ(`.work/ci-data`)は、無ければ自分で用意する。
+- security: 静的解析、依存と秘密の検査、漏れの試験、権限の否定テスト。
+- ai_quality: 動いている環境(上の `ci/stack_up.sh`)に対して、検知を正解の表と突き合わせ(`ci/truth_check.py`)、copilot を
+  正解つきの集合で評価し(`racopilot.evalset`。LLM の鍵が要る)、3つの出口に平文が出ていないかを見回る(`ci/leak_sweep.sh`)。
+- 記録は `.work/ci/<実行ID>/`(git には入れない)。
+
+## データを作り直す
+
+```bash
+cd simulator && uv run python -m opsim.generate --seed 7
+```
+同じ種からは同じバイト列ができる。量は `--scale`(加入者と苦情の倍率)と `--peak-rate`(週でいちばん多い時間の毎秒の件数)。
+元データは `data/raw`(bitext、telco-churn)と、集計済みのミラノの動き `data/derived/milano_pattern.json`。
+
+## リリースの流れ
+
+- 毎日の作業は `develop` に取り込む。`main` に入るのは、`develop` から切った `release/<日時>` の枝の PR だけ。
+- PR では GitHub Actions(`.github/workflows/release-gates.yml`)が3つの関門を回し、全部通ったものだけを取り込む。
+- `main` に入ったものは staging(Azure の VM)に載る(`.github/workflows/deploy-staging.yml` → `deploy/azure/deploy.sh`)。

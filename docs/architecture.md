@@ -114,3 +114,34 @@ flowchart LR
   loader -. counts, write time .-> prom
   prom --> graf
 ```
+
+## 信頼の境界と、平文がある場所
+
+平文(番号、IMSI、端末、氏名、住所、身分証、正確な位置、秘密)は、clear zone と保管庫と、権限のある人の画面の上にだけある。
+境界を越えるところは、どれも決まった1つの部品が受け持つ。
+
+| 境界 | 越えるもの | 守り方 |
+|---|---|---|
+| 通信会社 → 受け口(`file-inbox`、`raw-queue`) | 平文の利用記録・チャージ・ログ・精算、台帳・苦情・タリフ | 受け口は VNet の中だけに開く(SFTP は鍵のある送り手だけ)。ここから先は clear zone |
+| clear zone → masked zone | マスク済みの記録と文書だけ | 渡すのは `parse-and-mask` と `tariff-complaint-ingest` だけ。番号は事業者と地域の頭を残したトークン、位置はセルのまとまりと地域、氏名は仮名、身分証と秘密は消す(`docs/contracts.md` 3章)。トークンと平文の対応は `pii-vault` だけが持ち、AES-GCM で暗号化して保管する |
+| masked zone → 外の LLM(OpenAI) | マスク済みの問いとツールの結果 | 出口の検査(`copilot/guard.py`)が、送る前と受けた後の両方で平文らしいものを止め、止めたことを監査に残す。苦情などの文はデータとして包み、指示として扱わない |
+| masked zone → 検索の索引(埋め込み) | マスク済みの文書だけ | 索引に入れるのは `case-db` の `document`(マスク済み)。不正調査のメモは閲覧を限った文書にする |
+| 人 → 画面・API | 役割と担当の範囲の中の、マスク済みの値 | 要求ごとに権限を読み直す(キャッシュや開いたセッションの権限は使わない)。番号を元に戻せるのは画面の上で、個別の権限 `unmask` を持つ人だけ。毎回監査に残し、値はどのストアにも残さない |
+| masked zone → 課金システム(是正) | 承認された是正だけ | `remediation-executor`(clear zone)が、承認のそろった是正だけをトークンから番号に戻して `billing-system-stub` に送る |
+
+3つの出口(LLM への入力と応答、埋め込みと索引、ログ・追跡・エラー)に平文が出ないことは、試験(`services/tests` の漏れの試験、
+`pipeline` の `IntakeLeakIT`、e2e)と、動いている環境の見回り(`ci/leak_sweep.sh`。記録は `evidence/leakage/`)で確かめる。
+
+## 本番の目標と、この試作の違い
+
+この試作は、全部の部品を1台の VM(と送り手の Container Apps)に1つずつ置いたもの。本番の目標と違う所:
+
+| | 試作(いま) | 本番の目標(設計だけ。作っていない) |
+|---|---|---|
+| 量 | 課題文の目安の量(合計 約10万件)。負荷の試験は VM で毎秒 2 万件(`docs/scaling.md`、`evidence/load/`) | 1日 15 億件、山で毎秒 約 2 万件。部品ごとに台数を増やす(`docs/scaling.md` の目安) |
+| 置き方 | 1台の VM に compose。各部品1つ | Kafka・Flink・ClickHouse・PostgreSQL を複数台にし、ゾーンをまたいで冗長にする。clear zone と masked zone を別のネットワーク(と別のアカウント)に分ける |
+| 通信会社・課金システム | 代役(`carrier-simulator`、`billing-system-stub`) | 本物の仲介・課金システム・相手先とつなぐ。50 ms 以内の課金判定は課金システムの側で、この試作は課金の後ろで非同期に動く |
+| トークンの鍵 | ファイル(`.secrets/`) | 鍵の管理(Key Vault の HSM など)。鍵の入れ替えの手順を持つ |
+| Kafka の権限 | `op.*` と `ra.*` を同じ Kafka に置き、トピックの権限では分けていない(`docs/to-confirm.md`) | 平文の `op.*` は clear zone だけが読めるようにする(別のクラスタか、トピックの権限) |
+| 保存の期間 | 試作の決まり(`store/analytics/retention.sql`) | DPDP 法 2023 と、通信事業の免許による保存の規則に合わせる(`docs/to-confirm.md`) |
+| LLM | OpenAI の API を直接呼ぶ | 契約で学習に使われない形、または国内の置き場。費用の上限と、モデルの切り替え |
