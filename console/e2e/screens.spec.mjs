@@ -131,6 +131,8 @@ test('2-6. アナリスト', async ({ browser }) => {
   await s.page.getByLabel('Usage date').fill('2026-12-13');
   await s.page.getByLabel(/^Reason/).last().fill('Hold the partner settlement until the counts match.');
   await s.page.getByLabel(/^Rollback plan/).fill('Release the hold once the partner re-sends the file.');
+  // 同じ相手先 × 使用日の保留が既にあることを、確かめ終えた状態を写す
+  await s.page.getByText('is already held').waitFor();
   await s.page.getByRole('button', { name: 'Submit for approval' }).scrollIntoViewIfNeeded();
   await s.shot('09-incident-propose');
 

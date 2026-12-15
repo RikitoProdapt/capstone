@@ -2137,7 +2137,7 @@ table.board col.c-owner {
 /* 是正の行は決まった並び: 種類・札 / 中身 / 規模 / 状態 / 提案者 */
 .adj-row {
   display: grid;
-  grid-template-columns: 190px minmax(0, 1fr) auto auto auto;
+  grid-template-columns: 190px minmax(0, 1fr) 92px 130px auto auto;
   align-items: baseline;
   gap: 4px 14px;
 }
@@ -2260,5 +2260,20 @@ tr.match > td:last-child {
 }
 
 .compact-line .btn {
+  white-space: nowrap;
+}
+
+.adj-row .r {
+  text-align: right;
+}
+/* 承認の区切り(自分の番、ほかを待つもの)も面の中に */
+.group-label {
+  margin: 12px 0 8px;
+  padding: 10px 28px;
+  border-radius: var(--r-m);
+  background: var(--md-surface-container-low);
+}
+/* 役割の名前は折り返さない */
+.approvals li {
   white-space: nowrap;
 }
