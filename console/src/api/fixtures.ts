@@ -591,6 +591,7 @@ const adjView = (a: Record<string, unknown>) => {
   return {
     ...rest,
     item_states: _items ?? a.item_states,
+    item_issues: a.adjustment_id === 'a1f1c0de-0000-4000-8000-00000000f005' ? { failed: { ocs_not_found: 12, not_in_vault: 2 }, held: {} } : { failed: {}, held: {} },
     missing_approvals: a.status === 'proposed' ? required.filter((r) => !r.split('|').some((x) => have.includes(x))) : [],
     needs_attention: _attention === true,
     failure: null,
@@ -614,6 +615,8 @@ const adjItems = (a: Record<string, unknown>, limit: number) => {
     amount: Math.round(each * 100) / 100,
     batch_no: Math.floor(i / 500) + 1,
     state: a.status === 'proposed' || a.status === 'approved' ? 'pending' : i < st.failed ? 'failed' : i < st.failed + st.pending ? 'pending' : 'done',
+    held_reason: null,
+    failure: a.status !== 'proposed' && i < st.failed ? (i % 7 === 0 ? { reason: 'not_in_vault', http_status: null } : { reason: 'ocs_not_found', http_status: 404 }) : null,
   }));
 };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -694,8 +697,17 @@ export const fixtureTransport: Transport = async (url, init) => {
         const causes = i.causes as { cause: string; score: number }[];
         const im = i.impact as Record<string, unknown>;
         const { causes: _c, confirmed_by: _b, ...rest } = i;
+        // 是正の要約(手のかかる順にいちばん上)
+        const live = adjustments.filter((a) => a.incident_id === i.incident_id && !['rejected', 'reversed'].includes(String(a.status)));
+        const stateOf = (a: Record<string, unknown>) =>
+          a._attention ? 'needs_attention' : a.status === 'failed' ? 'failed' : a._reversal ? 'reversal_pending' : a.status === 'proposed' ? 'proposed' : a.status === 'reconciled' ? 'done' : 'running';
+        const ORDER = ['needs_attention', 'failed', 'reversal_pending', 'proposed', 'running', 'done'];
+        const counts: Record<string, number> = {};
+        live.forEach((a) => (counts[stateOf(a)] = (counts[stateOf(a)] ?? 0) + 1));
+        const top = ORDER.find((k) => counts[k]);
         return {
           merged_into: null,
+          remediation: top ? { counts, top } : null,
           ...rest,
           top_cause: causes[0] ? { cause: causes[0].cause, score: causes[0].score } : null,
           impact: { subscribers: im.subscribers, amount_over: im.amount_over, amount_under: im.amount_under, estimated: im.estimated },

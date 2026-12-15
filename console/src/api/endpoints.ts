@@ -4,6 +4,7 @@
 import { ApiClient } from './client';
 import type {
   CreditPreview,
+  RemediationState,
   TariffDocument,
   IncidentStatus,
   BillCredit,
@@ -114,6 +115,12 @@ export function normalizeIncident(v: unknown): Incident {
     confirmed_cause: strOrNull(o.confirmed_cause),
     confirmed_by: strOrNull(o.confirmed_by),
     merged_into: strOrNull(o.merged_into),
+    remediation: o.remediation
+      ? (() => {
+          const r = obj(o.remediation);
+          return { counts: Object.fromEntries(Object.entries(obj(r.counts)).map(([k, v]) => [k, num(v)])), top: str(r.top) as RemediationState };
+        })()
+      : null,
     assigned_to: strOrNull(o.assigned_to),
     assigned_at: strOrNull(o.assigned_at),
     closure: o.closure
@@ -197,6 +204,12 @@ function normalizeReversal(v: unknown): Reversal {
   };
 }
 
+function itemFailure(v: unknown): AdjustmentItem['failure'] {
+  if (!v) return null;
+  const f = obj(v);
+  return { reason: str(f.reason, 'unknown'), http_status: f.http_status == null ? null : num(f.http_status) };
+}
+
 export function normalizeAdjustment(v: unknown): Adjustment {
   const o = obj(v);
   const kind = str(o.kind, 'credit') as Adjustment['kind'];
@@ -245,6 +258,11 @@ export function normalizeAdjustment(v: unknown): Adjustment {
     reversal_requested: o.reversal_requested === true,
     reversal: o.reversal ? normalizeReversal(o.reversal) : null,
     needs_attention: o.needs_attention === true,
+    item_issues: (() => {
+      const ii = obj(o.item_issues);
+      const m = (x: unknown) => Object.fromEntries(Object.entries(obj(x)).map(([k, v]) => [k, num(v)]));
+      return { failed: m(ii.failed), held: m(ii.held) };
+    })(),
     failure: o.failure ? obj(o.failure) : null,
     ...(Array.isArray(o.items)
       ? {
@@ -257,6 +275,7 @@ export function normalizeAdjustment(v: unknown): Adjustment {
               batch_no: num(io.batch_no),
               state: (['pending', 'done', 'failed', 'held', 'reversed'].includes(state) ? state : 'pending') as AdjustmentItem['state'],
               held_reason: io.held_reason == null ? null : str(io.held_reason),
+              failure: itemFailure(io.failure),
             };
           }),
         }
@@ -769,6 +788,7 @@ export function makeApi(c: ApiClient) {
             batch_no: num(io.batch_no),
             state: (['pending', 'done', 'failed', 'held', 'reversed'].includes(state) ? state : 'pending') as AdjustmentItem['state'],
             held_reason: io.held_reason == null ? null : str(io.held_reason),
+            failure: itemFailure(io.failure),
           };
         }),
       };

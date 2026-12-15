@@ -95,6 +95,8 @@ export interface Incident {
   impact: Impact;
   confirmed_cause: string | null;
   confirmed_by: string | null;
+  /** 一覧のとき: その件の是正の要約。 */
+  remediation?: Remediation | null;
   /** status=merged のとき、統合先のインシデント。 */
   merged_into: string | null;
   /** 担当(目印。権限は変えない)。 */
@@ -443,6 +445,8 @@ export interface Adjustment {
   reversal: Reversal | null;
   /** 実行が止まり、人の確認(やり直しか取り消し)を待っている。 */
   needs_attention: boolean;
+  /** 失敗と保留の対象の、理由ごとの件数。 */
+  item_issues: { failed: Record<string, number>; held: Record<string, number> };
   /** status=failed のときの理由(操作と HTTP の状態だけ)。 */
   failure: Record<string, unknown> | null;
   /** GET /adjustments/{id}?items=N のときだけ。対象の加入者。 */
@@ -465,6 +469,15 @@ export interface AdjustmentItem {
   state: 'pending' | 'done' | 'failed' | 'held' | 'reversed';
   /** held のとき: deactivated(解約した番号)| holder_changed(持ち主が替わったかもしれない)| not_in_ledger */
   held_reason: string | null;
+  /** failed のとき: なぜ失敗したか(not_in_vault / ocs_not_found / ocs_conflict / ocs_rejected / ocs_refused / no_credit_ref / unknown) */
+  failure: { reason: string; http_status: number | null } | null;
+}
+
+/** 一覧の行の、その件の是正の要約(是正が無ければ null)。top はいちばん人の手のかかる状態。 */
+export type RemediationState = 'needs_attention' | 'failed' | 'reversal_pending' | 'proposed' | 'running' | 'done';
+export interface Remediation {
+  counts: Partial<Record<RemediationState, number>>;
+  top: RemediationState;
 }
 
 export interface EvidenceIn {

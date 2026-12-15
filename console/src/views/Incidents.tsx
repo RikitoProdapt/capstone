@@ -1,7 +1,7 @@
 // インシデントの一覧。分析担当が「どれから手を付けるか」を決める画面。
 // 状態で分け(既定は対応中)、影響の大きい順に並べる。新しく開いたインシデントの行には、一度だけ光が通る。
 import { useEffect, useMemo, useState } from 'react';
-import type { Incident, IncidentStatus } from '../api/types';
+import type { Incident, IncidentStatus, RemediationState } from '../api/types';
 import { href, useApi, useAsync, useSession } from '../lib/app';
 import { formatCount, formatScore, since, statusLabel, statusTag } from '../lib/format';
 import { orderIncidents } from '../lib/logic';
@@ -18,6 +18,16 @@ const TABS: { key: 'active' | 'mitigated' | 'closed'; label: string; status: Inc
   { key: 'closed', label: 'Closed', status: ['closed', 'merged'] },
 ];
 type TabKey = (typeof TABS)[number]['key'];
+
+// 是正の要約で、いちばん人の手のかかる状態(状態の色: 要対応は赤、待ちは注意、進行中は主役、済みは緑)
+const REMEDIATION: Record<RemediationState, { text: string; tone: string }> = {
+  needs_attention: { text: 'Needs attention', tone: 'attn' },
+  failed: { text: 'Failed', tone: 'attn' },
+  reversal_pending: { text: 'Reversal pending', tone: 'warn' },
+  proposed: { text: 'Awaiting approval', tone: 'active' },
+  running: { text: 'Running', tone: 'active' },
+  done: { text: 'Reconciled', tone: 'ok' },
+};
 
 // 1日を過ぎても閉じていないものは、経過時間を注意の色にする
 const STALE_MS = 24 * 3600 * 1000;
@@ -93,6 +103,7 @@ export function Incidents() {
                 <th scope="col" className="r">Subscribers</th>
                 <th scope="col" className="r">Overcharge</th>
                 <th scope="col" className="r">Leakage</th>
+                <th scope="col">Remediation</th>
                 <th scope="col" className="r opt">Alarms</th>
                 <th scope="col" className="r">Age</th>
                 <th scope="col">Owner</th>
@@ -149,6 +160,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
       <td className="r">
         <Amount value={i.impact.amount_under} side="under" />
       </td>
+      <td>{i.remediation ? <span className={`tag ${REMEDIATION[i.remediation.top].tone}`}>{REMEDIATION[i.remediation.top].text}</span> : <span className="faint">—</span>}</td>
       <td className="r num opt">{formatCount(i.alarm_count)}</td>
       <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && ['open', 'confirmed', 'mitigated'].includes(i.status) ? ' aging' : ''}`}>{since(i.first_alarm_at)}</td>
       <td className="mono small">{i.assigned_to ?? <span className="faint">—</span>}</td>

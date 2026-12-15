@@ -64,7 +64,7 @@ flowchart LR
   CRM(["CRM ticket"]):::ext
   NEW(["New incident"]):::ext
   subgraph S0["Incidents(インシデントの一覧)"]
-    L1["L1 どのインシデントから手を付けるか<br/>△ 一部だけ(是正の要約を画面が出していない)"]:::part
+    L1["L1 どのインシデントから手を付けるか<br/>○ できる"]:::ok
   end
   subgraph S1["Incident detail(インシデントの詳細)"]
     D1["D1 原因はこれで合っているか<br/>○ できる"]:::ok
@@ -91,7 +91,7 @@ flowchart LR
     P1["P1 どの提案から見るか<br/>○ できる"]:::ok
     P2["P2 承認するか、却下するか<br/>○ できる"]:::ok
     P3["P3 実行の結果は正しいか<br/>○ できる"]:::ok
-    P4["P4 止まった実行をやり直すか<br/>△ 一部だけ(対象ごとの失敗の理由を画面が出していない)"]:::part
+    P4["P4 止まった実行をやり直すか<br/>○ できる"]:::ok
     P5["P5 実行を取り消すべきか<br/>○ できる"]:::ok
     P6["P6 取り消しを認めるか<br/>○ できる"]:::ok
     P7["P7 止めた精算を解くか<br/>○ できる"]:::ok
@@ -164,7 +164,7 @@ flowchart LR
 
 | ID | 判断 | 誰 | 判断に使うもの | 決めた後の操作 | 状態 |
 |---|---|---|---|---|---|
-| L1 | どのインシデントから手を付けるか | 分析担当 | 状態(Active / Mitigated / Closed)、影響額、加入者数、最有力の原因、経過時間、新規の印、是正の状態(要確認・失敗・承認待ち) | 開く | △ 一覧は状態のタブ(Active / Mitigated / Closed)ごとにサーバーで絞って読み、件数は `counts`。統合された(`merged`)インシデントは Closed に出し、まとめ先へのリンクを付ける(`Incidents.tsx`)。案内の Incidents に、まだ見ていない対応中のインシデントの数を出す(`Shell.tsx`、`lib/seen.ts`)。× 是正の要約(行の `remediation`: 状態ごとの件数と、いちばん手のかかる状態)は API が返すが、画面が出していない |
+| L1 | どのインシデントから手を付けるか | 分析担当 | 状態(Active / Mitigated / Closed)、影響額、加入者数、最有力の原因、経過時間、新規の印、是正の状態(要確認・失敗・承認待ち) | 開く | ○ 一覧は状態のタブ(Active / Mitigated / Closed)ごとにサーバーで絞って読み、件数は `counts`。統合された(`merged`)インシデントは Closed に出し、まとめ先へのリンクを付ける(`Incidents.tsx`)。案内の Incidents に、まだ見ていない対応中のインシデントの数を出す(`Shell.tsx`、`lib/seen.ts`)。各行に、是正のいちばん手のかかる状態を状態の色の札で出す(要確認・失敗は赤、取り消し待ちは注意、承認待ち・実行中は主役、照合済みは緑。行の `remediation`) |
 
 ### Incident detail(インシデントの詳細)
 
@@ -217,7 +217,7 @@ flowchart LR
 | P1 | どの提案から見るか | 承認者 | 種類、金額、待っている時間、あと誰の承認が要るか、失敗・要確認・取り消しの依頼の札 | 開く | ○ 人の手を待っているもの(承認待ち、実行中、失敗、要確認、取り消しの依頼)を Open に集める(`logic.ts` の `awaitsPeople`) |
 | P2 | 承認するか、却下するか | 運用 / 財務の承認者 | 根拠、戻し方、対象の加入者の一覧、役割ごとの上限 | 承認する / 却下する | ○ 対象の全員をたどって CSV に書き出せる(`PagedList`、`GET /adjustments/{id}/items`)。自分の提案・判断済み・役割が埋まっている・上限を超えることは画面が先に示し(`logic.ts` の `approveGate`、`myLimit`)、断られた理由も出す(403 の `reason`) |
 | P3 | 実行の結果は正しいか | 承認者・提案者 | 進み具合(済み・待ち・失敗・取り消し)、照合の差、失敗の理由、要確認の印 | 正しくなければ P4 か P5 へ | ○ 進み具合、照合の差、`failure`、`needs_attention`、`reversal` を出す(`Approvals.tsx`) |
-| P4 | 止まった実行をやり直すか | 承認者 | 失敗の内容、要確認の印 | やり直す | △ 実行の結果を件数の札で出し、対象の一覧を Failed / Held で絞って失敗から見せ、やり直しを一覧の前に置く(`Approvals.tsx`、`POST /adjustments/{id}/retry`、`logic.ts` の `canRetry`)。OCS が断った操作と HTTP の状態は出す(`failure`)。× 対象ごとの失敗の理由(行の `failure`)と理由ごとの件数(`item_issues`)は API が返すが、画面が出していない |
+| P4 | 止まった実行をやり直すか | 承認者 | 失敗の内容、要確認の印 | やり直す | ○ 実行の結果を件数の札で出し、対象の一覧を Failed / Held で絞って失敗から見せ、やり直しを一覧の前に置く(`Approvals.tsx`、`POST /adjustments/{id}/retry`、`logic.ts` の `canRetry`)。OCS が断った操作と HTTP の状態は出す(`failure`)。失敗の理由ごとの件数を札で出し(`item_issues`)、対象の一覧に理由の列を出す(行の `failure`。CSV にも出す) |
 | P5 | 実行を取り消すべきか | 分析担当・承認者 | 照合の結果、新しい根拠 | 取り消しを依頼する | ○ 照合済みと、一部だけ実行できた補償に、分析担当・不正調査・承認者が依頼できる(`logic.ts` の `canReverse`。サーバーの `request_reversal` と同じ) |
 | P6 | 取り消し(保留の解除を含む)を認めるか | 依頼者とは別の承認者 | 取り消しの理由、取り消す額、戻し方 | 承認する / 却下する | ○ `/reverse/approve`・`/reverse/reject`(`logic.ts` の `reversalGate`、`Approvals.tsx` の `ReversalBlock`) |
 | P7 | 止めた精算を解くか | 分析担当・承認者 | 相手先が出し直した精算、照合の差の解消 | 解除を依頼する(P6 へ) | ○ 実行した精算の保留に、解除の依頼(Request release)を出せる。認めるのは取り消しと同じ(P6。`logic.ts` の `canReverse`、executor が OCS の `POST /settlement-holds/{id}/release` を呼ぶ) |
@@ -268,6 +268,4 @@ flowchart LR
 
 | 足りないもの | 影響する判断 | 種類 |
 |---|---|---|
-| 一覧の各行に是正の要約(要確認・失敗・承認待ち)を出す | L1 | 画面(API は一覧の行の `remediation`) |
-| 対象ごとの失敗の理由(どの加入者がなぜ失敗したか) | P4 | 画面(API は対象の行の `failure` と `item_issues`) |
 | 程度側で、おかしいと判断したときに作るもの | V1 | 決めること(程度側の作り直しの後。`docs/to-confirm.md`) |

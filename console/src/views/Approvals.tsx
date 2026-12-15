@@ -18,6 +18,16 @@ const RECON: Record<string, string> = {
   actual_version: 'live version',
   previous_version: 'previous version',
 };
+// 対象が失敗した理由(item の failure.reason)
+const FAIL_REASON: Record<string, string> = {
+  not_in_vault: 'number not in vault',
+  ocs_not_found: 'OCS: subscriber not found',
+  ocs_conflict: 'OCS: conflicting balance',
+  ocs_rejected: 'OCS: rejected',
+  ocs_refused: 'OCS: refused',
+  no_credit_ref: 'no credit reference',
+  unknown: 'unknown',
+};
 const ITEM_STATE = { pending: 'Pending', done: 'Done', failed: 'Failed', held: 'Held', reversed: 'Reversed' } as const;
 // 台帳で今の持ち主を確かめられず、送らなかった理由
 const HELD_REASON: Record<string, string> = {
@@ -214,7 +224,16 @@ function Proposal({
           {hasItems && (
             <>
               <span className="tag ok">Done {formatCount(items.done)}</span>
-              {items.failed > 0 && <span className="tag attn">Failed {formatCount(items.failed)}</span>}
+              {items.failed > 0 &&
+                (Object.keys(a.item_issues.failed).length ? (
+                  Object.entries(a.item_issues.failed).map(([r, n]) => (
+                    <span key={r} className="tag attn">
+                      Failed {formatCount(n)} · {FAIL_REASON[r] ?? r}
+                    </span>
+                  ))
+                ) : (
+                  <span className="tag attn">Failed {formatCount(items.failed)}</span>
+                ))}
               {items.held > 0 && <span className="tag warn">Held {formatCount(items.held)}</span>}
               {items.pending > 0 && <span className="tag">Pending {formatCount(items.pending)}</span>}
               {items.reversed > 0 && <span className="tag">Reversed {formatCount(items.reversed)}</span>}
@@ -423,9 +442,11 @@ function ActionBar({
       {title && <h3>{title}</h3>}
       <div className="decide">
         <label htmlFor={inputId}>
-          {comment.label}
-          {/* 何を書けば押せるかを、欄の見出しに出す(押せないボタンの理由) */}
-          {comment.min > 0 ? <span className="req"> · {comment.min}+ characters</span> : actions.some((x) => x.needsComment) && <span className="req"> · needed to {actions.find((x) => x.needsComment)!.text.toLowerCase()}</span>}
+          {/* 何を書けば押せるかを、欄の見出しに出す(押せないボタンの理由)。見出しは1行 */}
+          <span>
+            {comment.label}
+            {comment.min > 0 ? <span className="req"> · {comment.min}+ characters</span> : actions.some((x) => x.needsComment) && <span className="req"> · needed to {actions.find((x) => x.needsComment)!.text.toLowerCase()}</span>}
+          </span>
           <input id={inputId} value={text} minLength={comment.min || undefined} maxLength={500} onChange={(e) => setText(e.target.value)} />
         </label>
         {actions.map((x) => (
@@ -474,7 +495,7 @@ function Items({ a }: { a: Adjustment }) {
       <PagedList
         key={filter}
         load={(after, limit, s) => api.adjustmentItems(id, after, limit, s, filter === 'all' ? undefined : filter)}
-        columns={[{ label: 'Subscriber' }, { label: 'Amount', right: true }, { label: 'Batch', right: true }, { label: 'State' }]}
+        columns={[{ label: 'Subscriber' }, { label: 'Amount', right: true }, { label: 'Batch', right: true }, { label: 'State' }, { label: 'Why' }]}
         row={(it: AdjustmentItem) => (
           <tr key={it.sub_token}>
             <th scope="row">
@@ -486,11 +507,20 @@ function Items({ a }: { a: Adjustment }) {
             <td className="r num">{it.batch_no}</td>
             <td>
               <span className={it.state === 'failed' ? 'tag attn' : it.state === 'held' ? 'tag warn' : it.state === 'done' ? 'tag ok' : 'tag'}>{ITEM_STATE[it.state]}</span>
-              {it.held_reason && <span className="dim small"> {HELD_REASON[it.held_reason] ?? it.held_reason}</span>}
+            </td>
+            <td className="small">
+              {it.failure
+                ? `${FAIL_REASON[it.failure.reason] ?? it.failure.reason}${it.failure.http_status ? ` · HTTP ${it.failure.http_status}` : ''}`
+                : it.held_reason
+                  ? (HELD_REASON[it.held_reason] ?? it.held_reason)
+                  : ''}
             </td>
           </tr>
         )}
-        csv={{ header: ['sub_token', 'amount', 'batch_no', 'state', 'held_reason'], line: (it) => [it.sub_token, it.amount, it.batch_no, it.state, it.held_reason ?? ''] }}
+        csv={{
+          header: ['sub_token', 'amount', 'batch_no', 'state', 'held_reason', 'failure_reason', 'http_status'],
+          line: (it) => [it.sub_token, it.amount, it.batch_no, it.state, it.held_reason ?? '', it.failure?.reason ?? '', it.failure?.http_status ?? ''],
+        }}
         filename={`adjustment-${id}-items.csv`}
       />
     </div>
