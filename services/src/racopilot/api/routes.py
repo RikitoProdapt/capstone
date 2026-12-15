@@ -16,7 +16,7 @@ from racopilot.adjust.scopes import incident_scopes
 from racopilot.api import metrics
 from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_principal, idempotent
 from racopilot.api.ports import search_for
-from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, ConfirmIn,
+from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, CloseIn, ConfirmIn,
                                    CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
                                    RoleIn, UnmaskIn)
 from racopilot.auth import service as auth_service
@@ -154,6 +154,42 @@ def build_router(deps: Deps) -> APIRouter:
                             object_type="incident", object_id=incident_id,
                             detail={"confirmed": body.cause, "proposed_top": proposed_top,
                                     "matched_top": proposed_top == body.cause})
+                return 200, T.incident_view(conn, p, incident_id)
+
+        return idempotent(deps, request, p, body.model_dump(), run)
+
+    @r.post("/incidents/{incident_id}/close")
+    def close(request: Request, p: P, incident_id: IncidentId, body: CloseIn) -> JSONResponse:
+        """人がインシデントを閉じる。是正済み(mitigated)からは `remediated`、是正せずに(open / confirmed / cleared
+        から)閉じるのは `no_action`(誤検知、対処の要らないもの)。動いている是正があるうちは閉じない。"""
+        enforce(p, "incident.close", object_type="incident", object_id=incident_id)
+
+        def run() -> tuple[int, Any]:
+            with deps.pool.connection() as conn:
+                row = conn.execute("SELECT status FROM incident WHERE incident_id=%s FOR UPDATE",
+                                   (incident_id,)).fetchone()
+                if not row:
+                    raise ApiError(404, "not_found", "このインシデントは無い")
+                if row["status"] == "merged":
+                    raise ApiError(409, "incident_merged", "このインシデントは別のインシデントにまとめられている")
+                if row["status"] == "closed":
+                    raise ApiError(409, "illegal_transition", "このインシデントは既に閉じている")
+                busy = conn.execute(
+                    """SELECT count(*) AS n FROM adjustment WHERE incident_id=%s
+                         AND (status IN ('proposed','approved','executed')
+                              OR params #>> '{_reversal,state}' IN ('requested','approved'))""",
+                    (incident_id,)).fetchone()["n"]
+                if busy:
+                    raise ApiError(409, "adjustment_in_progress", "このインシデントには、終わっていない是正がある")
+                resolution = "remediated" if row["status"] == "mitigated" else "no_action"
+                note = deps.guard.redact(body.note)
+                conn.execute(
+                    """UPDATE incident SET status='closed', closed_at=now(), closed_by=%s, close_resolution=%s,
+                              close_note=%s, updated_at=now() WHERE incident_id=%s""",
+                    (p.user_id, resolution, note, incident_id))
+                audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_closed", outcome="allowed",
+                            object_type="incident", object_id=incident_id,
+                            detail={"from_status": row["status"], "resolution": resolution, "note": note})
                 return 200, T.incident_view(conn, p, incident_id)
 
         return idempotent(deps, request, p, body.model_dump(), run)

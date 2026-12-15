@@ -403,6 +403,9 @@ def incident_view(conn, principal: Principal, incident_id: str) -> dict[str, Any
     out = {k: row[k] for k in ("incident_id", "status", "merged_into", "signature", "title", "opened_at",
                                "first_alarm_at", "updated_at", "alarm_count", "causes", "impact",
                                "confirmed_cause", "confirmed_by")}
+    out["closure"] = ({"closed_at": row["closed_at"], "closed_by": row["closed_by"],
+                       "resolution": row["close_resolution"], "note": row["close_note"]}
+                      if row["status"] == "closed" else None)
     out["alarms"] = [{**a, "count": int(a["count"]), "amount_over": _num(a["amount_over"]),
                       "amount_under": _num(a["amount_under"]), "subscribers": int(a["subscribers"])}
                      for a in alarms]

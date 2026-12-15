@@ -41,7 +41,7 @@
 | 401 | `unauthenticated` `invalid_credentials` | ログインしていない / ログインの失敗 |
 | 403 | `forbidden` | 権限が無い(役割、担当の circle、上限、本人の承認など。理由は監査記録だけに書く) |
 | 404 | `not_found` | 対象が無い、経路が無い |
-| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` | |
+| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` `adjustment_in_progress` | |
 | 413 | `payload_too_large` | 本文が 64 KiB を超える(読みながら数える。`Content-Length` の無い chunked の本文にも効く) |
 | 422 | `validation_error` `clear_identifier_in_query` `unknown_tariff_version` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある / 巻き戻し先の版の記録が無い |
 | 500 | `internal_error` | 中身は返さない |
@@ -123,6 +123,7 @@
              "bucket_start": "2026-12-12T06:00:00Z", "count": 13, "amount_over": 260.0, "amount_under": 0.0,
              "subscribers": 13, "first_event_time": "…", "last_event_time": "…", "first_detected_at": "…",
              "updated_at": "…", "status": "open", "sample_refs": []}],
+ "closure": null,
  "adjustments": [{"adjustment_id": "…", "kind": "credit", "scope": "bulk", "status": "proposed",
                   "subscriber_count": 13, "total_amount": 650.0, "requested_by": "analyst1", "created_at": "…"}],
  "restricted_notes": "…"}
@@ -136,6 +137,24 @@
 ```
 200: `GET /incidents/{id}` と同じ形(`status` が `open` なら `confirmed` になり、`confirmed_cause` `confirmed_by` が入る)。
 確認は `cause_feedback` に残り、原因の順位づけに戻る。`merged` のインシデントは `409 incident_merged`。
+
+### `POST /incidents/{incident_id}/close`(`incident.close`: `ra_analyst` / `fraud_investigator`)
+人がインシデントを閉じる。承認者は読むだけなので閉じられない。
+```json
+{"note": "credits reconciled, no new alarms for 24 hours"}
+```
+`note` は 10〜1000 字(必須)。平文の番号らしいものは伏せてから残す。
+200: `GET /incidents/{id}` と同じ形で、`status` が `closed` になり、`closure` が入る。
+```json
+{"closure": {"closed_at": "…", "closed_by": "analyst1", "resolution": "remediated", "note": "…"}}
+```
+- `resolution` はサーバが決める: 是正済み(`mitigated`)から閉じたら `remediated`、`open` `confirmed` `cleared` から
+  (是正せずに: 誤検知、対処の要らないもの)閉じたら `no_action`。
+- 終わっていない是正(`proposed` `approved` `executed`、または取り消しの依頼・承認済みで実行待ち)があると
+  `409 adjustment_in_progress`。既に閉じていれば `409 illegal_transition`、`merged` は `409 incident_merged`。
+- 監査記録: `incident_closed`(`detail`: `from_status`、`resolution`、`note`)。
+- 閉じたものは `GET /incidents?status=closed` で返る(既定の一覧にも入る)。`closure` は閉じていないインシデントでは `null`。
+- 閉じたインシデントに detector は触らない。同じ場所でまたアラームが出たら、別のインシデントになる。開き直す API は無い。
 
 ### `GET /incidents/{incident_id}/impact?top=20`
 分析用のストアで、いまの検査結果から数え直す。LLM は使わない。

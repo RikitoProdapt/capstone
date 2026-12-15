@@ -50,3 +50,42 @@ def test_api_adjustment_items_can_be_walked_and_filtered_by_state(env):
     # 読める人は是正の詳細と同じ(提案した本人か、全部を読める役割)
     assert env.get("care07", f"/adjustments/{aid}/items").status_code == 403
     assert env.get("partner1", f"/adjustments/{aid}/items").status_code == 403
+
+
+# --- インシデントを閉じる(D4) ---
+
+NOTE = "credits reconciled, no new alarms for 24 hours"
+
+
+def test_api_close_incident_after_remediation(env):
+    close = f"/incidents/{INCIDENT}/close"
+    assert env.post("care07", close, {"note": NOTE}).status_code == 403
+    assert env.post("ops1", close, {"note": NOTE}).status_code == 403         # 承認者は読むだけ
+    assert env.post("analyst1", close, {"note": "short"}).status_code == 422
+
+    aid = env.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    r = env.post("analyst1", close, {"note": NOTE})                            # 是正が動いているうちは閉じない
+    assert r.status_code == 409 and r.json()["error"]["code"] == "adjustment_in_progress"
+    assert env.post("ops1", f"/adjustments/{aid}/approve").status_code == 200
+    assert env.post("fin1", f"/adjustments/{aid}/approve").status_code == 200
+    assert env.get("analyst1", f"/incidents/{INCIDENT}").json()["status"] == "mitigated"
+    assert env.get("analyst1", f"/incidents/{INCIDENT}").json()["closure"] is None
+
+    r = env.post("fraud1", close, {"note": NOTE + " (caller +91 98200 12345)"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "closed" and body["closure"]["closed_by"] == "fraud1"
+    assert body["closure"]["resolution"] == "remediated" and "98200" not in body["closure"]["note"]
+    row = env.audit("incident_closed", "allowed", "fraud1")[-1]
+    assert row["object_id"] == INCIDENT and row["detail"]["from_status"] == "mitigated"
+    assert "98200" not in str(row["detail"])
+    assert [x["incident_id"] for x in env.get("ops1", "/incidents", status="closed").json()["items"]] == [INCIDENT]
+    assert env.get("ops1", "/incidents").json()["items"][0]["status"] == "closed"
+    again = env.post("analyst1", close, {"note": NOTE})
+    assert again.status_code == 409 and again.json()["error"]["code"] == "illegal_transition"
+
+
+def test_api_close_incident_without_remediation_is_no_action(env):
+    r = env.post("analyst1", f"/incidents/{INCIDENT}/close", {"note": "false positive: test traffic from the lab"})
+    assert r.status_code == 200 and r.json()["closure"]["resolution"] == "no_action"
+    assert env.audit("incident_closed", "allowed", "analyst1")[-1]["detail"]["from_status"] == "open"

@@ -29,6 +29,10 @@ class ConfirmIn(Body):
     cause: str = Field(min_length=1, max_length=200)
 
 
+class CloseIn(Body):
+    note: str = Field(min_length=10, max_length=1000)
+
+
 class ExplainIn(Body):
     question: str | None = Field(default=None, min_length=1, max_length=1000)
     date_from: date | None = Field(default=None, strict=False)

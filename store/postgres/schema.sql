@@ -128,6 +128,11 @@ ALTER TABLE incident ADD CONSTRAINT incident_status_check
 --   無くなった後の title / impact / causes は「開いているアラームなし」を表す値に書き換える。
 ALTER TABLE incident ADD COLUMN IF NOT EXISTS first_arrival_at timestamptz;
 ALTER TABLE incident ADD COLUMN IF NOT EXISTS last_open jsonb;
+-- 分析担当が閉じたとき(status = closed)。resolution: remediated(是正済みから)| no_action(是正せずに閉じた)
+ALTER TABLE incident ADD COLUMN IF NOT EXISTS closed_at timestamptz;
+ALTER TABLE incident ADD COLUMN IF NOT EXISTS closed_by text;
+ALTER TABLE incident ADD COLUMN IF NOT EXISTS close_resolution text;
+ALTER TABLE incident ADD COLUMN IF NOT EXISTS close_note text;
 
 CREATE TABLE IF NOT EXISTS adjustment (
     adjustment_id    uuid PRIMARY KEY,
