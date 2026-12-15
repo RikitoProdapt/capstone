@@ -137,7 +137,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           {i.remediation && <span className={`tag narrow-only ${REMEDIATION[i.remediation.top].tone}`}>{REMEDIATION[i.remediation.top].text}</span>}
           {i.status !== 'open' && i.status !== 'merged' && <span className={statusTag(i.status)}>{statusLabel(i.status)}</span>}
           {i.status === 'merged' && i.merged_into && (
-            <a className="tag" href={href('incidents', i.merged_into)}>
+            <a className="tag link" href={href('incidents', i.merged_into)}>
               Merged → {i.merged_into}
             </a>
           )}

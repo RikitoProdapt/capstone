@@ -44,7 +44,7 @@ export function TariffsView({ query }: { query: URLSearchParams }) {
   return (
     <>
       <PageHead
-        title="Tariff changes"
+        title="Tariffs"
         right={
           <div className="segmented" role="tablist" aria-label="Period">
             {PERIODS.map((d) => (

@@ -145,7 +145,7 @@ function TableBlock({
                 <th scope="row" className="mono nw">
                   {r.value || '(empty)'}
                   {related(r.value).map((i) => (
-                    <a key={i.incident_id} className="tag" href={href('incidents', i.incident_id)}>
+                    <a key={i.incident_id} className="tag link" href={href('incidents', i.incident_id)}>
                       {i.incident_id}
                     </a>
                   ))}

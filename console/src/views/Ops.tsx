@@ -66,11 +66,11 @@ function Body({ m }: { m: OpsMetrics }) {
         <h2 id="h-rev">Revenue</h2>
         <dl className="figures">
           <div>
-            <dt>Revenue at risk</dt>
+            <dt>Leakage at risk</dt>
             <dd className="num under">{formatAmount(r.revenue_at_risk.undercharged)}</dd>
           </div>
           <div>
-            <dt>Refunds owed</dt>
+            <dt>Overcharge owed</dt>
             <dd className="num over">{formatAmount(r.revenue_at_risk.overcharged)}</dd>
           </div>
           <div>
