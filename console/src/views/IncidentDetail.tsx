@@ -101,9 +101,9 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                   </a>
                 )}
                 {!mergeable && (inc.status === 'open' || inc.status === 'confirmed') && (
-                  <button type="button" className="btn quiet" disabled title={`Finish ${openAdj} open adjustment${openAdj > 1 ? 's' : ''} first`}>
-                    Merge · Split
-                  </button>
+                  <span className="why-not" id="merge-why">
+                    Merge and split after the open adjustments finish
+                  </span>
                 )}
                 {mergeable && (
                   <>
@@ -117,7 +117,11 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                     )}
                   </>
                 )}
-                {openAdj > 0 && <span className="tag">{formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open</span>}
+                {openAdj > 0 && (
+                  <a className="tag link" href="#h-actions" onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}>
+                    {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
+                  </a>
+                )}
                 <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : openAdj > 0 ? ' quiet' : ' outlined'}`} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
@@ -435,7 +439,7 @@ function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'
           <dd>
             {cause ? (
               <>
-                <CauseMark cause={cause} /> {!inc.confirmed_cause && <span className="score-num num">{formatScore(top!.score)}</span>}
+                <CauseMark cause={cause} />
               </>
             ) : (
               <span className="faint">—</span>
@@ -844,6 +848,14 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
   const pv = preview.data ?? null;
   const total = pv ? pv.total_amount : null;
   const overlapping = (pv?.overlapping_adjustments.length ?? 0) > 0;
+  const allAdj = useAsync((s) => (kind === 'settlement_hold' ? api.adjustments(s) : Promise.resolve([] as Adjustment[])), [kind]);
+  const sameHold = (allAdj.data ?? []).filter(
+    (a) =>
+      a.kind === 'settlement_hold' &&
+      !['rejected', 'reversed', 'failed'].includes(a.status) &&
+      String((a.params as Record<string, unknown>).partner_id ?? '') === partnerId.trim() &&
+      String((a.params as Record<string, unknown>).usage_date ?? '') === usageDate,
+  );
   // 送れるのは、要る欄がそろったときだけ(ほかの書式と同じく、満たすまで押せない)
   const complete =
     reason.trim().length >= 10 &&
@@ -852,7 +864,7 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
       ? (mode === 'overcharged' || amt > 0) && !overlapping && !(pv !== null && !pv.within_my_limit)
       : kind === 'tariff_rollback'
         ? tariffId.trim() !== '' && toVersion.trim() !== ''
-        : partnerId.trim() !== '' && usageDate !== '');
+        : partnerId.trim() !== '' && usageDate !== '' && sameHold.length === 0);
   const needs = requiredApprovals(kind, kind === 'settlement_hold' ? 'single' : 'bulk');
 
   function onSubmit(e: FormEvent) {
@@ -995,6 +1007,18 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
             Usage date
             <input type="date" required value={usageDate} onChange={(e) => setUsageDate(e.target.value)} />
           </label>
+          {sameHold.length > 0 && (
+            <p className="notice warn" role="note">
+              <strong>
+                {partnerId.trim()} · {usageDate} is already held
+              </strong>
+              {sameHold.map((a) => (
+                <a key={a.adjustment_id} href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>
+                  {a.incident_id ?? 'Open'} · {statusLabel(a.status)}
+                </a>
+              ))}
+            </p>
+          )}
         </div>
       )}
       <label>

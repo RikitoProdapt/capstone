@@ -96,7 +96,7 @@ export function CopilotPanel({
     <section className={`copilot${compact ? ' compact' : ''}`} aria-label="Copilot">
       {degraded && <Degraded />}
       <div className="copilot-log" ref={logRef} aria-live="polite">
-        {turns.length === 0 && !thinking && (
+        {turns.length === 0 && !thinking && suggestions.length > 0 && (
           <div className="copilot-empty">
             {suggestions.map((s) => (
               <button type="button" key={s} className="suggest" onClick={() => void send(s)}>
@@ -134,7 +134,7 @@ export function CopilotPanel({
           id={`ask-${scopeId}`}
           rows={compact ? 1 : 2}
           value={text}
-          placeholder={scopeType === 'incident' ? 'Ask about this incident' : 'Ask about this bill'}
+          placeholder={hasRole(me, 'partner_agent', 'retail_agent') ? 'Ask about recharges' : scopeType === 'incident' ? 'Ask about this incident' : 'Ask about this subscriber'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

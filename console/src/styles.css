@@ -2180,3 +2180,32 @@ table.board col.c-owner {
   color: inherit;
   text-decoration: underline;
 }
+
+/* 1200px 未満では、Copilot の窓を本文の下へ(狭い窓で入力欄が欠けないように) */
+@media (max-width: 1200px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .split-side {
+    position: static;
+  }
+}
+/* 一覧の担当の列は、長い名前を省略する */
+table.board td:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* trace の番号は、調べる人のための小さな薄い字 */
+.trace-id {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+/* 押せない操作の理由(ボタンの横に常に出す) */
+.why-not {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.state.failed .trace-id {
+  color: inherit;
+}

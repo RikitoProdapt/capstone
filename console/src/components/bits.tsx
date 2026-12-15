@@ -27,7 +27,7 @@ export function ErrorState({ error, onRetry, hint }: { error: unknown; onRetry?:
           Retry
         </button>
       )}
-      {error instanceof ApiError && error.traceId && <p className="dim mono small">trace {error.traceId}</p>}
+      {error instanceof ApiError && error.traceId && <p className="mono trace-id">trace {error.traceId}</p>}
     </div>
   );
 }
@@ -285,7 +285,7 @@ export function Answer({ reply }: { reply: CopilotReply }) {
       ))}
       <Drafts drafts={reply.proposal_drafts} />
       {!reply.blocked && <Citations items={reply.citations} />}
-      {seesTrace && reply.trace_id && <p className="dim mono small">trace {reply.trace_id}</p>}
+      {seesTrace && reply.trace_id && <p className="mono trace-id">trace {reply.trace_id}</p>}
     </div>
   );
 }

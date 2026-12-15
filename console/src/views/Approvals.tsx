@@ -59,7 +59,9 @@ export function Approvals({ focus }: { focus: string | null }) {
   const stuck = (a: Adjustment) => (a.needs_attention || a.status === 'failed' ? 0 : 1);
   const mine = current === 'pending' ? list.filter((a) => myTurn(a, me)).sort((x, y) => stuck(x) - stuck(y)) : list;
   const leadId = mine.find((a) => hasPrimary(a, me))?.adjustment_id;
-  const waiting = current === 'pending' ? list.filter((a) => !myTurn(a, me)) : [];
+  // ほかを待つものも、急ぎの順(要確認・失敗 → 取り消しの依頼 → 承認待ち → 実行中)
+  const urgency = (a: Adjustment) => (a.needs_attention || a.status === 'failed' ? 0 : a.reversal?.state === 'requested' ? 1 : a.status === 'proposed' ? 2 : 3);
+  const waiting = current === 'pending' ? list.filter((a) => !myTurn(a, me)).sort((x, y) => urgency(x) - urgency(y)) : [];
   const counts = { pending: all.filter(awaitsPeople).length, done: all.filter((a) => !awaitsPeople(a)).length };
 
   return (

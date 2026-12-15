@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Incident, IncidentStatus, RemediationState } from '../api/types';
 import { href, useApi, useAsync, useSession } from '../lib/app';
-import { formatCount, formatScore, since, statusLabel, statusTag } from '../lib/format';
+import { formatCount, since, statusLabel, statusTag } from '../lib/format';
 import { orderIncidents } from '../lib/logic';
 import { markSeen } from '../lib/seen';
 import { Amount, Async, CauseMark, Est, PageHead, SigChips } from '../components/bits';
@@ -160,7 +160,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         {top ? (
           <>
             <CauseMark cause={i.confirmed_cause ?? top.cause} />
-            {!i.confirmed_cause && <span className="num dim"> {formatScore(top.score)}</span>}
+
           </>
         ) : (
           <span className="faint">—</span>
