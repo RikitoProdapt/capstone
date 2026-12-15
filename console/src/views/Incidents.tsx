@@ -107,7 +107,7 @@ export function Incidents() {
               <col className="c-state" />
               <col className="c-num opt" />
               <col className="c-age" />
-              <col className="c-owner" />
+              <col className="c-owner opt-narrow" />
             </colgroup>
             <thead>
               <tr>
@@ -119,7 +119,7 @@ export function Incidents() {
                 <th scope="col">Remediation</th>
                 <th scope="col" className="r opt">Alarms</th>
                 <th scope="col" className="r">{tab === 'closed' ? 'Open for' : 'Age'}</th>
-                <th scope="col">Owner</th>
+                <th scope="col" className="opt-narrow">Owner</th>
               </tr>
             </thead>
             <tbody>
@@ -161,6 +161,8 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
             </a>
           )}
           <SigChips pairs={i.signature} />
+          {/* 狭い幅では担当の列を外し、ここに出す */}
+          <span className="narrow-only small dim">{i.assigned_to ? <span className="mono">{i.assigned_to}</span> : 'Unassigned'}</span>
         </div>
       </th>
       <td className="opt-narrow nowrap">
@@ -190,7 +192,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
       <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && ['open', 'confirmed', 'mitigated'].includes(i.status) ? ' aging' : ''}`}>
         {incidentEnd(i) ? openFor(i.first_alarm_at, incidentEnd(i)) : since(i.first_alarm_at)}
       </td>
-      <td className="mono small">{i.assigned_to ?? <span className="faint">—</span>}</td>
+      <td className="mono small opt-narrow">{i.assigned_to ?? <span className="faint">—</span>}</td>
     </tr>
   );
 }

@@ -1485,7 +1485,7 @@ details.fold[open] > summary {
 /* 金額はどの画面でも小数2桁(財務の照合で、丸めた額と食い違わないように)。入りきらなければ折り返す */
 .figures.summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(max-content, 1fr));
+  grid-template-columns: repeat(4, minmax(max-content, 1fr));
   gap: 12px 32px;
   margin-bottom: 0;
 }
@@ -1507,11 +1507,6 @@ details.fold[open] > summary {
 }
 .block .lookup-inline + * {
   margin-top: 16px;
-}
-@media (max-width: 1240px) {
-  .figures.summary {
-    grid-template-columns: max-content minmax(0, 1fr);
-  }
 }
 
 /* ---- 承認: 1件の中の小さなまとまり(対象の一覧、取り消し、やり直し) ---- */
@@ -1953,11 +1948,6 @@ table.ranking .bar-col .bar.neg.out span {
 .approvals .num {
   white-space: nowrap;
 }
-/* 主役のまとまりは、幅によらず横に並べる(広い画面で縦に積まない)。列は中身の幅で、間を均等に */
-.figures.summary {
-  grid-template-columns: repeat(4, auto);
-  justify-content: space-between;
-}
 .block.lead .figures.summary dd {
   font-size: 24px;
   line-height: 32px;
@@ -2073,11 +2063,14 @@ label.check {
   text-decoration-color: var(--accent);
   text-decoration-thickness: 2px;
 }
-/* 失敗の帯は、面を塗らずに赤の縁と文字(カードの中でいちばん強くならないように) */
+/* 失敗の帯は、面を塗らずに赤の縁。赤は縁と見出しの文だけ、本文は地の文字色(何が大事かを埋もれさせない) */
 .notice.attn {
   background: transparent;
-  color: var(--md-error);
+  color: var(--text);
   box-shadow: inset 0 0 0 1px var(--md-error);
+}
+.notice.attn > strong {
+  color: var(--md-error);
 }
 /* 区分のボタンは折り返さない */
 .segmented {
@@ -2290,9 +2283,6 @@ tr.match > td:last-child {
   white-space: nowrap;
 }
 
-.group-label.attn {
-  color: var(--md-error);
-}
 
 /* 開いている引用の札(どれの詳細かが分かる) */
 .chip-btn[aria-expanded='true'] {
@@ -2310,4 +2300,13 @@ td.nowrap {
 
 .group-empty {
   margin: 0 4px 8px;
+}
+
+/* 見出しの下の行: 状態の行と、担当・特徴の行を分け、件によって操作の場所が動かないように */
+.page-sub .head-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  flex-basis: 100%;
 }

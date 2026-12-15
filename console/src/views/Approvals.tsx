@@ -349,7 +349,8 @@ function Proposal({
           ) : (
             scale && (
               <span className="num">
-                <span className="dim small">Incident impact</span> {formatAmount(scale.amount)}
+                <span className="dim small">Incident impact</span>{' '}
+                <span className={impact && impact.amount_under === 0 ? 'over' : impact && impact.amount_over === 0 ? 'under' : undefined}>{formatAmount(scale.amount)}</span>
               </span>
             )
           )}

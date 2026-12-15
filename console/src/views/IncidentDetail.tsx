@@ -49,6 +49,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   const formOpen = proposing || closing || withdrawing || merging || splitting;
   // まとめられるのは、対応中で、終わっていない是正が無いもの(D9)
   const mergeable = (inc.status === 'open' || inc.status === 'confirmed') && !inc.adjustments.some((a) => ['proposed', 'approved', 'executed'].includes(a.status));
+  const canMergeLater = inc.status === 'open' || inc.status === 'confirmed';
   const fulls = useAsync((s) => (inc.adjustments.length ? api.adjustments(s, inc.incident_id) : Promise.resolve([])), [inc.incident_id, inc.updated_at]);
   // 止まった是正(要確認・失敗)があれば、それがこの件でいちばん重い状態。見出しに出し、承認の画面への移動を主にする
   const stuck = (fulls.data ?? []).find((a) => a.needs_attention || a.status === 'failed');
@@ -69,7 +70,8 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
           title={inc.title}
           sub={
             <>
-              <span className={statusTag(inc.status)}>{statusLabel(inc.status)}</span>
+              <div className="head-line">
+                <span className={statusTag(inc.status)}>{statusLabel(inc.status)}</span>
               {/* 承認者が止まる事実を、分析担当の画面でも同じ札で */}
               {!done && !inc.confirmed_cause && inc.causes.length > 0 && <span className="tag warn">Cause not confirmed</span>}
               {stuck && (
@@ -89,12 +91,15 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                 {formatCount(inc.alarm_count)} alarms ·{' '}
                 {incidentEnd(inc) ? `${inc.status === 'merged' ? 'merged' : 'closed'} ${formatTime(incidentEnd(inc)!)} · open ${openFor(inc.first_alarm_at, incidentEnd(inc))}` : `started ${since(inc.first_alarm_at)} ago`}
               </span>
-              <Owner inc={inc} canAssign={canAct && !done} onChanged={reload} />
-              <SigChips pairs={inc.signature} />
-              {canUnmask(me) &&
-                inc.signature
-                  .filter((p) => p.column === 'ne_token')
-                  .map((p) => <Unmask key={p.value} token={p.value} label="Unmask element" />)}
+              </div>
+              <div className="head-line">
+                <Owner inc={inc} canAssign={canAct && !done} onChanged={reload} />
+                <SigChips pairs={inc.signature} />
+                {canUnmask(me) &&
+                  inc.signature
+                    .filter((p) => p.column === 'ne_token')
+                    .map((p) => <Unmask key={p.value} token={p.value} label="Unmask element" />)}
+              </div>
             </>
           }
           right={
@@ -107,13 +112,13 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                   </a>
                 )}
 
-                {mergeable && (
+                {canMergeLater && (
                   <>
-                    <button type="button" className="btn quiet" onClick={() => setMerging(true)}>
+                    <button type="button" className="btn quiet" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setMerging(true)}>
                       Merge
                     </button>
                     {inc.alarms.filter((a) => a.status === 'open').length > 1 && (
-                      <button type="button" className="btn quiet" onClick={() => setSplitting(true)}>
+                      <button type="button" className="btn quiet" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setSplitting(true)}>
                         Split
                       </button>
                     )}
@@ -129,7 +134,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                     {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
                   </a>
                 )}
-                {openAdj > 0 && <span className="why-not">{stuck ? 'Fix or reverse the stuck credit first' : 'Close after they finish'}</span>}
+                {openAdj > 0 && <span className="why-not">{stuck ? 'Fix or reverse it first' : 'Finish them first'}</span>}
                 <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} disabled={openAdj > 0} aria-describedby={openAdj > 0 ? 'open-adj' : undefined} title={openAdj > 0 ? 'Close after the open adjustments finish' : undefined} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
@@ -590,6 +595,14 @@ function Causes({
             <textarea required rows={2} minLength={10} maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus />
           </label>
           <div className="actions">
+            {(why.trim().length < 10 || (live.length > 0 && !understood)) && (
+              <span className="why-not" id="withdraw-why">
+                To withdraw,{' '}
+                {[why.trim().length < 10 && 'give a reason of 10+ characters', live.length > 0 && !understood && 'tick Withdraw anyway']
+                  .filter(Boolean)
+                  .join(' and ')}
+              </span>
+            )}
             <button
               type="submit"
               className="btn primary"
@@ -602,14 +615,6 @@ function Causes({
               Cancel
             </button>
           </div>
-          {(why.trim().length < 10 || (live.length > 0 && !understood)) && (
-            <span className="why-not" id="withdraw-why">
-              To withdraw,{' '}
-              {[why.trim().length < 10 && 'give a reason of 10+ characters', live.length > 0 && !understood && 'tick Withdraw anyway']
-                .filter(Boolean)
-                .join(' and ')}
-            </span>
-          )}
         </form>
       )}
       <InlineError error={confirm.error ?? withdraw.error} />
