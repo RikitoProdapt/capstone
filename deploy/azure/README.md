@@ -29,7 +29,9 @@
   画面のパスワードは変わらない。画面でパスワードを変えたときは、ファイルも同じ値に書き換えておく。
 - 部品は compose の profile `observe`(kafka-exporter、cadvisor、prometheus、grafana)。`vm-deploy.sh` がほかの部品と一緒に起こす。
   ダッシュボード(uid `intake`)は `deploy/observe/dashboard.py` で `deploy/observe/grafana/dashboards/intake.json` を作り直す(JSON は手で直さない)。
-  Flink の数字は、FLINK_PROPERTIES に Prometheus reporter(ポート 9249)を持つ compose で作った checks-* / intake-* からだけ取れる。
+  部品ごとの速さは、部品が自分で数えた件数から出す。Flink の4つは Prometheus reporter(ポート 9249)の演算子ごとの件数で、
+  FLINK_PROPERTIES に reporter を持つ compose で作った checks-* / intake-* からだけ取れる。collector と loader は
+  `racopilot.metrics`(ポート 9464)で、数える版のイメージで作り直したものからだけ取れる。
 
 ### 計測中に観測用の部品だけを起こす
 

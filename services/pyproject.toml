@@ -21,6 +21,7 @@ dependencies = [
     "azure-keyvault-secrets>=4.9",
     "numpy>=1.26",
     "scipy>=1.11",
+    "prometheus-client>=0.21",
 ]
 
 [project.optional-dependencies]

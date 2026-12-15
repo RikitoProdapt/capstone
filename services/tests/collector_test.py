@@ -91,3 +91,25 @@ def test_route(tmp_path):
     assert route("USG_med-gw-01-w0_20261215_000001.csv", []) == ("op.usage.csv", "USG_med-gw-01-w0_20261215_000001.csv")
     assert route("STL_SGPX2_20261215.csv", ["#HDR,STL_SGPX2_20261215.csv,SGPX2,2026-12-15"]) == ("op.settlement", "SGPX2")
     assert route("USG_x.csv", []) is None
+
+
+def test_counts_progress_for_metrics(tmp_path):
+    """進み具合の数字: 渡した行とファイルを流れごとに数え、拾われていないファイルの数を出す。"""
+    from prometheus_client import REGISTRY
+
+    def value(name, **labels):
+        return REGISTRY.get_sample_value(name, labels) or 0.0
+
+    inbox, rejected = tmp_path / "in", tmp_path / "rejected"
+    put(inbox, "usage/g/USG_g_20261215_000001.csv", usage("USG_g_20261215_000001.csv", 1), T)
+    put(inbox, "usage/g/USG_g_20261215_000002.csv", usage("USG_g_20261215_000002.csv", 1), T + 1)
+    put(inbox, "junk.txt", ["?"], T + 2)
+    lines, files = value("racopilot_collector_lines_total", topic="op.usage.csv"), value("racopilot_collector_files_total", topic="op.usage.csv")
+    rej = value("racopilot_collector_rejected_files_total")
+    collect_once(inbox, rejected, FakeOut(fail_on="000002"))   # 2つ目で送れず止まる
+    assert value("racopilot_collector_lines_total", topic="op.usage.csv") - lines == 3
+    assert value("racopilot_collector_files_total", topic="op.usage.csv") - files == 1
+    assert value("racopilot_collector_inbox_files") == 2       # 送れなかったものと、その後ろ
+    collect_once(inbox, rejected, FakeOut())
+    assert value("racopilot_collector_rejected_files_total") - rej == 1
+    assert value("racopilot_collector_inbox_files") == 0

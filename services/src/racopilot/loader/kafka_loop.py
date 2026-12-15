@@ -26,10 +26,16 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from prometheus_client import Counter, Histogram
+
 from ..analytics import AnalyticsStore
 from .core import TOPICS, BatchResult, Message, apply_batch
 
 log = logging.getLogger(__name__)
+# incident-builder(「まとめる」)の進み具合の数字(racopilot.metrics が出す)
+BUILDS = Counter("racopilot_incident_builder_runs", "「まとめる」を呼んだ回数", ["outcome"])
+BUILD_SECONDS = Histogram("racopilot_incident_builder_seconds", "「まとめる」の1回にかかった時間",
+                          buckets=(0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600))
 Hook = Callable[..., object]
 
 
@@ -76,11 +82,14 @@ class Detection:
                 self.on_alarms(self.store, self.pg_dsn)
             except Exception as exc:  # noqa: BLE001
                 self.failures += 1
+                BUILDS.labels("failed").inc()
                 log.error("bundling failed: %s at %s", type(exc).__name__, _where(exc))
                 _count_run(self.pg_dsn, ok=False)
             else:
+                BUILDS.labels("ok").inc()
                 _count_run(self.pg_dsn, ok=True)
         self.last_seconds = time.perf_counter() - started
+        BUILD_SECONDS.observe(self.last_seconds)
         self.runs += 1
 
 
@@ -186,8 +195,10 @@ def run(bootstrap: str, store: AnalyticsStore, pg_dsn: str, *, group_id: str = "
 def main() -> None:
     from ..analytics import open_store
     from ..config import Settings
+    from ..metrics import serve
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    serve()
     settings = Settings.from_env()
     store = open_store(settings.analytics_url)
     store.ensure_schema()

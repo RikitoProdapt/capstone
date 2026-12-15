@@ -30,7 +30,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(kafka_topic_partition_current_offset{topic=~\"op\\\\..*\"}[1m]))",
+          "expr": "sum(rate(kafka_topic_partition_current_offset{topic=~\"op\\\\..*\"}[30s]))",
           "legendFormat": "",
           "datasource": {
             "type": "prometheus",
@@ -77,7 +77,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(kafka_topic_partition_current_offset{topic=~\"ra\\\\.(usage|recharge|log|settlement)\"}[1m]))",
+          "expr": "sum(rate(flink_taskmanager_job_task_operator_numRecordsIn{component=\"parse-and-mask\", operator_name=~\".*Writer\"}[30s]))",
           "legendFormat": "",
           "datasource": {
             "type": "prometheus",
@@ -124,7 +124,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(kafka_consumergroup_current_offset{consumergroup=\"racopilot-loader\"}[1m]))",
+          "expr": "sum(rate(racopilot_loader_records_total{outcome=\"ok\"}[30s]))",
           "legendFormat": "",
           "datasource": {
             "type": "prometheus",
@@ -171,7 +171,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(kafka_consumergroup_lag{consumergroup=~\"ra-intake|ra-checks|racopilot-loader\"})",
+          "expr": "sum(sum by (component) (label_replace(max by (flink_topic, partition) (kafka_topic_partition_current_offset), \"topic\", \"$1\", \"flink_topic\", \"(.*)\") - on (topic, partition) group_right max by (topic, partition, component) (flink_taskmanager_job_task_operator_KafkaSourceReader_topic_partition_currentOffset >= 0))) + sum(label_replace(sum(kafka_consumergroup_lag{consumergroup=\"racopilot-loader\"}), \"component\", \"store-loader\", \"\", \"\"))",
           "legendFormat": "",
           "datasource": {
             "type": "prometheus",
@@ -204,7 +204,7 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Throughput by component (records/s)",
+      "title": "Throughput by component (records/s read)",
       "gridPos": {
         "x": 0,
         "y": 4,
@@ -218,8 +218,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "label_replace(sum(rate(kafka_topic_partition_current_offset{topic=~\"op\\\\.usage\\\\.csv|op\\\\.usage\\\\.fw|op\\\\.settlement\"}[1m])), \"component\", \"file-collector\", \"\", \"\")",
-          "legendFormat": "{{component}}",
+          "expr": "sum(rate(kafka_topic_partition_current_offset{topic=~\"op\\\\..*\"}[30s]))",
+          "legendFormat": "arriving (op.*)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -227,8 +227,35 @@
         },
         {
           "refId": "B",
-          "expr": "label_replace(label_replace(label_replace(sum by (consumergroup) (rate(kafka_consumergroup_current_offset{consumergroup=~\"ra-intake|ra-checks|racopilot-loader\"}[1m])), \"component\", \"parse-and-mask\", \"consumergroup\", \"ra-intake\"), \"component\", \"revenue-assurance-checks\", \"consumergroup\", \"ra-checks\"), \"component\", \"store-loader\", \"consumergroup\", \"racopilot-loader\")",
-          "legendFormat": "{{component}}",
+          "expr": "sum(rate(racopilot_collector_lines_total[30s]))",
+          "legendFormat": "file-collector",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(flink_taskmanager_job_task_operator_numRecordsOut{component=\"parse-and-mask\", operator_name=~\"Source:.*\"}[30s]))",
+          "legendFormat": "parse-and-mask",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rate(flink_taskmanager_job_task_operator_numRecordsOut{component=\"revenue-assurance-checks\", operator_name=~\"Source:.*\"}[30s]))",
+          "legendFormat": "revenue-assurance-checks",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "E",
+          "expr": "sum(rate(racopilot_loader_records_total{outcome=\"ok\"}[30s]))",
+          "legendFormat": "store-loader",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -270,7 +297,7 @@
       "gridPos": {
         "x": 0,
         "y": 13,
-        "w": 24,
+        "w": 16,
         "h": 8
       },
       "datasource": {
@@ -280,7 +307,16 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "label_replace(label_replace(label_replace(sum by (consumergroup) (kafka_consumergroup_lag{consumergroup=~\"ra-intake|ra-checks|racopilot-loader\"}), \"component\", \"parse-and-mask\", \"consumergroup\", \"ra-intake\"), \"component\", \"revenue-assurance-checks\", \"consumergroup\", \"ra-checks\"), \"component\", \"store-loader\", \"consumergroup\", \"racopilot-loader\")",
+          "expr": "sum by (component) (label_replace(max by (flink_topic, partition) (kafka_topic_partition_current_offset), \"topic\", \"$1\", \"flink_topic\", \"(.*)\") - on (topic, partition) group_right max by (topic, partition, component) (flink_taskmanager_job_task_operator_KafkaSourceReader_topic_partition_currentOffset >= 0))",
+          "legendFormat": "{{component}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "label_replace(sum(kafka_consumergroup_lag{consumergroup=\"racopilot-loader\"}), \"component\", \"store-loader\", \"\", \"\")",
           "legendFormat": "{{component}}",
           "datasource": {
             "type": "prometheus",
@@ -319,12 +355,12 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "Flink stages (records/s)",
+      "title": "file-collector: files waiting in the inbox",
       "gridPos": {
-        "x": 0,
-        "y": 21,
-        "w": 24,
-        "h": 9
+        "x": 16,
+        "y": 13,
+        "w": 8,
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -333,8 +369,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (component, task_name) (flink_taskmanager_job_task_numRecordsInPerSecond) > 0 or sum by (component, task_name) (flink_taskmanager_job_task_numRecordsOutPerSecond)",
-          "legendFormat": "{{component}} · {{task_name}}",
+          "expr": "sum(racopilot_collector_inbox_files)",
+          "legendFormat": "files",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -372,10 +408,399 @@
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Flink stages busy (% of time, busiest subtask)",
+      "title": "parse-and-mask by operator (records/s)",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (operator_name) (rate(flink_taskmanager_job_task_operator_numRecordsIn{component=\"parse-and-mask\", operator_name!~\"Source:.*|.*Committer\"}[30s])) or sum by (operator_name) (rate(flink_taskmanager_job_task_operator_numRecordsOut{component=\"parse-and-mask\", operator_name=~\"Source:.*\"}[30s]))",
+          "legendFormat": "{{operator_name}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "revenue-assurance-checks by operator (records/s)",
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (operator_name) (rate(flink_taskmanager_job_task_operator_numRecordsIn{component=\"revenue-assurance-checks\", operator_name!~\"Source:.*|.*Committer\"}[30s])) or sum by (operator_name) (rate(flink_taskmanager_job_task_operator_numRecordsOut{component=\"revenue-assurance-checks\", operator_name=~\"Source:.*\"}[30s]))",
+          "legendFormat": "{{operator_name}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "file-collector by queue (lines/s)",
       "gridPos": {
         "x": 0,
         "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (topic) (rate(racopilot_collector_lines_total[30s]))",
+          "legendFormat": "{{topic}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "store-loader by stream (records/s)",
+      "gridPos": {
+        "x": 8,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (topic) (rate(racopilot_loader_records_total{outcome=\"ok\"}[30s]))",
+          "legendFormat": "{{topic}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (topic) (rate(racopilot_loader_records_total{outcome=\"unreadable\"}[30s])) > 0",
+          "legendFormat": "{{topic}} unreadable",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "store-loader write time per batch (p95)",
+      "gridPos": {
+        "x": 16,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, store) (rate(racopilot_loader_write_seconds_bucket[1m])))",
+          "legendFormat": "{{store}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "incident-builder runs (per minute) and duration",
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "60 * sum by (outcome) (rate(racopilot_incident_builder_runs_total[1m]))",
+          "legendFormat": "runs {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "rate(racopilot_incident_builder_seconds_sum[5m]) / rate(racopilot_incident_builder_seconds_count[5m])",
+          "legendFormat": "seconds per run",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Alarms changed in the case-db (per minute)",
+      "gridPos": {
+        "x": 12,
+        "y": 38,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "60 * sum(rate(racopilot_loader_alarms_changed_total[30s]))",
+          "legendFormat": "alarms",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Flink stages busy (% of time, busiest subtask)",
+      "gridPos": {
+        "x": 0,
+        "y": 45,
         "w": 12,
         "h": 8
       },
@@ -423,12 +848,12 @@
       }
     },
     {
-      "id": 9,
+      "id": 16,
       "type": "timeseries",
       "title": "Flink stages back-pressured (% of time, worst subtask)",
       "gridPos": {
         "x": 12,
-        "y": 30,
+        "y": 45,
         "w": 12,
         "h": 8
       },
@@ -476,12 +901,12 @@
       }
     },
     {
-      "id": 10,
+      "id": 17,
       "type": "timeseries",
       "title": "Checkpoint duration",
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 53,
         "w": 12,
         "h": 7
       },
@@ -529,12 +954,12 @@
       }
     },
     {
-      "id": 11,
+      "id": 18,
       "type": "timeseries",
       "title": "Checkpoint size",
       "gridPos": {
         "x": 12,
-        "y": 38,
+        "y": 53,
         "w": 12,
         "h": 7
       },
@@ -582,12 +1007,12 @@
       }
     },
     {
-      "id": 12,
+      "id": 19,
       "type": "timeseries",
       "title": "CPU by container (cores)",
       "gridPos": {
         "x": 0,
-        "y": 45,
+        "y": 60,
         "w": 12,
         "h": 9
       },
@@ -635,12 +1060,12 @@
       }
     },
     {
-      "id": 13,
+      "id": 20,
       "type": "timeseries",
       "title": "Memory by container",
       "gridPos": {
         "x": 12,
-        "y": 45,
+        "y": 60,
         "w": 12,
         "h": 9
       },
@@ -688,12 +1113,12 @@
       }
     },
     {
-      "id": 14,
+      "id": 21,
       "type": "timeseries",
       "title": "Arriving from the operator by queue (records/s)",
       "gridPos": {
         "x": 0,
-        "y": 54,
+        "y": 69,
         "w": 12,
         "h": 8
       },
@@ -704,7 +1129,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (topic) (rate(kafka_topic_partition_current_offset{topic=~\"op\\\\..*\"}[1m]))",
+          "expr": "sum by (topic) (rate(kafka_topic_partition_current_offset{topic=~\"op\\\\..*\"}[30s]))",
           "legendFormat": "{{topic}}",
           "datasource": {
             "type": "prometheus",
@@ -741,12 +1166,12 @@
       }
     },
     {
-      "id": 15,
+      "id": 22,
       "type": "timeseries",
       "title": "Masked queues (records/s)",
       "gridPos": {
         "x": 12,
-        "y": 54,
+        "y": 69,
         "w": 12,
         "h": 8
       },
@@ -757,7 +1182,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (topic) (rate(kafka_topic_partition_current_offset{topic=~\"ra\\\\.(usage|recharge|log|settlement|file|reject|rerate|tariff)\"}[1m]))",
+          "expr": "sum by (topic) (rate(kafka_topic_partition_current_offset{topic=~\"ra\\\\.(usage|recharge|log|settlement|file|reject|rerate|tariff)\"}[30s]))",
           "legendFormat": "{{topic}}",
           "datasource": {
             "type": "prometheus",
@@ -794,12 +1219,12 @@
       }
     },
     {
-      "id": 16,
+      "id": 23,
       "type": "timeseries",
       "title": "Findings and alarms (per minute)",
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 77,
         "w": 24,
         "h": 7
       },
@@ -810,7 +1235,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "60 * sum by (topic) (rate(kafka_topic_partition_current_offset{topic=~\"ra\\\\.(finding|alarm)\"}[1m]))",
+          "expr": "60 * sum by (topic) (rate(kafka_topic_partition_current_offset{topic=~\"ra\\\\.(finding|alarm)\"}[30s]))",
           "legendFormat": "{{topic}}",
           "datasource": {
             "type": "prometheus",

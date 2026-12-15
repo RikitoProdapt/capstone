@@ -1,6 +1,7 @@
 # 取り込みの進み具合を数える(読むだけ)。
 # - kafka: 列の末尾の位置と、係(consumer group)が読み終えた位置(kafka-exporter)
-# - flink: 段ごとの毎秒の件数・忙しさ・詰まり、チェックポイントの時間(Flink の Prometheus reporter)
+# - flink: 演算子ごとの件数、段ごとの忙しさ・詰まり、読み残し、チェックポイント(Flink の Prometheus reporter)
+# - services: Python の部品が自分で数えた件数と時間(file-collector、store-loader と incident-builder。racopilot.metrics)
 # - containers: コンテナごとの CPU とメモリ(cAdvisor)
 global:
   scrape_interval: 5s
@@ -8,10 +9,18 @@ global:
 scrape_configs:
   - job_name: kafka
     static_configs: [{ targets: ['kafka-exporter:9308'] }]
+    metric_relabel_configs:   # Flink のラベルの形のトピック名(. を _ に。ra.usage → ra_usage)を flink_topic に付ける。Flink の読み残しを出すのに使う
+      - { source_labels: [topic], regex: '(.+)', target_label: flink_topic }
+      - { source_labels: [flink_topic], regex: '(.*)\.(.*)', target_label: flink_topic, replacement: '${1}_${2}' }
+      - { source_labels: [flink_topic], regex: '(.*)\.(.*)', target_label: flink_topic, replacement: '${1}_${2}' }   # 名前の . は 2 つまで(op.usage.csv)
   - job_name: flink
     static_configs:
       - { targets: ['intake-jobmanager:9249', 'intake-taskmanager:9249'], labels: { component: parse-and-mask } }
       - { targets: ['checks-jobmanager:9249', 'checks-taskmanager:9249'], labels: { component: revenue-assurance-checks } }
+  - job_name: services
+    static_configs:
+      - { targets: ['collector:9464'], labels: { component: file-collector } }
+      - { targets: ['loader:9464'], labels: { component: store-loader } }
   - job_name: containers
     scrape_interval: 10s
     static_configs: [{ targets: ['cadvisor:8080'] }]

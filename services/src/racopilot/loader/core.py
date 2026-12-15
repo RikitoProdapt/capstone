@@ -13,17 +13,26 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
 import psycopg
+from prometheus_client import Counter, Histogram
 from psycopg.types.json import Jsonb
 
 from ..analytics import AnalyticsStore
 from ..analytics.sql_store import to_utc_naive
 
 log = logging.getLogger(__name__)
+
+# 進み具合の数字(racopilot.metrics が出す)。件数は流れごと、書く時間は書き先ごと
+RECORDS = Counter("racopilot_loader_records", "受け取った記録(ok: ストアに入れた。同じ記録の再送も数える、unreadable: 読めずに飛ばした)",
+                  ["topic", "outcome"])
+ALARMS_CHANGED = Counter("racopilot_loader_alarms_changed", "業務のストアで実際に変わったアラーム")
+WRITE_SECONDS = Histogram("racopilot_loader_write_seconds", "1つのバッチを書き先に書くのにかかった時間",
+                          ["store"], buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30))
 
 TOPIC_TABLE = {
     "ra.usage": "usage",
@@ -215,10 +224,14 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
         else:
             result.errors[message.topic] = result.errors.get(message.topic, 0) + 1
 
+    started = time.perf_counter()
     for topic, table in TOPIC_TABLE.items():
         if rows[topic]:
             result.inserted[table] = store.insert(table, rows[topic])
+    if result.inserted:
+        WRITE_SECONDS.labels("analytics-store").observe(time.perf_counter() - started)
 
+    started = time.perf_counter()
     with psycopg.connect(pg_dsn) as conn, conn.cursor() as cur:
         if alarms:      # 1件ずつ往復しない。まとめて送り、実際に変わった行の ID だけ受け取る
             # ID の順に書く(loader を複数動かしても、行のロックを取る順が同じになり、デッドロックしない)
@@ -247,6 +260,12 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
                 "errors = pipeline_progress.errors + EXCLUDED.errors, updated_at = now(), "
                 "last_error_at = COALESCE(EXCLUDED.last_error_at, pipeline_progress.last_error_at)",
                 {"c": f"loader:{topic}", "e": event_time, "a": arrived_at, "n": new, "x": result.errors.get(topic, 0)})
+    WRITE_SECONDS.labels("case-db").observe(time.perf_counter() - started)
+    for topic, received in result.received.items():
+        bad = result.errors.get(topic, 0)
+        RECORDS.labels(topic, "ok").inc(received - bad)
+        RECORDS.labels(topic, "unreadable").inc(bad)
+    ALARMS_CHANGED.inc(len(result.alarm_ids))
     for topic, count in result.errors.items():
         log.warning("loader: %d unreadable records skipped on %s", count, topic)
     return result

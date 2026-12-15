@@ -31,8 +31,8 @@
 | | `analyst-console` | 分析担当が見る画面 | `console`(入り口は `caddy`) |
 | Observability(進み具合を見る。数字だけで、記録の中身は読まない) | `queue-metrics-exporter` | Kafka の列の末尾の位置と、係(ra-intake、ra-checks、racopilot-loader)が読み終えた位置を数字にする | `kafka-exporter` |
 | | `container-metrics` | コンテナごとの CPU とメモリを数字にする | `cadvisor` |
-| | `metrics-store` | 上の2つと、Flink の4つの部品(Prometheus reporter、ポート 9249)の数字を 5 秒ごとに取って 14 日残す。`parse-and-mask` を読むために clear のネットワークにも入る | `prometheus` |
-| | `progress-dashboard` | 取り込みの進み具合の画面(流入、段ごとの件数・詰まり、lag、チェックポイント、CPU・メモリ)。入り口は `caddy` の `/grafana/`、自前のログイン | `grafana`(ダッシュボードは `deploy/observe/dashboard.py` から作る) |
+| | `metrics-store` | 上の2つと、部品が自分で数えた数字(Flink の4つは Prometheus reporter のポート 9249 で演算子ごとの件数、`file-collector` と `store-loader`・`incident-builder` はポート 9464 で件数と時間)を 5 秒ごとに取って 14 日残す。clear のネットワークの部品を読むために clear にも入る | `prometheus` |
+| | `progress-dashboard` | 取り込みの進み具合の画面(部品ごと・演算子ごとの毎秒の件数、読み残し、書く時間、段ごとの詰まり、チェックポイント、CPU・メモリ)。入り口は `caddy` の `/grafana/`、自前のログイン | `grafana`(ダッシュボードは `deploy/observe/dashboard.py` から作る) |
 
 ## 図
 
@@ -108,7 +108,9 @@ flowchart LR
   kafka -. offsets .-> kexp
   kexp --> prom
   cadv --> prom
-  mask -. Flink metrics .-> prom
-  checks -. Flink metrics .-> prom
+  collector -. counts .-> prom
+  mask -. counts per operator .-> prom
+  checks -. counts per operator .-> prom
+  loader -. counts, write time .-> prom
   prom --> graf
 ```

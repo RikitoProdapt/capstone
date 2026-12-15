@@ -187,3 +187,21 @@ def test_detector_runs_and_failures_show_in_the_ops_metrics(analytics, pg_dsn):
     with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
         loader = next(c for c in metrics.collect(conn)["pipeline"] if c["component"] == "loader:ra.usage")
     assert loader["errors"] == 1 and loader["failing"] is True
+
+
+def test_counts_progress_for_metrics(analytics, pg_dsn):
+    """進み具合の数字: 流れごとの件数(入れた/読めなかった)と、書き先ごとの書く時間。"""
+    from prometheus_client import REGISTRY
+
+    def value(name, **labels):
+        return REGISTRY.get_sample_value(name, labels) or 0.0
+
+    names = [("racopilot_loader_records_total", {"topic": "ra.usage", "outcome": "ok"}),
+             ("racopilot_loader_records_total", {"topic": "ra.usage", "outcome": "unreadable"}),
+             ("racopilot_loader_alarms_changed_total", {}),
+             ("racopilot_loader_write_seconds_count", {"store": "analytics-store"}),
+             ("racopilot_loader_write_seconds_count", {"store": "case-db"})]
+    before = [value(n, **labels) for n, labels in names]
+    apply_batch(batch(), analytics, pg_dsn)
+    assert [value(n, **labels) - b for (n, labels), b in zip(names, before)] == [11, 2, 1, 1, 1]   # 同じ記録の再送(1件)も数える
+    assert value("racopilot_loader_records_total", topic="ra.reject", outcome="ok") == 0   # 対象外の流れは数えない
