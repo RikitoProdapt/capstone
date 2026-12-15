@@ -15,11 +15,12 @@ export function Loading({ label = 'Loading' }: { label?: string }) {
   );
 }
 
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+export function ErrorState({ error, onRetry, hint }: { error: unknown; onRetry?: () => void; hint?: string }) {
   const forbidden = error instanceof ApiError && error.kind === 'forbidden';
   return (
-    <div className="state" role="alert">
+    <div className={`state failed${forbidden ? ' denied' : ''}`} role="alert">
       <p className="state-title">{messageFor(error)}</p>
+      {forbidden && hint && <p>{hint}</p>}
       {!forbidden && onRetry && (
         <button type="button" className="btn" onClick={onRetry}>
           Retry
@@ -39,16 +40,19 @@ export function Async<T>({
   state,
   empty,
   isEmpty,
+  errorHint,
   children,
 }: {
   state: AsyncState<T>;
   empty?: ReactNode;
+  /** 拒否されたときに添える事実(例: 担当外の circle)。 */
+  errorHint?: string;
   isEmpty?: (d: T) => boolean;
   children: (d: T) => ReactNode;
 }) {
   if (state.data === undefined) {
     if (state.loading) return <Loading />;
-    return <ErrorState error={state.error} onRetry={state.reload} />;
+    return <ErrorState error={state.error} onRetry={state.reload} hint={errorHint} />;
   }
   return (
     <>

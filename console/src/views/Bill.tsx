@@ -106,10 +106,14 @@ function BillBody({ token }: { token: string }) {
     [token, full, from, to],
   );
   const lines = useMemo(() => (state.data ? timeline(state.data) : []), [state.data]);
+  // 検査が指した記録(例: 二重課金の2件目)
+  const flagged = useMemo(() => new Set((state.data?.findings ?? []).map((f) => f.ref_id)), [state.data]);
   const [crediting, setCrediting] = useState(false);
+  // 担当外の circle は、サーバーが拒否して監査に残す。画面は、なぜかを添える
+  const otherCircle = me.circle && !token.includes(me.circle) ? `Outside your circle (${me.circle})` : undefined;
 
   return (
-    <Async state={state}>
+    <Async state={state} errorHint={otherCircle}>
       {(b) => {
         const canCredit = !b.recharges_only && hasRole(me, 'care_agent', 'ra_analyst', 'fraud_investigator');
         return (
@@ -160,7 +164,10 @@ function BillBody({ token }: { token: string }) {
                   </div>
                   <div>
                     <dt>Overcharge</dt>
-                    <dd className="num">{b.totals.overcharged ? <span className="over">{formatAmount(b.totals.overcharged)}</span> : <span className="faint">—</span>}</dd>
+                    <dd className="num">
+                      {b.totals.overcharged ? <span className="over">{formatAmount(b.totals.overcharged)}</span> : <span className="faint">—</span>}
+                      {b.totals.overcharged > 0 && refunded(b) >= b.totals.overcharged && <span className="tag ok">Refunded</span>}
+                    </dd>
                   </div>
                   <div>
                     <dt>Undercharge</dt>
@@ -225,7 +232,10 @@ function BillBody({ token }: { token: string }) {
                     {lines.map((l) => (
                       <tr key={l.kind + l.id} className={`k-${l.kind}`}>
                         <td className="num">{formatTime(l.t)}</td>
-                        <td>{l.kind === 'finding' ? <span className="tag attn">{KIND_LABEL[l.kind]}</span> : KIND_LABEL[l.kind]}</td>
+                        <td>
+                          {l.kind === 'finding' ? <span className="tag attn">{KIND_LABEL[l.kind]}</span> : KIND_LABEL[l.kind]}
+                          {l.kind === 'usage' && flagged.has(l.id) && <span className="tag warn">Flagged</span>}
+                        </td>
                         <td>
                           {l.main}
                           <div className="dim small">{l.sub}</div>
@@ -277,8 +287,9 @@ function Explain({ token }: { token: string }) {
           Customer's complaint
         </label>
         <input id="explain-q" maxLength={500} value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Customer says ₹199 was deducted twice yesterday" />
-        <button type="submit" className="btn primary" disabled={explain.busy}>
-          {explain.busy ? 'Checking records' : 'Explain'}
+        {/* 答えが出たら、次の一手は下書きの確認。Explain は主にしない */}
+        <button type="submit" className={`btn${result ? '' : ' primary'}`} disabled={explain.busy}>
+          {explain.busy ? 'Checking records' : result ? 'Explain again' : 'Explain'}
         </button>
       </form>
       <InlineError error={explain.error} />
@@ -391,7 +402,7 @@ function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
       <h2 id="h-credit">Credit</h2>
       {doneId ? (
         <p role="status">
-          <span className="tag">Proposed</span> <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>Open in approvals</a>{' '}
+          <span className="tag active">Proposed</span> <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>Open in approvals</a>{' '}
           <button type="button" className="btn quiet" onClick={onClose}>
             Close
           </button>
@@ -446,6 +457,11 @@ const PAY_STATE: Record<BillCredit['state'], { text: string; tone: string }> = {
   held: { text: 'Held', tone: ' warn' },
   reversed: { text: 'Reversed', tone: '' },
 };
+
+/** 補償で払い終えた額(一括も単発も)。 */
+function refunded(bill: Bill): number {
+  return (bill.credits ?? []).filter((c) => c.live && c.state === 'done').reduce((t, c) => t + c.amount, 0);
+}
 
 /** 一括の補償で、取りすぎの分を返す(返した)もの。単発で返すと二重になる。 */
 export function coveringBulk(bill: Bill): BillCredit[] {

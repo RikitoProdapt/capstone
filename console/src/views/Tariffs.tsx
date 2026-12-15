@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import type { Incident } from '../api/types';
 import { href, useApi, useAsync, useSession } from '../lib/app';
-import { formatCount, formatTime } from '../lib/format';
+import { formatCount, formatDuration, formatTime } from '../lib/format';
 import { hasRole } from '../lib/logic';
 import { Async, PageHead } from '../components/bits';
 
@@ -28,6 +28,18 @@ export function TariffsView({ query }: { query: URLSearchParams }) {
     }
     return m;
   }, [incidents.data]);
+  // インシデントごとに、最初のアラームの前でいちばん近い料金変更(原因の候補)
+  const closest = useMemo(() => {
+    const best = new Map<string, { key: string; gap: number }>();
+    for (const t of state.data ?? []) {
+      for (const i of byTariff.get(t.tariff_id) ?? []) {
+        const gap = (Date.parse(i.first_alarm_at) - Date.parse(t.changed_at)) / 1000;
+        const cur = best.get(i.incident_id);
+        if (gap >= 0 && (!cur || gap < cur.gap)) best.set(i.incident_id, { key: changeKey(t), gap });
+      }
+    }
+    return new Set([...best.values()].map((b) => b.key));
+  }, [state.data, byTariff]);
 
   return (
     <>
@@ -56,19 +68,25 @@ export function TariffsView({ query }: { query: URLSearchParams }) {
                   <th scope="col">Time (UTC)</th>
                   <th scope="col">Source</th>
                   {seesIncidents && <th scope="col">Active incidents</th>}
+                  {seesIncidents && <th scope="col" className="r">Before first alarm</th>}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((t) => {
                   const related = byTariff.get(t.tariff_id) ?? [];
+                  const match = closest.has(changeKey(t));
+                  const cls = [plan && plan === t.tariff_id ? 'picked' : '', match ? 'match' : ''].filter(Boolean).join(' ');
                   return (
-                    <tr key={t.change_id + t.tariff_id + t.version} className={plan && plan === t.tariff_id ? 'picked' : undefined}>
+                    <tr key={changeKey(t)} className={cls || undefined}>
                       <th scope="row">
                         <span className="mono">{t.tariff_id}</span>
                         {t.tariff_name && <div className="dim small">{t.tariff_name}</div>}
                       </th>
                       <td className="nw">{CHANGE_KIND[t.kind] ?? t.kind}</td>
-                      <td className="mono">{t.version}</td>
+                      <td className="mono">
+                        {t.version}
+                        {match && <span className="tag active">Closest to alarms</span>}
+                      </td>
                       <td className="num">{formatTime(t.changed_at)}</td>
                       <td className="mono dim small">{t.source}</td>
                       {seesIncidents && (
@@ -80,9 +98,23 @@ export function TariffsView({ query }: { query: URLSearchParams }) {
                               {related.map((i) => (
                                 <li key={i.incident_id}>
                                   <a href={href('incidents', i.incident_id)}>{i.title}</a>{' '}
-                                  <span className="dim small num">{formatCount(i.alarm_count)} alarms · from {formatTime(i.first_alarm_at)}</span>
+                                  <span className="dim small num">{formatCount(i.alarm_count)} alarms</span>
                                 </li>
                               ))}
+                            </ul>
+                          )}
+                        </td>
+                      )}
+                      {seesIncidents && (
+                        <td className="r num">
+                          {related.length === 0 ? (
+                            <span className="faint">—</span>
+                          ) : (
+                            <ul className="linked">
+                              {related.map((i) => {
+                                const gap = (Date.parse(i.first_alarm_at) - Date.parse(t.changed_at)) / 1000;
+                                return <li key={i.incident_id}>{gap >= 0 ? formatDuration(gap) : <span className="faint">after</span>}</li>;
+                              })}
                             </ul>
                           )}
                         </td>
@@ -97,4 +129,8 @@ export function TariffsView({ query }: { query: URLSearchParams }) {
       </Async>
     </>
   );
+}
+
+function changeKey(t: { change_id: string; tariff_id: string; version: string }): string {
+  return `${t.change_id}|${t.tariff_id}|${t.version}`;
 }

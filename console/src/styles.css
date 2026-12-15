@@ -298,7 +298,8 @@ main {
 }
 /* いちばん大事なまとまりは、主役の色を薄く混ぜた明るい面にする */
 .block.lead {
-  background: color-mix(in srgb, var(--accent) 14%, var(--md-surface-container-high));
+  /* 灰色の箱に見えないよう、主役の色をはっきり混ぜる */
+  background: color-mix(in srgb, var(--accent) 26%, var(--md-surface-container-high));
 }
 /* 次の一手(.block.next、例: 是正)は主役の色の面にする */
 .block.next {
@@ -453,7 +454,7 @@ main {
   font-family: inherit;
 }
 .chip-k {
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 11.5px;
 }
 .chip-btn {
@@ -1576,7 +1577,7 @@ tr.picked td {
   gap: 10px;
   padding: 12px 14px;
   border-radius: var(--r-m);
-  background: color-mix(in srgb, var(--md-warning) 8%, var(--md-surface-container-highest));
+  background: color-mix(in srgb, var(--ai) 10%, var(--md-surface-container-highest));
 }
 
 /* トレースの滝 */
@@ -1593,7 +1594,13 @@ tr.picked td {
   top: 0;
   bottom: 0;
   border-radius: 5px;
+  background: var(--bar);
+}
+.lane.slowest span {
   background: var(--accent);
+}
+.lane.failed span {
+  background: var(--md-error);
 }
 .waterfall .bar-col {
   width: 40%;
@@ -1663,7 +1670,8 @@ tr.picked td {
   gap: 6px;
 }
 .page-head-right .head-actions {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 /* ---- 請求: この加入者への補償 ---- */
@@ -1692,4 +1700,128 @@ tr.dead > * {
   align-items: center;
   gap: 8px;
   font-weight: 600;
+}
+
+/* ---- 札: 進行中(主役の色)と AI ---- */
+.tag.active {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+  font-weight: 600;
+}
+.tag.ai {
+  background: color-mix(in srgb, var(--ai) 22%, var(--md-surface-container-high));
+  color: var(--ai);
+  font-weight: 600;
+}
+.chips .tag {
+  margin-left: 0;
+}
+
+/* ---- 次の一手の面の中: ラベルと押せない状態も読めるように ---- */
+.block.next :is(label, legend, .check) {
+  color: var(--on-accent-strong-container);
+}
+.block.next .btn.primary {
+  background: var(--on-accent-strong-container);
+  color: var(--accent-strong-container);
+}
+.block.next .btn.quiet {
+  background: transparent;
+  color: var(--on-accent-strong-container);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-accent-strong-container) 40%, transparent);
+}
+.block.next .btn:disabled {
+  background: color-mix(in srgb, var(--on-accent-strong-container) 12%, transparent);
+  color: color-mix(in srgb, var(--on-accent-strong-container) 55%, transparent);
+}
+.block.next input,
+.block.next textarea,
+.block.next select {
+  background: var(--md-surface-container-lowest);
+}
+
+/* ---- 承認: 自分の番を先に。ほかを待つものは1行に畳む ---- */
+.group-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin: 20px 4px 8px;
+}
+.group-label .num {
+  color: var(--text-3);
+  margin-left: 6px;
+}
+.proposal.alert {
+  box-shadow: inset 4px 0 0 var(--md-error);
+}
+.proposal.compact {
+  gap: 6px;
+  padding: 16px 28px;
+}
+.proposal.compact .proposal-head h2 {
+  font-size: 16px;
+}
+.compact-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 0;
+}
+.compact-line .tag {
+  margin-left: 0;
+}
+
+/* 運用: 前に落ちたが今は動いている(面は塗らない) */
+.tile.t-note .tile-state {
+  color: var(--md-warning);
+}
+
+/* 読めなかった・拒否された: 地に置かず、エラーの面に入れる */
+.state.failed {
+  padding: 20px 24px;
+  border-radius: var(--r-xl);
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+.state.failed .dim {
+  color: color-mix(in srgb, var(--md-on-error-container) 75%, transparent);
+}
+
+/* 料金変更: アラームにいちばん近い変更(原因の候補)を主役の色の面にする */
+tr.match > * {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* 程度側: 過去の範囲の外にある行の棒は注意の色 */
+.bar.out span {
+  background: var(--md-warning);
+}
+.bar.neg.out span {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--md-warning);
+}
+/* 苦情: 前の期間より大きく多い日 */
+.days span.high {
+  background: var(--md-warning);
+}
+/* 検索の結果の種類(内容の種類なので、主役の色の濃淡と AI 以外の無彩色で分ける) */
+.tag.kind-incident {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+}
+.tag.kind-fraud_note {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+/* Copilot の単独画面にも AI の面(会話の部分だけ) */
+.copilot-page .copilot:not(.compact) {
+  margin-top: 12px;
+  background: color-mix(in srgb, var(--ai) 10%, var(--md-surface-container-high));
+  border-radius: var(--r-xl);
+  padding: 24px 28px;
+}
+
+.aging {
+  color: var(--md-warning);
 }

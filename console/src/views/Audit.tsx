@@ -91,7 +91,7 @@ function AuditTable({ rows }: { rows: AuditEvent[] }) {
             <td className="num">{formatTime(a.at)}</td>
             <td className="mono">{a.actor}</td>
             <td>{eventLabel(a.event)}</td>
-            <td>{a.outcome === 'allowed' ? <span className="dim">{OUTCOME[a.outcome]}</span> : <strong className="bad">{OUTCOME[a.outcome] ?? a.outcome}</strong>}</td>
+            <td>{a.outcome === 'allowed' ? <span className="dim">{OUTCOME[a.outcome]}</span> : <span className="tag attn">{OUTCOME[a.outcome] ?? a.outcome}</span>}</td>
             <td className="mono dim small">
               {a.object_type}
               {a.object_id && ` ${a.object_id}`}

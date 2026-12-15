@@ -155,6 +155,7 @@ describe('承認', () => {
     expect(statusTimeline('executed').map((s) => s.state)).toEqual(['done', 'done', 'current', 'todo']);
     expect(statusTimeline('rejected').map((s) => s.key)).toEqual(['proposed', 'rejected']);
     expect(statusTimeline('reversed').at(-1)).toEqual({ key: 'reversed', state: 'current' });
+    expect(statusTimeline('reconciled').map((s) => s.state)).toEqual(['done', 'done', 'done', 'done']);
   });
   it('役割ごとの画面', () => {
     expect(visibleViews(me('p', 'partner_agent'))).toEqual(['bill', 'copilot']);

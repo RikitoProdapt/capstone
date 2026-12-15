@@ -135,7 +135,10 @@ function TableBlock({ t, bases, rankBy, periods }: { t: DegreeTable; bases: stri
                   </td>
                 ))}
                 <td className="bar-col">
-                  <span className={`bar ${(z ?? 0) < 0 || (r.now ?? 0) < (r.bases[rankBy]?.median ?? 0) ? 'neg' : 'pos'}`} aria-hidden="true">
+                  <span
+                    className={`bar ${(z ?? 0) < 0 || (r.now ?? 0) < (r.bases[rankBy]?.median ?? 0) ? 'neg' : 'pos'}${outsidePast(r.now, r.bases[rankBy]) ? ' out' : ''}`}
+                    aria-hidden="true"
+                  >
                     <span style={{ width: `${widthPct}%` }} />
                   </span>
                 </td>

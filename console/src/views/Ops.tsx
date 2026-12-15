@@ -12,13 +12,14 @@ const ms = (v: number | null) => (v === null ? '—' : `${formatCount(Math.round
 /** 最後に進んでからこれより長いと「止まっている」。 */
 const STALL_SECONDS = 600;
 
-type Health = { label: string; tone: 'ok' | 'warn' | 'attn' };
+// note: 今は動いているが、前に落ちた(面は塗らず、文字だけ注意の色)
+type Health = { label: string; tone: 'ok' | 'note' | 'warn' | 'attn' };
 
 /** 部品の状態。いま落ちている(failing)が最優先。累計のエラーは直った後も残るので、それだけでは落ちていると言わない。 */
 function componentHealth(c: OpsMetrics['pipeline'][number]): Health {
   if (c.failing) return { label: 'Failing', tone: 'attn' };
   if ((c.idle_seconds ?? 0) > STALL_SECONDS) return { label: 'Stalled', tone: 'warn' };
-  if (c.errors > 0) return { label: 'Recovered', tone: 'warn' };
+  if (c.errors > 0) return { label: 'Recovered', tone: 'note' };
   return { label: 'Healthy', tone: 'ok' };
 }
 
@@ -118,13 +119,13 @@ function Body({ m }: { m: OpsMetrics }) {
                   <tr key={c.component}>
                     <th scope="row">{COMPONENT[c.component] ?? c.component}</th>
                     <td>
-                      <span className={`tag ${h.tone}`}>{h.label}</span>
+                      <span className={`tag ${h.tone === 'note' ? 'warn' : h.tone}`}>{h.label}</span>
                     </td>
                     <td className="r num">{formatDuration(c.lag_seconds)}</td>
                     <td className="r num">{formatDuration(c.idle_seconds)}</td>
                     <td className="r num">{formatCount(c.records)}</td>
                     <td className={`r num${c.errors > 0 ? ' bad' : ''}`}>{formatCount(c.errors)}</td>
-                    <td className={`r num${(c.error_rate ?? 0) > 0 ? ' bad' : ''}`}>{formatShare(c.error_rate)}</td>
+                    <td className={`r num${shown(c.error_rate) ? ' bad' : ''}`}>{formatShare(c.error_rate)}</td>
                     <td className="r num">{formatTime(c.last_event_time)}</td>
                   </tr>
                 );
@@ -144,7 +145,7 @@ function Body({ m }: { m: OpsMetrics }) {
             </div>
             <div>
               <dt>5xx rate</dt>
-              <dd className={`num${(m.api.error_rate ?? 0) > 0 ? ' bad' : ''}`}>{formatShare(m.api.error_rate)}</dd>
+              <dd className={`num${shown(m.api.error_rate) ? ' bad' : ''}`}>{formatShare(m.api.error_rate)}</dd>
             </div>
             <div>
               <dt>Denied</dt>
@@ -172,7 +173,7 @@ function Body({ m }: { m: OpsMetrics }) {
             </div>
             <div>
               <dt>Error rate</dt>
-              <dd className={`num${(llm.error_rate ?? 0) > 0 ? ' bad' : ''}`}>{formatShare(llm.error_rate)}</dd>
+              <dd className={`num${shown(llm.error_rate) ? ' bad' : ''}`}>{formatShare(llm.error_rate)}</dd>
             </div>
             <div>
               <dt>Tokens in / out</dt>
@@ -215,6 +216,8 @@ function Complaints({ c }: { c: NonNullable<OpsMetrics['complaints']> }) {
   const change = c.previous_total ? (c.total - c.previous_total) / c.previous_total : c.total ? 1 : 0;
   const rising = change >= 0.5 && c.total - c.previous_total >= 5;
   const max = Math.max(1, ...c.by_day.map((d) => d.count));
+  // 前の期間の1日あたりより大きく多い日を、注意の色にする
+  const dayMean = c.previous_total / Math.max(1, c.days);
   const rows = <T extends { count: number; previous: number }>(xs: T[]) => [...xs].sort((a, b) => b.count - b.previous - (a.count - a.previous)).slice(0, 5);
   return (
     <section className="block" aria-labelledby="h-cmp">
@@ -237,7 +240,7 @@ function Complaints({ c }: { c: NonNullable<OpsMetrics['complaints']> }) {
           </dl>
           <div className="days" aria-label="Complaints per day">
             {c.by_day.map((d) => (
-              <span key={d.day} title={`${d.day}: ${d.count}`} style={{ height: `${(d.count / max) * 100}%` }} />
+              <span key={d.day} title={`${d.day}: ${d.count}`} className={d.count > dayMean * 1.5 ? 'high' : undefined} style={{ height: `${(d.count / max) * 100}%` }} />
             ))}
           </div>
         </div>
@@ -266,9 +269,11 @@ function ChangeTable({ title, rows }: { title: string; rows: { key: string; labe
                   {r.href ? <a href={r.href}>{r.label}</a> : r.label}
                 </th>
                 <td className="r num">{formatCount(r.count)}</td>
-                <td className={`r num small ${r.count > r.previous ? 'bad' : 'dim'}`}>
-                  {r.count >= r.previous ? '+' : '−'}
-                  {formatCount(Math.abs(r.count - r.previous))}
+                <td className="r num small">
+                  <span className={r.count > r.previous ? 'tag warn' : 'dim'}>
+                    {r.count >= r.previous ? '+' : '−'}
+                    {formatCount(Math.abs(r.count - r.previous))}
+                  </span>
                 </td>
               </tr>
             ))}
@@ -278,6 +283,9 @@ function ChangeTable({ title, rows }: { title: string; rows: { key: string; labe
     </div>
   );
 }
+
+/** 表示する値(丸めた後)が 0 でないか。色は見える数字に合わせる。 */
+const shown = (rate: number | null) => !!rate && formatShare(rate) !== '0.0%';
 
 function Tile({ name, h, detail }: { name: string; h: Health; detail: string }) {
   return (
