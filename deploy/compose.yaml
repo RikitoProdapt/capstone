@@ -183,6 +183,9 @@ services:
         taskmanager.numberOfTaskSlots: 4
         taskmanager.memory.process.size: 10g
         taskmanager.memory.managed.fraction: 0.7
+        # RocksDB の裏の flush と compaction の手。既定の 2 では compaction に取られ、チェックポイントの同期の段階
+        # (memtable の flush を待つ)が 1 回 2.5〜7.6 秒かかって、検査が止まった(2026-12-15、VM)。
+        state.backend.rocksdb.thread.num: 4
     volumes: [ckpt_checks:/checkpoints]
 
   # ---------- ストア ----------
