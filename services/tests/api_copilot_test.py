@@ -322,6 +322,19 @@ def test_api_guard_finds_identifiers_at_line_and_string_start(text):
     assert guard.scan_obj([{"type": "tool_result", "content": escaped}]), text
 
 
+def test_api_ids_made_from_hashes_never_look_like_numbers():
+    """ハッシュから作る ID(出典の ID、苦情の ID)は英字だけ。16進のままだと、数字だけが並んだときに番号に見え、
+    その出典を書いた答えが止まる(手元の通し試験で、利用の集計の出典 traffic:0811250615 が実際に止めた)。"""
+    import hashlib
+    from racopilot.copilot.guard import OutboundGuard, letter_digest
+    guard = OutboundGuard()
+    unlucky = next(str(i) for i in range(100000) if hashlib.sha256(str(i).encode()).hexdigest()[:10].isdigit())
+    assert guard.scan(f"[cite:traffic:{hashlib.sha256(unlucky.encode()).hexdigest()[:10]}]")   # 16進の形なら止まる
+    for i in range(20000):
+        key = letter_digest(str(i))
+        assert len(key) == 10 and key.isalpha() and not guard.scan(f"[cite:traffic:{key}] F-{letter_digest(str(i), 12)}")
+
+
 def test_api_guard_does_not_flag_tokens_ids_and_amounts():
     from racopilot.copilot.guard import OutboundGuard
     guard = OutboundGuard()
