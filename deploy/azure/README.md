@@ -96,13 +96,37 @@ deploy/azure/ui-env.sh stop | start        # 使わない間は止める
 ### 固定のデータ
 
 - 作り方: このセッションのコンテナ(`dev/up.sh` の Docker)で、計測の VM と同じ構成の一式を起こし、
-  `opsim.generate --seed 7` のデータ(加入者 7,043 人、過去 14 日、山で毎秒 50 件)を取り込みの一式に一度だけ通した
-  (`docs/live-operator.md` の「手元で動かす」の 1〜5)。流し終えて止めたあとの DB の volume を、`ui-env.sh snapshot <名前>` で
-  `ui-fixture/fixture/<名前>.tar` に置いた。`ui-fixture/fixture/CURRENT` が、`reset` が使うものを指す。
-- 中には、このデータを読むのに要る鍵(PostgreSQL のパスワード 2 つと、保管庫の鍵)も入る。このデータのためだけに作った鍵で、
-  計測の VM の鍵とは違う。データと同じ所にしか意味が無いので、一緒に置く。
+  `opsim.generate --seed 7` のデータ(加入者 7,043 人、2026-11-30〜12-13、山で毎秒 50 件。利用記録 約 2,900 万件)を
+  取り込みの一式に一度だけ通した(`docs/live-operator.md` の「手元で動かす」の 1〜5)。流し終えて止めたあとの DB の volume を、
+  `ui-env.sh snapshot <名前>` で `ui-fixture/fixture/<名前>.tar`(約 1.6 GB)に置いた。`ui-fixture/fixture/CURRENT` が、
+  `reset` が使うものを指す。中の `MANIFEST.md` に、作ったコミットと開いているインシデントの一覧がある。
+- 中には、このデータを読むのに要る鍵(PostgreSQL のパスワード 2 つと、保管庫の鍵)と、OCS の代役の初期状態も入る。
+  鍵はこのデータのためだけに作ったもので、計測の VM の鍵とは違う。データと同じ所にしか意味が無いので、一緒に置く。
 - 手元の一式で作ったのは、Azure の小さな VM では取り込み(Flink、Kafka)を流せず、計測の VM では計測を汚すため。
-  作り直すのは、データの作りや検知が変わって、画面で見るものが古くなったとき。
+  作るときだけ変えたこと(どれも結果の中身は変えない): Kafka の量の上限を外した(下の 1)、ClickHouse の式の機械語への
+  変換を切り、構文解析の上限を上げた(下の 2)、検査の TaskManager を手元の大きさ(5 GB)にした。
+- 作り直すのは、データの作りや検知が変わって、画面で見るものが古くなったとき。
+
+いまの固定のデータ `seed7-6d8cc86`(仮。下の「仮である理由」)で開いているインシデント(13 件):
+
+| 課題文の場面 | インシデント | アラーム |
+|---|---|---|
+| 料金の誤り | Rating mismatch · rating group roam-data · tariff TRF-023(加入者 416) | 478 |
+| 仲介の欠落 | File sequence gap · element …(装置ごとに 6 件。1 件は MEDIATION_IN_OUT_DIFF・FILE_COUNT_MISMATCH を含む) | 73〜197 |
+| 二重課金 | Duplicate charge +1 · element …(2 件) | 390、551 |
+| 相手先 | Unrated usage · partner AREX1(加入者 5,970)、Settlement mismatch +1 · element … | 4,954、353 |
+| 不正 | 0 円の不正(INVALID_ZERO_RATING 77)は、File sequence gap +1 · element NE_ZTDVBFZ4DVMJ にまとめられた。Balance discontinuity · CIRCLE00(原因の1位 fraud) | 77、1,007 |
+| (雑音) | Unparseable lines · no common scope(PARSE_REJECT。下の 3) | 14,066 |
+
+仮である理由(作っていて見つけたこと。2026-12-15):
+
+1. 検査が出す `ra.finding`・`ra.alarm` は状態が変わるたびに出直すので、14 日分で 2,400 万通ほどになる。loader(一番遅い段)が
+   遅れると、量の上限(1 区画 64 MB)で読む前に消え、loader は先頭から読み直す(検知の結果が欠ける)。
+2. アラームの数が多いと、まとめ(bundling)の問い合わせ(アラームごとの条件を OR でつないだもの)が、ClickHouse の既定の
+   設定では、式の機械語への変換で 30 分以上止まり、それを切ると構文解析の上限(`max_parser_backtracks`)で断られる。
+3. 送り手の SMS の連続送信(8aa8eaa)が、閉じたファイルの作成時刻より後の時刻の記録を作る。取り込みはそれを約 74 万件
+   `EVENT_TIME_IN_FUTURE` で退け、PARSE_REJECT のアラームが 14,066 件できる(2 の原因)。
+3 を直したら、作り直して `snapshot` で置き直す。
 
 ## 入り方
 

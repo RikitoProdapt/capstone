@@ -163,7 +163,9 @@ snapshot() {   # 手元の一式は止まっていること(書きかけの DB �
   done
   # このデータを読むのに要る鍵(このデータのためだけに作った鍵。データと一緒にしか意味が無い)
   cp "$ROOT/.secrets/pg.password" "$ROOT/.secrets/vault-pg.password" "$ROOT/.secrets/vault.key" "$out/fx/secrets/"
-  cp "$ROOT/data/generated/ocs_seed.json" "$out/fx/generated/"   # OCS の代役の初期状態(残高・料金の版)
+  # OCS の代役の初期状態(料金の版と、それが指す加入者の残高の CSV)
+  cp "$ROOT/data/generated/ocs_seed.json" "$ROOT/data/generated/$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["subscribers_file"])' "$ROOT/data/generated/ocs_seed.json")" "$out/fx/generated/"
+  # 中身の一覧(作ったコミット、開いているインシデント)。書いておけば一緒に置く
   [ -f "$ROOT/data/fixture-manifest.md" ] && cp "$ROOT/data/fixture-manifest.md" "$out/fx/MANIFEST.md"
   tar -C "$out/fx" -cf "$out/fixture.tar" .
   put_big "$out/fixture.tar" "fixture/$name.tar"
@@ -193,7 +195,7 @@ for v in $VOLUMES; do
   docker run --rm --entrypoint tar -v "racopilot_\$v:/v" -v "\$T/volumes:/in:ro" postgres:17 -C /v -xzf "/in/\$v.tar.gz"
 done
 install -o vmuser -g vmuser -m 444 "\$T"/secrets/* .secrets/
-install -o vmuser -g vmuser -m 644 "\$T/generated/ocs_seed.json" data/generated/
+install -o vmuser -g vmuser -m 644 "\$T"/generated/* data/generated/
 # 利用者のパスワードは、戻しても変えない(seed は demo-fixed-passwords.json の値を使う)
 if [ -f .secrets/demo-users.json ]; then
   python3 -c 'import json,sys; u=json.load(open(sys.argv[1]))["users"]; json.dump({x["user_id"]: x["password"] for x in u}, open(sys.argv[2],"w"))' \
@@ -203,7 +205,7 @@ fi
 echo "入れ替えた: $name"
 SH
   # 2. いま載っているコミットで起こし直す(DB の形を当て、部品を起こす。deploy.sh と同じ道)
-  local sha; sha=$(on_vm <<<'cat /home/vmuser/capstone-v2/DEPLOYED_COMMIT' | sed -n '2p')
+  local sha; sha=$(on_vm <<<'cat /home/vmuser/capstone-v2/DEPLOYED_COMMIT' | grep -Eo '^[0-9a-f]{40}$')
   deploy "$sha"
   # 3. 利用者(パスワードは前と同じ)
   on_vm <<'SH'
