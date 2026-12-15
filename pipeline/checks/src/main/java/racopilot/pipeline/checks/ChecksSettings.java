@@ -21,7 +21,7 @@ public class ChecksSettings extends JobSettings {
      * これより遅れて届いた記録は、流れの中の検査には反映されない(ADR 0011)。仮の値で、本番の値は事業者の遅延と再送の実態で決める。
      * 状態の大きさはこの長さ × 毎秒の件数で決まる。
      */
-    public long subscriberWindowMinutes = 360;
+    public long subscriberWindowMinutes = 60;      // 1 時間(2026-12-15 に本人が決めた。ADR 0011)
     /**
      * 加入者ごとの状態を、実時間でいつまで残すか。記録が来なくなった加入者の状態を片付けるためだけのもの。
      * 保持期間の2倍以上にする(それより短い値は起動時に断る)。
