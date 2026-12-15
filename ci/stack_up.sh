@@ -58,8 +58,8 @@ while :; do
   if [ "$SECONDS" -ge "$deadline" ]; then say "not settled within ${SETTLE_TIMEOUT}s"; $C ps; exit 1; fi
   sleep 30
 done
-# 部品が落ちていても Kafka は増えなくなる。動いていない部品があれば「落ち着いた」とは言わない(1回流して終わる kafka-topics は除く)
-down=$($C ps -a --format '{{.Service}} {{.State}}' | awk '$1 != "kafka-topics" && $2 != "running" {print $1 "(" $2 ")"}')
+# 部品が落ちていても Kafka は増えなくなる。動いていない部品があれば「落ち着いた」とは言わない(1回流して終わる kafka-topics、migrate、vault-migrate は除く)
+down=$($C ps -a --format '{{.Service}} {{.State}}' | awk '$1 !~ /^(kafka-topics|migrate|vault-migrate)$/ && $2 != "running" {print $1 "(" $2 ")"}')
 if [ -n "$down" ]; then say "services not running: $down"; exit 1; fi
 python3 -c 'import json; print(json.load(open("data/generated/manifest.json"))["counts"])'
 say "settled"

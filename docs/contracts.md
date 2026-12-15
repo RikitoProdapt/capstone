@@ -312,8 +312,9 @@ first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 
 ## 6. ストア
 
-- 業務のストア: `store/postgres/schema.sql`
-- 保管庫: `store/postgres/vault.sql`
+- 業務のストア: `store/postgres/migrations/ra/`(Flyway の版。compose の `migrate` が当てる)
+- 保管庫: `store/postgres/migrations/vault/`(同じく `vault-migrate` が当てる)
+- 形を変えるときは、新しい版のファイル(`V<次の番号>__<説明>.sql`)を足す。既に当たった版は書き換えない。決まりは `store/postgres/README.md`。
 - 分析用のストア: `store/analytics/clickhouse.sql`。表は `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`。列は 5 章の記録と同じ。`record_id` などの ID で重複を除く(同じ記録が2回届いても1件)。程度側のキャッシュ `usage_bucket` もここに置く(5.2)。
 
 ## 7. 役割と権限

@@ -71,13 +71,9 @@ mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/re
 # data/runtime/sftp/authorized_keys があれば、受け口の sftp を起こす。
 UP=(--profile public up -d)   # 外からの入り口(caddy)も起こす
 if [ -e data/runtime/sftp/authorized_keys ]; then UP=(--profile public --profile sender up -d); fi
-# PostgreSQL の形は、ボリュームを最初に作ったときにしか当たらない(initdb)。足した列や表を既存の DB にも当てるため、
-# 部品を起こす前に毎回流す。schema.sql は IF NOT EXISTS で書いてあり、何度流してもデータを消さない(racopilot.db)。
-# (2026-12-15 に、新しい API が無い列 assigned_to を読み、一覧が 500 になった)
-# コンテナの中の 10-schema.sql は、コンテナを作ったときのフォルダ(入れ替える前のリポジトリ)を指すので古い。
-# いまのリポジトリのファイルを標準入力で流す。
-SCHEMA=(exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -')
-if ! { $C --profile jobs build "$@" && $C up -d --wait postgres && $C "${SCHEMA[@]}" < store/postgres/schema.sql && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
+# PostgreSQL の形は、compose の migrate と vault-migrate(Flyway)が、DB を使う部品より先に当てる(store/postgres/README.md)。
+# 版はイメージに焼くので、コンポーネントを選んで載せるときも、migrate と vault-migrate は作り直す(選んだ部品が新しい版を要るとき)。
+if ! { $C --profile jobs build ${1:+"$@" migrate vault-migrate} && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
   tail -40 ~/deploy.log >&2
   exit 1
 fi
