@@ -1,6 +1,6 @@
 # 構成図
 
-全部のコンポーネント(通信会社の代わりを含む)と、データの通り道。数字は手元(4 コア)で測った実測の代表値で、測った日と記録は `docs/scaling.md` にある。図ではコンポーネント名を英語にそろえ、動作は英語と日本語で短く書く。
+全部のコンポーネント(通信会社の代わりを含む)と、データの通り道。数字は実測の代表値(手元の 4 コアか VM で測った値)で、★ はいま最初に詰まる所。測った日と記録は `docs/scaling.md` にある。図ではコンポーネント名を英語にそろえ、動作は英語と日本語で短く書く。
 コンポーネントや通り道を変えたとき、測り直したときは、この図を直す。
 
 ## コンポーネント
@@ -53,8 +53,8 @@ flowchart LR
 
     subgraph masked["Masked zone / 隠した後"]
       mq["masked-queue<br/>Kafka ra.*"]
-      checks["revenue-assurance-checks ★<br/>Detects billing anomalies<br/>課金の異常を検査する<br/>7,000/s per core"]
-      loader["store-loader<br/>Writes results to stores<br/>結果をストアに入れる<br/>not measured / 未測定"]
+      checks["revenue-assurance-checks<br/>Detects billing anomalies<br/>課金の異常を検査する<br/>7,000/s per core"]
+      loader["store-loader ★<br/>Writes results to stores<br/>結果をストアに入れる<br/>3,400/s at 0.6 core"]
       builder["incident-builder<br/>Groups alarms into incidents<br/>アラームをまとめる"]
       ch[("analytics-store<br/>ClickHouse")]
       pg[("case-db<br/>PostgreSQL")]
