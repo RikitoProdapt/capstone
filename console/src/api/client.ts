@@ -12,6 +12,23 @@ export type ApiErrorKind =
   | 'server'
   | 'network';
 
+/** 業務の code ごとの画面の文(サーバーの日本語の文は出さない)。知らない code は種類ごとの文になる。 */
+const CODE_MESSAGES: Record<string, string> = {
+  illegal_transition: 'Not allowed in its current state. Reload.',
+  reversal_in_progress: 'A reversal is already in progress',
+  incident_merged: 'The incident was merged into another. Open the merged incident.',
+  no_affected_subscribers: 'No affected subscribers to credit',
+  too_many_subscribers: 'Too many subscribers for one adjustment',
+  unknown_incident: 'Unknown incident',
+  unknown_subscriber: 'Unknown subscriber',
+  unknown_tariff: 'Unknown tariff',
+  unknown_tariff_version: 'Unknown tariff version',
+  invalid_proposal: 'Check the proposal',
+  idempotency_key_reused: 'Already submitted with different content. Reload.',
+  idempotency_in_progress: 'Already being processed. Wait a moment.',
+  vault_unavailable: 'Unmasking is unavailable right now',
+};
+
 const MESSAGES: Record<ApiErrorKind, string> = {
   unauthorized: 'Session expired. Sign in again.',
   forbidden: 'Not permitted',
@@ -207,7 +224,7 @@ export class ApiClient {
       }
       // 403・404・500 は、対象が在るかどうかや中身を漏らさないために、決まった文だけを出す。
       if (kind === 'forbidden' || kind === 'not_found' || kind === 'server') throw new ApiError(kind, res.status, undefined, traceId, code);
-      throw new ApiError(kind, res.status, info.message, traceId, code);
+      throw new ApiError(kind, res.status, (code && CODE_MESSAGES[code]) ?? info.message, traceId, code);
     }
 
     if (body && typeof body === 'object' && 'degraded' in body) {

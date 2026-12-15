@@ -1522,3 +1522,23 @@ details.fold[open] > summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---- 承認: 1件の中の小さなまとまり(対象の一覧、取り消し、やり直し) ---- */
+.sub-block,
+.decide-wrap {
+  border-top: 1px solid var(--md-outline-variant);
+  padding-top: 14px;
+}
+.sub-block h3,
+.decide-wrap h3 {
+  margin-top: 0;
+}
+.scroll-box {
+  max-height: 320px;
+  overflow: auto;
+}
+.btn.small-btn {
+  font-size: 13px;
+  padding: 2px 10px;
+  vertical-align: 2px;
+}

@@ -315,7 +315,7 @@ export interface UnmaskResult {
 }
 
 export type AdjustmentKind = 'credit' | 'tariff_rollback' | 'settlement_hold';
-export type AdjustmentStatus = 'proposed' | 'approved' | 'rejected' | 'executed' | 'reconciled' | 'reversed';
+export type AdjustmentStatus = 'proposed' | 'approved' | 'rejected' | 'executed' | 'reconciled' | 'reversed' | 'failed';
 
 export interface Approval {
   approver: string;
@@ -350,6 +350,30 @@ export interface Adjustment {
   missing_approvals: string[];
   item_states: { pending: number; done: number; failed: number; reversed: number };
   reversal_requested: boolean;
+  /** 取り消しの依頼。依頼だけでは何も動かない。依頼者とは別の承認者の承認がそろうと executor が戻す。 */
+  reversal: Reversal | null;
+  /** 実行が止まり、人の確認(やり直しか取り消し)を待っている。 */
+  needs_attention: boolean;
+  /** status=failed のときの理由(操作と HTTP の状態だけ)。 */
+  failure: Record<string, unknown> | null;
+  /** GET /adjustments/{id}?items=N のときだけ。対象の加入者。 */
+  items?: AdjustmentItem[];
+}
+
+export interface Reversal {
+  state: 'requested' | 'approved';
+  requested_by: string;
+  reason: string;
+  approvals: Approval[];
+  required_approvals: string[];
+  missing_approvals: string[];
+}
+
+export interface AdjustmentItem {
+  sub_token: string;
+  amount: number;
+  batch_no: number;
+  state: 'pending' | 'done' | 'failed' | 'reversed';
 }
 
 export interface EvidenceIn {

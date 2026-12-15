@@ -31,6 +31,7 @@ import type {
   SearchResponse,
   TariffChange,
   UnmaskResult,
+  Reversal,
 } from './types';
 import { requiredApprovals } from '../lib/logic';
 
@@ -161,6 +162,21 @@ export function normalizeCitation(v: unknown): Citation {
   };
 }
 
+function normalizeReversal(v: unknown): Reversal {
+  const o = obj(v);
+  return {
+    state: o.state === 'approved' ? 'approved' : 'requested',
+    requested_by: str(o.requested_by),
+    reason: str(o.reason),
+    approvals: arr(o.approvals).map((a) => {
+      const ao = obj(a);
+      return { approver: str(ao.approver), role: str(ao.role), decision: 'approved' as const, comment: str(ao.comment), decided_at: str(ao.decided_at) };
+    }),
+    required_approvals: arr(o.required_approvals).map((r) => str(r)),
+    missing_approvals: arr(o.missing_approvals).map((r) => str(r)),
+  };
+}
+
 export function normalizeAdjustment(v: unknown): Adjustment {
   const o = obj(v);
   const kind = str(o.kind, 'credit') as Adjustment['kind'];
@@ -207,6 +223,23 @@ export function normalizeAdjustment(v: unknown): Adjustment {
         : [],
     item_states: { pending: num(st.pending), done: num(st.done), failed: num(st.failed), reversed: num(st.reversed) },
     reversal_requested: o.reversal_requested === true,
+    reversal: o.reversal ? normalizeReversal(o.reversal) : null,
+    needs_attention: o.needs_attention === true,
+    failure: o.failure ? obj(o.failure) : null,
+    ...(Array.isArray(o.items)
+      ? {
+          items: o.items.map((x) => {
+            const io = obj(x);
+            const state = str(io.state, 'pending');
+            return {
+              sub_token: str(io.sub_token),
+              amount: num(io.amount),
+              batch_no: num(io.batch_no),
+              state: (['pending', 'done', 'failed', 'reversed'].includes(state) ? state : 'pending') as 'pending',
+            };
+          }),
+        }
+      : {}),
   };
 }
 
@@ -416,6 +449,8 @@ function normalizeAudit(a: unknown): AuditEvent {
   };
 }
 
+export type AdjustmentAction = 'approve' | 'reject' | 'reverse' | 'reverse/approve' | 'reverse/reject' | 'retry';
+
 export function makeApi(c: ApiClient) {
   return {
     /** POST /auth/login → {access_token, token_type, expires_at, user} */
@@ -560,8 +595,12 @@ export function makeApi(c: ApiClient) {
     async propose(p: AdjustmentProposal): Promise<Adjustment> {
       return normalizeAdjustment(await c.request('/adjustments', { method: 'POST', body: p }));
     },
-    /** approve / reject は {comment}、reverse は {reason}(10 文字以上)。 */
-    async decide(id: string, action: 'approve' | 'reject' | 'reverse', comment: string): Promise<void> {
+    /** 1件と、対象の加入者(items 件まで)。 */
+    async adjustment(id: string, items: number, signal?: AbortSignal): Promise<Adjustment> {
+      return normalizeAdjustment(await c.request(`/adjustments/${enc(id)}`, { query: { items }, signal }));
+    },
+    /** reverse は {reason}(10 文字以上)、ほかは {comment}。 */
+    async decide(id: string, action: AdjustmentAction, comment: string): Promise<void> {
       const body = action === 'reverse' ? { reason: comment } : { comment };
       await c.request(`/adjustments/${enc(id)}/${action}`, { method: 'POST', body });
     },

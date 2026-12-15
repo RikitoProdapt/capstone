@@ -114,11 +114,11 @@ describe('エラーの対応づけ', () => {
   it('409 は決まった文と、業務の code を返す', async () => {
     const { c } = client(() => json(409, { error: { code: 'illegal_transition', message: 'rejected の是正は承認できない' } }));
     const e = (await c.request('/adjustments/x/approve', { method: 'POST' }).catch((x: unknown) => x)) as ApiError;
-    expect(e).toMatchObject({ kind: 'conflict', code: 'illegal_transition', message: 'This changed. Reload.' });
+    expect(e).toMatchObject({ kind: 'conflict', code: 'illegal_transition', message: 'Not allowed in its current state. Reload.' });
   });
   it('503 は unavailable', async () => {
     const { c } = client(() => json(503, { error: { code: 'vault_unavailable', message: '保管庫につながっていない' } }));
-    await expect(c.request('/unmask', { method: 'POST' })).rejects.toMatchObject({ kind: 'unavailable', code: 'vault_unavailable', message: 'Unavailable. Try again shortly.' });
+    await expect(c.request('/unmask', { method: 'POST' })).rejects.toMatchObject({ kind: 'unavailable', code: 'vault_unavailable', message: 'Unmasking is unavailable right now' });
   });
   it('応答の trace id を返す', async () => {
     const { c } = client(() => json(200, { answer: 'x' }, { 'X-Trace-Id': 'abc' }));

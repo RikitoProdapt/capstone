@@ -437,6 +437,59 @@ const adjustments: Record<string, unknown>[] = [
     item_states: { pending: 0, done: 0, failed: 0, reversed: 0 },
     reversal_requested: false,
   },
+  {
+    adjustment_id: 'a1f1c0de-0000-4000-8000-00000000f005',
+    kind: 'credit',
+    scope: 'bulk',
+    subscriber_count: 2310,
+    total_amount: 459690.0,
+    requested_by: 'analyst01',
+    approved_by: ['ops01', 'fin01'],
+    status: 'executed',
+    incident_id: 'INC-FX-0003',
+    reason: 'Refund the duplicate ₹199 pack charges.',
+    params: { amount_mode: 'overcharged' },
+    evidence: [{ type: 'incident', ref: 'INC-FX-0003', note: '2,310 duplicate charges' }],
+    rollback_plan: 'Reverse each credit in the OCS.',
+    created_at: ago(400),
+    updated_at: ago(30),
+    executed_at: ago(60),
+    reconciliation: null,
+    _items: { pending: 0, done: 2296, failed: 14, reversed: 0 },
+    _attention: true,
+    approvals: [
+      { approver: 'ops01', role: 'approver_ops', decision: 'approved', comment: '', decided_at: ago(380) },
+      { approver: 'fin01', role: 'approver_finance', decision: 'approved', comment: '', decided_at: ago(370) },
+    ],
+    required_approvals: ['approver_ops', 'approver_finance'],
+    item_states: { pending: 0, done: 0, failed: 0, reversed: 0 },
+    reversal_requested: false,
+  },
+  {
+    adjustment_id: 'a1f1c0de-0000-4000-8000-00000000f006',
+    kind: 'credit',
+    scope: 'single',
+    subscriber_count: 1,
+    total_amount: 79.0,
+    requested_by: 'care07',
+    approved_by: ['ops01'],
+    status: 'reconciled',
+    incident_id: null,
+    reason: 'Goodwill credit for a dropped data session.',
+    params: { sub_token: sub(2), amount_mode: 'fixed', amount: 79 },
+    evidence: [{ type: 'subscriber_bill', ref: sub(2) }],
+    rollback_plan: 'Reverse in the OCS.',
+    created_at: ago(900),
+    updated_at: ago(20),
+    executed_at: ago(860),
+    reconciliation: { clean: true, items_done: 1, items_failed: 0, amount_credited: 79.0, mismatched: 0 },
+    _items: { pending: 0, done: 1, failed: 0, reversed: 0 },
+    _reversal: { state: 'requested', requested_by: 'analyst01', reason: 'The session was not dropped; usage was billed correctly.', approvals: [] },
+    approvals: [{ approver: 'ops01', role: 'approver_ops', decision: 'approved', comment: '', decided_at: ago(870) }],
+    required_approvals: ['approver_ops|approver_finance'],
+    item_states: { pending: 0, done: 0, failed: 0, reversed: 0 },
+    reversal_requested: true,
+  },
 ];
 
 const audit: Record<string, unknown>[] = [
@@ -506,12 +559,36 @@ const notFound = () => fail(404, 'not_found', 'not found');
 const adjView = (a: Record<string, unknown>) => {
   const approvals = a.approvals as { role: string; decision: string }[];
   const have = approvals.filter((x) => x.decision === 'approved').map((x) => x.role);
-  const { _items, ...rest } = a;
+  const { _items, _attention, _reversal, ...rest } = a;
+  const rev = _reversal as { state: string; requested_by: string; reason: string; approvals: { role: string }[] } | undefined;
+  const required = a.required_approvals as string[];
   return {
     ...rest,
     item_states: _items ?? a.item_states,
-    missing_approvals: a.status === 'proposed' ? (a.required_approvals as string[]).filter((r) => !r.split('|').some((x) => have.includes(x))) : [],
+    missing_approvals: a.status === 'proposed' ? required.filter((r) => !r.split('|').some((x) => have.includes(x))) : [],
+    needs_attention: _attention === true,
+    failure: null,
+    reversal_requested: !!rev,
+    reversal: rev
+      ? {
+          ...rev,
+          required_approvals: required,
+          missing_approvals: rev.state === 'approved' ? [] : required.filter((r) => !r.split('|').some((x) => rev.approvals.some((y) => y.role === x))),
+        }
+      : null,
   };
+};
+/** 対象の加入者(合成)。件数ぶん作り、上限で切る。 */
+const adjItems = (a: Record<string, unknown>, limit: number) => {
+  const st = (a._items ?? a.item_states) as { done: number; failed: number; pending: number };
+  const n = Math.min(Number(a.subscriber_count ?? 0), limit);
+  const each = Number(a.subscriber_count) ? Number(a.total_amount) / Number(a.subscriber_count) : 0;
+  return Array.from({ length: n }, (_, i) => ({
+    sub_token: `98XX-CIRCLE${String((i % 9) + 1).padStart(2, '0')}-SUB_FIXTURE${String.fromCharCode(65 + (i % 26))}${String(i).padStart(4, '0').replace(/\d/g, (d) => 'ABCDEFGHIJ'.charAt(Number(d)))}`,
+    amount: Math.round(each * 100) / 100,
+    batch_no: Math.floor(i / 500) + 1,
+    state: a.status === 'proposed' || a.status === 'approved' ? 'pending' : i < st.failed ? 'failed' : i < st.failed + st.pending ? 'pending' : 'done',
+  }));
 };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -687,14 +764,55 @@ export const fixtureTransport: Transport = async (url, init) => {
     adjustments.unshift(a);
     return json(201, adjView(a));
   }
+  if ((m = /^\/adjustments\/([^/]+)$/.exec(path)) && method === 'GET') {
+    const a = adjustments.find((x) => x.adjustment_id === m![1]);
+    if (!a) return notFound();
+    return json(200, { ...adjView(a), items: adjItems(a, Number(u.searchParams.get('items') ?? 100)) });
+  }
+  if ((m = /^\/adjustments\/([^/]+)\/(reverse\/approve|reverse\/reject|retry)$/.exec(path))) {
+    const a = adjustments.find((x) => x.adjustment_id === m![1]);
+    if (!a) return notFound();
+    if (!is('approver_ops', 'approver_finance')) return forbidden();
+    const rev = a._reversal as { state: string; requested_by: string; approvals: Record<string, unknown>[] } | undefined;
+    if (m[2] === 'retry') {
+      const st = a._items as { done: number; failed: number; pending: number; reversed: number };
+      a._items = { ...st, done: st.done + st.failed, failed: 0 };
+      delete a._attention;
+      a.status = 'reconciled';
+      a.reconciliation = { clean: true, items_done: st.done + st.failed, items_failed: 0, amount_credited: a.total_amount, mismatched: 0 };
+    } else {
+      if (!rev || rev.requested_by === me.user_id) return forbidden();
+      if (m[2] === 'reverse/reject') {
+        delete a._reversal;
+        a.reversal_requested = false;
+      } else {
+        const role = me.roles.find((r) => r.startsWith('approver_'))!;
+        rev.approvals.push({ approver: me.user_id, role, decision: 'approved', comment: String(body.comment ?? ''), decided_at: new Date().toISOString() });
+        if ((a.required_approvals as string[]).every((r) => r.split('|').some((x) => rev.approvals.some((y) => y.role === x)))) {
+          delete a._reversal;
+          a.status = 'reversed';
+          a._items = { pending: 0, done: 0, failed: 0, reversed: Number(a.subscriber_count) };
+        }
+      }
+    }
+    a.updated_at = new Date().toISOString();
+    return json(m[2] === 'retry' ? 202 : 200, adjView(a));
+  }
   if ((m = /^\/adjustments\/([^/]+)\/(approve|reject|reverse)$/.exec(path))) {
     const a = adjustments.find((x) => x.adjustment_id === m![1]);
     if (!a) return notFound();
+    if (m[2] === 'reverse') {
+      if (!is('ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance')) return forbidden();
+      if (a._reversal) return fail(409, 'reversal_in_progress', 'reversal in progress');
+      a._reversal = { state: 'requested', requested_by: me.user_id, reason: String(body.reason ?? ''), approvals: [] };
+      a.reversal_requested = true;
+      a.updated_at = new Date().toISOString();
+      return json(202, adjView(a));
+    }
     if (!is('approver_ops', 'approver_finance') || a.requested_by === me.user_id) return forbidden();
     const approvals = a.approvals as Record<string, unknown>[];
-    if (m[2] === 'reverse') {
-      a.status = 'reversed';
-      a.reversal_requested = true;
+    if (false) {
+      /* 取り消しは上で扱う */
     }
     else {
       const role = me.roles.find((r) => r.startsWith('approver_'))!;

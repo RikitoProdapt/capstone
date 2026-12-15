@@ -57,12 +57,47 @@ export function approveGate(a: Adjustment, me: Me): ApproveGate {
   return { allowed: true, reason: null };
 }
 
+const APPROVERS = ['approver_ops', 'approver_finance'];
+
+/** 取り消しを依頼できるか(サーバーの adjustment.reverse と同じ: 分析担当・不正調査・承認者)。 */
 export function canReverse(a: Adjustment, me: Me): boolean {
+  // サーバーの adjust.request_reversal と同じ: 照合済み、または一部だけ実行できた補償(実行できた分)
+  const reversible = a.status === 'reconciled' || (a.status === 'executed' && a.kind === 'credit' && a.item_states.done > 0);
   return (
-    a.status === 'reconciled' &&
+    reversible &&
     a.kind !== 'settlement_hold' &&
     !a.reversal_requested &&
-    me.roles.some((r) => r === 'approver_ops' || r === 'approver_finance')
+    me.roles.some((r) => r === 'ra_analyst' || r === 'fraud_investigator' || APPROVERS.includes(r))
+  );
+}
+
+/** 取り消しの依頼を承認・却下できるか。依頼した本人はできない。最終の判定はサーバーが行う。 */
+export function reversalGate(a: Adjustment, me: Me): ApproveGate {
+  const r = a.reversal;
+  if (!r || r.state !== 'requested') return { allowed: false, reason: null };
+  if (!me.roles.some((x) => APPROVERS.includes(x))) return { allowed: false, reason: null };
+  if (r.requested_by === me.user_id) return { allowed: false, reason: 'You requested this reversal' };
+  if (r.approvals.some((x) => x.approver === me.user_id)) return { allowed: false, reason: 'You already decided' };
+  if (r.missing_approvals.length && !r.missing_approvals.some((m) => satisfies(m, me.roles)))
+    return { allowed: false, reason: `Waiting for ${r.missing_approvals.map(roleLabel).join(', ')}` };
+  return { allowed: true, reason: null };
+}
+
+/** 失敗・要確認の実行をやり直せるか(承認の役割だけ。取り消しの依頼がある間はできない)。 */
+export function canRetry(a: Adjustment, me: Me): boolean {
+  // サーバーの adjust.retry と同じ: approved か executed で、失敗した対象か要確認の印があるとき
+  const stuck = a.needs_attention || a.item_states.failed > 0;
+  return stuck && !a.reversal && (a.status === 'approved' || a.status === 'executed') && me.roles.some((r) => APPROVERS.includes(r));
+}
+
+/** 人の手を待っているか(承認待ち、実行中、失敗、要確認、取り消しの依頼)。 */
+export function awaitsPeople(a: Adjustment): boolean {
+  return (
+    a.status === 'proposed' ||
+    a.status === 'approved' ||
+    a.status === 'failed' ||
+    a.needs_attention ||
+    a.reversal?.state === 'requested'
   );
 }
 

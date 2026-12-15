@@ -141,6 +141,17 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.close();
 }
 
+// 8b. 運用の承認者: 失敗した実行のやり直し、取り消しの承認、対象の一覧
+{
+  const s = await session('ops01');
+  await s.go('#/approvals');
+  await s.page.getByRole('button', { name: 'Retry failed items' }).waitFor();
+  await s.page.getByRole('button', { name: 'View list' }).first().click();
+  await s.page.getByText('First 1,000 of 82,140').waitFor();
+  await s.page.screenshot({ path: `${OUT}31-approvals-ops-full.png`, fullPage: true });
+  await s.close();
+}
+
 // 9. パートナー窓口: 通話履歴は見られない
 {
   const s = await session('partner01');
