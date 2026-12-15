@@ -1,0 +1,37 @@
+# 手元で受ける側の流れ(Kafka → 取り込み → 検査)を起こし、送り手(opsim-engine)から本番の量を流して速さを測るとき。
+# deploy/compose.yaml に重ねて使う。Flink のジョブは手元で作った jar(pipeline/*/target/*-job.jar)を、
+# VM と同じ Flink のイメージに差し込む(このコンテナの docker build は外の取得が通らないため)。
+#
+#   (cd pipeline && mvn -q package -DskipTests)
+#   docker compose -p racopilot-bench -f deploy/compose.yaml -f dev/compose.bench.yaml up -d \
+#     kafka kafka-topics intake-jobmanager intake-taskmanager checks-jobmanager checks-taskmanager
+#
+# 拾い手(collector)は手元で直接動かす(services の中で uv run python -m racopilot.collector)。
+# 送り手は Kafka に 127.0.0.1:29092 で届く。
+x-bench-flink: &bench-flink
+  image: flink:2.3.1-java17
+  build: !reset null
+  user: "0"   # 名前付きボリュームの /checkpoints に書くため
+
+services:
+  intake-jobmanager:
+    <<: *bench-flink
+    volumes: [ckpt_intake:/checkpoints, ../data/landing/ref:/ref:ro, ../pipeline/intake/target/intake-0.1.0-job.jar:/opt/flink/usrlib/job.jar:ro]
+  intake-taskmanager:
+    <<: *bench-flink
+    volumes: [ckpt_intake:/checkpoints, ../data/landing/ref:/ref:ro, ../pipeline/intake/target/intake-0.1.0-job.jar:/opt/flink/usrlib/job.jar:ro]
+  # 検査の量の設定は環境変数で変える: BENCH_CHECKS_PARALLELISM(既定 2)、BENCH_CHECKS_TM_MEMORY(処理役のメモリ、既定 2g)
+  checks-jobmanager:
+    <<: *bench-flink
+    environment:
+      PIPELINE_PARALLELISM: "${BENCH_CHECKS_PARALLELISM:-2}"
+    volumes: [ckpt_checks:/checkpoints, ../pipeline/checks/target/checks-0.1.0-job.jar:/opt/flink/usrlib/job.jar:ro]
+  checks-taskmanager:
+    <<: *bench-flink
+    environment:
+      PIPELINE_PARALLELISM: "${BENCH_CHECKS_PARALLELISM:-2}"
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: checks-jobmanager
+        taskmanager.numberOfTaskSlots: ${BENCH_CHECKS_PARALLELISM:-2}
+        taskmanager.memory.process.size: ${BENCH_CHECKS_TM_MEMORY:-2g}
+    volumes: [ckpt_checks:/checkpoints, ../pipeline/checks/target/checks-0.1.0-job.jar:/opt/flink/usrlib/job.jar:ro]
