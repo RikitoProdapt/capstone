@@ -2169,3 +2169,10 @@ table.board col.c-owner {
 .cites .chip-btn {
   min-height: 24px;
 }
+
+/* ひとまとまりで折り返す(まとまりの途中では割らない。幅が足りなければ、まとまりごと次の行へ) */
+.unit {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

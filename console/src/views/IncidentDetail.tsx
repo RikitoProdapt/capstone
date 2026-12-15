@@ -742,8 +742,13 @@ function Actions({
                   <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
                 </span>
                 <span>
-                  <span className="nw">{full ? adjustmentTarget(full) : ''}</span>
-                  {a.kind === 'credit' && <span className="num dim nw"> · {formatCount(a.subscriber_count)} subscribers · {formatAmount(a.total_amount)}</span>}
+                  <span className="unit">{full ? adjustmentTarget(full) : ''}</span>
+                  {a.kind === 'credit' && (
+                    <span className="num dim unit">
+                      {' '}
+                      · {formatCount(a.subscriber_count)} subscriber{a.subscriber_count === 1 ? '' : 's'} · {formatAmount(a.total_amount)}
+                    </span>
+                  )}
                 </span>
                 {full?.needs_attention ? (
                   <span className="tag attn">Needs attention</span>
