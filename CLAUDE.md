@@ -28,5 +28,5 @@ CLAUDE.md は、本人の承認なしに書き換えない。変える前に、�
 - `data/generated` と `data/landing` は git に入れない。`cd simulator && uv run python -m opsim.generate --seed 7` で作る(同じ種からは同じバイト列ができる。元データは `data/raw` の bitext と telco-churn、ミラノは集計済みの `data/derived/milano_pattern.json`)。元データの原本は Azure のストレージ `examplestorage` の `raw` にある。
 
 ## 図の見せ方
-- 図は Mermaid で書き、Mermaid Live Editor の表示専用ページを Chrome のタブで開いて見せる。
-- 手順:Mermaid のソースを一時ファイル(`.mmd`)に書く → `python .claude/tools/mermaid_link.py <ファイル>...` で URL を作る → Claude in Chrome で1図につき1タブで開く。
+- 図は Mermaid で書き、Mermaid Live Editor の表示専用ページのリンクを渡す。
+- 手順:Mermaid のソースを一時ファイル(`.mmd`)に書く → `python .claude/tools/mermaid_link.py <ファイル>...` で URL を作る → 1図につき1つのリンクを返答に載せる。
