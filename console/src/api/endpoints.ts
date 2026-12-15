@@ -436,6 +436,8 @@ export function normalizeMetrics(v: unknown): OpsMetrics {
       const co = obj(c);
       return {
         component: str(co.component),
+        last_error_at: strOrNull(co.last_error_at),
+        failing: co.failing === true,
         last_event_time: strOrNull(co.last_event_time),
         records: num(co.records),
         errors: num(co.errors),

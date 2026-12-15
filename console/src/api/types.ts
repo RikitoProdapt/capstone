@@ -512,6 +512,10 @@ export interface OpsMetrics {
     lag_seconds: number | null;
     idle_seconds: number | null;
     error_rate: number;
+    /** 最後にエラーを数えた時刻。 */
+    last_error_at: string | null;
+    /** いま落ちている(最後の更新でエラーを数えた)。累計の errors は直った後も残る。 */
+    failing: boolean;
   }[];
   api: { window_minutes: number; requests: number; errors_5xx: number; denied: number; error_rate: number; p50_ms: number | null; p95_ms: number | null };
   llm: {

@@ -506,8 +506,8 @@ const llmWindow = { calls: 164, errors: 2, error_rate: 0.0122, input_tokens: 412
 const metrics = () => ({
   generated_at: ago(0),
   pipeline: [
-    { component: 'detector', last_event_time: ago(0.4), last_arrived_at: ago(0.2), records: 51240, errors: 0, updated_at: ago(0.2), lag_seconds: 11.0, idle_seconds: 12, error_rate: 0 },
-    { component: 'loader', last_event_time: ago(0.2), last_arrived_at: ago(0.1), records: 71864, errors: 12, updated_at: ago(0.1), lag_seconds: 4.2, idle_seconds: 6, error_rate: 0.00017 },
+    { component: 'detector', last_event_time: ago(0.4), last_arrived_at: ago(0.2), records: 51240, errors: 0, updated_at: ago(0.2), lag_seconds: 11.0, idle_seconds: 12, error_rate: 0, last_error_at: null, failing: false },
+    { component: 'loader', last_event_time: ago(0.2), last_arrived_at: ago(0.1), records: 71864, errors: 12, updated_at: ago(0.1), lag_seconds: 4.2, idle_seconds: 6, error_rate: 0.00017, last_error_at: ago(55), failing: false },
   ],
   api: { window_minutes: 60, requests: 2841, errors_5xx: 3, denied: 9, error_rate: 0.00106, p50_ms: 38, p95_ms: 412 },
   llm: {

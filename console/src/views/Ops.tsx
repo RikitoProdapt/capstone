@@ -14,9 +14,11 @@ const STALL_SECONDS = 600;
 
 type Health = { label: string; tone: 'ok' | 'warn' | 'attn' };
 
+/** 部品の状態。いま落ちている(failing)が最優先。累計のエラーは直った後も残るので、それだけでは落ちていると言わない。 */
 function componentHealth(c: OpsMetrics['pipeline'][number]): Health {
-  if (c.errors > 0 || (c.error_rate ?? 0) > 0) return { label: 'Errors', tone: 'attn' };
+  if (c.failing) return { label: 'Failing', tone: 'attn' };
   if ((c.idle_seconds ?? 0) > STALL_SECONDS) return { label: 'Stalled', tone: 'warn' };
+  if (c.errors > 0) return { label: 'Recovered', tone: 'warn' };
   return { label: 'Healthy', tone: 'ok' };
 }
 
@@ -46,7 +48,14 @@ function Body({ m }: { m: OpsMetrics }) {
       <section className="health" aria-label="Health">
         {m.pipeline.map((c) => {
           const h = componentHealth(c);
-          return <Tile key={c.component} name={COMPONENT[c.component] ?? c.component} h={h} detail={`lag ${formatDuration(c.lag_seconds)}`} />;
+          return (
+            <Tile
+              key={c.component}
+              name={COMPONENT[c.component] ?? c.component}
+              h={h}
+              detail={c.last_error_at && h.tone !== 'ok' ? `last error ${formatTime(c.last_error_at)}` : `lag ${formatDuration(c.lag_seconds)}`}
+            />
+          );
         })}
         <Tile name="API" h={apiHealth} detail={`p95 ${ms(m.api.p95_ms)}`} />
         <Tile name="Language model" h={llmHealth} detail={`${formatCount(llm.calls)} calls · 24h`} />
