@@ -5,16 +5,18 @@
 #
 # - 置き場は Azure のストレージの静的サイト(アカウント FE_ACCOUNT、既定 examplefrontend、example-rg)。
 #   画面は https://<アカウント>.z29.web.core.windows.net/ で開く。
-# - 画面は公開中の API(API_BASE、既定 https://app.example.com/api/v1)を呼ぶ。
-#   API は、この置き場のオリジンからの呼び出しを CONSOLE_ORIGINS で受け付ける(vm-deploy.sh)。
+# - 画面は、画面の確かめ用の環境の API(API_BASE、既定 https://ui.example.com/api/v1、ui-env.sh)
+#   を呼ぶ。計測に使う VM の API は呼ばない(確かめの操作が、計測の数字と DB を汚さないように)。
+#   API は、この置き場のオリジンからの呼び出しを CONSOLE_ORIGINS で受け付ける(ui-env.sh が VM の ~/capstone.env に書く)。
 # - 手元の作業中のファイルをそのままビルドする(コミットも push も要らない)。
-# - 確認用。nginx が付ける安全のためのヘッダー(CSP など)は付かない。デモと提出は VM の画面を使う。
+# - 作業中(push 前)の画面を、本当のサーバーで確かめるための置き場。nginx が付ける安全のためのヘッダー(CSP など)は付かない。
+#   push 済みの画面は、確かめ用の環境の画面そのもの(https://ui.example.com)で見る。デモと提出は VM の画面を使う。
 # - 書き込みには、ARM で取った短い期限(1 時間)のアカウントの SAS を使う。
 set -euo pipefail
 
 ACCOUNT=${FE_ACCOUNT:-examplefrontend}
 RG=${AZ_RG:-example-rg}
-API_BASE=${API_BASE:-https://app.example.com/api/v1}
+API_BASE=${API_BASE:-https://ui.example.com/api/v1}
 ROOT=$(git rev-parse --show-toplevel)
 ARM="$ROOT/deploy/azure/arm.sh"
 BLOB="https://$ACCOUNT.blob.core.windows.net"

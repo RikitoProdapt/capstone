@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# 画面の確かめ用の環境(UI 用の環境)。本番と同じ作りから、流し続ける部分(取り込み、検査、送り手)を抜いた小さな VM に、
+# 決まった種(--seed 7)で作った固定のデータを入れる。触って状態が変わっても、reset の1手で固定のデータに戻せる。
+# 計測に使う VM(example-vm)とそのデータには触らない。使い方と、固定のデータの中身は README.md の「画面の確かめ用の環境」。
+#
+#   deploy/azure/ui-env.sh create              # VM と、その周り(VNet、NSG、公開 IP)を作り、Docker を入れる(一度だけ)
+#   deploy/azure/ui-env.sh deploy [コミット]    # push 済みのコミットを載せる(既定 HEAD。deploy.sh を宛先を変えて使う)
+#   deploy/azure/ui-env.sh reset [固定データ]   # 固定のデータに戻す(既定 ui-fixture/fixture/CURRENT が指すもの)
+#   deploy/azure/ui-env.sh snapshot <名前>      # 手元の一式(このコンテナの Docker)の DB を、固定のデータとして書き出して置く
+#   deploy/azure/ui-env.sh start | stop         # VM を起こす / 止める(割り当てを外す。止めている間は VM の費用が掛からない)
+#
+# - VM は GitHub の deploy key を持たない。コードは、このコミットの git archive をストレージに置き、短い期限の読むだけの
+#   SAS の URL で VM に取らせる(deploy.sh の CODE_URL)。固定のデータも同じ置き場(STORE の コンテナ ui-fixture)から取る。
+# - VM ごとの決まり(公開する名前、起こす部品、古い記録を消さない)は VM の ~/capstone.env にあり、vm-deploy.sh が読む。
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+ARM="$HERE/arm.sh"
+RG=example-rg
+# the region は、小さな大きさがこのサブスクリプションでは作れない(2026-12-15、NotAvailableForSubscription)。
+# 割り当て(0/10)と在庫のある別の地域に置く。固定のデータとコードの置き場(STORE)は the region のまま
+LOC=exampleregion
+VM_NAME=example-ui-vm
+SIZE=${UI_VM_SIZE:-Standard_D2as_v6}   # 2 vCPU・8 GB
+DNS=example-ui
+HOST=$DNS.$LOC.cloudapp.azure.com
+STORE=examplestorage
+CONTAINER=ui-fixture
+PREVIEW_ORIGIN=https://examplefrontend.z00.web.core.windows.net   # 確認用の置き場(fe-preview.sh)。この環境の API を呼ぶ
+# 動かす部品。名前で起こすと、それが待つ部品(PostgreSQL、ClickHouse、保管庫の PostgreSQL)も起きる
+SERVICES="api console vault qdrant executor ocs"
+# 固定のデータに入る volume(compose の名前 racopilot_ を付けて置く)。ocs は入れない(戻すときに空にし、初期状態から起こす)
+VOLUMES="pg vault_pg clickhouse keeper qdrant"
+P="/resourceGroups/$RG/providers"
+VM="$P/Microsoft.Compute/virtualMachines/$VM_NAME"
+
+blob_sas() {   # 書くための、このアカウントの SAS(1 時間。このセッションの中だけで使う)
+  local exp; exp=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
+  "$ARM" POST "$P/Microsoft.Storage/storageAccounts/$STORE/ListAccountSas?api-version=2023-05-01" \
+    "{\"signedServices\":\"b\",\"signedResourceTypes\":\"sco\",\"signedPermission\":\"rwlc\",\"signedProtocol\":\"https\",\"signedExpiry\":\"$exp\"}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["accountSasToken"])'
+}
+read_sas() {   # VM に渡す、コンテナ ui-fixture だけを読む SAS(2 時間)
+  local exp; exp=$(date -u -d '+2 hour' +%Y-%m-%dT%H:%M:%SZ)
+  "$ARM" POST "$P/Microsoft.Storage/storageAccounts/$STORE/ListServiceSas?api-version=2023-05-01" \
+    "{\"canonicalizedResource\":\"/blob/$STORE/$CONTAINER\",\"signedResource\":\"c\",\"signedPermission\":\"r\",\"signedProtocol\":\"https\",\"signedExpiry\":\"$exp\"}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["serviceSasToken"])'
+}
+B="https://$STORE.blob.core.windows.net/$CONTAINER"
+put_blob() {   # <ファイル> <置き場の名前> <SAS>
+  curl -sS --fail-with-body -X PUT "$B/$2?$3" -H 'x-ms-version: 2023-11-03' -H 'x-ms-blob-type: BlockBlob' \
+    -T "$1" -o /dev/null
+}
+put_big() {   # 大きいファイルは 64MB ずつ(1回の PUT の上限を超えるため)
+  local f=$1 name=$2 sas=$3 tmp ids=() i=0
+  tmp=$(mktemp -d)
+  split -b 64M -d -a 4 "$f" "$tmp/part."
+  for part in "$tmp"/part.*; do
+    local id; id=$(printf 'b%06d' "$i" | base64)
+    curl -sS --fail-with-body -X PUT "$B/$name?comp=block&blockid=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$id")&$sas" \
+      -H 'x-ms-version: 2023-11-03' -T "$part" -o /dev/null
+    ids+=("$id"); i=$((i + 1))
+  done
+  rm -rf "$tmp"
+  { echo '<?xml version="1.0" encoding="utf-8"?><BlockList>'; printf '<Latest>%s</Latest>' "${ids[@]}"; echo '</BlockList>'; } |
+    curl -sS --fail-with-body -X PUT "$B/$name?comp=blocklist&$sas" -H 'x-ms-version: 2023-11-03' --data-binary @- -o /dev/null
+}
+on_vm() { AZ_VM=$VM_NAME "$HERE/run.sh" "$@"; }
+
+wait_ok() {   # <パス>: provisioningState が Succeeded になるまで待つ
+  local s
+  for _ in $(seq 120); do
+    s=$("$ARM" GET "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["properties"].get("provisioningState",""))')
+    case "$s" in Succeeded) return 0 ;; Failed|Canceled) echo "$1: $s" >&2; return 1 ;; esac
+    sleep 5
+  done
+  echo "$1: 終わらない" >&2; return 1
+}
+
+create() {
+  local nsg="$P/Microsoft.Network/networkSecurityGroups/example-ui-nsg" vnet="$P/Microsoft.Network/virtualNetworks/example-ui-vnet"
+  local pip="$P/Microsoft.Network/publicIPAddresses/example-ui-ip" nic="$P/Microsoft.Network/networkInterfaces/example-ui-nic"
+  local sub; sub=$("$ARM" GET "/resourceGroups/$RG" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"].split("/")[2])')
+  local id="/subscriptions/$sub"
+  local N="api-version=2024-05-01"
+  # 開けるのは 443 だけ。SSH は開けない(操作は Managed Run Command)
+  "$ARM" PUT "$nsg?$N" "{\"location\":\"$LOC\",\"properties\":{\"securityRules\":[{\"name\":\"allow-https\",\"properties\":{\"priority\":100,\"direction\":\"Inbound\",\"access\":\"Allow\",\"protocol\":\"Tcp\",\"sourceAddressPrefix\":\"Internet\",\"sourcePortRange\":\"*\",\"destinationAddressPrefix\":\"*\",\"destinationPortRange\":\"443\"}}]}}" >/dev/null
+  wait_ok "$nsg?$N"
+  # 本番の VNet(example-vmVNET)とは別にする。本番の VM の Kafka・OCS の口(VNet の中だけに開く)に届かないように
+  "$ARM" PUT "$vnet?$N" "{\"location\":\"$LOC\",\"properties\":{\"addressSpace\":{\"addressPrefixes\":[\"10.31.0.0/24\"]},\"subnets\":[{\"name\":\"default\",\"properties\":{\"addressPrefix\":\"10.31.0.0/24\",\"networkSecurityGroup\":{\"id\":\"$id$nsg\"}}}]}}" >/dev/null
+  wait_ok "$vnet?$N"
+  "$ARM" PUT "$pip?$N" "{\"location\":\"$LOC\",\"sku\":{\"name\":\"Standard\"},\"properties\":{\"publicIPAllocationMethod\":\"Static\",\"dnsSettings\":{\"domainNameLabel\":\"$DNS\"}}}" >/dev/null
+  wait_ok "$pip?$N"
+  "$ARM" PUT "$nic?$N" "{\"location\":\"$LOC\",\"properties\":{\"ipConfigurations\":[{\"name\":\"ipconfig1\",\"properties\":{\"subnet\":{\"id\":\"$id$vnet/subnets/default\"},\"publicIPAddress\":{\"id\":\"$id$pip\"}}}]}}" >/dev/null
+  wait_ok "$nic?$N"
+  # 入るための鍵は捨てる(SSH は使わない。Azure は Linux の VM に鍵かパスワードを求める)
+  local pub; pub=$(openssl genpkey -algorithm ed25519 | openssl pkey -pubout -outform DER | tail -c 32 |
+    python3 -c 'import base64,struct,sys; k=sys.stdin.buffer.read(); s=lambda b: struct.pack(">I",len(b))+b
+print("ssh-ed25519", base64.b64encode(s(b"ssh-ed25519")+s(k)).decode())')
+  "$ARM" PUT "$VM?api-version=2024-07-01" "$(cat <<JSON
+{"location":"$LOC","identity":{"type":"SystemAssigned"},
+ "properties":{"hardwareProfile":{"vmSize":"$SIZE"},
+  "storageProfile":{"imageReference":{"publisher":"Canonical","offer":"ubuntu-24_04-lts","sku":"server","version":"latest"},
+    "diskControllerType":"NVMe",
+    "osDisk":{"createOption":"FromImage","diskSizeGB":64,"managedDisk":{"storageAccountType":"StandardSSD_LRS"},"deleteOption":"Delete"}},
+  "osProfile":{"computerName":"$VM_NAME","adminUsername":"vmuser",
+    "linuxConfiguration":{"disablePasswordAuthentication":true,"ssh":{"publicKeys":[{"path":"/home/vmuser/.ssh/authorized_keys","keyData":"$pub"}]}}},
+  "networkProfile":{"networkInterfaces":[{"id":"$id$nic","properties":{"deleteOption":"Delete"}}]}}}
+JSON
+)" >/dev/null
+  wait_ok "$VM?api-version=2024-07-01"
+  # Copilot が使う OpenAI の鍵を、この VM の ID に読ませる(その秘密1つだけ。本番の VM と同じ読み方。README.md の Key Vault)
+  local principal kv="$P/Microsoft.KeyVault/vaults/example-kv/secrets/openai-api-key"
+  principal=$("$ARM" GET "$VM?api-version=2024-07-01" | python3 -c 'import json,sys; print(json.load(sys.stdin)["identity"]["principalId"])')
+  "$ARM" PUT "$kv/providers/Microsoft.Authorization/roleAssignments/$(python3 -c 'import uuid,sys; print(uuid.uuid5(uuid.NAMESPACE_URL, sys.argv[1]))' "$principal$kv")?api-version=2022-04-01" \
+    "{\"properties\":{\"roleDefinitionId\":\"$id/providers/Microsoft.Authorization/roleDefinitions/4633458b-17de-408a-b874-0445c86b69e6\",\"principalId\":\"$principal\",\"principalType\":\"ServicePrincipal\"}}" >/dev/null || true
+  # Docker と、この VM の決まり(vm-deploy.sh が読む)
+  on_vm <<SH
+set -euo pipefail
+if ! command -v docker >/dev/null; then curl -fsSL https://get.docker.com | sh >/tmp/docker-install.log 2>&1; fi
+usermod -aG docker vmuser
+cat > /home/vmuser/capstone.env <<'ENV'
+# 画面の確かめ用の環境(deploy/azure/ui-env.sh が書いた)。vm-deploy.sh が読む
+PUBLIC_HOST=$HOST
+CONSOLE_ORIGINS=http://localhost:8080,$PREVIEW_ORIGIN
+SERVICES="$SERVICES"
+ANALYTICS_RETENTION=off
+ENV
+chown vmuser: /home/vmuser/capstone.env
+docker --version; docker compose version
+SH
+  echo "作った: $VM_NAME($SIZE)、https://$HOST"
+}
+
+deploy() {
+  local sha; sha=$(git -C "$ROOT" rev-parse --verify "${1:-HEAD}^{commit}")
+  git -C "$ROOT" fetch -q origin
+  if ! git -C "$ROOT" branch -r --contains "$sha" | grep -q .; then echo "$sha は push されていない。push してから載せる。" >&2; exit 1; fi
+  local f; f=$(mktemp)
+  git -C "$ROOT" archive --format=tar.gz "$sha" > "$f"
+  put_big "$f" "code/$sha.tar.gz" "$(blob_sas)"
+  rm -f "$f"
+  (cd "$ROOT" && AZ_VM=$VM_NAME CODE_URL="$B/code/$sha.tar.gz?$(read_sas)" "$HERE/deploy.sh" "$sha")
+}
+
+snapshot() {   # 手元の一式は止まっていること(書きかけの DB を固めない)
+  local name=${1:?名前を渡す(例 seed7-20261215)}
+  local C="docker compose -p racopilot -f $ROOT/deploy/compose.yaml"
+  if [ -n "$($C ps -q 2>/dev/null)" ]; then echo "手元の一式が動いている。docker compose ... stop で止めてから書き出す。" >&2; exit 1; fi
+  local out; out=$(mktemp -d)
+  mkdir -p "$out/fx/volumes" "$out/fx/secrets" "$out/fx/generated"
+  for v in $VOLUMES; do
+    docker run --rm --entrypoint tar -v "racopilot_$v:/v:ro" -v "$out/fx/volumes:/out" postgres:17 -C /v -czf "/out/$v.tar.gz" .
+  done
+  # このデータを読むのに要る鍵(このデータのためだけに作った鍵。データと一緒にしか意味が無い)
+  cp "$ROOT/.secrets/pg.password" "$ROOT/.secrets/vault-pg.password" "$ROOT/.secrets/vault.key" "$out/fx/secrets/"
+  cp "$ROOT/data/generated/ocs_seed.json" "$out/fx/generated/"   # OCS の代役の初期状態(残高・料金の版)
+  [ -f "$ROOT/data/fixture-manifest.md" ] && cp "$ROOT/data/fixture-manifest.md" "$out/fx/MANIFEST.md"
+  tar -C "$out/fx" -cf "$out/fixture.tar" .
+  local sas; sas=$(blob_sas)
+  curl -sS --fail-with-body -X PUT "https://$STORE.blob.core.windows.net/$CONTAINER?restype=container&$sas" -H 'x-ms-version: 2023-11-03' -o /dev/null 2>/dev/null || true
+  put_big "$out/fixture.tar" "fixture/$name.tar" "$sas"
+  echo "$name" > "$out/CURRENT"; put_blob "$out/CURRENT" fixture/CURRENT "$sas"
+  echo "置いた: $CONTAINER/fixture/$name.tar($(du -h "$out/fixture.tar" | cut -f1))。CURRENT を $name にした。"
+  rm -rf "$out"
+}
+
+reset() {
+  local sas name; sas=$(read_sas)
+  name=${1:-$(curl -sSf "$B/fixture/CURRENT?$sas")}
+  echo "戻す: $name"
+  # 1. VM: 部品を止め、固定のデータの volume・鍵・OCS の初期状態に入れ替える(ロックは vm-deploy.sh と同じ)
+  on_vm <<SH
+set -euo pipefail
+exec 9> /home/vmuser/.deploy.lock
+flock -w 1800 9
+cd /home/vmuser/capstone-v2
+C="docker compose -f deploy/compose.yaml"
+T=\$(mktemp -d); trap 'rm -rf "\$T"' EXIT
+curl -sSf -o "\$T/fixture.tar" "$B/fixture/$name.tar?$sas"
+tar -C "\$T" -xf "\$T/fixture.tar"
+\$C --profile public --profile jobs down --remove-orphans
+for v in $VOLUMES ocs; do docker volume rm -f "racopilot_\$v" >/dev/null; done
+for v in $VOLUMES; do
+  docker volume create "racopilot_\$v" >/dev/null
+  docker run --rm --entrypoint tar -v "racopilot_\$v:/v" -v "\$T/volumes:/in:ro" postgres:17 -C /v -xzf "/in/\$v.tar.gz"
+done
+install -o vmuser -g vmuser -m 444 "\$T"/secrets/* .secrets/
+install -o vmuser -g vmuser -m 644 "\$T/generated/ocs_seed.json" data/generated/
+# 利用者のパスワードは、戻しても変えない(seed は demo-fixed-passwords.json の値を使う)
+if [ -f .secrets/demo-users.json ]; then
+  python3 -c 'import json,sys; u=json.load(open(sys.argv[1]))["users"]; json.dump({x["user_id"]: x["password"] for x in u}, open(sys.argv[2],"w"))' \
+    .secrets/demo-users.json .secrets/demo-fixed-passwords.json
+  chown vmuser: .secrets/demo-fixed-passwords.json; chmod 600 .secrets/demo-fixed-passwords.json
+fi
+echo "入れ替えた: $name"
+SH
+  # 2. いま載っているコミットで起こし直す(DB の形を当て、部品を起こす。deploy.sh と同じ道)
+  local sha; sha=$(on_vm <<<'cat /home/vmuser/capstone-v2/DEPLOYED_COMMIT' | sed -n '2p')
+  deploy "$sha"
+  # 3. 利用者(パスワードは前と同じ)
+  on_vm <<'SH'
+cd /home/vmuser/capstone-v2 && sudo -u vmuser docker compose -f deploy/compose.yaml --profile jobs run --rm seed 2>&1 | tail -2
+SH
+  echo "戻した: $name(https://$HOST)"
+}
+
+case "${1:-}" in
+  create) create ;;
+  deploy) shift; deploy "$@" ;;
+  reset) shift; reset "$@" ;;
+  snapshot) shift; snapshot "$@" ;;
+  start) "$ARM" POST "$VM/start?api-version=2024-07-01" >/dev/null && echo "起こした(部品は restart: unless-stopped で起きる)" ;;
+  stop) "$ARM" POST "$VM/deallocate?api-version=2024-07-01" >/dev/null && echo "止めた(割り当てを外した)" ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
+esac
