@@ -44,6 +44,7 @@ ON CONFLICT (doc_id) DO UPDATE SET
 class IntakeReport:
     subscribers: int = 0
     subscribers_rejected: int = 0
+    subscribers_deactivated: int = 0                # 今回の台帳に無かった(解約した)加入者
     tariffs: int = 0
     tariff_clauses: int = 0
     complaints: int = 0
@@ -155,6 +156,7 @@ def run_intake(landing_dir: str | Path, *, masker: Masker, vault: Vault, pg_dsn:
     if "subscribers" in parts and subscribers.exists():
         counts = load_subscribers(subscribers, masker, vault, pg_dsn, workers=workers, worker_args=worker_args)
         report.subscribers, report.subscribers_rejected = counts["loaded"], counts["rejected"]
+        report.subscribers_deactivated = counts["deactivated"]
     if "complaints" in parts:
         load_complaints(landing / "complaints", masker, vault, pg_dsn, name_vocabulary(subscribers), report)
     if reindex is not None:

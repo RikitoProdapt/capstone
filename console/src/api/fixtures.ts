@@ -364,7 +364,7 @@ const adjustments: Record<string, unknown>[] = [
     reconciliation: null,
     approvals: [{ approver: 'ops01', role: 'approver_ops', decision: 'approved', comment: 'Evidence checked', decided_at: ago(40) }],
     required_approvals: ['approver_ops', 'approver_finance'],
-    item_states: { pending: 0, done: 0, failed: 0, reversed: 0 },
+    item_states: { pending: 0, done: 0, failed: 0, held: 0, reversed: 0 },
     reversal_requested: false,
   },
   {
@@ -387,7 +387,7 @@ const adjustments: Record<string, unknown>[] = [
     reconciliation: null,
     approvals: [],
     required_approvals: ['approver_ops', 'approver_finance'],
-    item_states: { pending: 0, done: 0, failed: 0, reversed: 0 },
+    item_states: { pending: 0, done: 0, failed: 0, held: 0, reversed: 0 },
     reversal_requested: false,
   },
   {
@@ -411,7 +411,7 @@ const adjustments: Record<string, unknown>[] = [
     _items: { pending: 0, done: 1, failed: 0, reversed: 0 },
     approvals: [{ approver: 'ops01', role: 'approver_ops', decision: 'approved', comment: '', decided_at: ago(490) }],
     required_approvals: ['approver_ops|approver_finance'],
-    item_states: { pending: 0, done: 0, failed: 0, reversed: 0 },
+    item_states: { pending: 0, done: 0, failed: 0, held: 0, reversed: 0 },
     reversal_requested: false,
   },
   {
@@ -434,7 +434,7 @@ const adjustments: Record<string, unknown>[] = [
     reconciliation: null,
     approvals: [],
     required_approvals: ['approver_ops|approver_finance'],
-    item_states: { pending: 0, done: 0, failed: 0, reversed: 0 },
+    item_states: { pending: 0, done: 0, failed: 0, held: 0, reversed: 0 },
     reversal_requested: false,
   },
   {
@@ -462,7 +462,7 @@ const adjustments: Record<string, unknown>[] = [
       { approver: 'fin01', role: 'approver_finance', decision: 'approved', comment: '', decided_at: ago(370) },
     ],
     required_approvals: ['approver_ops', 'approver_finance'],
-    item_states: { pending: 0, done: 0, failed: 0, reversed: 0 },
+    item_states: { pending: 0, done: 0, failed: 0, held: 0, reversed: 0 },
     reversal_requested: false,
   },
   {
@@ -487,7 +487,7 @@ const adjustments: Record<string, unknown>[] = [
     _reversal: { state: 'requested', requested_by: 'analyst01', reason: 'The session was not dropped; usage was billed correctly.', approvals: [] },
     approvals: [{ approver: 'ops01', role: 'approver_ops', decision: 'approved', comment: '', decided_at: ago(870) }],
     required_approvals: ['approver_ops|approver_finance'],
-    item_states: { pending: 0, done: 0, failed: 0, reversed: 0 },
+    item_states: { pending: 0, done: 0, failed: 0, held: 0, reversed: 0 },
     reversal_requested: true,
   },
 ];

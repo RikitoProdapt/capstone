@@ -109,8 +109,8 @@ export function reversalGate(a: Adjustment, me: Me): ApproveGate {
 
 /** 失敗・要確認の実行をやり直せるか(承認の役割だけ。取り消しの依頼がある間はできない)。 */
 export function canRetry(a: Adjustment, me: Me): boolean {
-  // サーバーの adjust.retry と同じ: approved か executed で、失敗した対象か要確認の印があるとき
-  const stuck = a.needs_attention || a.item_states.failed > 0;
+  // サーバーの adjust.retry と同じ: approved か executed で、失敗した対象か保留の対象か要確認の印があるとき
+  const stuck = a.needs_attention || a.item_states.failed > 0 || a.item_states.held > 0;
   return stuck && !a.reversal && (a.status === 'approved' || a.status === 'executed') && me.roles.some((r) => APPROVERS.includes(r));
 }
 

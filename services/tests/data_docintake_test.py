@@ -264,7 +264,7 @@ def test_ledger_loads_the_same_in_parallel_and_later_rows_win(tmp_path, pg_dsn, 
     vault = Vault(vault_dsn, vkey, masker)
     got = load_subscribers(tmp_path / "subscribers.csv", masker, vault, pg_dsn, workers=2,
                            worker_args=(MASK_KEY, str(ref), vault_dsn, vkey, pg_dsn))
-    assert got == {"loaded": 3001, "rejected": 0}
+    assert got == {"loaded": 3001, "rejected": 0, "deactivated": 0}
     with psycopg.connect(pg_dsn) as conn:
         assert conn.execute("SELECT count(*) FROM subscriber_profile").fetchone()[0] == 3000
         tariff, status = conn.execute("SELECT tariff_id, status FROM subscriber_profile WHERE sub_token = %s",
@@ -274,3 +274,39 @@ def test_ledger_loads_the_same_in_parallel_and_later_rows_win(tmp_path, pg_dsn, 
         assert conn.execute("SELECT count(*) FROM token_map").fetchone()[0] == 3000 * 4
         assert conn.execute("SELECT count(*) FROM subscriber_kyc").fetchone()[0] == 3000
     assert vault.unmask(masker.msisdn("9820001234"))["clear"] == "9820001234"
+
+
+def test_ledger_tracks_the_holder_and_numbers_that_left(tmp_path, pg_dsn, vault_dsn):
+    """台帳は全件で届く。番号が別の人に割り当て直されると開通日が変わり(持ち主の始まり)、
+    台帳から消えた番号は解約になる。また台帳に現れれば、解約の印は消える。"""
+    import psycopg
+
+    from racopilot.docintake.subscribers import load_subscribers
+
+    ref = tmp_path / "ref"
+    ref.mkdir()
+    (ref / "number_series.csv").write_text("prefix4,circle\n9820,CIRCLE07\n", encoding="utf-8")
+    (ref / "cells.csv").write_text("cell_id,lat,lon,cell_cluster,circle\n", encoding="utf-8")
+    header = "msisdn,imsi,imei,account_no,name,address,id_doc_no,circle,tariff_id,activation_date,status\n"
+    masker = Masker.from_files(MASK_KEY, ref)
+    vault = Vault(vault_dsn, derive_key(b"vault-test-key-material-000000"), masker)
+
+    def load(rows: dict[str, str]) -> dict[str, int]:
+        body = "".join(f"{m},4049{m[-6:]:0>11},35{m[-6:]:0>13},AC{m[-6:]},N,A,ID,CIRCLE07,PP199,{d},active\n"
+                       for m, d in rows.items())
+        (tmp_path / "subscribers.csv").write_text(header + body, encoding="utf-8")
+        return load_subscribers(tmp_path / "subscribers.csv", masker, vault, pg_dsn)
+
+    def holder(msisdn: str):
+        with psycopg.connect(pg_dsn) as conn:
+            return conn.execute("SELECT holder_since::date::text, deactivated_at IS NOT NULL FROM subscriber_profile"
+                                " WHERE sub_token = %s", (masker.msisdn(msisdn),)).fetchone()
+
+    assert load({"9820000001": "2024-01-01", "9820000002": "2024-01-01"})["deactivated"] == 0
+    assert holder("9820000001") == ("2024-01-01", False)
+    # 2 は解約して台帳から消え、1 は別の人に割り当て直された
+    assert load({"9820000001": "2026-12-10"})["deactivated"] == 1
+    assert holder("9820000001") == ("2026-12-10", False) and holder("9820000002") == ("2024-01-01", True)
+    # 2 が新しい人に割り当てられて戻ってくる
+    assert load({"9820000001": "2026-12-10", "9820000002": "2026-12-14"})["deactivated"] == 0
+    assert holder("9820000002") == ("2026-12-14", False)

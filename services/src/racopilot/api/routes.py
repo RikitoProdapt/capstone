@@ -515,7 +515,7 @@ def build_router(deps: Deps) -> APIRouter:
     @r.get("/adjustments/{adjustment_id}/items")
     def adjustment_items(p: P, adjustment_id: Uuid, after: str | None = Query(None, pattern=SUB_TOKEN_PATTERN),
                          limit: int = Query(1000, ge=1, le=5000),
-                         state: Literal["pending", "done", "failed", "reversed"] | None = None) -> dict[str, Any]:
+                         state: Literal["pending", "done", "failed", "held", "reversed"] | None = None) -> dict[str, Any]:
         """是正の対象の全員を、トークンの順にページ送りでたどる(`next_after` が null になるまで)。"""
         return _workflow(lambda conn: (200, adjust.items_for(conn, p, adjustment_id, after, limit, state)))[1]
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable, Protocol
 
@@ -260,13 +260,27 @@ class Executor:
         while True:
             with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
                 batch = conn.execute(
-                    """SELECT sub_token, amount, batch_no FROM adjustment_item
+                    """SELECT sub_token, amount, batch_no, charged_from FROM adjustment_item
                        WHERE adjustment_id=%s AND state='pending'
                          AND batch_no = (SELECT min(batch_no) FROM adjustment_item
                                          WHERE adjustment_id=%s AND state='pending')
                        ORDER BY sub_token""", (adjustment_id, adjustment_id)).fetchall()
                 if not batch:
                     return
+                held = self._holder_checks(conn, batch)
+                if held:
+                    # 送らずに人に回す。同じトランザクションで監査に残す
+                    with conn.cursor() as cur:
+                        cur.executemany(
+                            "UPDATE adjustment_item SET state='held', held_reason=%s WHERE adjustment_id=%s AND sub_token=%s",
+                            [(reason, adjustment_id, tok) for tok, reason in held.items()])
+                    audit.write(conn, actor=ACTOR, event="adjustment_items_held", outcome="denied",
+                                object_type="adjustment", object_id=adjustment_id,
+                                detail={"batch_no": batch[0]["batch_no"], "held": len(held),
+                                        "reasons": sorted(set(held.values()))})
+                    batch = [r for r in batch if r["sub_token"] not in held]
+                    if not batch:
+                        continue
                 with self._span("adjustment.batch", adjustment_id=adjustment_id,
                                 batch_no=batch[0]["batch_no"], items=len(batch)) as span:
                     clear = self._resolve([r["sub_token"] for r in batch])
@@ -298,6 +312,32 @@ class Executor:
                                         "done": span["done"], "failed": span["failed"]})
 
     @staticmethod
+    def _holder_checks(conn, batch: list[dict[str, Any]]) -> dict[str, str]:
+        """補償を送ってよいかを、加入者台帳で確かめる。送らない加入者 -> 理由。
+
+        番号は解約のあと別の人に割り当て直され、sub_token は番号から作るので、持ち主が替わっても同じになる。
+        - not_in_ledger: 台帳に無い(今の持ち主を確かめられない)
+        - deactivated: 解約済み
+        - holder_changed: 今の持ち主になったのが、最初に取りすぎた記録より後(取りすぎたのは前の持ち主)。
+          台帳の開通日は日付だけなので、開通日と同じ日の取りすぎも、どちらの持ち主か分からないものとして止める
+        """
+        tokens = [r["sub_token"] for r in batch]
+        profiles = {r["sub_token"]: r for r in conn.execute(
+            "SELECT sub_token, holder_since, deactivated_at FROM subscriber_profile WHERE sub_token = ANY(%s)",
+            (tokens,))}
+        held: dict[str, str] = {}
+        for r in batch:
+            prof = profiles.get(r["sub_token"])
+            if prof is None:
+                held[r["sub_token"]] = "not_in_ledger"
+            elif prof["deactivated_at"] is not None:
+                held[r["sub_token"]] = "deactivated"
+            elif (r.get("charged_from") is not None and prof["holder_since"] is not None
+                  and prof["holder_since"] + timedelta(days=1) > r["charged_from"]):
+                held[r["sub_token"]] = "holder_changed"
+        return held
+
+    @staticmethod
     def _item_states(conn, adjustment_id: str) -> dict[str, int]:
         return {r["state"]: r["n"] for r in conn.execute(
             "SELECT state, count(*) AS n FROM adjustment_item WHERE adjustment_id=%s GROUP BY state",
@@ -311,13 +351,14 @@ class Executor:
             if adj["status"] != "executed":
                 return adj["status"]
             kind, params = adj["kind"], adj["params"] or {}
-            items = conn.execute("SELECT sub_token, amount, state, ocs_ref FROM adjustment_item"
+            items = conn.execute("SELECT sub_token, amount, state, ocs_ref, held_reason FROM adjustment_item"
                                  " WHERE adjustment_id=%s ORDER BY batch_no, sub_token", (adjustment_id,)).fetchall()
         report: dict[str, Any] = {"kind": kind, "checked_at": datetime.now(timezone.utc).isoformat()}
         clean = True
         if kind == "credit":
             done = [i for i in items if i["state"] == "done"]
             failed = [i for i in items if i["state"] == "failed"]
+            held = [i for i in items if i["state"] == "held"]      # 持ち主を確かめられず送らなかった。人が決める
             mismatched: list[str] = []
             credited = Decimal("0")
             for item in done:
@@ -337,7 +378,9 @@ class Executor:
             report.update(items_total=len(items), items_done=len(done), items_failed=len(failed),
                           amount_requested=str(requested), amount_credited=str(credited),
                           mismatched=len(mismatched), mismatched_sample=mismatched[:20],
-                          failed_sample=[i["sub_token"] for i in failed[:20]])
+                          failed_sample=[i["sub_token"] for i in failed[:20]],
+                          items_held=len(held),
+                          held_sample=[{"sub_token": i["sub_token"], "reason": i["held_reason"]} for i in held[:20]])
             clean = not failed and not mismatched and len(done) == len(items)
         elif kind == "tariff_rollback":
             now_version = version_of(self._ocs.tariff_config(params["tariff_id"]))

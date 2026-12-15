@@ -234,7 +234,7 @@ export function normalizeAdjustment(v: unknown): Adjustment {
       : status === 'proposed'
         ? required_approvals.filter((r) => !r.split('|').some((x) => have.has(x)))
         : [],
-    item_states: { pending: num(st.pending), done: num(st.done), failed: num(st.failed), reversed: num(st.reversed) },
+    item_states: { pending: num(st.pending), done: num(st.done), failed: num(st.failed), held: num(st.held), reversed: num(st.reversed) },
     reversal_requested: o.reversal_requested === true,
     reversal: o.reversal ? normalizeReversal(o.reversal) : null,
     needs_attention: o.needs_attention === true,
@@ -248,7 +248,8 @@ export function normalizeAdjustment(v: unknown): Adjustment {
               sub_token: str(io.sub_token),
               amount: num(io.amount),
               batch_no: num(io.batch_no),
-              state: (['pending', 'done', 'failed', 'reversed'].includes(state) ? state : 'pending') as 'pending',
+              state: (['pending', 'done', 'failed', 'held', 'reversed'].includes(state) ? state : 'pending') as AdjustmentItem['state'],
+              held_reason: io.held_reason == null ? null : str(io.held_reason),
             };
           }),
         }
@@ -692,7 +693,8 @@ export function makeApi(c: ApiClient) {
             sub_token: str(io.sub_token),
             amount: num(io.amount),
             batch_no: num(io.batch_no),
-            state: (['pending', 'done', 'failed', 'reversed'].includes(state) ? state : 'pending') as AdjustmentItem['state'],
+            state: (['pending', 'done', 'failed', 'held', 'reversed'].includes(state) ? state : 'pending') as AdjustmentItem['state'],
+            held_reason: io.held_reason == null ? null : str(io.held_reason),
           };
         }),
       };

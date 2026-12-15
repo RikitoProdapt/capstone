@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import timedelta
 
 import pytest
 
-from api_support import (BULK_MSISDNS, INCIDENT, MSISDN_7A, S3A, S7A, START_BALANCE, env, make_env)  # noqa: F401
+from api_support import (BULK_MSISDNS, BULK_TOKENS, INCIDENT, MSISDN_7A, S3A, S7A, START_BALANCE, T0, env,  # noqa: F401
+                         make_env)
 from racopilot.adjust import service as adjust
 from racopilot.executor import Executor, ExecutorError, OcsClient
 
@@ -136,7 +138,7 @@ def test_api_adjust_bulk_needs_ops_and_finance_then_executes_in_batches(env, mon
     assert r.status_code == 200 and r.json()["approved_by"] == ["ops1", "fin1"]
     final = env.get("fin1", f"/adjustments/{aid}").json()
     assert final["status"] == "reconciled" and final["item_states"] == {"pending": 0, "done": 13, "failed": 0,
-                                                                        "reversed": 0}
+                                                                        "held": 0, "reversed": 0}
     rec = final["reconciliation"]
     assert rec["clean"] and rec["items_done"] == 13 and rec["amount_credited"] == "650.00" and rec["mismatched"] == 0
     for m in (MSISDN_7A, *BULK_MSISDNS):
@@ -456,7 +458,7 @@ def test_api_adjust_partly_failed_bulk_can_be_retried_or_reversed(make_env, monk
                        OcsClient(http=e.ocs, backoff=0.0))
     assert partial.run(aid) == "executed"
     mid = e.get("ops1", f"/adjustments/{aid}").json()
-    assert mid["item_states"] == {"pending": 0, "done": 12, "failed": 1, "reversed": 0}
+    assert mid["item_states"] == {"pending": 0, "done": 12, "failed": 1, "held": 0, "reversed": 0}
     assert mid["needs_attention"] is True and mid["reconciliation"]["clean"] is False
     # バッチごとに、確定と同じトランザクションで監査記録が残る
     batches = [r["detail"] for r in e.audit("adjustment_batch_executed") if r["object_id"] == aid]
@@ -482,6 +484,38 @@ def test_api_adjust_partly_failed_bulk_can_be_retried_or_reversed(make_env, monk
     assert e.post("ops1", f"/adjustments/{aid}/retry").status_code == 409            # もう、やり直すものが無い
 
 
+def test_api_adjust_credit_is_held_when_the_ledger_cannot_confirm_the_holder(make_env):
+    """番号は解約のあと別の人に割り当て直される(sub_token は同じ)。取りすぎた時期の持ち主が今の持ち主だと
+    台帳で確かめられない加入者には補償を送らず、保留にして人に回す。台帳が直れば、やり直しで送られる。"""
+    e = make_env(auto_execute=False)
+    gone, unknown = BULK_TOKENS[0], BULK_TOKENS[1]
+    e.sql("UPDATE subscriber_profile SET holder_since = %s WHERE sub_token = %s",
+          (T0 + timedelta(hours=6), S7A))                                     # 取りすぎの後に、別の人に割り当て直された
+    e.sql("UPDATE subscriber_profile SET deactivated_at = %s WHERE sub_token = %s", (T0 + timedelta(days=1), gone))
+    e.sql("DELETE FROM subscriber_profile WHERE sub_token = %s", (unknown,))
+    aid = e.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    e.post("ops1", f"/adjustments/{aid}/approve")
+    e.post("fin1", f"/adjustments/{aid}/approve")
+    assert e.executor.run(aid) == "executed"
+    mid = e.get("ops1", f"/adjustments/{aid}", items=100).json()
+    assert mid["item_states"] == {"pending": 0, "done": 10, "failed": 0, "held": 3, "reversed": 0}
+    assert {i["sub_token"]: i["held_reason"] for i in mid["items"] if i["state"] == "held"} == {
+        S7A: "holder_changed", gone: "deactivated", unknown: "not_in_ledger"}
+    assert mid["needs_attention"] is True and mid["reconciliation"]["clean"] is False
+    assert mid["reconciliation"]["items_held"] == 3
+    assert e.audit("adjustment_items_held", "denied")
+    assert e.balance(MSISDN_7A) == START_BALANCE and e.balance(BULK_MSISDNS[0]) == START_BALANCE
+    assert len(_ocs_credits(e)) == 10
+
+    # 台帳を確かめ直したら、S7A は前から同じ持ち主だった。やり直すと S7A だけ送られ、残りはまた保留
+    e.sql("UPDATE subscriber_profile SET holder_since = '2024-01-01T00:00:00Z' WHERE sub_token = %s", (S7A,))
+    assert e.post("ops1", f"/adjustments/{aid}/retry").status_code == 202
+    e.executor.resume_all()
+    after = e.get("ops1", f"/adjustments/{aid}").json()
+    assert after["item_states"] == {"pending": 0, "done": 11, "failed": 0, "held": 2, "reversed": 0}
+    assert e.balance(MSISDN_7A) == START_BALANCE + 50 and len(_ocs_credits(e)) == 11
+
+
 def test_api_adjust_partly_failed_bulk_can_reverse_what_was_applied(make_env):
     e = make_env(auto_execute=False)
     aid = e.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
@@ -501,7 +535,7 @@ def test_api_adjust_partly_failed_bulk_can_reverse_what_was_applied(make_env):
     assert e.executor.resume_all() == [(aid, "reversed")]
     final = e.get("ops1", f"/adjustments/{aid}").json()
     assert final["status"] == "reversed" and final["item_states"] == {"pending": 0, "done": 0, "failed": 1,
-                                                                      "reversed": 12}
+                                                                      "held": 0, "reversed": 12}
     for m in BULK_MSISDNS:
         assert e.balance(m) == START_BALANCE
     assert e.audit("adjustment_reversed", "allowed")[-1]["detail"]["from_status"] == "executed"

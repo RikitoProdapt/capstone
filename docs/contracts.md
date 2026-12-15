@@ -159,6 +159,8 @@ h(domain, value) = BASE32( HMAC_SHA256(key, domain + 0x1F + value) ) の先頭12
 ### 4.2 `landing/`(平文のファイル)
 
 - `subscribers.csv`: `msisdn,imsi,imei,account_no,name,address,id_doc_no,circle,tariff_id,activation_date,status,…`
+  全件で届く(差分ではない)。`activation_date` は今の持ち主の開通日で、番号が別の人に割り当て直されると変わる。前の台帳にあって
+  今回の台帳に無い番号は解約として扱う。
 - `complaints/*.txt` `*.eml`: 先頭にヘッダ行(`complaint_id:` `msisdn:` `received_at:` `channel:` `circle:` `plan:`)、空行のあとに本文
 - `tariffs/*.pdf`: タリフ文書。1ファイルが1つの版
 - `ref/number_series.csv` `ref/cells.csv` `ref/network_elements.csv`

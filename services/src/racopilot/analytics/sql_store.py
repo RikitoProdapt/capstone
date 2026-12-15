@@ -385,11 +385,13 @@ class SqlAnalyticsStore(AnalyticsStore):
         rows = self._run(
             f"SELECT sub_token, max(circle) AS circle, "
             f"sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS amount_over, "
-            f"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings "
+            f"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings, "
+            f"min(CASE WHEN delta > 0 THEN event_time END) AS first_over_at "
             f"FROM {self._table('finding')} WHERE sub_token IS NOT NULL AND ({where}){extra} "
             f"GROUP BY sub_token ORDER BY {order}", [*params, *extra_params])
         return [{"sub_token": r["sub_token"], "circle": r["circle"], "amount_over": round(_num(r["amount_over"]), 2),
-                 "amount_under": round(_num(r["amount_under"]), 2), "findings": int(r["findings"])} for r in rows]
+                 "amount_under": round(_num(r["amount_under"]), 2), "findings": int(r["findings"]),
+                 "first_over_at": _out(r["first_over_at"])} for r in rows]
 
     def usage_summary(self, start: datetime, end: datetime, group_by: Sequence[str],
                       path: Sequence[tuple[str, str]] = ()) -> list[Row]:

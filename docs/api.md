@@ -249,9 +249,11 @@
 ```json
 {"incident_id": "INC-0001", "status": "open", "total": 13,
  "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "circle": "CIRCLE07", "amount_over": 20.0, "amount_under": 0.0,
-            "findings": 1}],
+            "findings": 1, "first_over_at": "2026-12-12T06:15:00Z"}],
  "next_after": "98XX-CIRCLE07-SUB_…"}
 ```
+- `first_over_at`: その加入者で最初に取りすぎた記録の時刻(取りすぎが無ければ `null`)。一括の補償は、これを対象ごとに控え、
+  executor が送る前に「その時の持ち主が今の持ち主か」を台帳で確かめるのに使う。
 - 分析用のストアで、いまの検査結果から数える(`/impact` の `live` と同じ母集団)。`total` はその時点の人数。
 - 並びをトークンにするのは、たどっている間に額が変わっても、抜けも重なりも出さないため。たどる間に新しく増えた加入者は、
   まだ通っていない位置にあれば入る。
@@ -466,7 +468,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
  "created_at": "…", "updated_at": "…", "executed_at": null, "reconciliation": null,
  "approvals": [{"approver": "ops1", "role": "approver_ops", "decision": "approved", "comment": "", "decided_at": "…"}],
  "required_approvals": ["approver_ops", "approver_finance"], "missing_approvals": ["approver_ops", "approver_finance"],
- "item_states": {"pending": 13, "done": 0, "failed": 0, "reversed": 0},
+ "item_states": {"pending": 13, "done": 0, "failed": 0, "held": 0, "reversed": 0},
  "reversal_requested": false, "reversal": null, "needs_attention": false, "failure": null}
 ```
 - `reversal`: 取り消しの依頼があるとき
@@ -475,6 +477,13 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
     "required_approvals": […], "missing_approvals": […]}`。無ければ `null`。
 - `needs_attention: true`: 実行が止まり、人の確認を待っている(補償の一部が失敗した、突き合わせが合わない、想定外の失敗が続いた)。
   executor は自動では触らない。`/retry` か、実行できた分の取り消しで進める。
+- `item_states.held`: 加入者台帳で今の持ち主を確かめられず、送らなかった対象(補償だけ)。番号は解約のあと別の人に割り当て直され、
+  トークンは番号から作るので、持ち主が替わっても同じになる。そのため executor は送る前に台帳(`subscriber_profile`)を見て、
+  次のどれかなら送らずに `held` にする。理由は対象ごとの `held_reason` と、`reconciliation.held_sample` にある。
+  - `deactivated`: 解約した番号(最新の台帳に無い)
+  - `holder_changed`: 今の持ち主の開通日が、最初に取りすぎた記録の日以降(取りすぎたのは前の持ち主かもしれない)。一括の補償だけ
+  - `not_in_ledger`: 台帳に無い
+  保留が1件でもあれば `needs_attention` になる。台帳を直してから `/retry` すると、もう一度確かめて送る。
 - `failure`: `status: "failed"` のとき `{"operation": "rollback_tariff", "http_status": 404}`。
 - `params.overlaps_with`: 同じインシデント・同じ加入者に、生きているほかの補償があるとき、その是正の ID(単発だけ)。
 - 一括の補償の対象は、インシデントのアラームが指す検査結果から、分析用のストアで決める(加入者の一覧は受け取らない)。
@@ -498,19 +507,19 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ### `GET /adjustments/{adjustment_id}?items=100`(契約への追加)
 是正の形に、`items`(0〜1000 件)が加わる。
 ```json
-{"items": [{"sub_token": "…", "amount": 50.0, "batch_no": 0, "state": "done"}]}
+{"items": [{"sub_token": "…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null}]}
 ```
 
 `items` は最初の 1000 人まで。全員は次の `/items` でたどる。
 
 ### `GET /adjustments/{adjustment_id}/items?after=&limit=1000&state=`
-是正の対象の**全員**を、トークンの順にページ送りでたどる。`limit` 1〜5000。`state`: `pending|done|failed|reversed`(省くと全部)。
+是正の対象の**全員**を、トークンの順にページ送りでたどる。`limit` 1〜5000。`state`: `pending|done|failed|held|reversed`(省くと全部)。
 たどり方は `/incidents/{id}/affected` と同じ(`next_after` が `null` になるまで)。読める人は `GET /adjustments/{id}` と同じ
 (全部を読める役割か、提案した本人)。
 ```json
 {"adjustment_id": "…", "subscriber_count": 13,
- "item_states": {"pending": 0, "done": 12, "failed": 1, "reversed": 0},
- "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "amount": 50.0, "batch_no": 0, "state": "done"}],
+ "item_states": {"pending": 0, "done": 12, "failed": 1, "held": 0, "reversed": 0},
+ "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null}],
  "next_after": null}
 ```
 対象は提案のときに決まり、増えも減りもしない(`state` だけが動く)。
@@ -552,7 +561,7 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
 
 ### `POST /adjustments/{id}/retry`(`approver_ops` `approver_finance`)
 本文 `{"comment": "vault entry restored"}`。202: 是正の形。
-- 失敗した対象(`item_states.failed`)を `pending` に戻し、`needs_attention` を消して、executor にもう一度送らせる。
+- 失敗した対象(`item_states.failed`)と保留の対象(`item_states.held`)を `pending` に戻し、`needs_attention` を消して、executor にもう一度送らせる。
   OCS のキーは是正と加入者で決まるので、前に実は届いていた分が2回足されることは無い。
 - `approved` / `executed` で、失敗した対象があるか `needs_attention` のものだけ。ほかは `409 illegal_transition`。
   取り消しの依頼がある間は `409 reversal_in_progress`。`failed` の是正はやり直せない(新しく提案する)。

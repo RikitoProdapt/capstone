@@ -12,12 +12,19 @@ import { PagedList } from '../components/PagedList';
 const RECON: Record<string, string> = {
   items_done: 'done',
   items_failed: 'failed',
+  items_held: 'held',
   amount_credited: 'credited',
   mismatched: 'mismatched',
   actual_version: 'live version',
   previous_version: 'previous version',
 };
-const ITEM_STATE = { pending: 'Pending', done: 'Done', failed: 'Failed', reversed: 'Reversed' } as const;
+const ITEM_STATE = { pending: 'Pending', done: 'Done', failed: 'Failed', held: 'Held', reversed: 'Reversed' } as const;
+// 台帳で今の持ち主を確かめられず、送らなかった理由
+const HELD_REASON: Record<string, string> = {
+  deactivated: 'number deactivated',
+  holder_changed: 'holder may have changed',
+  not_in_ledger: 'not in ledger',
+};
 
 export function Approvals({ focus }: { focus: string | null }) {
   const api = useApi();
@@ -71,7 +78,7 @@ function Proposal({ a, focused, onChanged }: { a: Adjustment; focused: boolean; 
   const [showItems, setShowItems] = useState(false);
   const headId = `adj-${a.adjustment_id}`;
   const items = a.item_states;
-  const hasItems = items.done > 0 || items.failed > 0 || items.pending > 0 || items.reversed > 0;
+  const hasItems = items.done > 0 || items.failed > 0 || items.pending > 0 || items.held > 0 || items.reversed > 0;
 
   return (
     <li className={`proposal${focused ? ' focused' : ''}`} aria-labelledby={headId}>
@@ -181,7 +188,8 @@ function Proposal({ a, focused, onChanged }: { a: Adjustment; focused: boolean; 
           {hasItems && (
             <p className="small num">
               <span className="ok">{formatCount(items.done)} done</span> · {formatCount(items.pending)} pending ·{' '}
-              <span className={items.failed ? 'bad' : ''}>{formatCount(items.failed)} failed</span> · {formatCount(items.reversed)} reversed
+              <span className={items.failed ? 'bad' : ''}>{formatCount(items.failed)} failed</span> ·{' '}
+              <span className={items.held ? 'bad' : ''}>{formatCount(items.held)} held</span> · {formatCount(items.reversed)} reversed
             </p>
           )}
           {a.failure && (
@@ -209,9 +217,9 @@ function Proposal({ a, focused, onChanged }: { a: Adjustment; focused: boolean; 
         <ActionBar
           id={a.adjustment_id}
           label="Retry"
-          title="Retry failed items"
+          title="Retry failed and held items"
           comment={{ label: 'Comment', min: 0 }}
-          actions={[{ action: 'retry', text: 'Retry failed items', primary: true }]}
+          actions={[{ action: 'retry', text: 'Retry failed and held items', primary: true }]}
           onChanged={onChanged}
         />
       )}
@@ -380,11 +388,12 @@ function Items({ id }: { id: string }) {
             <td className="r num">{formatAmount(it.amount)}</td>
             <td className="r num">{it.batch_no}</td>
             <td>
-              <span className={it.state === 'failed' ? 'tag attn' : it.state === 'done' ? 'tag ok' : 'tag'}>{ITEM_STATE[it.state]}</span>
+              <span className={it.state === 'failed' || it.state === 'held' ? 'tag attn' : it.state === 'done' ? 'tag ok' : 'tag'}>{ITEM_STATE[it.state]}</span>
+              {it.held_reason && <span className="dim small"> {HELD_REASON[it.held_reason] ?? it.held_reason}</span>}
             </td>
           </tr>
         )}
-        csv={{ header: ['sub_token', 'amount', 'batch_no', 'state'], line: (it) => [it.sub_token, it.amount, it.batch_no, it.state] }}
+        csv={{ header: ['sub_token', 'amount', 'batch_no', 'state', 'held_reason'], line: (it) => [it.sub_token, it.amount, it.batch_no, it.state, it.held_reason ?? ''] }}
         filename={`adjustment-${id}-items.csv`}
       />
     </div>

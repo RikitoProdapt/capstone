@@ -157,6 +157,7 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
     if not _limit_roles(conn, principal, "propose", p.kind, p.scope, Decimal("0"), Decimal("0"))[0]:
         raise Denied("adjustment.propose", "no_limit_for_role", "adjustment", None, {"kind": p.kind, "scope": p.scope})
     items: list[tuple[str, Decimal]] = []
+    charged_from: dict[str, Any] = {}        # sub_token -> 最初に取りすぎた記録の時刻(一括の補償)
     params: dict[str, Any] = {}
     evidence = list(p.evidence)
 
@@ -180,6 +181,7 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
             if over <= 0:
                 continue        # 補償するのは取りすぎた加入者だけ
             items.append((row["sub_token"], _money(p.amount) if p.amount_mode == "fixed" else over))
+            charged_from[row["sub_token"]] = row.get("first_over_at")
         if not items:
             raise WorkflowError("no_affected_subscribers", "取りすぎの加入者が見つからない", 422)
         if len(items) > MAX_BULK_SUBSCRIBERS:
@@ -243,8 +245,10 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
         items.sort()
         with conn.cursor() as cur:
             cur.executemany(
-                "INSERT INTO adjustment_item (adjustment_id, sub_token, amount, batch_no) VALUES (%s,%s,%s,%s)",
-                [(adjustment_id, tok, amt, i // BATCH_SIZE) for i, (tok, amt) in enumerate(items)])
+                "INSERT INTO adjustment_item (adjustment_id, sub_token, amount, batch_no, charged_from) "
+                "VALUES (%s,%s,%s,%s,%s)",
+                [(adjustment_id, tok, amt, i // BATCH_SIZE, charged_from.get(tok))
+                 for i, (tok, amt) in enumerate(items)])
     audit.write(conn, actor=principal.user_id, roles=principal.roles, event="adjustment_proposed",
                 outcome="allowed", object_type="adjustment", object_id=adjustment_id,
                 detail={"kind": p.kind, "scope": p.scope, "subscriber_count": len(items),
@@ -444,7 +448,7 @@ def reject_reversal(conn, principal: Principal, adjustment_id: str, comment: str
 # --- やり直し(失敗した分を、もう一度送る) ---
 
 def retry(conn, principal: Principal, adjustment_id: str, comment: str = "") -> dict[str, Any]:
-    """失敗した補償の対象を、もう一度 executor に送らせる。承認の役割を持つ人が、明示して行う。
+    """失敗した補償の対象と、台帳で保留になった対象を、もう一度 executor に送らせる。承認の役割を持つ人が、明示して行う。
 
     OCS のキーは是正と加入者で決まるので、前に実は届いていた分が2回足されることは無い。
     実行が止まって人の確認を待っている是正(`needs_attention`)の再開にも使う。
@@ -452,7 +456,7 @@ def retry(conn, principal: Principal, adjustment_id: str, comment: str = "") -> 
     enforce(principal, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
     row = _lock(conn, adjustment_id)
     params = dict(row["params"] or {})
-    failed = conn.execute("SELECT count(*) AS n FROM adjustment_item WHERE adjustment_id=%s AND state='failed'",
+    failed = conn.execute("SELECT count(*) AS n FROM adjustment_item WHERE adjustment_id=%s AND state IN ('failed','held')",
                           (adjustment_id,)).fetchone()["n"]
     if row["status"] not in ("approved", "executed") or not (failed or params.get("_attention")):
         raise WorkflowError("illegal_transition", "やり直す対象が無い", 409)
@@ -460,7 +464,9 @@ def retry(conn, principal: Principal, adjustment_id: str, comment: str = "") -> 
         raise WorkflowError("reversal_in_progress", "取り消しの依頼がある間は、やり直せない", 409)
     _check_limit(conn, principal, "approve", row["kind"], row["scope"],
                  _max_item_amount(conn, adjustment_id, row["incident_id"]), Decimal(row["total_amount"]), adjustment_id)
-    conn.execute("UPDATE adjustment_item SET state='pending' WHERE adjustment_id=%s AND state='failed'",
+    # 保留(held)も戻す。送る前に台帳でもう一度確かめるので、台帳が直っていれば送られ、そのままならまた保留になる
+    conn.execute("UPDATE adjustment_item SET state='pending', held_reason=NULL"
+                 " WHERE adjustment_id=%s AND state IN ('failed','held')",
                  (adjustment_id,))
     for key in ("_attention", "_attempts"):
         params.pop(key, None)
@@ -510,7 +516,7 @@ def _view(conn, row: dict[str, Any], with_items: int = 0) -> dict[str, Any]:
         "missing_approvals": ([r for r in needed if r not in have] if needed
                               else ([] if have else ["approver_ops|approver_finance"]))
         if row["status"] == "proposed" else [],
-        "item_states": {s: states.get(s, 0) for s in ("pending", "done", "failed", "reversed")},
+        "item_states": {s: states.get(s, 0) for s in ("pending", "done", "failed", "held", "reversed")},
         "reversal_requested": bool(reversal),
         "reversal": reversal_view,
         "needs_attention": bool(raw.get("_attention")),      # 実行が止まり、人の確認(やり直しか取り消し)を待っている
@@ -519,9 +525,9 @@ def _view(conn, row: dict[str, Any], with_items: int = 0) -> dict[str, Any]:
     if with_items:
         out["items"] = [
             {"sub_token": r["sub_token"], "amount": float(r["amount"]), "batch_no": r["batch_no"],
-             "state": r["state"]}
+             "state": r["state"], "held_reason": r["held_reason"]}
             for r in conn.execute(
-                "SELECT sub_token, amount, batch_no, state FROM adjustment_item WHERE adjustment_id=%s"
+                "SELECT sub_token, amount, batch_no, state, held_reason FROM adjustment_item WHERE adjustment_id=%s"
                 " ORDER BY batch_no, sub_token LIMIT %s", (aid, with_items))]
     return out
 
@@ -551,10 +557,10 @@ def items_for(conn, principal: Principal, adjustment_id: str, after: str | None,
     if state:
         where.append("state = %s"); args.append(state)                        # noqa: E702
     rows = conn.execute(
-        f"SELECT sub_token, amount, batch_no, state FROM adjustment_item WHERE {' AND '.join(where)}"  # noqa: S608
+        f"SELECT sub_token, amount, batch_no, state, held_reason FROM adjustment_item WHERE {' AND '.join(where)}"  # noqa: S608
         " ORDER BY sub_token LIMIT %s", (*args, limit)).fetchall()
     items = [{"sub_token": r["sub_token"], "amount": float(r["amount"]), "batch_no": r["batch_no"],
-              "state": r["state"]} for r in rows]
+              "state": r["state"], "held_reason": r["held_reason"]} for r in rows]
     return {"adjustment_id": head["adjustment_id"], "subscriber_count": head["subscriber_count"],
             "item_states": head["item_states"], "items": items,
             "next_after": items[-1]["sub_token"] if len(items) == limit else None}

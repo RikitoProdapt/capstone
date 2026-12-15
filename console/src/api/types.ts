@@ -412,7 +412,7 @@ export interface Adjustment {
   required_approvals: string[];
   /** まだ出ていない承認。proposed のときだけ意味がある。 */
   missing_approvals: string[];
-  item_states: { pending: number; done: number; failed: number; reversed: number };
+  item_states: { pending: number; done: number; failed: number; held: number; reversed: number };
   reversal_requested: boolean;
   /** 取り消しの依頼。依頼だけでは何も動かない。依頼者とは別の承認者の承認がそろうと executor が戻す。 */
   reversal: Reversal | null;
@@ -437,7 +437,9 @@ export interface AdjustmentItem {
   sub_token: string;
   amount: number;
   batch_no: number;
-  state: 'pending' | 'done' | 'failed' | 'reversed';
+  state: 'pending' | 'done' | 'failed' | 'held' | 'reversed';
+  /** held のとき: deactivated(解約した番号)| holder_changed(持ち主が替わったかもしれない)| not_in_ledger */
+  held_reason: string | null;
 }
 
 export interface EvidenceIn {

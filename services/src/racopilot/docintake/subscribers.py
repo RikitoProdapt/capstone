@@ -47,11 +47,13 @@ def _store_profiles(pg_dsn: str, profiles: list[tuple]) -> None:
         # 同じ加入者が1回のまとまりに2度あれば、後の行が勝つ(1行ずつ入れていた時と同じ)
         cur.execute(
             "INSERT INTO subscriber_profile (sub_token, circle, tariff_id, status, activation_date, "
-            "imsi_token, imei_token, account_token) "
+            "imsi_token, imei_token, account_token, holder_since) "
             "SELECT DISTINCT ON (sub_token) sub_token, circle, tariff_id, status, activation_date, imsi_token, "
-            "imei_token, account_token FROM sp_in ORDER BY sub_token, n DESC "
+            "imei_token, account_token, activation_date::timestamp AT TIME ZONE 'UTC' FROM sp_in ORDER BY sub_token, n DESC "
             "ON CONFLICT (sub_token) DO UPDATE SET circle = EXCLUDED.circle, tariff_id = EXCLUDED.tariff_id, "
             "status = EXCLUDED.status, activation_date = EXCLUDED.activation_date, "
+            # 持ち主の始まりは開通日。開通日が変われば、番号が別の人に割り当て直された
+            "holder_since = EXCLUDED.holder_since, deactivated_at = NULL, "
             "imsi_token = EXCLUDED.imsi_token, imei_token = EXCLUDED.imei_token, "
             "account_token = EXCLUDED.account_token, updated_at = now()")
 
@@ -129,7 +131,12 @@ def load_subscribers(path: Path, masker: Masker, vault: Vault, pg_dsn: str, *, w
     5 万行ずつのまとまりにして、隠す・暗号化する・まとめて入れる作業を `workers` 個のプロセスに配る。
     並列にするときは、各プロセスが道具を作り直すための `worker_args`(マスクの鍵、参照表の場所、保管庫の DSN と鍵、
     業務 DB の DSN)を渡す。
+
+    台帳は全件で届く。読み終えたら、今回の台帳に無かった加入者を解約として印を付ける(`deactivated_at`)。
+    番号は解約のあと別の人に割り当て直されるので、解約した番号への補償は送らずに人に回すため。
     """
+    with psycopg.connect(pg_dsn) as conn:
+        started = conn.execute("SELECT now()").fetchone()[0]
     loaded = rejected = 0
     if workers <= 1 or worker_args is None:
         for chunk in _chunks(path):
@@ -143,7 +150,13 @@ def load_subscribers(path: Path, masker: Masker, vault: Vault, pg_dsn: str, *, w
                 loaded, rejected = loaded + n, rejected + r
                 if loaded % 1_000_000 < _BATCH:
                     log.info("subscribers.csv: %d loaded", loaded)
-    return {"loaded": loaded, "rejected": rejected}
+    deactivated = 0
+    if loaded:      # 空の台帳で全員を解約にしない
+        with psycopg.connect(pg_dsn) as conn:
+            deactivated = conn.execute(
+                "UPDATE subscriber_profile SET deactivated_at = now() WHERE updated_at < %s AND deactivated_at IS NULL",
+                (started,)).rowcount
+    return {"loaded": loaded, "rejected": rejected, "deactivated": deactivated}
 
 
 def name_vocabulary(path: Path) -> set[str]:

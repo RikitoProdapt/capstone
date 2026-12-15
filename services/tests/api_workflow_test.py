@@ -29,7 +29,8 @@ def test_api_affected_subscribers_can_be_walked_to_the_last_one(env):
     everyone = sorted([S7A, *BULK_TOKENS])
     seen, pages, last = _walk(env, "analyst1", f"/incidents/{INCIDENT}/affected", 5)
     assert [x["sub_token"] for x in seen] == everyone and pages == 3
-    assert last["total"] == 13 and seen[0].keys() == {"sub_token", "circle", "amount_over", "amount_under", "findings"}
+    assert last["total"] == 13 and seen[0].keys() == {"sub_token", "circle", "amount_over", "amount_under", "findings",
+                                                 "first_over_at"}
     # ちょうど割り切れるときは、空のページで終わる
     seen, pages, _ = _walk(env, "analyst1", f"/incidents/{INCIDENT}/affected", 13)
     assert len(seen) == 13 and pages == 2

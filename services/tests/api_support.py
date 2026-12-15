@@ -290,6 +290,12 @@ def seed_postgres(dsn: str) -> None:
                VALUES ('AL-1', 'RATING_MISMATCH', %s, %s, 13, 260, 0, 13, %s, %s, %s, %s, 'open', %s)""",
             (Jsonb(dims), T0, T0 + timedelta(minutes=10), T0 + timedelta(minutes=26), T0 + timedelta(minutes=20),
              T0 + timedelta(minutes=40), INCIDENT))
+        # 加入者台帳: 今の持ち主はどの加入者も、取りすぎより前からいる
+        with conn.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO subscriber_profile (sub_token, circle, tariff_id, status, activation_date, holder_since)"
+                " VALUES (%s, %s, 'PP199', 'active', '2024-01-01', '2024-01-01T00:00:00Z')",
+                [(t, "CIRCLE03" if t == S3A else "CIRCLE07") for t in (S7A, S7B, S3A, *BULK_TOKENS)])
         conn.execute("INSERT INTO pipeline_progress (component, last_event_time, last_arrived_at, records, errors)"
                      " VALUES ('loader', %s, %s, 1000, 2)", (T0, T0 + timedelta(seconds=90)))
 
