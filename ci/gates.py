@@ -105,6 +105,9 @@ GATES: dict[str, list[Check]] = {
               minimum="5 labelled incidents", required=True),
         Check("labelled set: root cause, impact error, bill explanation", "services",
               uv("python", "-m", "racopilot.evalset", "--gate"), minimum="AI quality thresholds"),
+        # 評価で LLM と話した後の環境を見回る(LLM への入力と応答・索引・ログに、仕込んだ平文が出ていないか)
+        Check("leakage sweep after evaluation (prompts, index, logs)", ".", ["bash", "ci/leak_sweep.sh"],
+              minimum="subscriber data leakage tests"),
     ],
 }
 
