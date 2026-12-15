@@ -221,7 +221,8 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
 
     with psycopg.connect(pg_dsn) as conn, conn.cursor() as cur:
         if alarms:      # 1件ずつ往復しない。まとめて送り、実際に変わった行の ID だけ受け取る
-            cur.executemany(_ALARM_UPSERT + " RETURNING alarm_id", list(alarms.values()), returning=True)
+            # ID の順に書く(loader を複数動かしても、行のロックを取る順が同じになり、デッドロックしない)
+            cur.executemany(_ALARM_UPSERT + " RETURNING alarm_id", [alarms[k] for k in sorted(alarms)], returning=True)
             while True:
                 result.alarm_ids += [r[0] for r in cur.fetchall()]
                 if not cur.nextset():
@@ -232,7 +233,8 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
                 "VALUES (%s, 'config_release', %s, %s, %s, %s) ON CONFLICT (tariff_id, kind, version) DO NOTHING",
                 release)
             result.tariff_changes += cur.rowcount
-        for topic, received in result.received.items():
+        # 流れの順を固定して書く。loader を複数動かすと、同じ行を別の順で書けばデッドロックになりうる
+        for topic in sorted(result.received):
             new = len(result.alarm_ids) if topic == TOPIC_ALARM else result.inserted.get(TOPIC_TABLE[topic], 0)
             event_time, arrived_at = times.get(topic, [None, None])
             cur.execute(

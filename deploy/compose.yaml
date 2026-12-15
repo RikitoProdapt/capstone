@@ -357,6 +357,9 @@ services:
   # ---------- マスク済みのゾーンのコンポーネント ----------
   loader:   # ra.* をストアに入れ、入れ終わるたびに検知を呼ぶ(時計では動かない)
     <<: *services
+    # 1 プロセスでは毎秒約 1.4 万件で 1 コアを使い切った(2026-12-15、VM)。同じ consumer group で 4 つ動かし、
+    # パーティション(4)を分けて読む。ID で重複を除くので並べても結果は同じ。「まとめる」はロックで 1 つずつ動く。
+    scale: 4
     networks: [masked]
     depends_on:
       migrate: { condition: service_completed_successfully }
