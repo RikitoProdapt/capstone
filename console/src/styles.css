@@ -2046,3 +2046,44 @@ form.unmask input {
 .page-head-right {
   margin-left: auto;
 }
+
+/* 選べない区分は、押せないボタンと同じ見た目 */
+.segmented button:disabled {
+  color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
+  cursor: not-allowed;
+}
+/* 細かな崩れ */
+input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+}
+label.check {
+  min-height: 24px;
+}
+.fixture-users .tag {
+  justify-self: start;
+}
+.scroll-box {
+  margin-bottom: 16px;
+}
+/* 止まった是正の札(リンク): 赤い札のまま、押せることを下線で */
+a.tag.link-attn {
+  text-decoration: underline;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+}
+/* 検索の欄は、見出しと欄の高さをそろえる(日付の欄だけ高さが違った) */
+.search-form {
+  align-items: end;
+}
+.search-form :is(input, select) {
+  height: 40px;
+}
+/* 区切り線のある書式は、まとまりの幅いっぱいに線を引く(欄の幅は別に抑える) */
+.form.sub-block {
+  max-width: none;
+}
+.form.sub-block > :is(label, .actions) {
+  max-width: 560px;
+}

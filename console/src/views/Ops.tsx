@@ -270,7 +270,7 @@ function ChangeTable({ title, rows }: { title: string; rows: { key: string; labe
                 </th>
                 <td className="r num">{formatCount(r.count)}</td>
                 <td className="r num small">
-                  <span className={r.count > r.previous ? 'tag warn' : 'dim'}>
+                  <span className={r.count - r.previous >= 5 && r.count >= r.previous * 1.5 ? 'tag warn' : 'dim'}>
                     {r.count >= r.previous ? '+' : '−'}
                     {formatCount(Math.abs(r.count - r.previous))}
                   </span>

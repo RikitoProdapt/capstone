@@ -143,8 +143,8 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByText('was charged twice').waitFor({ timeout: 10_000 });
   await s.page.getByRole('button', { name: /T-007_v4\.pdf/ }).click();
   await s.shot('16-bill-explained');
-  // この加入者は一括の補償で払い済みなので、下書きから提案に進む入口は出ない
-  await s.page.getByText('Already covered by a bulk credit').first().scrollIntoViewIfNeeded();
+  // この加入者は一括の補償で払い済みなので、Copilot は勧めず、下書きも出さない
+  await s.page.getByText('already been refunded').first().scrollIntoViewIfNeeded();
   await s.shot('33-bill-draft-covered');
   await s.page.getByRole('button', { name: 'Unmask' }).click();
   await s.shot('17-bill-unmask-reason');

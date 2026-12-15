@@ -487,8 +487,7 @@ function Credits({ credits }: { credits: BillCredit[] }) {
           <tr>
             <th scope="col">Credit</th>
             <th scope="col">Incident</th>
-            <th scope="col">Approval</th>
-            <th scope="col">Payment</th>
+            <th scope="col">Status</th>
             <th scope="col" className="r">Amount</th>
           </tr>
         </thead>
@@ -503,10 +502,13 @@ function Credits({ credits }: { credits: BillCredit[] }) {
                 {c.incident_id ? readsIncidents ? <a href={href(`#/incidents/${encodeURIComponent(c.incident_id)}`)}>{c.incident_id}</a> : c.incident_id : <span className="faint">—</span>}
               </td>
               <td>
-                <span className={statusTag(c.status)}>{statusLabel(c.status)}</span>
-              </td>
-              <td>
-                <span className={`tag${PAY_STATE[c.state].tone}`}>{PAY_STATE[c.state].text}</span>
+                {c.status === 'proposed' || c.status === 'approved' ? (
+                  <span className={statusTag(c.status)}>{c.status === 'proposed' ? 'Awaiting approval' : 'Approved'}</span>
+                ) : c.live ? (
+                  <span className={`tag${PAY_STATE[c.state].tone}`}>{PAY_STATE[c.state].text}</span>
+                ) : (
+                  <span className={statusTag(c.status)}>{statusLabel(c.status)}</span>
+                )}
               </td>
               <td className="r num">
                 <span className={c.live ? '' : 'faint'}>{formatAmount(c.amount)}</span>
