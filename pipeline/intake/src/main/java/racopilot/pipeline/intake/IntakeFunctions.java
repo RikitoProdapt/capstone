@@ -26,10 +26,20 @@ public final class IntakeFunctions {
 
     private static final Logger LOG = LoggerFactory.getLogger(IntakeFunctions.class);
 
-    /** 鍵と参照表は、処理役が起動するときにファイルから読む(ジョブの定義には入れない)。 */
+    /**
+     * 鍵と参照表は、処理役が起動するときにファイルから読む(ジョブの定義には入れない)。
+     *
+     * <p>番号帯とセルの参照表が無ければ、取り込みを始めない(例外で落とし、Flink の起こし直しに任せる)。
+     * 無いまま始めると、全員の地域が「不明」(CIRCLE00)のトークンになり、加入者台帳・保管庫・正解の表(どれも地域つき)と
+     * 同じ加入者が別のトークンになる(補償が全員「台帳に無い」で止まる)。受け側を先に起こし、参照表を後から置く作り直しの
+     * 順番(ci/stack_up.sh、deploy/azure/rebuild.sh)でも、参照表が置かれた後の起こし直しで正しく始まる。
+     */
     static IntakeProcessor load(IntakeSettings s) throws IOException {
         byte[] key = Masker.readKey(Paths.get(s.maskKeyFile));
         RefTables ref = RefTables.load(Paths.get(s.refDir));
+        if (ref.seriesSize() == 0 || ref.cellsSize() == 0) {
+            throw new IOException("参照表が無い(" + s.refDir + " の number_series.csv と cells.csv)。取り込みを始めない");
+        }
         LOG.info("参照表を読んだ: 番号帯 {} 件, セル {} 件", ref.seriesSize(), ref.cellsSize());
         return new IntakeProcessor(new Masker(key, ref), s.maxClockAheadSeconds * 1000L);
     }
