@@ -372,6 +372,13 @@ class SqlAnalyticsStore(AnalyticsStore):
         return {**fix(total), "by_circle": [fix(r) for r in by_circle]}
 
     def affected_subscribers(self, scopes: Iterable[Scope]) -> list[Row]:
+        return self._affected(scopes, "", [], "amount_over DESC, amount_under DESC, sub_token")
+
+    def affected_page(self, scopes: Iterable[Scope], after: str | None, limit: int) -> list[Row]:
+        extra, args = (" AND sub_token > ?", [after]) if after else ("", [])
+        return self._affected(scopes, extra, args, f"sub_token LIMIT {int(limit)}")
+
+    def _affected(self, scopes: Iterable[Scope], extra: str, extra_params: list[Any], order: str) -> list[Row]:
         where, params = self._scope_sql(scopes)
         if not where:
             return []
@@ -379,8 +386,8 @@ class SqlAnalyticsStore(AnalyticsStore):
             f"SELECT sub_token, max(circle) AS circle, "
             f"sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS amount_over, "
             f"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings "
-            f"FROM {self._table('finding')} WHERE sub_token IS NOT NULL AND ({where}) "
-            f"GROUP BY sub_token ORDER BY amount_over DESC, amount_under DESC, sub_token", params)
+            f"FROM {self._table('finding')} WHERE sub_token IS NOT NULL AND ({where}){extra} "
+            f"GROUP BY sub_token ORDER BY {order}", [*params, *extra_params])
         return [{"sub_token": r["sub_token"], "circle": r["circle"], "amount_over": round(_num(r["amount_over"]), 2),
                  "amount_under": round(_num(r["amount_under"]), 2), "findings": int(r["findings"])} for r in rows]
 

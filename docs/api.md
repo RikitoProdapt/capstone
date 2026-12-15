@@ -151,6 +151,22 @@
 ```
 `stored` はインシデントに書いてある値、`live` は数え直した値(アラームが無ければ `null`)。
 `live` と `top_subscribers` の中の項目は `AnalyticsStore.impact` / `affected_subscribers` の形のまま。
+`top_subscribers` は取りすぎの大きい順の上位だけ。全員は次の `/affected` でたどる。
+
+### `GET /incidents/{incident_id}/affected?after=&limit=500`(`impact.read`: 分析の役割と承認者)
+影響を受けた加入者の**全員**を、トークンの順にページ送りでたどる。`limit` 1〜5000。
+最初は `after` を付けずに呼び、応答の `next_after` を次の `after` に入れて、`next_after` が `null` になるまで繰り返す。
+```json
+{"incident_id": "INC-0001", "status": "open", "total": 13,
+ "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "circle": "CIRCLE07", "amount_over": 20.0, "amount_under": 0.0,
+            "findings": 1}],
+ "next_after": "98XX-CIRCLE07-SUB_…"}
+```
+- 分析用のストアで、いまの検査結果から数える(`/impact` の `live` と同じ母集団)。`total` はその時点の人数。
+- 並びをトークンにするのは、たどっている間に額が変わっても、抜けも重なりも出さないため。たどる間に新しく増えた加入者は、
+  まだ通っていない位置にあれば入る。
+- 件数がちょうど `limit` で割り切れるときは、最後に空の `items` と `next_after: null` が返る。
+- `after` は加入者のトークンの形でないと 422。インシデントが無ければ 404。
 
 ### `GET /degree/watches`(程度側。分析の役割)
 程度側で見るもの(見るもの、軸、物差し)と、比べ方の周期。`measure_axes` にある見るものは、そこに書いた軸でだけ出す
@@ -394,6 +410,20 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ```json
 {"items": [{"sub_token": "…", "amount": 50.0, "batch_no": 0, "state": "done"}]}
 ```
+
+`items` は最初の 1000 人まで。全員は次の `/items` でたどる。
+
+### `GET /adjustments/{adjustment_id}/items?after=&limit=1000&state=`
+是正の対象の**全員**を、トークンの順にページ送りでたどる。`limit` 1〜5000。`state`: `pending|done|failed|reversed`(省くと全部)。
+たどり方は `/incidents/{id}/affected` と同じ(`next_after` が `null` になるまで)。読める人は `GET /adjustments/{id}` と同じ
+(全部を読める役割か、提案した本人)。
+```json
+{"adjustment_id": "…", "subscriber_count": 13,
+ "item_states": {"pending": 0, "done": 12, "failed": 1, "reversed": 0},
+ "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "amount": 50.0, "batch_no": 0, "state": "done"}],
+ "next_after": null}
+```
+対象は提案のときに決まり、増えも減りもしない(`state` だけが動く)。
 
 ### `POST /adjustments/{id}/approve` / `POST /adjustments/{id}/reject`
 ```json

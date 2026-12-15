@@ -94,6 +94,13 @@ class AnalyticsStore(ABC):
     def affected_subscribers(self, scopes: Iterable[Scope]) -> list[Row]:
         """[{sub_token, circle, amount_over, amount_under, findings}] 取りすぎの大きい順"""
 
+    def affected_page(self, scopes: Iterable[Scope], after: str | None, limit: int) -> list[Row]:
+        """影響を受けた加入者を、トークンの順に `after` の次から `limit` 人。形は `affected_subscribers` と同じ。
+
+        全員をたどるための読み方。並びをトークンにするのは、読む間に額が変わっても、抜けも重なりも出さないため。
+        """
+        raise NotImplementedError
+
     @abstractmethod
     def usage_summary(self, start: datetime, end: datetime, group_by: Sequence[str],
                       path: Sequence[tuple[str, str]] = ()) -> list[Row]:

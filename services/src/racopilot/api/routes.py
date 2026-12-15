@@ -172,6 +172,23 @@ def build_router(deps: Deps) -> APIRouter:
                 "affected_total": len(affected), "top_subscribers": affected[:top],
                 "computed_at": datetime.now(timezone.utc)}
 
+    @r.get("/incidents/{incident_id}/affected")
+    def affected(p: P, incident_id: IncidentId, after: str | None = Query(None, pattern=SUB_TOKEN_PATTERN),
+                 limit: int = Query(500, ge=1, le=5000)) -> dict[str, Any]:
+        """影響を受けた加入者の全員を、トークンの順にページ送りでたどる(`next_after` が null になるまで)。
+
+        `/impact` の `top_subscribers` は取りすぎの大きい順の上位だけ。全員を特定するのはこちら。"""
+        enforce(p, "impact.read", object_type="incident", object_id=incident_id)
+        with deps.pool.connection() as conn:
+            row = conn.execute("SELECT status FROM incident WHERE incident_id=%s", (incident_id,)).fetchone()
+            if not row:
+                raise ApiError(404, "not_found", "このインシデントは無い")
+            scopes = incident_scopes(conn, incident_id)
+        items = deps.analytics.affected_page(scopes, after, limit) if scopes else []
+        total = deps.analytics.impact(scopes)["subscribers"] if scopes else 0
+        return {"incident_id": incident_id, "status": row["status"], "total": total, "items": items,
+                "next_after": items[-1]["sub_token"] if len(items) == limit else None}
+
     @r.get("/degree/watches")
     def degree_watches(p: P) -> dict[str, Any]:
         """程度側で見るものの一覧(見るもの、軸、物差し)。"""
@@ -332,6 +349,13 @@ def build_router(deps: Deps) -> APIRouter:
     @r.get("/adjustments/{adjustment_id}")
     def adjustment(p: P, adjustment_id: Uuid, items: int = Query(100, ge=0, le=1000)) -> dict[str, Any]:
         return _workflow(lambda conn: (200, adjust.get_for(conn, p, adjustment_id, with_items=items)))[1]
+
+    @r.get("/adjustments/{adjustment_id}/items")
+    def adjustment_items(p: P, adjustment_id: Uuid, after: str | None = Query(None, pattern=SUB_TOKEN_PATTERN),
+                         limit: int = Query(1000, ge=1, le=5000),
+                         state: Literal["pending", "done", "failed", "reversed"] | None = None) -> dict[str, Any]:
+        """是正の対象の全員を、トークンの順にページ送りでたどる(`next_after` が null になるまで)。"""
+        return _workflow(lambda conn: (200, adjust.items_for(conn, p, adjustment_id, after, limit, state)))[1]
 
     @r.post("/adjustments/{adjustment_id}/approve")
     def approve(request: Request, p: P, adjustment_id: Uuid, body: DecisionIn) -> JSONResponse:

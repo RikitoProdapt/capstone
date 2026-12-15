@@ -522,6 +522,25 @@ def get_for(conn, principal: Principal, adjustment_id: str, with_items: int = 0)
     return out
 
 
+def items_for(conn, principal: Principal, adjustment_id: str, after: str | None, limit: int,
+              state: str | None = None) -> dict[str, Any]:
+    """是正の対象を、トークンの順に `after` の次から `limit` 人。読める人は `get_for` と同じ。"""
+    head = get_for(conn, principal, adjustment_id)
+    where, args = ["adjustment_id = %s"], [adjustment_id]
+    if after:
+        where.append("sub_token > %s"); args.append(after)                    # noqa: E702
+    if state:
+        where.append("state = %s"); args.append(state)                        # noqa: E702
+    rows = conn.execute(
+        f"SELECT sub_token, amount, batch_no, state FROM adjustment_item WHERE {' AND '.join(where)}"  # noqa: S608
+        " ORDER BY sub_token LIMIT %s", (*args, limit)).fetchall()
+    items = [{"sub_token": r["sub_token"], "amount": float(r["amount"]), "batch_no": r["batch_no"],
+              "state": r["state"]} for r in rows]
+    return {"adjustment_id": head["adjustment_id"], "subscriber_count": head["subscriber_count"],
+            "item_states": head["item_states"], "items": items,
+            "next_after": items[-1]["sub_token"] if len(items) == limit else None}
+
+
 def list_for(conn, principal: Principal, status: str | None = None, incident_id: str | None = None,
              limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     enforce(principal, "adjustment.read")
