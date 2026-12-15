@@ -231,7 +231,7 @@ function Complaints({ c }: { c: NonNullable<OpsMetrics['complaints']> }) {
               <dt>Received</dt>
               <dd className="num">
                 {formatCount(c.total)}{' '}
-                <span className={`small ${change > 0 ? 'bad' : 'dim'}`}>
+                <span className={`small ${rising ? 'warn-text' : 'dim'}`}>
                   {change > 0 ? '+' : ''}
                   {Math.round(change * 100)}% vs previous
                 </span>

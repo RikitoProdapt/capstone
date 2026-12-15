@@ -476,6 +476,9 @@ function Causes({
     onChanged();
   });
   const [why, setWhy] = useState('');
+  const [understood, setUnderstood] = useState(false);
+  // この原因で出た是正(却下・取り消し済みは除く)。確定を取り消しても、これらは残る
+  const live = inc.adjustments.filter((a) => !['rejected', 'reversed'].includes(a.status));
   const withdraw = useAction(async () => {
     await api.withdrawCause(inc.incident_id, why.trim());
     setWithdrawing(false);
@@ -537,6 +540,22 @@ function Causes({
             void withdraw.run();
           }}
         >
+          {live.length > 0 && (
+            <div className="notice warn" role="note">
+              <strong>
+                {live.length} adjustment{live.length > 1 ? 's' : ''} based on this cause stay as they are
+              </strong>
+              {live.map((a) => (
+                <a key={a.adjustment_id} href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>
+                  {kindLabel(a.kind)} · {statusLabel(a.status)}
+                </a>
+              ))}
+              <label className="check">
+                <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
+                Withdraw anyway (reverse them separately if needed)
+              </label>
+            </div>
+          )}
           <label>
             <span>
               Why withdraw
@@ -545,7 +564,7 @@ function Causes({
             <textarea required rows={2} minLength={10} maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus />
           </label>
           <div className="actions">
-            <button type="submit" className="btn primary" disabled={withdraw.busy || why.trim().length < 10}>
+            <button type="submit" className="btn primary" disabled={withdraw.busy || why.trim().length < 10 || (live.length > 0 && !understood)}>
               Withdraw confirmation
             </button>
             <button type="button" className="btn quiet" onClick={() => setWithdrawing(false)}>
@@ -828,7 +847,7 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
             onClick={() => setKind(k)}
           >
             {kindLabel(k)}
-            {busyKind(k) && <span> · in progress</span>}
+            {busyKind(k) && <span> · {statusLabel(inc.adjustments.find((a) => a.kind === k && a.status !== 'rejected')?.status ?? 'proposed')}</span>}
           </button>
         ))}
       </div>

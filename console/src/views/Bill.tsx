@@ -121,18 +121,20 @@ function BillBody({ token }: { token: string }) {
           <>
             <section className="block sub-head" aria-labelledby="h-sub">
               <div>
-                {/* 本人の確認(B1)は番号の隣に固定。開いても、ほかの操作の並びは動かない */}
-                <div className="id-row">
-                  <h2 id="h-sub" className="mono">
-                    {b.sub_token}
-                  </h2>
-                  {canUnmask(me) && <Unmask token={b.sub_token} />}
-                </div>
+                <h2 id="h-sub" className="mono">
+                  {b.sub_token}
+                </h2>
                 <p className="dim num">
                   {b.circle ?? /CIRCLE\d{2}/.exec(b.sub_token)?.[0] ?? '—'}
                   {b.recharges_only && b.period && ` · ${formatTime(b.period.from)} – ${formatTime(b.period.to)} UTC`}
                   {b.recharges_only && <span className="tag">Recharges only</span>}
                 </p>
+                {/* 本人の確認(B1)は番号と所属の下の行。開いても、番号と右の操作の位置は動かない */}
+                {canUnmask(me) && (
+                  <div className="unmask-row">
+                    <Unmask token={b.sub_token} />
+                  </div>
+                )}
               </div>
               <div className="head-actions">
                 {!b.recharges_only && (
