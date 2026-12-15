@@ -20,6 +20,7 @@ from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, 
                                    CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
                                    NoteIn, RoleIn, UnmaskIn, WithdrawIn)
 from racopilot.auth import service as auth_service
+from racopilot.search import incidents as incident_docs
 from racopilot.auth.policy import (PERMISSIONS, ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
                                    enforce_subscriber)
 from racopilot.copilot import tools as T
@@ -204,6 +205,7 @@ def build_router(deps: Deps) -> APIRouter:
                     """UPDATE incident SET confirmed_cause=%s, confirmed_by=%s, updated_at=now(),
                               status = CASE WHEN status = 'open' THEN 'confirmed' ELSE status END
                        WHERE incident_id=%s""", (body.cause, p.user_id, incident_id))
+                incident_docs.sync(conn, [incident_id])
                 # 分析担当の確認を、原因の順位づけに戻す材料として残す
                 conn.execute(
                     """INSERT INTO cause_feedback (incident_id, signature, proposed_top, confirmed, by_user)
@@ -242,6 +244,7 @@ def build_router(deps: Deps) -> APIRouter:
                        WHERE incident_id=%s""", (incident_id,))
                 conn.execute("UPDATE cause_feedback SET superseded_at = now() WHERE incident_id=%s"
                              " AND superseded_at IS NULL", (incident_id,))
+                incident_docs.sync(conn, [incident_id])
                 audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_confirm_withdrawn",
                             outcome="allowed", object_type="incident", object_id=incident_id,
                             detail={"withdrawn": row["confirmed_cause"], "reason": body.reason})
@@ -278,6 +281,7 @@ def build_router(deps: Deps) -> APIRouter:
                     """UPDATE incident SET status='closed', closed_at=now(), closed_by=%s, close_resolution=%s,
                               close_note=%s, updated_at=now() WHERE incident_id=%s""",
                     (p.user_id, resolution, note, incident_id))
+                incident_docs.sync(conn, [incident_id])
                 audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_closed", outcome="allowed",
                             object_type="incident", object_id=incident_id,
                             detail={"from_status": row["status"], "resolution": resolution, "note": note})

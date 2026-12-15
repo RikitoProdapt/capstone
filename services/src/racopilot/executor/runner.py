@@ -26,6 +26,7 @@ from psycopg.types.json import Jsonb
 
 from racopilot import audit, tracing
 from racopilot.adjust import service as adjust
+from racopilot.search import incidents as incident_docs
 from racopilot.executor.ocs import OcsError, OcsUnavailable, credit_id_of, version_of
 
 log = logging.getLogger("racopilot.executor")
@@ -415,6 +416,7 @@ class Executor:
             if adj["incident_id"]:
                 conn.execute("UPDATE incident SET status='mitigated', updated_at=now()"
                              " WHERE incident_id=%s AND status IN ('open','confirmed')", (adj["incident_id"],))
+                incident_docs.sync(conn, [adj["incident_id"]])
             audit.write(conn, actor=ACTOR, event="adjustment_reconciled", outcome="allowed",
                         object_type="adjustment", object_id=adjustment_id, detail=report)
         return "reconciled"
