@@ -125,11 +125,17 @@ def prepare(log_dir: Path, gates: list[str]) -> None:
     - 依存の検査に渡す一覧を、ロックファイルから作る(入れ直さない)"""
     if "functional" in gates:
         gen = ROOT / ".work" / "ci-data" / "generated"
-        if not (gen / "usage").is_dir():
-            out = subprocess.run(uv("python", "-m", "opsim.generate", "--seed", "7", "--scale", "1", "--peak-rate", "0.1",
-                                    "--out", str(gen), "--quiet"), cwd=ROOT / "simulator", capture_output=True, text=True,
-                                 check=False)
+        args = ["--seed", "7", "--scale", "1", "--peak-rate", "0.1"]
+        # 生成器のコード(git の上の simulator/ の版。作業中の変更も含む)か引数が変われば作り直す。古いデータで試験しない
+        stamp = " ".join([git("rev-parse", "HEAD:simulator"), git("diff", "HEAD", "--stat", "--", "simulator"), *args])
+        stamp_file = gen.parent / "stamp.txt"
+        if not (gen / "usage").is_dir() or not stamp_file.exists() or stamp_file.read_text(encoding="utf-8") != stamp:
+            shutil.rmtree(gen.parent, ignore_errors=True)
+            out = subprocess.run(uv("python", "-m", "opsim.generate", *args, "--out", str(gen), "--quiet"),
+                                 cwd=ROOT / "simulator", capture_output=True, text=True, check=False)
             (log_dir / "prepare-data.log").write_text(out.stdout + out.stderr, encoding="utf-8")
+            if out.returncode == 0:
+                stamp_file.write_text(stamp, encoding="utf-8")
         os.environ["RA_GENERATED_DIR"] = str(gen)
     if {"functional", "security"} & set(gates):
         if not os.environ.get("TEST_POSTGRES_URL"):
