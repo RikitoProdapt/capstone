@@ -16,5 +16,18 @@
       "mcp__Google_Drive",
       "mcp__9b529404-bf98-45f0-9610-9f6ab951cde8"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/dev/session-start.sh",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
   }
 }
