@@ -19,7 +19,7 @@ from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_pr
 from racopilot.api.ports import search_for
 from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, AssignIn, CloseIn, ConfirmIn,
                                    CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
-                                   NoteIn, RoleIn, UnmaskIn, WithdrawIn)
+                                   MergeIn, NoteIn, RoleIn, UnmaskIn, WithdrawIn)
 from racopilot.auth import service as auth_service
 from racopilot.search import incidents as incident_docs
 from racopilot.auth.policy import (PERMISSIONS, ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
@@ -293,6 +293,45 @@ def build_router(deps: Deps) -> APIRouter:
                             object_type="incident", object_id=incident_id,
                             detail={"from_status": row["status"], "resolution": resolution, "note": note})
                 return 200, T.incident_view(conn, p, incident_id)
+
+        return idempotent(deps, request, p, body.model_dump(), run)
+
+    @r.post("/incidents/{incident_id}/merge")
+    def merge(request: Request, p: P, incident_id: IncidentId, body: MergeIn) -> JSONResponse:
+        """このインシデントを `into` にまとめる(同じ件だと人が判断した)。検知はこの判断を次のまとめ直しでも守る。"""
+        from racopilot.detector.bundling import BUNDLE_LOCK_KEY, merge_incidents
+
+        enforce(p, "incident.merge", object_type="incident", object_id=incident_id)
+        if body.into == incident_id:
+            raise ApiError(422, "validation_error", "まとめ先が同じインシデント")
+
+        def run() -> tuple[int, Any]:
+            with deps.pool.connection() as conn:
+                # 検知のまとめ直しと同時に動かさない。まとめ直しは1〜2分かかることがあるので、待たずに断る
+                if not conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS ok", (BUNDLE_LOCK_KEY,)).fetchone()["ok"]:
+                    raise ApiError(409, "bundling_in_progress", "検知がまとめ直しをしている。少し待って送り直す")
+                found = {r["incident_id"]: r["status"] for r in conn.execute(
+                    "SELECT incident_id, status FROM incident WHERE incident_id = ANY(%s) ORDER BY incident_id FOR UPDATE",
+                    ([incident_id, body.into],))}
+                if len(found) < 2:
+                    raise ApiError(404, "not_found", "このインシデントか、まとめ先が無い")
+                for iid in (incident_id, body.into):
+                    if found[iid] not in ("open", "confirmed", "cleared"):
+                        raise ApiError(409, "illegal_transition",
+                                       f"{found[iid]} のインシデントはまとめられない(open・confirmed・cleared だけ)")
+                busy = conn.execute(
+                    """SELECT count(*) AS n FROM adjustment WHERE incident_id=%s
+                         AND (status IN ('proposed','approved','executed')
+                              OR params #>> '{_reversal,state}' IN ('requested','approved'))""",
+                    (incident_id,)).fetchone()["n"]
+                if busy:
+                    raise ApiError(409, "adjustment_in_progress", "このインシデントには、終わっていない是正がある")
+                moved = merge_incidents(conn, deps.analytics, incident_id, body.into, by=p.user_id,
+                                        reason=deps.guard.redact(body.reason))
+                audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_merged", outcome="allowed",
+                            object_type="incident", object_id=incident_id,
+                            detail={"into": body.into, "alarms_moved": moved, "reason": body.reason})
+                return 200, T.incident_view(conn, p, body.into)
 
         return idempotent(deps, request, p, body.model_dump(), run)
 

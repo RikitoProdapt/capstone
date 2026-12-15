@@ -58,7 +58,7 @@
 | 401 | `unauthenticated` `invalid_credentials` | ログインしていない / ログインの失敗 |
 | 403 | `forbidden` | 権限が無い(役割、担当の circle、上限、本人の承認など。理由は監査記録だけに書く) |
 | 404 | `not_found` | 対象が無い、経路が無い |
-| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` `adjustment_in_progress` `not_confirmed` `covered_by_bulk_credit` | |
+| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` `adjustment_in_progress` `not_confirmed` `covered_by_bulk_credit` `bundling_in_progress` | |
 | 413 | `payload_too_large` | 本文が 64 KiB を超える(読みながら数える。`Content-Length` の無い chunked の本文にも効く) |
 | 422 | `validation_error` `clear_identifier_in_query` `unknown_tariff_version` `not_assignable` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある / 巻き戻し先の版の記録が無い |
 | 500 | `internal_error` | 中身は返さない |
@@ -215,6 +215,23 @@
 - 監査記録: `incident_closed`(`detail`: `from_status`、`resolution`、`note`)。
 - 閉じたものは `GET /incidents?status=closed` で返る(既定の一覧にも入る)。`closure` は閉じていないインシデントでは `null`。
 - 閉じたインシデントに detector は触らない。同じ場所でまたアラームが出たら、別のインシデントになる。開き直す API は無い。
+
+### `POST /incidents/{incident_id}/merge`(`incident.merge`: `ra_analyst` / `fraud_investigator`)
+このインシデントを `into` にまとめる(別々に検知されたが同じ件だと、人が判断した。例: 重複課金が装置ごとに別のインシデントになった)。
+```json
+{"into": "INC-0001", "reason": "the file gap on NE_X caused the PP199 over-charges"}
+```
+`reason` は 10〜500 字。200: まとめ先の `GET /incidents/{into}` と同じ形。
+- 開いているアラームをまとめ先に移し、まとめ先の場所(両方に共通の値)・題・件数・原因の順位・影響をその場で数え直す。
+  まとめたインシデントは `status: merged`、`merged_into` がまとめ先になる。前にこのインシデントにまとめられていたものも、
+  まとめ先を付け替える。
+- 検知はこの判断を守る: まとめ直しのたびに、まとめ先のアラームを含むグループを1つにつなぐ(`incident_merge` の表)。
+  是正の後に鳴ったアラーム(再発)は、今までどおり別のインシデントになる。
+- まとめられるのは、両方が `open` `confirmed` `cleared` のときだけ(それ以外は `409 illegal_transition`)。このインシデントに
+  終わっていない是正があれば `409 adjustment_in_progress`。検知がまとめ直しの最中なら `409 bundling_in_progress`
+  (まとめ直しは1〜2分かかることがあるので待たない。少し待って同じキーで送り直す)。同じインシデントへは 422。
+- 監査記録: `incident_merged`(`object_id` はまとめたインシデント。`detail`: `into`、`alarms_moved`、`reason`)。
+- 分ける(人の判断で、検知のまとめたものを別々にする)API は無い。
 
 ### `POST /incidents/{incident_id}/restricted-notes`(`incident.restricted_notes`: `fraud_investigator` だけ)
 不正調査のメモに1件足す。追記だけで、ほかの人の書いた分は書き換えない・消せない。

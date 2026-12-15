@@ -37,6 +37,11 @@ class AssignIn(Body):
     user_id: str | None = Field(pattern=USER_PATTERN)       # null で担当を外す
 
 
+class MergeIn(Body):
+    into: str = Field(pattern=ID_PATTERN)
+    reason: str = Field(min_length=10, max_length=500)
+
+
 class NoteIn(Body):
     text: str = Field(min_length=10, max_length=4000)
 

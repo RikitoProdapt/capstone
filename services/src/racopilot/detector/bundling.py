@@ -54,6 +54,8 @@ control は 2 の「どのアラームを一緒に数えるか」にだけ使い
   先に選ぶ)。引き継ぎ先が無いグループだけが新しい ID を取る(`opened_at` = 最初のアラームを検知した時刻)。
   開いているアラームが全部ほかへ移ったインシデントは `merged`(`merged_into` = 移った先)にする。
 - 分析担当が閉じたインシデント(closed、merged)には触らない。確認の内容(confirmed_cause など)は書き換えない。
+- 人がまとめたインシデント(`incident_merge`、`merge_incidents`)は、まとめ先のアラームを含むグループを1つにつなぐ
+  (場所はグループに共通の値)。つなぐのは是正後の再発を分ける前なので、再発は今までどおり別になる。
 """
 from __future__ import annotations
 
@@ -316,6 +318,66 @@ def _split_after_fix(groups: Sequence[Group], live: dict[str, dict[str, Any]]) -
     return out
 
 
+def _common_place(places: Sequence[Sequence[Pair]]) -> list[Pair]:
+    """どの場所にも共通の値(並びは最初の場所の順)。"""
+    first, rest = list(places[0]), [set(map(tuple, p)) for p in places[1:]]
+    return [tuple(x) for x in first if all(tuple(x) in r for r in rest)]
+
+
+def _join_pinned(groups: Sequence[Group], pinned: set[str]) -> list[Group]:
+    """人がまとめたインシデント(pinned)のアラームを含むグループを、インシデントごとに1つにつなぐ。"""
+    if not pinned:
+        return list(groups)
+    out: list[Group] = []
+    joined: dict[str, int] = {}             # pinned のインシデント -> out の位置
+    for place, members in groups:
+        keys = sorted({a["incident_id"] for a in members if a["incident_id"] in pinned})
+        at = next((joined[k] for k in keys if k in joined), None)
+        if at is None:
+            out.append((list(place), list(members)))
+            at = len(out) - 1
+        else:
+            old_place, old_members = out[at]
+            out[at] = (_common_place([old_place, place]), old_members + list(members))
+        for k in keys:
+            joined.setdefault(k, at)
+    return out
+
+
+def merge_incidents(conn, store: AnalyticsStore | None, from_id: str, into_id: str, *, by: str, reason: str,
+                    now: datetime | None = None) -> int:
+    """人がインシデント from_id を into_id にまとめる。開いているアラームを移し、まとめ先の場所・原因・影響を
+    数え直し、決まりを `incident_merge` に残す(次のまとめ直しでも分け直さない)。移したアラームの数を返す。
+
+    状態の確かめ(まとめられる状態か、動いている是正が無いか)は呼ぶ側がする。まとめ直しの勧告ロックは呼ぶ側が持つ。"""
+    now = now or utc_now()
+    moved = conn.execute("UPDATE alarm SET incident_id = %s WHERE incident_id = %s AND status = 'open'",
+                         (into_id, from_id)).rowcount
+    members = rows(conn, "SELECT * FROM alarm WHERE incident_id = %s AND status = 'open' ORDER BY alarm_id", (into_id,))
+    places = [[(p["column"], p["value"]) for p in r["signature"] or []] for r in rows(
+        conn, "SELECT signature FROM incident WHERE incident_id = ANY(%s) ORDER BY incident_id", ([into_id, from_id],))]
+    signature = _common_place(places) if places else []
+    signature_json = [{"column": c, "value": v} for c, v in signature]
+    if members:
+        conn.execute(
+            "UPDATE incident SET signature = %s, title = %s, alarm_count = %s, causes = %s, impact = %s, "
+            "status = CASE WHEN status = 'cleared' THEN 'open' ELSE status END, "
+            "first_alarm_at = LEAST(first_alarm_at, (SELECT first_alarm_at FROM incident WHERE incident_id = %s)), "
+            "updated_at = %s WHERE incident_id = %s",
+            (Jsonb(signature_json), _title(signature, members), len(members),
+             Jsonb(rank_causes(members, signature_json, conn, store)), Jsonb(incident_impact(store, members)),
+             from_id, now, into_id))
+    conn.execute("UPDATE incident SET status = 'merged', merged_into = %s, alarm_count = 0, updated_at = %s "
+                 "WHERE incident_id = %s", (into_id, now, from_id))
+    # 前に from_id にまとめられていたものも、まとめ先を into_id に付け替える(鎖にしない)
+    conn.execute("UPDATE incident_merge SET into_id = %s WHERE into_id = %s", (into_id, from_id))
+    conn.execute("UPDATE incident SET merged_into = %s WHERE merged_into = %s AND status = 'merged'", (into_id, from_id))
+    conn.execute("INSERT INTO incident_merge (from_id, into_id, merged_by, merged_at, reason) VALUES (%s,%s,%s,%s,%s)",
+                 (from_id, into_id, by, now, reason))
+    incident_docs.sync(conn, [from_id, into_id])
+    return moved
+
+
 def _new_id(members: Sequence[dict[str, Any]], taken: set[str]) -> str:
     first = min(members, key=lambda a: (aware(a["first_detected_at"]), a["alarm_id"]))
     day = aware(first["first_detected_at"]).strftime("%Y%m%d")
@@ -387,7 +449,9 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
                   if a["incident_id"] not in fixed]
         if not alarms and not any(r["alarm_count"] or r["status"] == "open" for r in live.values()):
             return []
-        groups = _split_after_fix(group_alarms(alarms, _background(store, alarms)), live) if alarms else []
+        pinned = {r["into_id"] for r in rows(conn, "SELECT DISTINCT into_id FROM incident_merge")} & set(live)
+        groups = (_split_after_fix(_join_pinned(group_alarms(alarms, _background(store, alarms)), pinned), live)
+                  if alarms else [])
 
         # グループ → インシデント。大きいグループから、メンバーが今いちばん多く属しているインシデントを引き継ぐ
         groups.sort(key=lambda g: (-len(g[1]), min(a["alarm_id"] for a in g[1])))

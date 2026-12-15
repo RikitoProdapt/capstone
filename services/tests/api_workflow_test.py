@@ -321,3 +321,93 @@ def test_api_tariff_document_full_text_by_version_or_date(env):
     assert env.get("care07", "/tariffs/PP199/document", version="2", at="2026-12-12").status_code == 422
     assert env.get("partner1", "/tariffs/PP199/document").status_code == 200       # 公開文書。tariff.read の役割
     assert env.get("secadmin", "/tariffs/PP199/document").status_code == 403
+
+
+# --- インシデントをまとめる(D9) ---
+
+def _device_incident(env):
+    """検知が別のインシデントにする、装置のファイルの欠け(INC-0002、AL-2)。"""
+    from psycopg.types.json import Jsonb
+
+    env.sql("""INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at,
+                                     alarm_count, causes, impact)
+               SELECT 'INC-0002', 'open', %s, 'File sequence gap on NE_X', opened_at, first_alarm_at, updated_at,
+                      1, '[]', '{}' FROM incident WHERE incident_id = %s""",
+            (Jsonb([{"column": "ne_token", "value": "NE_X"}]), INCIDENT))
+    env.sql("""INSERT INTO alarm (alarm_id, control, dims, bucket_start, count, amount_over, amount_under, subscribers,
+                                  first_event_time, last_event_time, first_detected_at, updated_at, status, incident_id)
+               SELECT 'AL-2', 'FILE_SEQUENCE_GAP', %s, bucket_start, 3, 0, 0, 0,
+                      first_event_time, last_event_time, first_detected_at, updated_at, 'open', 'INC-0002'
+               FROM alarm WHERE alarm_id = 'AL-1'""", (Jsonb({"ne_token": "NE_X", "source_file": "f.csv"}),))
+
+
+def test_api_merge_incidents_moves_alarms_and_survives_rebundling(env):
+    from racopilot.detector import bundling
+
+    _device_incident(env)
+    bundling.bundle(env.pg_dsn, env.analytics)                         # 検知は別のインシデントにする
+    assert env.sql("SELECT incident_id FROM alarm WHERE alarm_id = 'AL-2'") == [{"incident_id": "INC-0002"}]
+
+    merge = "/incidents/INC-0002/merge"
+    body = {"into": INCIDENT, "reason": "the file gap on NE_X caused the PP199 over-charges"}
+    assert env.post("care07", merge, body).status_code == 403
+    assert env.post("ops1", merge, body).status_code == 403
+    assert env.post("analyst1", merge, {**body, "into": "INC-0002"}).status_code == 422
+    assert env.post("analyst1", merge, {**body, "into": "INC-9999"}).status_code == 404
+    r = env.post("analyst1", merge, body)
+    assert r.status_code == 200, r.text
+    into = r.json()
+    assert into["incident_id"] == INCIDENT and into["alarm_count"] == 2
+    assert {a["alarm_id"] for a in into["alarms"]} == {"AL-1", "AL-2"}
+    assert into["signature"] == []                                      # 共通の場所は無い
+    gone = env.get("analyst1", "/incidents/INC-0002").json()
+    assert (gone["status"], gone["merged_into"]) == ("merged", INCIDENT)
+    row = env.audit("incident_merged", "allowed", "analyst1")[-1]
+    assert row["object_id"] == "INC-0002" and row["detail"]["into"] == INCIDENT and row["detail"]["alarms_moved"] == 1
+    assert env.sql("SELECT into_id, merged_by FROM incident_merge") == [{"into_id": INCIDENT, "merged_by": "analyst1"}]
+    again = env.post("analyst1", merge, body)
+    assert again.status_code == 409 and again.json()["error"]["code"] == "illegal_transition"
+
+    # 検知がまとめ直しても、人がまとめたものは分け直さない(決まりを消すと、検知はまた分ける)
+    bundling.bundle(env.pg_dsn, env.analytics)
+    assert {r["alarm_id"]: r["incident_id"] for r in env.sql("SELECT alarm_id, incident_id FROM alarm")} == {
+        "AL-1": INCIDENT, "AL-2": INCIDENT}
+    env.sql("DELETE FROM incident_merge")
+    bundling.bundle(env.pg_dsn, env.analytics)
+    assert env.sql("SELECT incident_id FROM alarm WHERE alarm_id = 'AL-2'")[0]["incident_id"] != INCIDENT
+
+
+def test_api_merge_is_refused_while_remediation_runs_or_the_detector_is_bundling(env):
+    import psycopg
+
+    from racopilot.detector.bundling import BUNDLE_LOCK_KEY
+
+    _device_incident(env)
+    aid = env.post("analyst1", "/adjustments", {
+        "kind": "settlement_hold", "scope": "single", "incident_id": "INC-0002", "partner_id": "AREX1",
+        "usage_date": "2026-12-12", "reason": "hold the partner settlement for the gap",
+        "rollback_plan": "release the hold in the settlement system", "evidence": [{"type": "incident", "ref": "INC-0002"}]
+    }).json()
+    body = {"into": INCIDENT, "reason": "the file gap on NE_X caused the PP199 over-charges"}
+    r = env.post("analyst1", "/incidents/INC-0002/merge", body)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "adjustment_in_progress", aid
+    env.post("ops1", f"/adjustments/{aid['adjustment_id']}/reject", {"comment": "merge first"})
+    with psycopg.connect(env.pg_dsn) as other:
+        other.execute("SELECT pg_advisory_lock(%s)", (BUNDLE_LOCK_KEY,))
+        r = env.post("analyst1", "/incidents/INC-0002/merge", body)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "bundling_in_progress"
+        other.execute("SELECT pg_advisory_unlock(%s)", (BUNDLE_LOCK_KEY,))
+    assert env.post("analyst1", "/incidents/INC-0002/merge", body).status_code == 200
+
+
+def test_join_pinned_groups_keeps_a_human_merge_together():
+    from racopilot.detector.bundling import _join_pinned
+
+    a = {"incident_id": "INC-B", "alarm_id": "1"}
+    b = {"incident_id": "INC-B", "alarm_id": "2"}
+    c = {"incident_id": None, "alarm_id": "3"}
+    groups = [([("tariff_id", "PP199"), ("circle", "C07")], [a]), ([("tariff_id", "PP199"), ("circle", "C03")], [b]),
+              ([("tariff_id", "PP1")], [c])]
+    assert _join_pinned(groups, set()) == groups
+    joined = _join_pinned(groups, {"INC-B"})
+    assert joined == [([("tariff_id", "PP199")], [a, b]), ([("tariff_id", "PP1")], [c])]

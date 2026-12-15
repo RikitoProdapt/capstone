@@ -75,7 +75,7 @@ flowchart LR
     D8["D8 仲介・網の装置の不具合を、装置の担当に直させるか<br/>○ できる"]:::ok
     D4["D4 この件は終わったか<br/>○ できる"]:::ok
     D5["D5 誰が持つか<br/>○ できる"]:::ok
-    D9["D9 別々のインシデントは同じ件か<br/>— API も無い"]:::none
+    D9["D9 別々のインシデントは同じ件か<br/>— 分ける API が無い(まとめるは × 画面が無い)"]:::none
   end
   subgraph S2["Deviations(程度側の表)"]
     V1["V1 この変化は調べる価値があるか<br/>△ 一部だけ"]:::part
@@ -180,7 +180,7 @@ flowchart LR
 | D8 | 仲介・網の装置の不具合を、装置の担当に直させるか | 分析担当 | 原因の根拠(中継の入出の差、ファイルの欠け)、装置のトークン | 装置のトークンのマスクを外し(理由つき、監査記録に残る)、装置の担当に伝える | ○ unmask の権限があれば、詳細の見出しで装置のトークンを外せる(`IncidentDetail.tsx`、`Bill.tsx` の `Unmask`) |
 | D4 | この件は終わったか | 分析担当 | 是正の結果、新しいアラームが出ていないか | 閉じる | ○ 見出しの Close incident(是正済みなら主な操作)。理由を書いて閉じ、閉じた記録を出す(`IncidentDetail.tsx` の `CloseForm`・`Closure`、`POST /incidents/{id}/close`) |
 | D5 | 誰が持つか | 分析担当(取りまとめ役) | 担当、負荷 | 担当を決める | ○ 詳細の見出しの Owner で、担当にできる人を、いま持っている件数と一緒に選ぶ(`IncidentDetail.tsx` の `Owner`、`PUT /incidents/{id}/assignee`、`GET /incidents/assignees`)。一覧で All / Mine / Unassigned に絞れる |
-| D9 | 別々のインシデントは同じ件か | 分析担当 | 特徴、時刻、原因の根拠 | まとめる / 分ける | — まとめ方は検知が自動で決める(`detector/bundling.py`)。人が直す API が無い |
+| D9 | 別々のインシデントは同じ件か | 分析担当 | 特徴、時刻、原因の根拠 | まとめる / 分ける | × まとめる API(`POST /incidents/{id}/merge`。検知は次のまとめ直しでも人の判断を守る)はあるが、画面が無い。— 分ける API は無い(まとめ方は検知が自動で決める。`detector/bundling.py`) |
 
 統合された(merged)インシデントを開くと、見出しに統合先へのリンクが出る(○ `IncidentDetail.tsx`)。一覧からは開けない(L1)。
 
@@ -270,7 +270,7 @@ flowchart LR
 |---|---|---|
 | 統合された(merged)インシデントを Closed のタブに出す。タブごとに状態で絞って読む | L1 | 画面(API は `status` の複数指定と `counts`) |
 | 一括の補償の人数と合計を、提案の前に実際の対象(取りすぎた加入者)で数える | D6 | 画面(API は `GET /incidents/{id}/credit-preview`) |
-| インシデントをまとめる・分ける | D9 | 画面と API |
+| インシデントをまとめる(画面)・分ける(画面と API) | D9 | 画面(まとめるは API `POST /incidents/{id}/merge`)。分けるは API も |
 | 程度側の表から先へ進む | V1 | 画面(程度側の作り直しの後) |
 | タリフ文書の全文 | B2、T1 | 画面(API は `GET /tariffs/{id}/document`) |
 | 精算の保留を解く | P7 | 画面と API(OCS の代役に解く口) |
