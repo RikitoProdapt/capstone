@@ -193,7 +193,11 @@ function Body({ m }: { m: OpsMetrics }) {
 
       <div className="cols two">
         {/* 色は監査の記録と同じ: 人が調べる拒否は赤、守りが止めたものは注意 */}
-        <Counts id="h-sec" title="Security events · 24h" rows={Object.entries(m.security_24h).map(([k, n]) => [eventLabel(k), n, k.includes('denied') ? 'bad' : k.includes('blocked') ? 'warn-text' : null])} />
+        <Counts id="h-sec" title="Security events · 24h" rows={Object.entries(m.security_24h).map(([k, n]) => {
+            // 鍵は「出来事:結果」(leakage_blocked:denied)。色は出来事の名前で決める
+            const ev = k.split(':')[0]!;
+            return [eventLabel(k), n, ev.includes('blocked') ? 'warn-text' : k.includes('denied') ? 'bad' : null] as [string, number, 'bad' | 'warn-text' | null];
+          })} />
         {/* 止まった是正は赤、取り消しの依頼は注意(承認の画面と同じ) */}
         <Counts
           id="h-adj"

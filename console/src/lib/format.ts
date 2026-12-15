@@ -225,3 +225,11 @@ export function incidentEnd(i: { status: string; updated_at: string; closure?: {
 export function openFor(from: string, to: string | null): string {
   return formatDuration(((to ? Date.parse(to) : Date.now()) - Date.parse(from)) / 1000);
 }
+
+/** インシデントの段階(一覧のタブと同じ言葉)。原因の確定は段階ではないので、別の札で出す。 */
+export function incidentPhase(status: string): { label: string; tag: string } {
+  if (status === 'mitigated') return { label: 'Mitigated', tag: 'tag ok' };
+  if (status === 'closed') return { label: 'Closed', tag: 'tag ok' };
+  if (status === 'merged') return { label: 'Merged', tag: 'tag' };
+  return { label: 'Active', tag: 'tag' };
+}

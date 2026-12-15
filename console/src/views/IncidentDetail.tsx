@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { Adjustment, AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { incidentEnd, openFor, causeLabel, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { incidentEnd, incidentPhase, openFor, causeLabel, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
 import { Unmask } from './Bill';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips, Target } from '../components/bits';
@@ -72,9 +72,10 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
           sub={
             <>
               <div className="head-line">
-                <span className={statusTag(inc.status)}>{statusLabel(inc.status)}</span>
-              {/* 承認者が止まる事実を、分析担当の画面でも同じ札で */}
-              {!done && !inc.confirmed_cause && inc.causes.length > 0 && <span className="tag warn">Cause not confirmed</span>}
+                {/* 段階は一覧のタブと同じ言葉。原因の確定は承認のカードと同じ札で、別に出す */}
+                <span className={incidentPhase(inc.status).tag}>{incidentPhase(inc.status).label}</span>
+                {!done && inc.confirmed_cause && <span className="tag ok">Cause confirmed · {causeLabel(inc.confirmed_cause)}</span>}
+                {!done && !inc.confirmed_cause && inc.causes.length > 0 && <span className="tag warn">Cause not confirmed</span>}
               {stuck && (
                 <>
                   <span className="tag attn">{stuck.needs_attention ? 'Needs attention' : 'Failed'}</span>

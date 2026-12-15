@@ -520,7 +520,8 @@ function Proposal({
             <ul className="evidence">
               {a.evidence.map((e, i) => (
                 <li key={i}>
-                  {e.text}
+                  {/* 記録の ID そのものなら、ほかの画面と同じ等幅で */}
+                  {e.ref_id === e.text ? <span className="mono">{e.text}</span> : e.text}
                   {e.ref_id && e.ref_id !== e.text && <span className="mono dim small"> {e.ref_id}</span>}
                 </li>
               ))}
