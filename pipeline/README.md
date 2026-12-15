@@ -47,7 +47,7 @@ mvn -q package    # jar を作る
 | `CHECKPOINT_INTERVAL_MS` | 10000 | 両方 |
 | `STATE_BACKEND` | `rocksdb` | 両方 |
 | `KAFKA_TRANSACTION_TIMEOUT_MS` | 900000 | 両方 |
-| `RESTORE_PATH` / `INTAKE_RESTORE_PATH` / `CHECKS_RESTORE_PATH` | なし | 再開に使うチェックポイント |
+| `RESTORE_PATH` / `INTAKE_RESTORE_PATH` / `CHECKS_RESTORE_PATH` | なし(コンテナの checks は `latest`) | 再開に使うチェックポイント。`latest` なら、このジョブの置き場で書き終えた最新のチェックポイント(無ければ新規) |
 | `CHECKS_RETENTION_HOURS` | 168 | checks。加入者・装置ごとの状態を残す長さ(加入者ごとの状態は「届いた時刻」で測る。下の「状態と規模」) |
 | `CHECKS_START_FROM` | `earliest` | checks。状態なしで始めるときの読み始め。`earliest` か `committed`(下の「状態なしで始めるとき」) |
 | `CHECKS_STATE_TTL_DAYS` | 30 | checks。記録の来なくなった加入者の状態を片付ける実時間の TTL。保持期間の2倍以上(短い値は起動時に断る) |
@@ -62,6 +62,7 @@ mvn -q package    # jar を作る
 - チェックポイントは exactly-once。Kafka の読み取り位置は Flink の状態に入り、チェックポイントの完了時に Kafka にも記録する。
 - 書き込みは Kafka のトランザクション(`DeliveryGuarantee.EXACTLY_ONCE`)。チェックポイントが完了したときに確定するので、下流から見える遅れはチェックポイント間隔ぶんある。読む側は `read_committed`(checks もそうしている)。
 - 止めてもチェックポイントは残す(`RETAIN_ON_CANCELLATION`)。再開するチェックポイントは `RESTORE_PATH` か `flink run -s` で渡す。
+- コンテナの checks は `CHECKS_RESTORE_PATH=latest` で、作り直すたびに最新のチェックポイントから続ける。前は作り直すたびに状態なしで先頭から読み直していて、そのたびに Kafka の全部が溜まりになった(2026-12-15、利用だけで約 2,300万件)。状態の形を変えたときは、前の状態を読めることを確かめてから載せる(読めなければ起動に失敗する。そのときは置き場を空けてから先頭で始める。置き場を空けるのは本人の許可を得てから)。古いジョブ ID の置き場は消さずに残る。
 - それとは別に、事業者が同じ記録を送り直した場合は、`record_id` / `recharge_id` / ファイル名 / 行番号で再送として捨てる(アラームにしない)。
 
 ## intake の振る舞い
