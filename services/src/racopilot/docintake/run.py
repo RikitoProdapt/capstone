@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import os
+
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -134,17 +136,27 @@ def load_complaints(folder: Path, masker: Masker, vault: Vault, pg_dsn: str, voc
             store_complaints(pg_dsn, batch)
 
 
+PARTS = ("tariffs", "subscribers", "complaints")
+
+
 def run_intake(landing_dir: str | Path, *, masker: Masker, vault: Vault, pg_dsn: str, publisher: Publisher,
-               reindex: Callable[[], int] | None = None) -> IntakeReport:
-    """landing/ を1回取り込む。`reindex` は検索の索引に入れる関数(落ちていても取り込みは止めない)。"""
+               reindex: Callable[[], int] | None = None, parts: tuple[str, ...] = PARTS, workers: int = 1,
+               worker_args: tuple | None = None) -> IntakeReport:
+    """landing/ を1回取り込む。`reindex` は検索の索引に入れる関数(落ちていても取り込みは止めない)。
+
+    料金表を先に入れる(検査がすぐ要る。数十秒)。加入者台帳は件数が多く(本番の人数で 5,000 万行)、検査の流れは
+    台帳を使わないので、`parts` で分けて、流し始めた後に裏で入れられる。苦情は台帳の氏名を使うので台帳の後。
+    """
     landing = Path(landing_dir)
     report = IntakeReport()
     subscribers = landing / "subscribers.csv"
-    if subscribers.exists():
-        counts = load_subscribers(subscribers, masker, vault, pg_dsn)
+    if "tariffs" in parts:
+        load_tariffs(landing / "tariffs", masker, pg_dsn, publisher, report)
+    if "subscribers" in parts and subscribers.exists():
+        counts = load_subscribers(subscribers, masker, vault, pg_dsn, workers=workers, worker_args=worker_args)
         report.subscribers, report.subscribers_rejected = counts["loaded"], counts["rejected"]
-    load_tariffs(landing / "tariffs", masker, pg_dsn, publisher, report)
-    load_complaints(landing / "complaints", masker, vault, pg_dsn, name_vocabulary(subscribers), report)
+    if "complaints" in parts:
+        load_complaints(landing / "complaints", masker, vault, pg_dsn, name_vocabulary(subscribers), report)
     if reindex is not None:
         try:
             report.indexed = reindex()
@@ -166,8 +178,18 @@ def main() -> None:
     settings = Settings.from_env()
     if not settings.vault_pg_dsn:
         raise RuntimeError("VAULT_PG_DSN が設定されていない")
-    masker = Masker.from_files(read_key(settings.mask_key_file, "マスク"), settings.ref_dir)
-    vault = Vault(settings.vault_pg_dsn, load_vault_key(settings.vault_key_file), masker)
+    mask_key = read_key(settings.mask_key_file, "マスク")
+    vault_key = load_vault_key(settings.vault_key_file)
+    masker = Masker.from_files(mask_key, settings.ref_dir)
+    vault = Vault(settings.vault_pg_dsn, vault_key, masker)
     search = open_search(settings.pg_dsn, settings.qdrant_url)
+    # DOCINTAKE_PARTS: 取り込む物(既定は全部)。DOCINTAKE_WORKERS: 台帳を並列に入れるプロセスの数(既定は CPU の数)
+    parts = tuple(p.strip() for p in os.environ.get("DOCINTAKE_PARTS", ",".join(PARTS)).split(",") if p.strip())
+    unknown = set(parts) - set(PARTS)
+    if unknown:
+        raise RuntimeError(f"DOCINTAKE_PARTS に知らない物がある: {sorted(unknown)}")
+    workers = int(os.environ.get("DOCINTAKE_WORKERS", str(os.cpu_count() or 1)))
     run_intake(settings.landing_dir, masker=masker, vault=vault, pg_dsn=settings.pg_dsn,
-               publisher=KafkaPublisher(settings.kafka_bootstrap), reindex=search.reindex)
+               publisher=KafkaPublisher(settings.kafka_bootstrap), reindex=search.reindex, parts=parts,
+               workers=workers, worker_args=(mask_key, str(settings.ref_dir), settings.vault_pg_dsn, vault_key,
+                                             settings.pg_dsn))

@@ -61,10 +61,13 @@ deploy/azure/sender-aca.sh logs                      # 送り手の様子(60秒�
 deploy/azure/sender-aca.sh down | up <タグ>          # 止める・起こす(止めている間は費用が出ない)
 ```
 
-`rebuild.sh` の段取り: 送り手を止める → 受ける側を空にして起こす → ジョブで世界・台帳・参照表・タリフの文書を作って
-`landing/` に置く → 受ける側の seed と docintake(料金の検査がタリフを要るので、記録より先)→ ジョブで過去14日を作り、
-受け口と Kafka に直接届ける(受け口に溜まった利用ファイルが `MAX_BACKLOG` を超えたら待つ)→ ジョブで苦情・正解・
-OCS の初期状態を作って置く → 受ける側の docintake(苦情)と OCS の代役の起こし直し → 送り手を過去の終わりから起こす。
+`rebuild.sh` の段取り: 流し始めるのに要るのは、受ける側が動いていること・参照表・料金表・送り手の設定だけ(どれも小さい)。
+加入者台帳(本番の人数で 5,000 万行・11GB)は検査の流れが使わないので、流し始めた後に裏で入れる。
+送り手を止め、**同時に**受ける側を空にして起こす・ジョブで模擬データの元(送り手の設定・台帳・参照表・タリフの文書)を作る →
+参照表とタリフの文書を `landing/` に置き、受ける側の seed と docintake(料金表だけ。`DOCINTAKE_PARTS=tariffs`)→
+**同時に**ジョブで過去14日を作って受け口と Kafka に直接届ける(受け口に溜まった利用ファイルが `MAX_BACKLOG` を超えたら待つ)・
+台帳を置いて docintake(台帳だけ。並列に、まとめて入れる)→ ジョブで苦情・正解・OCS の初期状態を作って置く →
+受ける側の docintake(苦情。台帳の氏名を使うので台帳の後)と OCS の代役の起こし直し → 送り手を過去の終わりから起こす。
 
 ## 手元で動かす(受ける側を手元の compose で起こしたとき)
 
@@ -87,7 +90,8 @@ G="uv run --directory simulator python -m opsim.generate --seed 7"
 Q=""                                                       # 量。本番は "--subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000"
 
 $G $Q --phase prepare                                      # 1. 世界・台帳・参照表・タリフの文書(data/generated、data/landing)
-$C --profile jobs run --rm seed && $C --profile jobs run --rm docintake        # 2. 台帳とタリフを先に取り込む(料金の検査が要る)
+$C --profile jobs run --rm seed && $C --profile jobs run --rm -e DOCINTAKE_PARTS=tariffs docintake   # 2. 料金表を先に(料金の検査が要る)
+$C --profile jobs run --rm -e DOCINTAKE_PARTS=subscribers docintake &           #    台帳は裏で(検査の流れは使わない)
 $G $Q --phase history --inbox data/runtime/inbox --kafka 127.0.0.1:29092 --max-backlog 2000
                                                            # 3. 過去の期間を、受ける側の速さに合わせて届ける
 $G $Q --phase finish                                       # 4. 苦情・正解・OCS の初期状態
