@@ -241,3 +241,36 @@ def test_tariff_parser_rejections_carry_no_content(tmp_path):
     with pytest.raises(TariffRejected) as err:
         parse_tariff_pdf(bad)
     assert "9820012345" not in str(err.value)
+
+
+def test_ledger_loads_the_same_in_parallel_and_later_rows_win(tmp_path, pg_dsn, vault_dsn):
+    """台帳を並列に、まとめて(COPY)入れても、1件ずつ入れたのと同じ中身になる。同じ加入者が2度あれば後の行が勝つ。"""
+    import psycopg
+
+    from racopilot.docintake.subscribers import load_subscribers
+
+    ref = tmp_path / "ref"
+    ref.mkdir()
+    (ref / "number_series.csv").write_text("prefix4,circle\n9820,CIRCLE07\n", encoding="utf-8")
+    (ref / "cells.csv").write_text("cell_id,lat,lon,cell_cluster,circle\n", encoding="utf-8")
+    header = "msisdn,imsi,imei,account_no,name,address,id_doc_no,circle,tariff_id,activation_date,status\n"
+    rows = [f"9820{i:06d},4049{i:011d},35{i:013d},AC{i:08d},Name {i},\"Addr, {i}\",ID{i},CIRCLE07,PP199,"
+            f"2024-01-01,active\n" for i in range(3000)]
+    rows.append("9820000007,404900000000007,350000000000007,AC00000007,Name 7,\"Addr, 7\",ID7,CIRCLE07,PP299,"
+                "2024-01-01,suspended\n")   # 同じ加入者の2度目: 後の行が勝つ
+    (tmp_path / "subscribers.csv").write_text(header + "".join(rows), encoding="utf-8")
+    vkey = derive_key(b"vault-test-key-material-000000")
+    masker = Masker.from_files(MASK_KEY, ref)
+    vault = Vault(vault_dsn, vkey, masker)
+    got = load_subscribers(tmp_path / "subscribers.csv", masker, vault, pg_dsn, workers=2,
+                           worker_args=(MASK_KEY, str(ref), vault_dsn, vkey, pg_dsn))
+    assert got == {"loaded": 3001, "rejected": 0}
+    with psycopg.connect(pg_dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM subscriber_profile").fetchone()[0] == 3000
+        tariff, status = conn.execute("SELECT tariff_id, status FROM subscriber_profile WHERE sub_token = %s",
+                                      (masker.msisdn("9820000007"),)).fetchone()
+        assert (tariff, status) == ("PP299", "suspended")
+    with psycopg.connect(vault_dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM token_map").fetchone()[0] == 3000 * 4
+        assert conn.execute("SELECT count(*) FROM subscriber_kyc").fetchone()[0] == 3000
+    assert vault.unmask(masker.msisdn("9820001234"))["clear"] == "9820001234"

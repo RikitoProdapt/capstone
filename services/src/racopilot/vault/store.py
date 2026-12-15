@@ -80,8 +80,14 @@ class Vault:
             rows.append((token, kind, nonce, ciphertext))
         if rows:
             with psycopg.connect(self._dsn) as conn, conn.cursor() as cur:
-                cur.executemany("INSERT INTO token_map (token, kind, nonce, ciphertext) VALUES (%s, %s, %s, %s) "
-                                "ON CONFLICT (token) DO NOTHING", rows)
+                # まとめて入れる: COPY で一時表に流し込み、1 回の INSERT で重複を除く(1行ずつの INSERT は件数の分だけ遅い)
+                cur.execute("CREATE TEMP TABLE tm_in (token text, kind text, nonce bytea, ciphertext bytea) ON COMMIT DROP")
+                with cur.copy("COPY tm_in (token, kind, nonce, ciphertext) FROM STDIN") as cp:
+                    for r in rows:
+                        cp.write_row(r)
+                cur.execute("INSERT INTO token_map (token, kind, nonce, ciphertext) "
+                            "SELECT DISTINCT ON (token) token, kind, nonce, ciphertext FROM tm_in "
+                            "ON CONFLICT (token) DO NOTHING")
         return tokens
 
     def unmask(self, token: str) -> dict[str, str] | None:
@@ -116,10 +122,15 @@ class Vault:
             rows.append((sub_token, nonce, ciphertext))
         if rows:
             with psycopg.connect(self._dsn) as conn, conn.cursor() as cur:
-                cur.executemany(
-                    "INSERT INTO subscriber_kyc (sub_token, nonce, ciphertext) VALUES (%s, %s, %s) "
-                    "ON CONFLICT (sub_token) DO UPDATE SET nonce = EXCLUDED.nonce, ciphertext = EXCLUDED.ciphertext",
-                    rows)
+                cur.execute("CREATE TEMP TABLE kyc_in (sub_token text, nonce bytea, ciphertext bytea) ON COMMIT DROP")
+                with cur.copy("COPY kyc_in (sub_token, nonce, ciphertext) FROM STDIN") as cp:
+                    for r in rows:
+                        cp.write_row(r)
+                # 同じ加入者が1回のまとまりに2度あれば、後の行が勝つ(1行ずつ入れていた時と同じ)
+                cur.execute("INSERT INTO subscriber_kyc (sub_token, nonce, ciphertext) "
+                            "SELECT DISTINCT ON (sub_token) sub_token, nonce, ciphertext FROM "
+                            "(SELECT *, row_number() OVER () AS n FROM kyc_in) t ORDER BY sub_token, n DESC "
+                            "ON CONFLICT (sub_token) DO UPDATE SET nonce = EXCLUDED.nonce, ciphertext = EXCLUDED.ciphertext")
 
     def get_kyc(self, sub_token: str) -> dict[str, Any] | None:
         return self.get_kyc_many([sub_token]).get(sub_token)

@@ -13,13 +13,15 @@
 #   台帳・参照表・タリフの文書・苦情 → SFTP の landing/、利用記録と精算 → SFTP の inbox/、チャージとログ → Kafka、
 #   OCS の代役の初期状態と評価用の正解 → SFTP の generated/。
 #
-# 1. 送り手を止め、受ける側を空にして起こす(鍵 .secrets、HTTPS の証明書、SFTP の鍵は残す)
-# 2. ジョブ: 世界、台帳、参照表、タリフの文書を作って landing/ に置く(送り手の前の状態 /state も消す)
-# 3. 受ける側: seed と docintake(台帳とタリフを先に取り込む。料金の検査がタリフを要るため)
-# 4. ジョブ: 過去の期間を作り、受け口と Kafka に直接届ける(受ける側の速さに合わせる)
-# 5. ジョブ: 苦情、正解、OCS の初期状態を作って置く
-# 6. 受ける側: docintake(苦情)、OCS の代役を新しい初期状態で起こし直す
-# 7. 送り手(Container Apps)を、過去の終わりから起こす
+# 流し始めるのに要るのは、受ける側が動いていること、参照表、料金表、送り手の設定だけ(どれも小さい)。加入者台帳は
+# 本番の人数で 5,000 万行・11GB あり、取り込みに時間がかかるが、検査の流れは台帳を使わないので、流し始めた後に裏で入れる。
+#
+# 1. 同時に: 送り手を止めて受ける側を空にして起こす / ジョブで模擬データの元(送り手の設定・台帳・参照表・タリフの文書)を作る(台帳は別の場所に分ける)
+# 2. 参照表とタリフの文書を landing/ に置き、受ける側で seed と docintake(料金表だけ)
+# 3. 同時に: ジョブで過去の期間を作って受け口と Kafka に届ける / 台帳を landing/ に置いて docintake(台帳だけ、並列)
+# 4. ジョブ: 苦情、正解、OCS の初期状態を作って置く
+# 5. 受ける側: docintake(苦情。台帳の氏名を使うので台帳の後)、OCS の代役を新しい初期状態で起こし直す
+# 6. 送り手(Container Apps)を、過去の終わりから起こす
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 TAG=${1:?"使い方: $0 <イメージのタグ>"}
@@ -47,8 +49,11 @@ job() {   # Container Apps のジョブを1回走らせて、終わるまで待�
   fi
 }
 
-say "1. 送り手を止め、受ける側を空にして起こす"
+say "1. 同時に: 受ける側を空にして起こす / 模擬データの元(送り手の設定・台帳・参照表・タリフの文書)を作る"
 "$ACA" down
+( job "rm -rf /state/* && $GEN --phase prepare --peak-rate $PEAK_RATE --subscribers $SUBSCRIBERS --replicas $REPLICAS --file-records $FILE_RECORDS \
+    && rm -rf /data/ledger && mkdir -p /data/ledger && mv /data/landing/subscribers.csv /data/ledger/" ) &
+PREPARE=$!
 on_vm <<'SH'
 set -euo pipefail
 cd ~/capstone-v2
@@ -65,36 +70,45 @@ mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/re
 $C --profile public --profile sender up -d >/dev/null 2>&1
 $C ps --format '{{.Service}}\t{{.Status}}' | sort
 SH
+wait $PREPARE
 
-say "2. 世界、台帳、参照表、タリフの文書を作って landing/ に置く"
-job "rm -rf /state/* && $GEN --phase prepare --peak-rate $PEAK_RATE --subscribers $SUBSCRIBERS --replicas $REPLICAS --file-records $FILE_RECORDS \
-  && opsim-engine upload --from /data/landing --to $SFTP/landing $KEYS"
-
-say "3. 受ける側: seed と docintake(台帳とタリフ)"
+say "2. 参照表とタリフの文書を置き、seed と docintake(料金表だけ)"
+job "opsim-engine upload --from /data/landing --to $SFTP/landing $KEYS"
 on_vm <<'SH'
 set -euo pipefail
 cd ~/capstone-v2
 C="docker compose -f deploy/compose.yaml"
 $C --profile jobs run --rm seed > ~/rebuild-seed.log 2>&1
-$C --profile jobs run --rm docintake > ~/rebuild-docintake.log 2>&1
-tail -3 ~/rebuild-docintake.log
+$C --profile jobs run --rm -e DOCINTAKE_PARTS=tariffs docintake > ~/rebuild-docintake.log 2>&1
+tail -1 ~/rebuild-docintake.log
 SH
 
-say "4. 過去の期間を作り、受け口と Kafka に直接届ける(山で毎秒 $PEAK_RATE 件)"
+say "3. 同時に: 過去の期間を作って届ける(山で毎秒 $PEAK_RATE 件) / 台帳を置いて取り込む(裏で)"
+( job "opsim-engine upload --from /data/ledger --to $SFTP/landing $KEYS"
+  on_vm <<'SH'
+set -euo pipefail
+cd ~/capstone-v2
+docker compose -f deploy/compose.yaml --profile jobs run --rm -e DOCINTAKE_PARTS=subscribers docintake > ~/rebuild-ledger.log 2>&1
+tail -1 ~/rebuild-ledger.log
+SH
+) &
+LEDGER=$!
 job "python -m opsim.generate --phase history --out /data --inbox $SFTP/inbox --kafka $RIP:29092 --max-backlog $MAX_BACKLOG $KEYS"
+say "過去の期間を届け終えた。台帳の取り込みの終わりを待つ"
+wait $LEDGER
 
-say "5. 苦情、正解、OCS の初期状態を作って置く"
+say "4. 苦情、正解、OCS の初期状態を作って置く"
 job "$GEN --phase finish && mkdir -p /tmp/g && cd /data \
   && cp ground_truth.json manifest.json ocs_seed.json ocs_subscribers.csv tariffs.json seeded_sensitive.json /tmp/g/ \
   && opsim-engine upload --from /tmp/g --to $SFTP/generated $KEYS \
   && opsim-engine upload --from /data/landing/complaints --to $SFTP/landing/complaints $KEYS"
 
-say "6. 受ける側: docintake(苦情)と、OCS の代役を起こし直す"
+say "5. 受ける側: docintake(苦情)と、OCS の代役を起こし直す"
 on_vm <<'SH'
 set -euo pipefail
 cd ~/capstone-v2
 C="docker compose -f deploy/compose.yaml"
-$C --profile jobs run --rm docintake > ~/rebuild-docintake2.log 2>&1
+$C --profile jobs run --rm -e DOCINTAKE_PARTS=complaints docintake > ~/rebuild-docintake2.log 2>&1
 P=$($C config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
 $C rm -sf ocs >/dev/null 2>&1 && docker volume rm -f "${P}_ocs" >/dev/null && $C up -d ocs >/dev/null 2>&1
 sleep 10
@@ -102,6 +116,6 @@ $C ps --format '{{.Service}}\t{{.Status}}' | grep -E '^(ocs|collector|sftp)'
 python3 -c 'import json; m=json.load(open("data/generated/manifest.json")); print(m["counts"])'
 SH
 
-say "7. 送り手を、過去の終わりから起こす"
+say "6. 送り手を、過去の終わりから起こす"
 "$ACA" up "$TAG"
 say "終わり。取り込みが追いつくまでは、置き場と画面は途中の状態"
