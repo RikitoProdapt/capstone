@@ -39,6 +39,26 @@ async function rules(page) {
       }
     }
     if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) out.push('ページが横にはみ出す');
+    // 行の中で、隣どうしの中身が重なる(列が潰れて文字がくっつく)
+    for (const row of document.querySelectorAll('li, tr, .figures > div, .compact-line, .exec-row')) {
+      if (!visible(row)) continue;
+      const kids = [...row.children].filter((k) => visible(k) && (k.textContent || '').trim());
+      for (let i = 0; i < kids.length; i++)
+        for (let j = i + 1; j < kids.length; j++) {
+          const a = kids[i].getBoundingClientRect();
+          const b = kids[j].getBoundingClientRect();
+          const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (w > 2 && h > 2) out.push(`重なり: 「${kids[i].textContent.trim().slice(0, 20)}」と「${kids[j].textContent.trim().slice(0, 20)}」`);
+        }
+    }
+    // 欄の幅より中身が広い(細い列で文字がはみ出し、隣とくっつく)。省略(ellipsis)や横に巻く欄は除く
+    for (const el of document.querySelectorAll('li > *, td, th, .figures dd')) {
+      if (!visible(el) || el.clientWidth === 0) continue;
+      const st = getComputedStyle(el);
+      if (st.overflowX !== 'visible' || st.textOverflow === 'ellipsis' || el.closest('.board-scroll, .scroll-box')) continue;
+      if (el.scrollWidth > el.clientWidth + 2) out.push(`欄からあふれる(${el.scrollWidth}>${el.clientWidth}): 「${(el.textContent || '').trim().slice(0, 30)}」`);
+    }
     return [...new Set(out)];
   });
 }

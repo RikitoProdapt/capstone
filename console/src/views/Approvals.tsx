@@ -66,17 +66,20 @@ export function Approvals({ focus }: { focus: string | null }) {
   const list = all.filter((a) => (current === 'pending' ? awaitsPeople(a) : !awaitsPeople(a)));
   // Open は「自分の番」を先に。ほかの人を待っているものは畳む
   // 自分の番の中では、止まった実行(要確認・失敗)を先に
-  const stuck = (a: Adjustment) => (a.needs_attention || a.status === 'failed' ? 0 : 1);
-  const mine = current === 'pending' ? list.filter((a) => myTurn(a, me)).sort((x, y) => stuck(x) - stuck(y)) : list;
+  // 止まった実行(要確認・失敗)は、役割を問わず先頭の「Needs attention」に(赤の札と区分けを食い違わせない)
+  const isStuck = (a: Adjustment) => a.needs_attention || a.status === 'failed';
+  const attention = current === 'pending' ? list.filter(isStuck) : [];
+  const mine = current === 'pending' ? list.filter((a) => !isStuck(a) && myTurn(a, me)) : list;
   // 主の操作は、そのまま進めてよいカードへ(元の原因が未確定の承認は、先頭でも主にしない)
   const unconfirmed = (a: Adjustment) => {
     const src = a.incident_id ? incidentOf.get(a.incident_id) : undefined;
     return a.status === 'proposed' && !!src && !src.confirmed_cause && src.causes.length > 0;
   };
-  const leadId = (mine.find((a) => hasPrimary(a, me) && !unconfirmed(a)) ?? mine.find((a) => hasPrimary(a, me)))?.adjustment_id;
+  const candidates = [...attention, ...mine];
+  const leadId = (candidates.find((a) => hasPrimary(a, me) && !unconfirmed(a)) ?? candidates.find((a) => hasPrimary(a, me)))?.adjustment_id;
   // ほかを待つものも、急ぎの順(要確認・失敗 → 取り消しの依頼 → 承認待ち → 実行中)
   const urgency = (a: Adjustment) => (a.needs_attention || a.status === 'failed' ? 0 : a.reversal?.state === 'requested' ? 1 : a.status === 'proposed' ? 2 : 3);
-  const waiting = current === 'pending' ? list.filter((a) => !myTurn(a, me)).sort((x, y) => urgency(x) - urgency(y)) : [];
+  const waiting = current === 'pending' ? list.filter((a) => !isStuck(a) && !myTurn(a, me)).sort((x, y) => urgency(x) - urgency(y)) : [];
   const counts = { pending: all.filter(awaitsPeople).length, done: all.filter((a) => !awaitsPeople(a)).length };
 
   return (
@@ -96,6 +99,27 @@ export function Approvals({ focus }: { focus: string | null }) {
       <Async state={state} isEmpty={() => list.length === 0} empty={current === 'pending' ? 'Nothing waiting' : 'None'}>
         {() => (
           <>
+            {attention.length > 0 && (
+              <>
+                <h2 className="group-label attn">
+                  Needs attention <span className="num">{formatCount(attention.length)}</span>
+                </h2>
+                <ul className="proposals">
+                  {attention.map((a) => (
+                    <Proposal
+                      key={a.adjustment_id}
+                      a={a}
+                      impact={a.incident_id ? impactOf.get(a.incident_id) : undefined}
+                      source={a.incident_id ? incidentOf.get(a.incident_id) : undefined}
+                      focused={a.adjustment_id === focus}
+                      lead={focus ? a.adjustment_id === focus : a.adjustment_id === leadId}
+                      compact={focus ? a.adjustment_id !== focus : a.adjustment_id !== leadId}
+                      onChanged={state.reload}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
             {current === 'pending' && <h2 className="group-label">Your turn <span className="num">{formatCount(mine.length)}</span></h2>}
             {mine.length > 0 ? (
               <ul className="proposals">
@@ -282,6 +306,9 @@ function Proposal({
             <span className={`tag${a.needs_attention || a.status === 'failed' ? ' attn' : myTurn(a, me) ? ' active' : ''}`}>{waitingFor(a, me)}</span>
           ) : (
             <span className={statusTag(a.status)}>{statusLabel(a.status)}</span>
+          )}
+          {a.status === 'proposed' && source && !source.confirmed_cause && source.causes.length > 0 && (
+            <span className="tag warn">Cause not confirmed</span>
           )}
           {(a.needs_attention || a.status === 'failed') && (
             <button
@@ -481,9 +508,9 @@ function Proposal({
               const done = a.approvals.find((x) => x.decision === 'approved' && satisfies(r, [x.role]));
               return (
                 <li key={r} className={done ? 'done' : 'todo'}>
-                  {roleLabel(r)}
+                  <span className="unit">{roleLabel(r)}</span>
                   {done && (
-                    <span className="dim small">
+                    <span className="dim small unit">
                       {' '}
                       <span className="mono">{done.approver}</span> · {formatTime(done.decided_at)}
                       {done.comment && ` · ${done.comment}`}

@@ -2137,7 +2137,7 @@ table.board col.c-owner {
 /* 是正の行は決まった並び: 種類・札 / 中身 / 規模 / 状態 / 提案者 */
 .adj-row {
   display: grid;
-  grid-template-columns: 190px minmax(0, 1fr) 92px 130px auto auto;
+  grid-template-columns: 190px minmax(16ch, 1fr) 92px 130px auto;
   align-items: baseline;
   gap: 4px 14px;
 }
@@ -2273,7 +2273,25 @@ tr.match > td:last-child {
   border-radius: var(--r-m);
   background: var(--md-surface-container-low);
 }
-/* 役割の名前は折り返さない */
-.approvals li {
+
+/* 是正の行の提案者と時刻は2行目(中身の列を削らない) */
+.adj-row > :last-child {
+  grid-column: 2 / -1;
+}
+.adj-row > span:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+/* 承認のカードの3列(理由・戻し方・承認): 中身で列を広げない。ID は割らない */
+.cols > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.evidence .mono,
+.approvals .mono,
+.compact-line .mono {
   white-space: nowrap;
+}
+
+.group-label.attn {
+  color: var(--md-error);
 }
