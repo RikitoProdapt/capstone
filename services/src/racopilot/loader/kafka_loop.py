@@ -121,9 +121,33 @@ def after_batch(result: BatchResult, store: AnalyticsStore, pg_dsn: str, on_alar
         detection.run()
 
 
+class Timing:
+    """手順ごとにかかった時間を足し、30 秒ごとにログに出す(どこで待っているかを見るため)。"""
+
+    def __init__(self, every: float = 30.0):
+        self.every, self.started = every, time.perf_counter()
+        self.seconds: dict[str, float] = {}
+        self.records = 0
+
+    def add(self, step: str, since: float) -> float:
+        now = time.perf_counter()
+        self.seconds[step] = self.seconds.get(step, 0.0) + now - since
+        return now
+
+    def maybe_log(self) -> None:
+        elapsed = time.perf_counter() - self.started
+        if elapsed < self.every:
+            return
+        steps = " ".join(f"{k} {v / elapsed:.0%}" for k, v in sorted(self.seconds.items()))
+        log.info("loader: %.0f records/s; time spent: %s", self.records / elapsed, steps)
+        self.started, self.seconds, self.records = time.perf_counter(), {}, 0
+
+
 def run(bootstrap: str, store: AnalyticsStore, pg_dsn: str, *, group_id: str = "racopilot-loader",
         on_alarms: Hook | None = None, stop: threading.Event | None = None,
-        max_batch: int = 2000) -> None:
+        max_batch: int = 20_000) -> None:
+    """`max_batch`: 1 回に読む件数の上限。ClickHouse は 1 回の insert ごとに part を作るので、小さく何度も入れると遅い
+    (2,000 件では 1 件あたりの時間の 7 割が ClickHouse への insert だった。20,000 件で約 2 倍速い。2026-12-15 手元)。"""
     from confluent_kafka import Consumer
 
     if on_alarms is None:
@@ -135,18 +159,26 @@ def run(bootstrap: str, store: AnalyticsStore, pg_dsn: str, *, group_id: str = "
     consumer.subscribe(list(TOPICS))
     stop = stop or threading.Event()
     detection = Detection(store, pg_dsn, on_alarms)
+    timing = Timing()
     try:
         while not stop.is_set():
+            t = time.perf_counter()
             polled = consumer.consume(num_messages=max_batch, timeout=1.0)
+            t = timing.add("consume", t)
             batch = [Message(m.topic(), m.value(), m.key().decode("utf-8", "replace") if m.key() else None)
                      for m in polled if m.error() is None]
             if batch:
-                started = time.perf_counter()
+                started = t
                 result = apply_batch(batch, store, pg_dsn)      # 例外ならオフセットを進めずに落ちる(再起動で読み直す)
+                t = timing.add("store", t)
                 consumer.commit(asynchronous=False)
-                detection.note(result, time.perf_counter() - started)
+                t = timing.add("commit", t)
+                detection.note(result, t - started)
+                timing.records += len(batch)
             if detection.due(caught_up=len(polled) < max_batch):
                 detection.run()
+                timing.add("detect", t)
+            timing.maybe_log()
     finally:
         consumer.close()
 
