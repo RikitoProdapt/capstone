@@ -56,6 +56,8 @@ control は 2 の「どのアラームを一緒に数えるか」にだけ使い
 - 分析担当が閉じたインシデント(closed、merged)には触らない。確認の内容(confirmed_cause など)は書き換えない。
 - 人がまとめたインシデント(`incident_merge`、`merge_incidents`)は、まとめ先のアラームを含むグループを1つにつなぐ
   (場所はグループに共通の値)。つなぐのは是正後の再発を分ける前なので、再発は今までどおり別になる。
+- 人が分けたインシデント(`incident_split`、`split_incident`)は、条件(検査、場所の値)に合うアラームをグループから
+  抜き出し、決まりごとに1つのグループにする(つないだ後に分ける。分けた先のインシデントの ID を引き継ぐ)。
 """
 from __future__ import annotations
 
@@ -344,6 +346,90 @@ def _join_pinned(groups: Sequence[Group], pinned: set[str]) -> list[Group]:
     return out
 
 
+def matches(alarm: dict[str, Any], match: dict[str, Any]) -> bool:
+    """分ける条件に合うか: 検査(`control`)が同じで、場所の値(`dims`)が全部同じ。"""
+    if match.get("control") and alarm["control"] != match["control"]:
+        return False
+    dims = alarm.get("dims") or {}
+    return all(dims.get(k) == v for k, v in (match.get("dims") or {}).items())
+
+
+def _apply_splits(groups: Sequence[Group], splits: Sequence[dict[str, Any]]) -> list[Group]:
+    """人が分けた条件に合うアラームを、グループから抜き出して、決まりごとに1つのグループにする(先の決まりが優先)。"""
+    if not splits:
+        return list(groups)
+    out: list[Group] = []
+    pulled: dict[int, Group] = {}
+    for place, members in groups:
+        rest = []
+        for a in members:
+            rule = next((s["split_id"] for s in splits if matches(a, s["match"])), None)
+            if rule is None:
+                rest.append(a)
+                continue
+            if rule in pulled:
+                old_place, old_members = pulled[rule]
+                pulled[rule] = (_common_place([old_place, place]), old_members + [a])
+            else:
+                pulled[rule] = (list(place), [a])
+        if rest:
+            out.append((list(place), rest))
+    for rule in sorted(pulled):
+        place, members = pulled[rule]
+        # 抜き出したアラームに共通の値だけを場所にする
+        shared = [(c, v) for c, v in place if all((m.get("dims") or {}).get(c) == v for m in members)]
+        out.append((shared, members))
+    return out
+
+
+def _refresh(conn, store: AnalyticsStore | None, incident_id: str, signature: list[Pair], now: datetime) -> list:
+    """インシデントの場所・題・件数・原因・影響を、いま属している開いたアラームから数え直す。属しているアラームを返す。"""
+    members = rows(conn, "SELECT * FROM alarm WHERE incident_id = %s AND status = 'open' ORDER BY alarm_id",
+                   (incident_id,))
+    if members:
+        signature_json = [{"column": c, "value": v} for c, v in signature]
+        conn.execute(
+            "UPDATE incident SET signature = %s, title = %s, alarm_count = %s, causes = %s, impact = %s, "
+            "status = CASE WHEN status = 'cleared' THEN 'open' ELSE status END, updated_at = %s WHERE incident_id = %s",
+            (Jsonb(signature_json), _title(signature, members), len(members),
+             Jsonb(rank_causes(members, signature_json, conn, store)), Jsonb(incident_impact(store, members)),
+             now, incident_id))
+    return members
+
+
+def split_incident(conn, store: AnalyticsStore | None, from_id: str, match: dict[str, Any], *, by: str, reason: str,
+                   now: datetime | None = None) -> tuple[str, int]:
+    """人がインシデント from_id から、条件 match に合う開いたアラームを別のインシデントに分ける。
+    決まりを `incident_split` に残す(次のまとめ直しでも、合うアラームは別にする)。(分けた先の ID, 移したアラームの数)
+
+    合うアラームが無い・全部が合う(分けると元が空になる)ときは ValueError。状態の確かめと勧告ロックは呼ぶ側。"""
+    now = now or utc_now()
+    alarms = rows(conn, "SELECT * FROM alarm WHERE incident_id = %s AND status = 'open' ORDER BY alarm_id", (from_id,))
+    hit = [a for a in alarms if matches(a, match)]
+    if not hit:
+        raise ValueError("no_matching_alarms")
+    if len(hit) == len(alarms):
+        raise ValueError("would_empty_incident")
+    taken = {r["incident_id"] for r in rows(conn, "SELECT incident_id FROM incident")}
+    new_id = _new_id(hit, taken)
+    place = [(c, v) for c, v in sorted((match.get("dims") or {}).items())]
+    opened = min(aware(a["first_detected_at"]) for a in hit)
+    first_alarm = min(aware(a.get("first_event_time") or a["bucket_start"]) for a in hit)
+    conn.execute(
+        "INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at, alarm_count) "
+        "VALUES (%s, 'open', '[]', '', %s, %s, %s, 0)", (new_id, opened, first_alarm, now))
+    with conn.cursor() as cur:
+        cur.executemany("UPDATE alarm SET incident_id = %s WHERE alarm_id = %s", [(new_id, a["alarm_id"]) for a in hit])
+    _refresh(conn, store, new_id, place, now)
+    kept = [(c, v) for c, v in ((p["column"], p["value"]) for p in rows(
+        conn, "SELECT signature FROM incident WHERE incident_id = %s", (from_id,))[0]["signature"] or [])]
+    _refresh(conn, store, from_id, kept, now)
+    conn.execute("INSERT INTO incident_split (from_id, into_id, match, split_by, split_at, reason) "
+                 "VALUES (%s, %s, %s, %s, %s, %s)", (from_id, new_id, Jsonb(match), by, now, reason))
+    incident_docs.sync(conn, [from_id, new_id])
+    return new_id, len(hit)
+
+
 def merge_incidents(conn, store: AnalyticsStore | None, from_id: str, into_id: str, *, by: str, reason: str,
                     now: datetime | None = None) -> int:
     """人がインシデント from_id を into_id にまとめる。開いているアラームを移し、まとめ先の場所・原因・影響を
@@ -450,7 +536,9 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
         if not alarms and not any(r["alarm_count"] or r["status"] == "open" for r in live.values()):
             return []
         pinned = {r["into_id"] for r in rows(conn, "SELECT DISTINCT into_id FROM incident_merge")} & set(live)
-        groups = (_split_after_fix(_join_pinned(group_alarms(alarms, _background(store, alarms)), pinned), live)
+        splits = rows(conn, "SELECT split_id, match FROM incident_split ORDER BY split_id")
+        groups = (_split_after_fix(_apply_splits(_join_pinned(group_alarms(alarms, _background(store, alarms)), pinned),
+                                                 splits), live)
                   if alarms else [])
 
         # グループ → インシデント。大きいグループから、メンバーが今いちばん多く属しているインシデントを引き継ぐ

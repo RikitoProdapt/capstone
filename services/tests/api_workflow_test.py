@@ -411,3 +411,47 @@ def test_join_pinned_groups_keeps_a_human_merge_together():
     assert _join_pinned(groups, set()) == groups
     joined = _join_pinned(groups, {"INC-B"})
     assert joined == [([("tariff_id", "PP199")], [a, b]), ([("tariff_id", "PP1")], [c])]
+
+
+def test_api_split_incident_keeps_the_human_split_after_rebundling(env):
+    from psycopg.types.json import Jsonb
+
+    from racopilot.detector import bundling
+
+    # 同じ検査で、別のサークルのアラーム。検知は INC-0001 に一緒にまとめる
+    env.sql("""INSERT INTO alarm (alarm_id, control, dims, bucket_start, count, amount_over, amount_under, subscribers,
+                                  first_event_time, last_event_time, first_detected_at, updated_at, status, incident_id)
+               SELECT 'AL-3', control, %s, bucket_start, 1, 20, 0, 1, first_event_time, last_event_time,
+                      first_detected_at, updated_at, 'open', NULL FROM alarm WHERE alarm_id = 'AL-1'""",
+            (Jsonb({"service": "data", "rating_group": "default", "tariff_id": "PP199", "circle": "CIRCLE03"}),))
+    bundling.bundle(env.pg_dsn, env.analytics)
+    together = {r["alarm_id"]: r["incident_id"] for r in env.sql("SELECT alarm_id, incident_id FROM alarm")}
+    assert together["AL-3"] == together["AL-1"] == INCIDENT
+
+    split = f"/incidents/{INCIDENT}/split"
+    body = {"control": "RATING_MISMATCH", "dims": {"circle": "CIRCLE03"}, "reason": "CIRCLE03 runs a separate config"}
+    assert env.post("care07", split, body).status_code == 403
+    assert env.post("ops1", split, body).status_code == 403
+    assert env.post("analyst1", split, {"reason": "no condition given here"}).status_code == 422
+    r = env.post("analyst1", split, {**body, "control": "DUPLICATE_CHARGE"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "no_matching_alarms"
+    r = env.post("analyst1", split, body)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    new_id = out["into"]["incident_id"]
+    assert [a["alarm_id"] for a in out["into"]["alarms"]] == ["AL-3"] and out["into"]["status"] == "open"
+    assert out["into"]["signature"] == [{"column": "circle", "value": "CIRCLE03"}]
+    assert [a["alarm_id"] for a in out["from"]["alarms"]] == ["AL-1"] and out["from"]["alarm_count"] == 1
+    row = env.audit("incident_split", "allowed", "analyst1")[-1]
+    assert row["object_id"] == INCIDENT and row["detail"]["into"] == new_id and row["detail"]["alarms_moved"] == 1
+
+    # まとめ直しても別のまま。決まりを消すと、検知はまた一緒にする
+    bundling.bundle(env.pg_dsn, env.analytics)
+    assert {r["alarm_id"]: r["incident_id"] for r in env.sql("SELECT alarm_id, incident_id FROM alarm")} == {
+        "AL-1": INCIDENT, "AL-3": new_id}
+    r = env.post("analyst1", f"/incidents/{new_id}/split", body)                              # 元が空になる
+    assert r.status_code == 422 and r.json()["error"]["code"] == "would_empty_incident"
+    env.sql("DELETE FROM incident_split")
+    bundling.bundle(env.pg_dsn, env.analytics)
+    again = {r["alarm_id"]: r["incident_id"] for r in env.sql("SELECT alarm_id, incident_id FROM alarm")}
+    assert again["AL-1"] == again["AL-3"]

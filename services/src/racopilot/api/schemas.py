@@ -42,6 +42,21 @@ class MergeIn(Body):
     reason: str = Field(min_length=10, max_length=500)
 
 
+class SplitIn(Body):
+    control: str | None = Field(default=None, pattern=r"^[A-Z_]{1,40}$")
+    dims: dict[str, str] = Field(default_factory=dict, max_length=8)
+    reason: str = Field(min_length=10, max_length=500)
+
+    @model_validator(mode="after")
+    def _some_condition(self) -> "SplitIn":
+        if not self.control and not self.dims:
+            raise ValueError("control か dims のどちらかが要る")
+        for k, v in self.dims.items():
+            if not k.replace("_", "").isalpha() or not k.islower() or len(k) > 32 or not 0 < len(v) <= 100:
+                raise ValueError("dims は小文字の列名と、100 字までの値")
+        return self
+
+
 class NoteIn(Body):
     text: str = Field(min_length=10, max_length=4000)
 

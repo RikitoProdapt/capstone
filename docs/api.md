@@ -60,7 +60,7 @@
 | 404 | `not_found` | 対象が無い、経路が無い |
 | 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` `adjustment_in_progress` `not_confirmed` `covered_by_bulk_credit` `bundling_in_progress` | |
 | 413 | `payload_too_large` | 本文が 64 KiB を超える(読みながら数える。`Content-Length` の無い chunked の本文にも効く) |
-| 422 | `validation_error` `clear_identifier_in_query` `unknown_tariff_version` `not_assignable` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある / 巻き戻し先の版の記録が無い |
+| 422 | `validation_error` `clear_identifier_in_query` `unknown_tariff_version` `not_assignable` `no_matching_alarms` `would_empty_incident` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある / 巻き戻し先の版の記録が無い |
 | 500 | `internal_error` | 中身は返さない |
 | 503 | `vault_unavailable` | 保管庫につながっていない |
 
@@ -231,7 +231,23 @@
   終わっていない是正があれば `409 adjustment_in_progress`。検知がまとめ直しの最中なら `409 bundling_in_progress`
   (まとめ直しは1〜2分かかることがあるので待たない。少し待って同じキーで送り直す)。同じインシデントへは 422。
 - 監査記録: `incident_merged`(`object_id` はまとめたインシデント。`detail`: `into`、`alarms_moved`、`reason`)。
-- 分ける(人の判断で、検知のまとめたものを別々にする)API は無い。
+- 分けるのは次の `/split`。
+
+### `POST /incidents/{incident_id}/split`(`incident.merge`: `ra_analyst` / `fraud_investigator`)
+このインシデントから、条件に合う開いたアラームを別のインシデントに分ける(検知が1つにまとめたが、別の問題だと人が判断した)。
+```json
+{"control": "RATING_MISMATCH", "dims": {"circle": "CIRCLE03"}, "reason": "CIRCLE03 runs a separate config"}
+```
+`control`(検査)と `dims`(場所の値。列名 → 値、8 個まで)の少なくとも片方。合うのは、検査が同じで、`dims` の値が全部同じアラーム。
+`reason` は 10〜500 字。200: `{"from": 元のインシデント, "into": 分けた先のインシデント}`(どちらも `GET /incidents/{id}` の形)。
+- 分けた先は新しい ID で `open`。場所は `dims`。元と分けた先の題・件数・原因の順位・影響をその場で数え直す。
+- 検知はこの判断を守る: まとめ直しのたびに、条件に合う開いたアラームをグループから抜き出し、決まりごとに1つのグループにする
+  (`incident_split` の表。新しく鳴った合うアラームも分けた先に入る)。まとめた決まり(`/merge`)より後に効く。
+- 元が `open` `confirmed` のときだけ(それ以外は `409 illegal_transition`)。合うアラームが無い → `422 no_matching_alarms`、
+  全部が合う(元が空になる)→ `422 would_empty_incident`。終わっていない是正があれば `409 adjustment_in_progress`、
+  検知のまとめ直しの最中は `409 bundling_in_progress`。
+- 監査記録: `incident_split`(`object_id` は元。`detail`: `into`、`match`、`alarms_moved`、`reason`)。
+- まとめ・分けを取り消す API は無い(逆の操作をする)。
 
 ### `POST /incidents/{incident_id}/restricted-notes`(`incident.restricted_notes`: `fraud_investigator` だけ)
 不正調査のメモに1件足す。追記だけで、ほかの人の書いた分は書き換えない・消せない。

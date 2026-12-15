@@ -19,7 +19,7 @@ from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_pr
 from racopilot.api.ports import search_for
 from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, AssignIn, CloseIn, ConfirmIn,
                                    CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
-                                   MergeIn, NoteIn, RoleIn, UnmaskIn, WithdrawIn)
+                                   MergeIn, NoteIn, RoleIn, SplitIn, UnmaskIn, WithdrawIn)
 from racopilot.auth import service as auth_service
 from racopilot.search import incidents as incident_docs
 from racopilot.auth.policy import (PERMISSIONS, ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
@@ -332,6 +332,46 @@ def build_router(deps: Deps) -> APIRouter:
                             object_type="incident", object_id=incident_id,
                             detail={"into": body.into, "alarms_moved": moved, "reason": body.reason})
                 return 200, T.incident_view(conn, p, body.into)
+
+        return idempotent(deps, request, p, body.model_dump(), run)
+
+    @r.post("/incidents/{incident_id}/split")
+    def split(request: Request, p: P, incident_id: IncidentId, body: SplitIn) -> JSONResponse:
+        """このインシデントから、条件(検査、場所の値)に合うアラームを別のインシデントに分ける。検知はこの判断を守る。"""
+        from racopilot.detector.bundling import BUNDLE_LOCK_KEY, split_incident
+
+        enforce(p, "incident.merge", object_type="incident", object_id=incident_id)
+        match = {k: v for k, v in (("control", body.control), ("dims", body.dims)) if v}
+
+        def run() -> tuple[int, Any]:
+            with deps.pool.connection() as conn:
+                if not conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS ok", (BUNDLE_LOCK_KEY,)).fetchone()["ok"]:
+                    raise ApiError(409, "bundling_in_progress", "検知がまとめ直しをしている。少し待って送り直す")
+                row = conn.execute("SELECT status FROM incident WHERE incident_id=%s FOR UPDATE",
+                                   (incident_id,)).fetchone()
+                if not row:
+                    raise ApiError(404, "not_found", "このインシデントは無い")
+                if row["status"] not in ("open", "confirmed"):
+                    raise ApiError(409, "illegal_transition",
+                                   f"{row['status']} のインシデントは分けられない(open・confirmed だけ)")
+                busy = conn.execute(
+                    """SELECT count(*) AS n FROM adjustment WHERE incident_id=%s
+                         AND (status IN ('proposed','approved','executed')
+                              OR params #>> '{_reversal,state}' IN ('requested','approved'))""",
+                    (incident_id,)).fetchone()["n"]
+                if busy:
+                    raise ApiError(409, "adjustment_in_progress", "このインシデントには、終わっていない是正がある")
+                try:
+                    new_id, moved = split_incident(conn, deps.analytics, incident_id, match, by=p.user_id,
+                                                   reason=deps.guard.redact(body.reason))
+                except ValueError as exc:
+                    code = str(exc)
+                    raise ApiError(422, code, "条件に合う開いたアラームが無い" if code == "no_matching_alarms"
+                                   else "全部のアラームが条件に合う(分けると元が空になる)") from None
+                audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_split", outcome="allowed",
+                            object_type="incident", object_id=incident_id,
+                            detail={"into": new_id, "match": match, "alarms_moved": moved, "reason": body.reason})
+                return 200, {"from": T.incident_view(conn, p, incident_id), "into": T.incident_view(conn, p, new_id)}
 
         return idempotent(deps, request, p, body.model_dump(), run)
 
