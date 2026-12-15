@@ -1,7 +1,21 @@
-# 取り込みの進み具合を数える(読むだけ)。Kafka の列の末尾の位置と、係が読み終えた位置を 5 秒ごとに取る。
+# 取り込みの進み具合を数える(読むだけ)。
+# - kafka: 列の末尾の位置と、係(consumer group)が読み終えた位置(kafka-exporter)
+# - flink: 段ごとの毎秒の件数・忙しさ・詰まり、チェックポイントの時間(Flink の Prometheus reporter)
+# - containers: コンテナごとの CPU とメモリ(cAdvisor)
 global:
   scrape_interval: 5s
   scrape_timeout: 4s
 scrape_configs:
   - job_name: kafka
     static_configs: [{ targets: ['kafka-exporter:9308'] }]
+  - job_name: flink
+    static_configs:
+      - { targets: ['intake-jobmanager:9249', 'intake-taskmanager:9249'], labels: { component: parse-and-mask } }
+      - { targets: ['checks-jobmanager:9249', 'checks-taskmanager:9249'], labels: { component: revenue-assurance-checks } }
+  - job_name: containers
+    scrape_interval: 10s
+    static_configs: [{ targets: ['cadvisor:8080'] }]
+    metric_relabel_configs:   # compose のサービスの名前だけを残す(ほかのコンテナと、ラベルの多い系列は捨てる)
+      - { source_labels: [container_label_com_docker_compose_service], regex: '', action: drop }
+      - { source_labels: [container_label_com_docker_compose_service], target_label: service }
+      - { regex: 'id|name|image|container_label_com_docker_compose_service', action: labeldrop }

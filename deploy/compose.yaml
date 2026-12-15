@@ -141,6 +141,8 @@ services:
       REF_DIR: /ref
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: intake-jobmanager
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
         execution.checkpointing.dir: file:///checkpoints
     volumes: [ckpt_intake:/checkpoints, ../data/landing/ref:/ref:ro]
   intake-taskmanager:
@@ -156,6 +158,8 @@ services:
       REF_DIR: /ref
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: intake-jobmanager
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
         taskmanager.numberOfTaskSlots: 2
         taskmanager.memory.process.size: 1600m
     volumes: [ckpt_intake:/checkpoints, ../data/landing/ref:/ref:ro]
@@ -180,6 +184,8 @@ services:
       CHECKPOINT_INTERVAL_MS: "60000"
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: checks-jobmanager
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
         execution.checkpointing.dir: file:///checkpoints
     volumes: [ckpt_checks:/checkpoints]
   checks-taskmanager:
@@ -194,6 +200,8 @@ services:
       # 状態(RocksDB)は window の分だけ持つ(ADR 0011)。2g では RocksDB に回るのが約 0.6GB で、状態の増加とともに遅くなった。
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: checks-jobmanager
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
         taskmanager.numberOfTaskSlots: 4
         taskmanager.memory.process.size: 10g
         taskmanager.memory.managed.fraction: 0.7
@@ -432,11 +440,24 @@ services:
     depends_on: { kafka: { condition: service_healthy } }
     command: ["--kafka.server=kafka:9092", "--kafka.version=3.9.0", "--group.filter=^(ra-intake|ra-checks|racopilot-loader)$$"]
 
+  # コンテナごとの CPU とメモリ
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    profiles: [observe]
+    restart: unless-stopped
+    networks: [masked]
+    privileged: true
+    devices: [/dev/kmsg]
+    command: ["--docker_only=true", "--housekeeping_interval=10s", "--store_container_labels=false",
+              "--whitelisted_container_labels=com.docker.compose.service",
+              "--disable_metrics=disk,diskIO,network,tcp,udp,percpu,sched,process,hugetlb,referenced_memory,cpu_topology,resctrl"]
+    volumes: [/:/rootfs:ro, /var/run:/var/run:ro, /sys:/sys:ro, /var/lib/docker/:/var/lib/docker:ro, /dev/disk/:/dev/disk:ro]
+
   prometheus:
     image: prom/prometheus:v3.8.1
     profiles: [observe]
     restart: unless-stopped
-    networks: [masked]
+    networks: [masked, clear]   # clear: 取り込み(parse-and-mask)の Flink の数字を読む。数字だけで、番号は入らない
     depends_on: [kafka-exporter]
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=14d"]
     volumes: [./observe/prometheus.yml:/etc/prometheus/prometheus.yml:ro, prometheus:/prometheus]
