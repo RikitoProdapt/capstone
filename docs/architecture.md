@@ -29,6 +29,10 @@
 | | `analyst-api` | 画面の裏の API | `api` |
 | | `copilot-agent` | 問い合わせに根拠つきで答えるエージェント(`analyst-api` と同じプロセスで動く) | (`api` の中) |
 | | `analyst-console` | 分析担当が見る画面 | `console`(入り口は `caddy`) |
+| Observability(進み具合を見る。数字だけで、記録の中身は読まない) | `queue-metrics-exporter` | Kafka の列の末尾の位置と、係(ra-intake、ra-checks、racopilot-loader)が読み終えた位置を数字にする | `kafka-exporter` |
+| | `container-metrics` | コンテナごとの CPU とメモリを数字にする | `cadvisor` |
+| | `metrics-store` | 上の2つと、Flink の4つの部品(Prometheus reporter、ポート 9249)の数字を 5 秒ごとに取って 14 日残す。`parse-and-mask` を読むために clear のネットワークにも入る | `prometheus` |
+| | `progress-dashboard` | 取り込みの進み具合の画面(流入、段ごとの件数・詰まり、lag、チェックポイント、CPU・メモリ)。入り口は `caddy` の `/grafana/`、自前のログイン | `grafana`(ダッシュボードは `deploy/observe/dashboard.py` から作る) |
 
 ## 図
 
@@ -64,6 +68,13 @@ flowchart LR
       agent["copilot-agent<br/>Answers with evidence<br/>根拠つきで答える"]
       ui["analyst-console<br/>Screens for analysts<br/>分析担当の画面"]
     end
+
+    subgraph obs["Observability / 進み具合を見る (numbers only)"]
+      kexp["queue-metrics-exporter<br/>Queue offsets and lag<br/>列の位置と lag"]
+      cadv["container-metrics<br/>CPU and memory per container<br/>コンテナの CPU・メモリ"]
+      prom[("metrics-store<br/>Prometheus, every 5 s<br/>5 秒ごとに取る")]
+      graf["progress-dashboard<br/>Intake progress screens<br/>進み具合の画面"]
+    end
   end
 
   llm["LLM (OpenAI)"]
@@ -94,4 +105,10 @@ flowchart LR
   exec --> ocs
   kafka -.- raw
   kafka -.- mq
+  kafka -. offsets .-> kexp
+  kexp --> prom
+  cadv --> prom
+  mask -. Flink metrics .-> prom
+  checks -. Flink metrics .-> prom
+  prom --> graf
 ```

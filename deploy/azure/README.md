@@ -20,6 +20,42 @@
 - HTTPS を終えるのは compose の `caddy`(profile `public`、`deploy/docker/Caddyfile`)。証明書は Let's Encrypt から TLS-ALPN-01 で取るので 80 番は開けない。証明書は volume `caddy` に残す。
 - 送り元のアドレスは caddy → console(nginx、ネットワーク `edge` からだけ信用)→ api(`FORWARDED_ALLOW_IPS`)と引き継ぐ。監査記録と認証の失敗の間引きはこれで送り元ごとに効く。
 
+## 取り込みの進み具合の画面(Grafana)
+
+- URL は https://app.example.com/grafana/ 。caddy が `/grafana*` を `grafana:3000` に渡す。門は Grafana 自身のログインで、
+  利用者は `admin`、パスワードは VM の `~/capstone-v2/.secrets/grafana.password`(`deploy/secrets.sh` が作る)。
+  読むには `deploy/azure/run.sh <<<'cat /home/vmuser/capstone-v2/.secrets/grafana.password'`。
+- Grafana は admin のパスワードを最初に起動したときだけ自分の DB(volume `grafana`)に入れる。そのあとファイルを変えても、
+  画面のパスワードは変わらない。画面でパスワードを変えたときは、ファイルも同じ値に書き換えておく。
+- 部品は compose の profile `observe`(kafka-exporter、cadvisor、prometheus、grafana)。`vm-deploy.sh` がほかの部品と一緒に起こす。
+  ダッシュボード(uid `intake`)は `deploy/observe/dashboard.py` で `deploy/observe/grafana/dashboards/intake.json` を作り直す(JSON は手で直さない)。
+  Flink の数字は、FLINK_PROPERTIES に Prometheus reporter(ポート 9249)を持つ compose で作った checks-* / intake-* からだけ取れる。
+
+### 計測中に観測用の部品だけを起こす
+
+`deploy.sh` は依存をたどって部品を作り直すので、計測中の checks や intake を止めたくないときは使わない。
+VM のリポジトリには触らず、観測用の部品を含むコミットの `deploy/` を別のフォルダに展開し、同じ compose のプロジェクト名で `--no-deps` で起こす
+(2026-12-15 に 9d2f1ef で行った)。
+
+```bash
+deploy/azure/run.sh <<'SH'
+set -euo pipefail
+cd /home/vmuser/capstone-v2
+COMMIT=<観測用の部品を含む push 済みのコミット>
+P=$(docker compose -f deploy/compose.yaml config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+O=/home/vmuser/capstone-v2-observe
+rm -rf "$O" && mkdir -p "$O" && git fetch -q origin "$COMMIT" && git archive "$COMMIT" deploy | tar -x -C "$O"
+cp deploy/.env "$O/deploy/.env"; ln -sfn /home/vmuser/capstone-v2/.secrets "$O/.secrets"
+grep -q '^GRAFANA_ROOT_URL=' "$O/deploy/.env" || echo "GRAFANA_ROOT_URL=https://app.example.com/grafana/" >> "$O/deploy/.env"
+[ -s .secrets/grafana.password ] || (cd /home/vmuser/capstone-v2 && bash "$O/deploy/secrets.sh")
+docker compose -p "$P" -f "$O/deploy/compose.yaml" --profile observe --profile public up -d --no-deps \
+  kafka-exporter cadvisor prometheus grafana caddy
+SH
+```
+
+- caddy も作り直すのは、`/grafana*` を渡す Caddyfile を読ませるため(数秒、画面に届かない)。証明書は volume `caddy` に残る。
+- いつもの方法(`deploy.sh`)で VM 全体を載せ直したら、`~/capstone-v2-observe` は要らなくなるので消す。
+
 ## 画面の確かめ用の環境
 
 計測に使う VM(`example-vm`)で画面を触ると、API の呼び出しや是正・承認が計測の数字と DB を汚す。画面に組み込んだ合成データ
