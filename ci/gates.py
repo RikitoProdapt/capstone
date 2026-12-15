@@ -6,7 +6,7 @@
     python3 ci/gates.py                     # 全部
     python3 ci/gates.py --quick             # 遅い結合テストを省く(形を確かめる用。関門としては「回していない」)
 
-- staging に上げるかを決めるのは、develop → main の PR で回す GitHub Actions(.github/workflows/pr-gates.yml)だけ。
+- staging に上げるかを決めるのは、develop → main の PR で回す GitHub Actions(.github/workflows/release-gates.yml)だけ。
   全部の関門が通った PR を main に取り込むと、staging(VM)に載る。手元で回すのは、個別に確かめるため。
 - 関門は functional → security → ai_quality の順に回す。1つ落ちても残りを回して、何が落ちるかを全部見せる。
 - 実行の記録は `.work/ci/<実行ID>/` に書く(検査ごとのログと、まとめの summary.json。git には入れない。Actions では成果物に残す)。

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# PR の関門(.github/workflows/pr-gates.yml)が、ランナーの中に試験用の環境を起こし、縮小版のデータセットを流して、
+# リリースの関門(.github/workflows/release-gates.yml)の AI 品質のジョブが、ランナーの中に試験用の環境を起こし、縮小版のデータセットを流して、
 # 検知が落ち着くまで待つ。手順は VM の作り直し(deploy/azure/rebuild.sh)と同じで、送り手を Container Apps ではなく
 # この場で1回だけ動かすところだけが違う。終わると AI 品質の関門(racopilot.evalset)が 127.0.0.1:8080 に聞ける。
 #
-#   ci/pr_stack.sh            # リポジトリの直下で。data/ と .secrets/ をこの場に作る
+#   ci/stack_up.sh            # リポジトリの直下で。data/ と .secrets/ をこの場に作る
 #
 # 量(環境変数): SCALE(加入者と苦情の倍率、既定 0.2)、PEAK_RATE(週でいちばん多い時間の毎秒の件数、既定 0.3)。
 # 待つ上限: SETTLE_TIMEOUT 秒(既定 3600)。届けた分を読む側が読み切り、Kafka の ra.* が増えなくなったら「落ち着いた」とする。
