@@ -62,20 +62,7 @@ export function PagedList<T>({
     setExporting(0);
     setError(null);
     try {
-      const lines = [csv.header.join(',')];
-      let after: string | null = null;
-      do {
-        const p: Page<T> = await load(after, EXPORT_PAGE);
-        p.items.forEach((it) => lines.push(csv.line(it).map(cell).join(',')));
-        setExporting(lines.length - 1);
-        after = p.next_after;
-      } while (after);
-      const url = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      await exportCsv(load, csv, filename, setExporting);
     } catch (e) {
       setError(e);
     } finally {
@@ -124,3 +111,26 @@ function cell(v: string | number): string {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+
+/** 全件を大きいページでたどり、CSV にして保存する(一覧を開かずに書き出すときにも使う)。 */
+export async function exportCsv<T>(
+  load: (after: string | null, limit: number, signal?: AbortSignal) => Promise<Page<T>>,
+  csv: { header: string[]; line: (item: T) => (string | number)[] },
+  filename: string,
+  progress?: (n: number) => void,
+): Promise<void> {
+  const lines = [csv.header.join(',')];
+  let after: string | null = null;
+  do {
+    const p: Page<T> = await load(after, EXPORT_PAGE);
+    p.items.forEach((it) => lines.push(csv.line(it).map(cell).join(',')));
+    progress?.(lines.length - 1);
+    after = p.next_after;
+  } while (after);
+  const url = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}

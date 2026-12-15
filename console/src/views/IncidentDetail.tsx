@@ -114,16 +114,16 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                   </>
                 )}
                 {openAdj > 0 && (
-                  <a className="tag link" href="#h-actions" onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}>
-                    {formatCount(openAdj)} open
+                  <a
+                    id="open-adj"
+                    className="tag link"
+                    href="#h-actions"
+                    onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}
+                  >
+                    {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
                   </a>
                 )}
-                {openAdj > 0 && (inc.status === 'open' || inc.status === 'confirmed') && (
-                  <button type="button" className="btn quiet" disabled>
-                    Merge
-                  </button>
-                )}
-                <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} disabled={openAdj > 0} onClick={() => setClosing(true)}>
+                <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} disabled={openAdj > 0} aria-describedby={openAdj > 0 ? 'open-adj' : undefined} title={openAdj > 0 ? 'Close after the open adjustments finish' : undefined} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
                 <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen || stuck ? '' : ' primary'}`} onClick={openPropose}>
@@ -751,16 +751,9 @@ function Actions({
                   <a href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>{kindLabel(a.kind)}</a>
                   <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
                 </span>
-                <span>
-                  {full ? adjustmentTarget(full) : ''}
-                  {a.kind === 'credit' && (
-                    <span className="dim">
-                      {' '}
-                      · {formatCount(a.subscriber_count)} subscriber{a.subscriber_count === 1 ? '' : 's'}
-                    </span>
-                  )}
-                </span>
-                <span className="num">{a.kind === 'credit' ? formatAmount(a.total_amount) : ''}</span>
+                <span>{full ? adjustmentTarget(full) : ''}</span>
+                <span className="num dim r">{a.kind === 'credit' ? `${formatCount(a.subscriber_count)} subs` : ''}</span>
+                <span className="num r">{a.kind === 'credit' ? formatAmount(a.total_amount) : ''}</span>
                 {full?.needs_attention ? (
                   <span className="tag attn">Needs attention</span>
                 ) : (
@@ -866,6 +859,17 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
       : kind === 'tariff_rollback'
         ? tariffId.trim() !== '' && toVersion.trim() !== ''
         : partnerId.trim() !== '' && usageDate !== '' && allAdj.data !== undefined && !allAdj.loading && sameHold.length === 0);
+  const missing = [
+    reason.trim().length < 10 && 'reason (10+ characters)',
+    plan.trim().length < 10 && 'rollback plan (10+ characters)',
+    kind === 'credit' && mode === 'fixed' && !(amt > 0) && 'amount',
+    kind === 'credit' && overlapping && 'no open bulk credit',
+    kind === 'credit' && pv !== null && !pv.within_my_limit && 'within your limit',
+    kind === 'tariff_rollback' && (!tariffId.trim() || !toVersion.trim()) && 'tariff and version',
+    kind === 'settlement_hold' && (!partnerId.trim() || !usageDate) && 'partner and usage date',
+    kind === 'settlement_hold' && partnerId.trim() && usageDate && (allAdj.data === undefined || allAdj.loading) && 'checking existing holds',
+    kind === 'settlement_hold' && sameHold.length > 0 && 'not already held',
+  ].filter(Boolean) as string[];
   const needs = requiredApprovals(kind, kind === 'settlement_hold' ? 'single' : 'bulk');
 
   function onSubmit(e: FormEvent) {
@@ -1052,6 +1056,7 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
       </p>
       <InlineError error={submit.error} />
       <div className="actions">
+        {!complete && missing.length > 0 && <span className="why-not">Needs {missing.join(', ')}</span>}
         <button type="submit" className="btn primary" disabled={submit.busy || !complete}>
           {submit.busy ? 'Submitting' : 'Submit for approval'}
         </button>

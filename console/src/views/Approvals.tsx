@@ -1,13 +1,13 @@
 // 承認。承認者が「根拠は十分か、承認するか」を決める画面。人の手を待っているものと、済んだものに分ける。
 // 1件の中で下す判断(console/WORKFLOWS.md): P2 承認・却下、P3 実行の結果、P4 やり直し、P5 取り消しの依頼、P6 取り消しの承認・却下。
 import { useMemo, useState } from 'react';
-import type { Adjustment, AdjustmentItem, Incident, Me, TariffChange } from '../api/types';
+import type { Adjustment, AdjustmentItem, Incident, Me, TariffChange, TariffDocument } from '../api/types';
 import type { AdjustmentAction } from '../api/endpoints';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { adjustmentTarget, causeLabel, formatAmount, formatCount, formatDuration, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { approveGate, awaitsPeople, canRetry, canReverse, hasRole, reversalGate, roleLabel, satisfies, statusTimeline } from '../lib/logic';
 import { Async, InlineError, PageHead } from '../components/bits';
-import { PagedList } from '../components/PagedList';
+import { PagedList, exportCsv } from '../components/PagedList';
 
 const RECON: Record<string, string> = {
   items_done: 'done',
@@ -51,6 +51,15 @@ export function Approvals({ focus }: { focus: string | null }) {
   const incidents = useAsync((s) => (seesIncidents ? api.incidents(s) : Promise.resolve([] as Incident[])), [seesIncidents]);
   const needsChanges = all.some((a) => a.kind === 'tariff_rollback');
   const changes = useAsync((s) => (needsChanges ? api.tariffChanges(30, s) : Promise.resolve([] as TariffChange[])), [needsChanges]);
+  // 巻き戻すタリフの文書の料率(戻る先が文書どおりかを、承認する場所で確かめる)
+  const rollbackTariffs = useMemo(
+    () => [...new Set(all.filter((a) => a.kind === 'tariff_rollback').map((a) => String((a.params as Record<string, unknown>).tariff_id ?? '')).filter(Boolean))],
+    [all],
+  );
+  const docs = useAsync(
+    (s) => Promise.all(rollbackTariffs.map((t) => api.tariffDocument(t, {}, s).catch(() => null))),
+    [rollbackTariffs.join(',')],
+  );
   const firstAlarmOf = useMemo(() => new Map((incidents.data ?? []).map((i) => [i.incident_id, i.first_alarm_at])), [incidents.data]);
   const impactOf = useMemo(() => new Map((incidents.data ?? []).map((i) => [i.incident_id, i.impact])), [incidents.data]);
   const incidentOf = useMemo(() => new Map((incidents.data ?? []).map((i) => [i.incident_id, i])), [incidents.data]);
@@ -59,7 +68,12 @@ export function Approvals({ focus }: { focus: string | null }) {
   // 自分の番の中では、止まった実行(要確認・失敗)を先に
   const stuck = (a: Adjustment) => (a.needs_attention || a.status === 'failed' ? 0 : 1);
   const mine = current === 'pending' ? list.filter((a) => myTurn(a, me)).sort((x, y) => stuck(x) - stuck(y)) : list;
-  const leadId = mine.find((a) => hasPrimary(a, me))?.adjustment_id;
+  // 主の操作は、そのまま進めてよいカードへ(元の原因が未確定の承認は、先頭でも主にしない)
+  const unconfirmed = (a: Adjustment) => {
+    const src = a.incident_id ? incidentOf.get(a.incident_id) : undefined;
+    return a.status === 'proposed' && !!src && !src.confirmed_cause && src.causes.length > 0;
+  };
+  const leadId = (mine.find((a) => hasPrimary(a, me) && !unconfirmed(a)) ?? mine.find((a) => hasPrimary(a, me)))?.adjustment_id;
   // ほかを待つものも、急ぎの順(要確認・失敗 → 取り消しの依頼 → 承認待ち → 実行中)
   const urgency = (a: Adjustment) => (a.needs_attention || a.status === 'failed' ? 0 : a.reversal?.state === 'requested' ? 1 : a.status === 'proposed' ? 2 : 3);
   const waiting = current === 'pending' ? list.filter((a) => !myTurn(a, me)).sort((x, y) => urgency(x) - urgency(y)) : [];
@@ -92,6 +106,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                     impact={a.incident_id ? impactOf.get(a.incident_id) : undefined}
                     source={a.incident_id ? incidentOf.get(a.incident_id) : undefined}
                     release={rolloutOf(a, changes.data ?? [], firstAlarmOf)}
+                    doc={(docs.data ?? []).find((d) => d && d.tariff_id === String((a.params as Record<string, unknown>).tariff_id ?? '')) ?? undefined}
                     focused={a.adjustment_id === focus}
                     lead={focus ? a.adjustment_id === focus : a.adjustment_id === leadId}
                     compact={focus ? a.adjustment_id !== focus : a.adjustment_id !== leadId}
@@ -107,7 +122,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                 <h2 className="group-label">Waiting on others <span className="num">{formatCount(waiting.length)}</span></h2>
                 <ul className="proposals">
                   {waiting.map((a) => (
-                    <Proposal key={a.adjustment_id} a={a} impact={a.incident_id ? impactOf.get(a.incident_id) : undefined} source={a.incident_id ? incidentOf.get(a.incident_id) : undefined} release={rolloutOf(a, changes.data ?? [], firstAlarmOf)} focused={a.adjustment_id === focus} compact onChanged={state.reload} />
+                    <Proposal key={a.adjustment_id} a={a} impact={a.incident_id ? impactOf.get(a.incident_id) : undefined} source={a.incident_id ? incidentOf.get(a.incident_id) : undefined} release={rolloutOf(a, changes.data ?? [], firstAlarmOf)} doc={(docs.data ?? []).find((d) => d && d.tariff_id === String((a.params as Record<string, unknown>).tariff_id ?? '')) ?? undefined} focused={a.adjustment_id === focus} compact onChanged={state.reload} />
                   ))}
                 </ul>
               </>
@@ -179,6 +194,7 @@ function Proposal({
   impact,
   source,
   release,
+  doc,
   focused,
   compact = false,
   lead = false,
@@ -188,6 +204,7 @@ function Proposal({
   impact?: Incident['impact'];
   source?: Incident;
   release?: Release;
+  doc?: TariffDocument;
   focused: boolean;
   compact?: boolean;
   lead?: boolean;
@@ -197,6 +214,18 @@ function Proposal({
   const [open, setOpen] = useState(!compact || focused);
   const [showItems, setShowItems] = useState(false);
   const [reversing, setReversing] = useState(false);
+  const api = useApi();
+  // 直らない失敗を、一覧を開かずに書き出す(記録の担当へ渡す)
+  const exportFailed = useAction(() =>
+    exportCsv(
+      (after, limit, s) => api.adjustmentItems(a.adjustment_id, after, limit, s, 'failed'),
+      {
+        header: ['sub_token', 'amount', 'failure_reason', 'http_status'],
+        line: (it: AdjustmentItem) => [it.sub_token, it.amount, it.failure?.reason ?? '', it.failure?.http_status ?? ''],
+      },
+      `adjustment-${a.adjustment_id}-failed.csv`,
+    ),
+  );
   const headId = `adj-${a.adjustment_id}`;
   const items = a.item_states;
   const scale =
@@ -234,6 +263,16 @@ function Proposal({
             {release.beforeAlarm !== null && release.beforeAlarm >= 0 && ` · ${formatDuration(release.beforeAlarm)} before the first alarm`}
           </span>{' '}
           <a href={`#/tariffs?plan=${encodeURIComponent(release.tariff)}`}>Tariff changes</a>
+        </p>
+      )}
+      {doc && doc.rates.length > 0 && (
+        <p className="small num">
+          <span className="dim">Document {doc.source_doc ?? `v${doc.version}`}:</span>{' '}
+          {doc.rates
+            .filter((r) => r.price_per_unit > 0)
+            .map((r) => `${r.service} ${r.rating_group} ${formatAmount(r.price_per_unit)}/${r.unit}`)
+            .join(' · ')}{' '}
+          <a href={`#/tariffs/${encodeURIComponent(doc.tariff_id)}?version=${encodeURIComponent(doc.version)}`}>Open document</a>
         </p>
       )}
       {!open ? (
@@ -404,9 +443,12 @@ function Proposal({
               .map(([r, n]) => `${FAIL_REASON[r] ?? r} ${formatCount(n)}`)
               .join(' · ')}
           </span>
+          <button type="button" className={`btn small-btn${lead && handsOffFailures(a, me) ? ' primary' : ''}`} disabled={exportFailed.busy} onClick={() => void exportFailed.run()}>
+            {exportFailed.busy ? 'Exporting' : `Export ${formatCount(stuckPermanent)} failed`}
+          </button>
           {!showItems && (
-            <button type="button" className={`btn small-btn${lead && handsOffFailures(a, me) ? ' primary' : ''}`} onClick={() => setShowItems(true)}>
-              Show failed items
+            <button type="button" className="btn quiet small-btn" onClick={() => setShowItems(true)}>
+              Show
             </button>
           )}
           <span>Export the list for the records team. Retry returns once a record is fixed.</span>
@@ -461,7 +503,7 @@ function Proposal({
           </ul>
         </div>
       </div>
-      {a.status === 'proposed' && <Decide a={a} headId={headId} lead={lead} onChanged={onChanged} />}
+      {a.status === 'proposed' && <Decide a={a} headId={headId} lead={lead} caution={!!source && !source.confirmed_cause && source.causes.length > 0} onChanged={onChanged} />}
       {a.reversal && <ReversalBlock a={a} lead={lead} onChanged={onChanged} />}
       {canReverse(a, me) && !reversing && (
         <p className="decide">
@@ -487,7 +529,8 @@ function Proposal({
 }
 
 /** P2: 承認するか、却下するか。 */
-function Decide({ a, headId, lead, onChanged }: { a: Adjustment; headId: string; lead: boolean; onChanged: () => void }) {
+// caution: 元の原因がまだ確定していない。承認を主の操作として促さず、理由を操作の横に出す
+function Decide({ a, headId, lead, caution, onChanged }: { a: Adjustment; headId: string; lead: boolean; caution: boolean; onChanged: () => void }) {
   const { me } = useSession();
   const gate = approveGate(a, me);
   const others = a.missing_approvals.filter((r) => !satisfies(r, me.roles));
@@ -504,10 +547,10 @@ function Decide({ a, headId, lead, onChanged }: { a: Adjustment; headId: string;
       label="Decision"
       comment={{ label: 'Comment', min: 0 }}
       actions={[
-        { action: 'approve', text: 'Approve', primary: lead },
+        { action: 'approve', text: 'Approve', primary: lead && !caution },
         { action: 'reject', text: 'Reject', needsComment: true },
       ]}
-      note={others.length > 0 ? `Also needs ${others.map(roleLabel).join(', ')}` : undefined}
+      note={[caution && 'Cause not confirmed yet', others.length > 0 && `Also needs ${others.map(roleLabel).join(', ')}`].filter(Boolean).join(' · ') || undefined}
       onChanged={onChanged}
     />
   );
