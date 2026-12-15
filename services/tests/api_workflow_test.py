@@ -168,3 +168,30 @@ def test_api_ops_metrics_counts_ingested_complaints_by_period_circle_and_plan(en
     assert m.keys() >= {"total", "previous_total", "by_circle", "by_plan"}      # 期間の端は、届いた記録と時計で決まる
     assert env.get("ops1", "/ops/metrics", complaint_days=91).status_code == 422
     assert date.fromisoformat(m["to"]) - date.fromisoformat(m["from"]) == timedelta(days=89)
+
+
+# --- 原因の確定し直しと取り消し(D1) ---
+
+def test_api_reconfirm_and_withdraw_keep_only_the_current_answer_in_the_feedback(env):
+    def confirm(cause):
+        return env.client.put(f"/api/v1/incidents/{INCIDENT}/confirm", headers=env.write("analyst1"), json={"cause": cause})
+
+    def current():
+        return [(r["confirmed"]) for r in env.sql("SELECT confirmed FROM cause_feedback WHERE superseded_at IS NULL")]
+
+    withdraw = f"/incidents/{INCIDENT}/confirm/withdraw"
+    r = env.post("analyst1", withdraw, {"reason": "nothing to withdraw yet"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "not_confirmed"
+    assert confirm("tariff").status_code == 200
+    assert confirm("mediation").json()["confirmed_cause"] == "mediation"          # 確定し直し
+    assert current() == ["mediation"] and len(env.sql("SELECT * FROM cause_feedback")) == 2
+    assert env.audit("incident_confirmed", "allowed", "analyst1")[-1]["detail"]["previous"] == "tariff"
+
+    assert env.post("care07", withdraw, {"reason": "the evidence was wrong"}).status_code == 403
+    assert env.post("ops1", withdraw, {"reason": "the evidence was wrong"}).status_code == 403
+    r = env.post("fraud1", withdraw, {"reason": "the mediation gap was a test feed"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["confirmed_cause"], r.json()["confirmed_by"]) == ("open", None, None)
+    assert current() == []
+    row = env.audit("incident_confirm_withdrawn", "allowed", "fraud1")[-1]
+    assert row["detail"]["withdrawn"] == "mediation" and row["object_id"] == INCIDENT

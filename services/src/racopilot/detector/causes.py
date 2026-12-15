@@ -215,7 +215,7 @@ def feedback_prior(conn: Any, signature: Sequence[dict[str, Any]]) -> tuple[dict
     weights: dict[str, float] = {}
     counts: Counter = Counter()
     total = 0.0
-    for row in rows(conn, "SELECT signature, confirmed FROM cause_feedback"):
+    for row in rows(conn, "SELECT signature, confirmed FROM cause_feedback WHERE superseded_at IS NULL"):
         w = _similarity(signature, row["signature"] or [])
         if w <= 0 or row["confirmed"] not in CAUSES:
             continue

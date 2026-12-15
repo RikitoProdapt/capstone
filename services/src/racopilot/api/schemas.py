@@ -29,6 +29,10 @@ class ConfirmIn(Body):
     cause: str = Field(min_length=1, max_length=200)
 
 
+class WithdrawIn(Body):
+    reason: str = Field(min_length=10, max_length=500)
+
+
 class CloseIn(Body):
     note: str = Field(min_length=10, max_length=1000)
 

@@ -289,6 +289,8 @@ CREATE TABLE IF NOT EXISTS cause_feedback (
     by_user       text NOT NULL,
     at            timestamptz NOT NULL DEFAULT now()
 );
+-- 確定し直した・取り消したときに、前の確認に時刻を付ける。順位づけに戻すのは、付いていない(いまの)確認だけ
+ALTER TABLE cause_feedback ADD COLUMN IF NOT EXISTS superseded_at timestamptz;
 
 -- 程度側の順位表は持たない(問い合わせの時に ClickHouse の部品から作る)。前の版の表を消す。
 DROP TABLE IF EXISTS ranking_entry;

@@ -18,7 +18,7 @@ from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_pr
 from racopilot.api.ports import search_for
 from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, CloseIn, ConfirmIn,
                                    CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
-                                   RoleIn, UnmaskIn)
+                                   RoleIn, UnmaskIn, WithdrawIn)
 from racopilot.auth import service as auth_service
 from racopilot.auth.policy import (ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
                                    enforce_subscriber)
@@ -135,13 +135,16 @@ def build_router(deps: Deps) -> APIRouter:
 
         def run() -> tuple[int, Any]:
             with deps.pool.connection() as conn:
-                row = conn.execute("SELECT status, signature, causes FROM incident WHERE incident_id=%s FOR UPDATE",
-                                   (incident_id,)).fetchone()
+                row = conn.execute("SELECT status, signature, causes, confirmed_cause FROM incident"
+                                   " WHERE incident_id=%s FOR UPDATE", (incident_id,)).fetchone()
                 if not row:
                     raise ApiError(404, "not_found", "このインシデントは無い")
                 if row["status"] == "merged":
                     raise ApiError(409, "incident_merged", "このインシデントは別のインシデントにまとめられている")
                 causes = row["causes"] or []
+                # 確定し直しなら、前の確認は順位づけに戻さない(同じインシデントの古い答えと新しい答えを両方数えない)
+                conn.execute("UPDATE cause_feedback SET superseded_at = now() WHERE incident_id=%s"
+                             " AND superseded_at IS NULL", (incident_id,))
                 proposed_top = str(causes[0].get("cause")) if causes else ""
                 conn.execute(
                     """UPDATE incident SET confirmed_cause=%s, confirmed_by=%s, updated_at=now(),
@@ -154,8 +157,40 @@ def build_router(deps: Deps) -> APIRouter:
                     (incident_id, Jsonb(row["signature"]), proposed_top, body.cause, p.user_id))
                 audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_confirmed", outcome="allowed",
                             object_type="incident", object_id=incident_id,
-                            detail={"confirmed": body.cause, "proposed_top": proposed_top,
-                                    "matched_top": proposed_top == body.cause})
+                            detail={"confirmed": body.cause, "previous": row["confirmed_cause"],
+                                    "proposed_top": proposed_top, "matched_top": proposed_top == body.cause})
+                return 200, T.incident_view(conn, p, incident_id)
+
+        return idempotent(deps, request, p, body.model_dump(), run)
+
+    @r.post("/incidents/{incident_id}/confirm/withdraw")
+    def withdraw_confirm(request: Request, p: P, incident_id: IncidentId, body: WithdrawIn) -> JSONResponse:
+        """原因の確定を取り消す(確定が誤りだった。別の原因が分かったときは PUT /confirm で確定し直す)。
+
+        確認は順位づけに戻さなくなる。confirmed は open に戻る。是正済み(mitigated)はそのまま(是正は済んでいる)。"""
+        enforce(p, "incident.confirm", object_type="incident", object_id=incident_id)
+
+        def run() -> tuple[int, Any]:
+            with deps.pool.connection() as conn:
+                row = conn.execute("SELECT status, confirmed_cause FROM incident WHERE incident_id=%s FOR UPDATE",
+                                   (incident_id,)).fetchone()
+                if not row:
+                    raise ApiError(404, "not_found", "このインシデントは無い")
+                if row["status"] == "merged":
+                    raise ApiError(409, "incident_merged", "このインシデントは別のインシデントにまとめられている")
+                if row["status"] == "closed":
+                    raise ApiError(409, "illegal_transition", "閉じたインシデントの確定は取り消せない")
+                if row["confirmed_cause"] is None:
+                    raise ApiError(409, "not_confirmed", "このインシデントの原因は確定していない")
+                conn.execute(
+                    """UPDATE incident SET confirmed_cause=NULL, confirmed_by=NULL, updated_at=now(),
+                              status = CASE WHEN status = 'confirmed' THEN 'open' ELSE status END
+                       WHERE incident_id=%s""", (incident_id,))
+                conn.execute("UPDATE cause_feedback SET superseded_at = now() WHERE incident_id=%s"
+                             " AND superseded_at IS NULL", (incident_id,))
+                audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_confirm_withdrawn",
+                            outcome="allowed", object_type="incident", object_id=incident_id,
+                            detail={"withdrawn": row["confirmed_cause"], "reason": body.reason})
                 return 200, T.incident_view(conn, p, incident_id)
 
         return idempotent(deps, request, p, body.model_dump(), run)

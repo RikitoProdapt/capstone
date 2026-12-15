@@ -58,7 +58,7 @@
 | 401 | `unauthenticated` `invalid_credentials` | ログインしていない / ログインの失敗 |
 | 403 | `forbidden` | 権限が無い(役割、担当の circle、上限、本人の承認など。理由は監査記録だけに書く) |
 | 404 | `not_found` | 対象が無い、経路が無い |
-| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` `adjustment_in_progress` | |
+| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` `adjustment_in_progress` `not_confirmed` | |
 | 413 | `payload_too_large` | 本文が 64 KiB を超える(読みながら数える。`Content-Length` の無い chunked の本文にも効く) |
 | 422 | `validation_error` `clear_identifier_in_query` `unknown_tariff_version` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある / 巻き戻し先の版の記録が無い |
 | 500 | `internal_error` | 中身は返さない |
@@ -163,6 +163,19 @@
 ```
 200: `GET /incidents/{id}` と同じ形(`status` が `open` なら `confirmed` になり、`confirmed_cause` `confirmed_by` が入る)。
 確認は `cause_feedback` に残り、原因の順位づけに戻る。`merged` のインシデントは `409 incident_merged`。
+- 確定し直し: 確定済みのインシデントにもう一度送ると上書きする。前の確認は `cause_feedback` に残るが(`superseded_at` が付く)、
+  順位づけに戻すのはいまの確認だけ。監査記録 `incident_confirmed` の `detail.previous` に前の原因が入る。
+
+### `POST /incidents/{incident_id}/confirm/withdraw`(`incident.confirm`: `ra_analyst` / `fraud_investigator`)
+原因の確定を取り消す(確定が誤りだったが、まだ別の原因は決まらないとき。別の原因が分かっていれば `PUT /confirm` で確定し直す)。
+```json
+{"reason": "the mediation gap was a test feed"}
+```
+`reason` は 10〜500 字(必須)。200: `GET /incidents/{id}` と同じ形で、`confirmed_cause` `confirmed_by` が `null` になる。
+- `confirmed` は `open` に戻る。是正済み(`mitigated`)は `mitigated` のまま(是正は済んでいる)。
+- その確認は原因の順位づけに戻さなくなる。
+- 確定していなければ `409 not_confirmed`、閉じていれば `409 illegal_transition`、`merged` は `409 incident_merged`。
+- 監査記録: `incident_confirm_withdrawn`(`detail`: `withdrawn` = 取り消した原因、`reason`)。
 
 ### `POST /incidents/{incident_id}/close`(`incident.close`: `ra_analyst` / `fraud_investigator`)
 人がインシデントを閉じる。承認者は読むだけなので閉じられない。
