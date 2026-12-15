@@ -30,6 +30,8 @@ public final class EnvFactory {
         c.setString("state.backend.type", "rocksdb".equals(s.stateBackend) ? "rocksdb" : "hashmap");
         if ("rocksdb".equals(s.stateBackend)) {
             c.setString("execution.checkpointing.incremental", "true");
+            // 「そのキーは無い」と分かる読み出し(再送の確かめ、初めての指紋や台帳の項目)を、ファイルを開かずに終える。
+            c.setString("state.backend.rocksdb.use-bloom-filter", "true");
         }
         c.setString("restart-strategy.type", "exponential-delay");
         c.setString("parallelism.default", Integer.toString(s.parallelism));

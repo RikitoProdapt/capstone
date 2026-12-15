@@ -151,6 +151,12 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public long[] rechargeKeys;
         /** まだ判定を待っているチャージのキー(小さい順)。 */
         public long[] pendingKeys;
+        /**
+         * pendingKeys の同じ位置のチャージが届いた時刻。タイマーで、時刻の来たものだけを状態から読むために持つ
+         * (待っているチャージを全部読み直すと、待ちが積もったときに読み出しが待ちの数の2乗で増える)。
+         * null は、まだ作っていない(前の版の状態)。
+         */
+        public long[] pendingArrived;
         /** 最後のチャージより後の時刻の課金の合計(どのチャージの区間にも入っていない分)。null は、まだ数えていない。 */
         public BigDecimal tailSum;
         /** tailSum に入っている課金の、最も後の時刻。 */
@@ -243,7 +249,10 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 recharges.put(k, p);
             }
             m.pendingKeys = new long[0];
+            m.pendingArrived = new long[0];
             meta.update(m);
+        } else {
+            fillPendingArrived(m);
         }
         Long ts = ctx.timestamp();
         // この記録が届いた時刻。Kafka が付けた時刻。付いていない入力(テストの並び)では今の時刻。
@@ -546,16 +555,14 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             c = c != 0 ? c : a.after.compareTo(b.after);
             return c != 0 ? c : a.rechargeId.compareTo(b.rechargeId);
         });
-        for (long k = first; k < first + SLOTS; k++) {
-            m.pendingKeys = without(m.pendingKeys, k);
-        }
+        removePendingRange(m, first, first + SLOTS);
         for (int i = 0; i < sameTime.size(); i++) {
             RechargePoint q = sameTime.get(i);
             q.between = i == 0 ? interval : BigDecimal.ZERO;
             recharges.put(first + i, q);
             m.rechargeKeys = with(m.rechargeKeys, first + i);
             if (!q.released) {
-                m.pendingKeys = with(m.pendingKeys, first + i);
+                addPending(m, first + i, q.arrivedMs);
             }
         }
         // 残高のつながり(このチャージと、直前が変わる次のチャージ)は、このチャージより前に届いた記録を
@@ -638,18 +645,28 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             return;
         }
         long now = clock.nowMs();
-        for (long k : m.pendingKeys.clone()) {
-            RechargePoint p = recharges.get(k);
-            if (p == null) {
-                m.pendingKeys = without(m.pendingKeys, k);
+        fillPendingArrived(m);
+        // 届いた時刻が来たものだけを読む。まだのものは状態を読まずに飛ばす。
+        long[] due = new long[m.pendingKeys.length];
+        int n = 0;
+        for (int i = 0; i < m.pendingKeys.length; i++) {
+            if (m.pendingArrived[i] <= timestamp) {
+                due[n++] = m.pendingKeys[i];
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            long k = due[i];
+            if (Arrays.binarySearch(m.pendingKeys, k) < 0) {
+                // 前のチャージの判定の途中で、TTL で消えていたと分かった
                 continue;
             }
-            if (p.arrivedMs > timestamp) {
+            removePending(m, k);
+            RechargePoint p = recharges.get(k);
+            if (p == null) {
                 continue;
             }
             p.released = true;
             recharges.put(k, p);
-            m.pendingKeys = without(m.pendingKeys, k);
             evaluateBalance(m, k, p, now, out);
             Found next = ceilingPoint(m, k + 1);
             if (next != null) {
@@ -686,7 +703,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 return new Found(k, p);
             }
             m.rechargeKeys = without(m.rechargeKeys, k);
-            m.pendingKeys = without(m.pendingKeys, k);
+            removePending(m, k);
         }
     }
 
@@ -704,7 +721,54 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 return new Found(k, p);
             }
             m.rechargeKeys = without(m.rechargeKeys, k);
-            m.pendingKeys = without(m.pendingKeys, k);
+            removePending(m, k);
+        }
+    }
+
+    /** 判定を待つチャージに加える。既にあれば、届いた時刻だけを書き換える。 */
+    private static void addPending(SubMeta m, long k, long arrived) {
+        int i = Arrays.binarySearch(m.pendingKeys, k);
+        if (i >= 0) {
+            m.pendingArrived[i] = arrived;
+            return;
+        }
+        i = -i - 1;
+        m.pendingKeys = insertAt(m.pendingKeys, i, k);
+        m.pendingArrived = insertAt(m.pendingArrived, i, arrived);
+    }
+
+    private static void removePending(SubMeta m, long k) {
+        int i = Arrays.binarySearch(m.pendingKeys, k);
+        if (i >= 0) {
+            m.pendingKeys = removeAt(m.pendingKeys, i);
+            m.pendingArrived = removeAt(m.pendingArrived, i);
+        }
+    }
+
+    /** from 以上 to 未満のキーを、判定を待つチャージから外す。 */
+    private static void removePendingRange(SubMeta m, long from, long to) {
+        int a = Arrays.binarySearch(m.pendingKeys, from);
+        a = a >= 0 ? a : -a - 1;
+        int b = a;
+        while (b < m.pendingKeys.length && m.pendingKeys[b] < to) {
+            b++;
+        }
+        if (b > a) {
+            m.pendingKeys = cut(m.pendingKeys, a, b);
+            m.pendingArrived = cut(m.pendingArrived, a, b);
+        }
+    }
+
+    /** 前の版の状態(届いた時刻を持っていない)なら、待っているチャージを一度だけ読んで作る。 */
+    private void fillPendingArrived(SubMeta m) throws Exception {
+        if (m.pendingArrived != null && m.pendingArrived.length == m.pendingKeys.length) {
+            return;
+        }
+        m.pendingArrived = new long[m.pendingKeys.length];
+        for (int i = 0; i < m.pendingKeys.length; i++) {
+            RechargePoint p = recharges.get(m.pendingKeys[i]);
+            // 消えていたものはすぐ時刻が来る扱いにし、タイマーで外す
+            m.pendingArrived[i] = p == null ? Long.MIN_VALUE : p.arrivedMs;
         }
     }
 
@@ -712,6 +776,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         SubMeta m = new SubMeta();
         m.rechargeKeys = new long[0];
         m.pendingKeys = new long[0];
+        m.pendingArrived = new long[0];
         m.tailSum = BigDecimal.ZERO;
         return m;
     }
@@ -726,6 +791,26 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         System.arraycopy(keys, 0, r, 0, i);
         r[i] = k;
         System.arraycopy(keys, i, r, i + 1, keys.length - i);
+        return r;
+    }
+
+    private static long[] insertAt(long[] a, int i, long v) {
+        long[] r = new long[a.length + 1];
+        System.arraycopy(a, 0, r, 0, i);
+        r[i] = v;
+        System.arraycopy(a, i, r, i + 1, a.length - i);
+        return r;
+    }
+
+    private static long[] removeAt(long[] a, int i) {
+        return cut(a, i, i + 1);
+    }
+
+    /** a から [from, to) を除いたもの。 */
+    private static long[] cut(long[] a, int from, int to) {
+        long[] r = new long[a.length - (to - from)];
+        System.arraycopy(a, 0, r, 0, from);
+        System.arraycopy(a, to, r, from, a.length - to);
         return r;
     }
 
