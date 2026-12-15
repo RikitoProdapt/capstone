@@ -67,13 +67,10 @@ GATES: dict[str, list[Check]] = {
     "functional": [
         Check("pipeline (rating reconciliation, controls, intake)", "pipeline", ["mvn", "-q", "-B", "test"],
               slow=True, minimum="rating reconciliation"),
-        Check("detector (locate, bundle, causes, impact)", "services",
-              uv("pytest", "-q", "tests", "-k", "data_detector or data_analytics or data_loader"),
-              minimum="alarm correlation, impact calculation"),
-        Check("adjustment workflow", "services", uv("pytest", "-q", "tests/api_adjust_test.py"),
-              slow=True, minimum="adjustment workflow"),
-        Check("copilot and API", "services", uv("pytest", "-q", "tests/api_copilot_test.py"),
-              slow=True),
+        # services の試験は全部回す(関門ごとに選ぶと、選び漏れた試験が関門に入らない。security と重なってよい)
+        Check("services (detector, loader, analytics, degree, search, docintake, adjustment, copilot, API, evalset)",
+              "services", uv("pytest", "-q", "-rs", "tests"),
+              minimum="alarm correlation, impact calculation, adjustment workflow"),
         Check("operator stand-ins", "simulator", uv("pytest", "-q"), slow=True),
         Check("console (types and unit tests)", "console", ["npm", "run", "-s", "typecheck"]),
         Check("console tests", "console", ["npm", "run", "-s", "test"]),
@@ -90,8 +87,9 @@ GATES: dict[str, list[Check]] = {
         Check("dependency scan (console)", "console", ["npm", "audit", "--omit=dev", "--audit-level=high"],
               minimum="dependency scan"),
         Check("secrets scan", ".", [sys.executable, "ci/secrets_scan.py"], minimum="secrets scan"),
-        Check("leakage: three sinks (prompts, index, logs)", "services",
-              uv("pytest", "-q", "tests", "-k", "leak"), minimum="subscriber data leakage tests"),
+        Check("leakage: masking and three sinks (prompts, index, logs)", "services",
+              uv("pytest", "-q", "-rs", "tests", "-k", "leak or masking"),
+              minimum="subscriber data leakage tests"),
         Check("leakage: intake output", "pipeline",
               ["mvn", "-q", "-B", "test", "-pl", "intake,masking", "-am"], slow=True,
               minimum="subscriber data leakage tests"),
@@ -115,7 +113,17 @@ def prepare(log_dir: Path, gates: list[str]) -> None:
     """関門を回す前の用意。どの環境でも、このファイル1つを流せば回るようにする。
     - functional・security: 試験用の PostgreSQL・ClickHouse(dev/up.sh。TEST_POSTGRES_URL が無いとき)と、画面の依存(npm ci。
       node_modules が無いとき)
+    - functional: pipeline の e2e の試験が使うデータセット(.work/ci-data。手元の data/ には触れない)。加入者はもとの大きさ、
+      件数は課題文の目安(合計 約10万件)
     - 依存の検査に渡す一覧を、ロックファイルから作る(入れ直さない)"""
+    if "functional" in gates:
+        gen = ROOT / ".work" / "ci-data" / "generated"
+        if not (gen / "usage").is_dir():
+            out = subprocess.run(uv("python", "-m", "opsim.generate", "--seed", "7", "--scale", "1", "--peak-rate", "0.1",
+                                    "--out", str(gen), "--quiet"), cwd=ROOT / "simulator", capture_output=True, text=True,
+                                 check=False)
+            (log_dir / "prepare-data.log").write_text(out.stdout + out.stderr, encoding="utf-8")
+        os.environ["RA_GENERATED_DIR"] = str(gen)
     if {"functional", "security"} & set(gates):
         if not os.environ.get("TEST_POSTGRES_URL"):
             out = subprocess.run(["bash", "dev/up.sh"], cwd=ROOT, capture_output=True, text=True, check=False)

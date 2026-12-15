@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# リリースの関門(.github/workflows/release-gates.yml)の AI 品質のジョブが、ランナーの中に試験用の環境を起こし、縮小版のデータセットを流して、
+# リリースの関門(.github/workflows/release-gates.yml)の AI 品質のジョブが、ランナーの中に試験用の環境を起こし、課題文の目安の量のデータセットを流して、
 # 検知が落ち着くまで待つ。手順は VM の作り直し(deploy/azure/rebuild.sh)と同じで、送り手を Container Apps ではなく
 # この場で1回だけ動かすところだけが違う。終わると AI 品質の関門(racopilot.evalset)が 127.0.0.1:8080 に聞ける。
 #
 #   ci/stack_up.sh            # リポジトリの直下で。data/ と .secrets/ をこの場に作る
 #
-# 量(環境変数): SCALE(加入者と苦情の倍率、既定 0.2)、PEAK_RATE(週でいちばん多い時間の毎秒の件数、既定 0.3)。
+# 量(環境変数): SCALE(加入者と苦情の倍率、既定 1)、PEAK_RATE(週でいちばん多い時間の毎秒の件数、既定 0.1)。
+# 既定は課題文の目安の量(加入者 約7,000、合計 約10万件)。
 # 待つ上限: SETTLE_TIMEOUT 秒(既定 3600)。届けた分を読む側が読み切り、Kafka の ra.* が増えなくなったら「落ち着いた」とする。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-SCALE=${SCALE:-0.2}
-PEAK_RATE=${PEAK_RATE:-0.3}
+SCALE=${SCALE:-1}
+PEAK_RATE=${PEAK_RATE:-0.1}
 SETTLE_TIMEOUT=${SETTLE_TIMEOUT:-3600}
 export COMPOSE_FILE=${COMPOSE_FILE:-deploy/compose.yaml}   # 手元で別のイメージを使うときは、上書きのファイルを : で足す
 C="docker compose"

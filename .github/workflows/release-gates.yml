@@ -64,7 +64,7 @@ jobs:
           path: .work/ci/
           include-hidden-files: true
 
-  # AI 品質。ランナーの中に試験用の環境を起こし、縮小版のデータセットを流してから評価する
+  # AI 品質。ランナーの中に試験用の環境を起こし、課題文の目安の量のデータセットを流してから評価する
   ai-quality:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
