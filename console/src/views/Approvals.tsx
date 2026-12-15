@@ -146,12 +146,12 @@ export function Approvals({ focus }: { focus: string | null }) {
                 ))}
               </ul>
             ) : (
-              <section className="block">
-                <h2 className="group-label in-block">
+              <>
+                <h2 className="group-label">
                   Your turn <span className="num">0</span>
                 </h2>
-                <p className="dim">Nothing for you right now</p>
-              </section>
+                <p className="dim group-empty">Nothing for you right now</p>
+              </>
             )}
             {waiting.length > 0 && (
               <>
@@ -216,7 +216,7 @@ function waitingFor(a: Adjustment, me: Me): string {
   if (a.reversal?.state === 'requested' && reversalGate(a, me).allowed) return 'Your reversal decision';
   if (canRetry(a, me) && retryCounts(a).retryable > 0) return 'Retry is possible';
   if (a.reversal?.state === 'requested') return `Reversal waits for ${a.reversal.required_approvals.map(roleLabel).join(', ')}`;
-  if ((a.needs_attention || a.status === 'failed') && retryCounts(a).retryable === 0) return 'Failed items need their records fixed';
+  if ((a.needs_attention || a.status === 'failed') && retryCounts(a).retryable === 0) return `${formatCount(retryCounts(a).stuckPermanent)} cannot be fixed by retrying`;
   if (a.needs_attention || a.status === 'failed') return 'Waiting for an approver to retry';
   const gate = approveGate(a, me);
   if (gate.reason) return gate.reason;
@@ -733,6 +733,7 @@ function Items({ a }: { a: Adjustment }) {
       )}
       <PagedList
         key={filter}
+        exportable={!(filter === 'failed' && retryCounts(a).stuckPermanent > 0)}
         load={(after, limit, s) => api.adjustmentItems(id, after, limit, s, filter === 'all' ? undefined : filter)}
         columns={[{ label: 'Subscriber' }, { label: 'Amount', right: true }, { label: 'Batch', right: true }, { label: 'State' }, { label: 'Why' }]}
         row={(it: AdjustmentItem) => (

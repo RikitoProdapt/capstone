@@ -14,6 +14,7 @@ export function PagedList<T>({
   row,
   csv,
   filename,
+  exportable = true,
 }: {
   load: (after: string | null, limit: number, signal?: AbortSignal) => Promise<Page<T>>;
   columns: { label: string; right?: boolean }[];
@@ -21,6 +22,8 @@ export function PagedList<T>({
   /** CSV の見出しと1行。 */
   csv: { header: string[]; line: (item: T) => (string | number)[] };
   filename: string;
+  /** 書き出しをほかの場所(例: 失敗の帯)が持つときは false。 */
+  exportable?: boolean;
 }) {
   const [items, setItems] = useState<T[]>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -77,9 +80,11 @@ export function PagedList<T>({
         <span className="dim small num">
           {formatCount(items.length)} of {formatCount(total)}
         </span>
-        <button type="button" className="btn" disabled={exporting !== null || !total} onClick={() => void exportAll()}>
-          {exporting === null ? 'Export CSV' : `Exporting ${formatCount(exporting)}`}
-        </button>
+        {exportable && (
+          <button type="button" className="btn" disabled={exporting !== null || !total} onClick={() => void exportAll()}>
+            {exporting === null ? 'Export CSV' : `Exporting ${formatCount(exporting)}`}
+          </button>
+        )}
       </div>
       {error ? <InlineError error={error} /> : null}
       <div className="scroll-box">

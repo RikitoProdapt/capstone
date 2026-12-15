@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Incident, IncidentStatus, RemediationState } from '../api/types';
 import { href, useApi, useAsync, useSession } from '../lib/app';
-import { causeLabel, formatCount, since, statusLabel, statusTag } from '../lib/format';
+import { causeLabel, formatCount, since, statusLabel, statusTag, incidentEnd, openFor } from '../lib/format';
 import { orderIncidents } from '../lib/logic';
 import { markSeen } from '../lib/seen';
 import { Amount, Async, CauseMark, Est, PageHead, SigChips } from '../components/bits';
@@ -118,7 +118,7 @@ export function Incidents() {
                 <th scope="col" className="r">Leakage</th>
                 <th scope="col">Remediation</th>
                 <th scope="col" className="r opt">Alarms</th>
-                <th scope="col" className="r">Age</th>
+                <th scope="col" className="r">{tab === 'closed' ? 'Open for' : 'Age'}</th>
                 <th scope="col">Owner</th>
               </tr>
             </thead>
@@ -187,7 +187,9 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
       </td>
       <td>{i.remediation ? <span className={`tag ${REMEDIATION[i.remediation.top].tone}`}>{REMEDIATION[i.remediation.top].text}</span> : <span className="faint">—</span>}</td>
       <td className="r num opt">{i.alarm_count ? formatCount(i.alarm_count) : <span className="faint">—</span>}</td>
-      <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && ['open', 'confirmed', 'mitigated'].includes(i.status) ? ' aging' : ''}`}>{since(i.first_alarm_at)}</td>
+      <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && ['open', 'confirmed', 'mitigated'].includes(i.status) ? ' aging' : ''}`}>
+        {incidentEnd(i) ? openFor(i.first_alarm_at, incidentEnd(i)) : since(i.first_alarm_at)}
+      </td>
       <td className="mono small">{i.assigned_to ?? <span className="faint">—</span>}</td>
     </tr>
   );

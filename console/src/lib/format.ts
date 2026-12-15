@@ -212,3 +212,14 @@ export function adjustmentTarget(a: { kind: string; scope: string; params: Recor
   const each = p.amount_mode === 'fixed' && typeof p.amount === 'number' ? `${formatAmount(p.amount)} each` : 'refund each overcharge';
   return a.scope === 'single' && str('sub_token') ? `${str('sub_token')} · ${each}` : each;
 }
+
+/** 閉じた・統合したインシデントの、終わった時刻(閉じた記録が無ければ最後の更新)。続いている件は null。 */
+export function incidentEnd(i: { status: string; updated_at: string; closure?: { closed_at: string } | null }): string | null {
+  if (i.status !== 'closed' && i.status !== 'merged') return null;
+  return i.closure?.closed_at ?? i.updated_at;
+}
+
+/** 始まりから終わり(無ければ今)までの時間。 */
+export function openFor(from: string, to: string | null): string {
+  return formatDuration(((to ? Date.parse(to) : Date.now()) - Date.parse(from)) / 1000);
+}

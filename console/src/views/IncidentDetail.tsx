@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { Adjustment, AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { causeLabel, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { incidentEnd, openFor, causeLabel, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
 import { Unmask } from './Bill';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips, Target } from '../components/bits';
@@ -70,6 +70,8 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
           sub={
             <>
               <span className={statusTag(inc.status)}>{statusLabel(inc.status)}</span>
+              {/* 承認者が止まる事実を、分析担当の画面でも同じ札で */}
+              {!done && !inc.confirmed_cause && inc.causes.length > 0 && <span className="tag warn">Cause not confirmed</span>}
               {stuck && (
                 <>
                   <span className="tag attn">{stuck.needs_attention ? 'Needs attention' : 'Failed'}</span>
@@ -84,7 +86,8 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                 </a>
               )}
               <span className="meta num">
-                {formatCount(inc.alarm_count)} alarms · started {since(inc.first_alarm_at)} ago
+                {formatCount(inc.alarm_count)} alarms ·{' '}
+                {incidentEnd(inc) ? `${inc.status === 'merged' ? 'merged' : 'closed'} ${formatTime(incidentEnd(inc)!)} · open ${openFor(inc.first_alarm_at, incidentEnd(inc))}` : `started ${since(inc.first_alarm_at)} ago`}
               </span>
               <Owner inc={inc} canAssign={canAct && !done} onChanged={reload} />
               <SigChips pairs={inc.signature} />
@@ -903,6 +906,15 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
 
   return (
     <form className="form wide" onSubmit={onSubmit}>
+      {!inc.confirmed_cause && inc.causes.length > 0 && (
+        <p className="notice warn" role="note">
+          <strong>The cause is not confirmed</strong>
+          <span>Approvers see this proposal as based on a likely {causeLabel(inc.causes[0]!.cause)}.</span>
+          <a href="#h-causes" onClick={(e) => (e.preventDefault(), document.getElementById('h-causes')?.scrollIntoView({ behavior: 'smooth' }))}>
+            Confirm the cause
+          </a>
+        </p>
+      )}
       <div className="segmented" role="radiogroup" aria-label="Type">
         {KINDS.map((k) => (
           <button

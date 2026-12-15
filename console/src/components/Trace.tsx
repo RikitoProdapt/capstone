@@ -51,6 +51,12 @@ function Waterfall({ traceId }: { traceId: string }) {
         const total = Math.max(1, end - start);
         // 子を持たない区間のうち、いちばん長いもの
         const parents = new Set(t.spans.map((x) => x.parent).filter(Boolean));
+        const byId = new Map(t.spans.map((x) => [x.span_id, x]));
+        const depth = (x: (typeof t.spans)[number]): number => {
+          let d = 0;
+          for (let p = x.parent ? byId.get(x.parent) : undefined; p && d < 8; p = p.parent ? byId.get(p.parent) : undefined) d++;
+          return d;
+        };
         const slowest = [...t.spans].filter((x) => !parents.has(x.span_id)).sort((a, b) => (b.duration_ms ?? 0) - (a.duration_ms ?? 0))[0]?.span_id;
         return (
           <>
@@ -75,7 +81,8 @@ function Waterfall({ traceId }: { traceId: string }) {
                     const tone = failed ? 'failed' : x.span_id === slowest ? 'slowest' : '';
                     return (
                       <tr key={x.span_id}>
-                        <th scope="row" className="mono">
+                        <th scope="row" className="mono" style={{ paddingLeft: `${depth(x) * 16}px` }}>
+                          {depth(x) > 0 && <span className="faint">└ </span>}
                           {x.name}
                           {tone === 'slowest' && <span className="tag">Slowest step</span>}
                           {tone === 'failed' && <span className="tag attn">Failed</span>}

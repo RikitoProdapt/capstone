@@ -2113,7 +2113,7 @@ table.board col.c-num {
   width: 84px;
 }
 table.board col.c-amount {
-  width: 124px;
+  width: 144px;
 }
 table.board col.c-state {
   width: 140px;
@@ -2306,4 +2306,8 @@ tr.match > td:last-child {
 
 td.nowrap {
   white-space: nowrap;
+}
+
+.group-empty {
+  margin: 0 4px 8px;
 }
