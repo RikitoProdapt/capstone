@@ -378,7 +378,11 @@ class GeneratedDataIT {
                 .collect(Collectors.groupingBy(r -> Json.parseOrNull(r.value).get("source").asText() + "/"
                         + Json.parseOrNull(r.value).get("reason").asText(), TreeMap::new, Collectors.counting()));
         System.out.println("GeneratedDataIT 出力 " + perTopic + " 退けた行 " + rejectReasons);
-        assertEquals(Map.of(), rejectReasons, "書式どおりのファイルから退けた行が出た");
+        // 送り手は、ふだんから壊れた行を少し混ぜる(途中で切れる、番号が空、量が数でない、時刻の形が違う)。
+        // 退けるのはその行だけで、数は manifest の usage_bad_lines と同じ(チャージ・ログ・精算からは退けない)
+        long bad = Json.MAPPER.readTree(data.resolve("manifest.json").toFile()).get("counts").get("usage_bad_lines").asLong();
+        assertTrue(rejectReasons.keySet().stream().allMatch(k -> k.startsWith("usage.")), "利用記録以外から退けた行が出た: " + rejectReasons);
+        assertEquals(bad, rejectReasons.values().stream().mapToLong(Long::longValue).sum(), "退けた行の数が、送り手の混ぜた壊れた行の数と違う: " + rejectReasons);
 
         // (a) 平文が出力に無いこと
         JsonNode sensitive = Json.MAPPER.readTree(data.resolve("seeded_sensitive.json").toFile());

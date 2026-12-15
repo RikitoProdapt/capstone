@@ -544,6 +544,7 @@ def finish(su: Setup, out: Path, landing: Path, *, quiet: bool = True) -> dict:
         "usage_files": made["usage_files"],
         "usage_files_csv": made["usage_files_csv"],
         "usage_files_fw": made["usage_files_fw"],
+        "usage_bad_lines": made["usage_bad_lines"],   # usage_records のうち、壊れた行(受ける側は退ける)
         "recharges": made["recharges"],
         "complaints": len(complaint_list),
         "complaints_eml": sum(1 for c in complaint_list if c["ext"] == "eml"),

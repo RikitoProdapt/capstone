@@ -51,7 +51,7 @@ def test_volumes_small(small):
     assert small.manifest["peak_rate"] == PEAK
     assert c["usage_files_csv"] > 0 and c["usage_files_fw"] > 0
     assert len(small.records) + small.bad_lines == c["usage_records"] and len(small.recharges) == c["recharges"]
-    assert 0 < small.bad_lines < c["usage_records"] * 0.001  # 壊れた行はごくまれ
+    assert 0 < small.bad_lines == c["usage_bad_lines"] < c["usage_records"] * 0.001  # 壊れた行はごくまれ
     assert len(small.log_lines) == c["log_lines"]
 
 

@@ -1277,8 +1277,9 @@ impl Engine {
                     continue;
                 }
                 let arrived = if force { t.max(f.due) } else { f.due.max(self.unstalled.get(&ne).copied().unwrap_or(0)) };
-                let body = self.file_body(&f);
+                let (body, bad) = self.file_body(&f);
                 inbox.put("usage", &f.name, &body, arrived, &self.els[ne].label);
+                *self.stats.entry("usage_bad_lines").or_insert(0) += bad as u64;
                 if self.rng.gen::<f64>() < RESEND_P {
                     // 受け取りの確認が返らず、同じファイルをもう一度送る
                     self.resend.push((arrived + self.rng.gen_range(60..=1800), f.clone()));
@@ -1296,7 +1297,7 @@ impl Engine {
             std::mem::take(&mut self.resend).into_iter().partition(|(at, _)| force || *at <= t);
         self.resend = wait;
         for (at, f) in due {
-            let body = self.file_body(&f);
+            let (body, _) = self.file_body(&f);
             inbox.put("usage", &f.name, &body, if force { t.max(at) } else { at }, &self.els[f.ne].label);
             *self.stats.entry("usage_files_resent").or_insert(0) += 1;
         }
@@ -1322,7 +1323,8 @@ impl Engine {
         self.flush(t, true, inbox, msgs);
     }
 
-    fn file_body(&self, f: &LiveFile) -> Vec<u8> {
+    /// ファイルの中身と、混ぜた壊れた行の数
+    fn file_body(&self, f: &LiveFile) -> (Vec<u8>, usize) {
         let e = &self.els[f.ne];
         let skew = self.skew[f.ne];
         let created = ts(f.created + skew);
@@ -1338,6 +1340,7 @@ impl Engine {
         }
         let roam = e.kind == "roaming-mediation";
         let fh = hstr(&f.name);
+        let mut n_bad = 0;
         for (line, r) in f.present().enumerate() {
             let idx = r.idx as usize;
             let m = self.pop.msisdn(idx);
@@ -1352,6 +1355,7 @@ impl Engine {
             let h = mix64(fh ^ (line as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let bad = r.gt == 0 && unit(h) < BAD_LINE_P;
             let kind = (mix64(h) % 4) as u8;
+            n_bad += bad as usize;
             if bad && kind == 1 {
                 fields[1] = String::new(); // 番号が空
             } else if bad && kind == 2 {
@@ -1381,7 +1385,7 @@ impl Engine {
         } else {
             out.push_str(&format!("T{}{}\n", pad(&f.name, 40, false), pad(&f.declared.to_string(), 8, true)));
         }
-        out.into_bytes()
+        (out.into_bytes(), n_bad)
     }
 
     // ---------------------------------------------------------------- 精算と同期
