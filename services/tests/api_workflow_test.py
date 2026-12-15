@@ -195,3 +195,27 @@ def test_api_reconfirm_and_withdraw_keep_only_the_current_answer_in_the_feedback
     assert current() == []
     row = env.audit("incident_confirm_withdrawn", "allowed", "fraud1")[-1]
     assert row["detail"]["withdrawn"] == "mediation" and row["object_id"] == INCIDENT
+
+
+# --- 不正調査のメモを書く(D2) ---
+
+def test_api_fraud_investigator_appends_restricted_notes_and_they_stay_restricted(env):
+    from api_support import FRAUD_SECRET
+
+    notes = f"/incidents/{INCIDENT}/restricted-notes"
+    text = "dealer D-91 sold 40 SIMs to one buyer, caller +91 98200 12345"
+    for user in ("analyst1", "ops1", "care07", "secadmin"):
+        assert env.post(user, notes, {"text": text}).status_code == 403
+    r = env.post("fraud1", notes, {"text": text})
+    assert r.status_code == 200, r.text
+    body = r.json()["restricted_notes"]
+    assert body.startswith(f"Restricted: {FRAUD_SECRET}") and "fraud1] dealer D-91" in body   # 前のメモは残す
+    assert "98200" not in body
+    assert env.get("fraud1", f"/incidents/{INCIDENT}").json()["restricted_notes"] == body
+    assert "D-91" not in env.get("analyst1", f"/incidents/{INCIDENT}").text
+    # 検索: 不正調査には見え、ほかの役割には見えない
+    assert any("D-91" in x["snippet"] for x in env.get("fraud1", "/search", q="dealer sold SIMs buyer").json()["results"])
+    assert "D-91" not in env.get("analyst1", "/search", q="dealer sold SIMs buyer").text
+    # 監査記録には中身を書かない
+    row = env.audit("restricted_note_added", "allowed", "fraud1")[-1]
+    assert row["object_id"] == INCIDENT and "D-91" not in str(row["detail"])

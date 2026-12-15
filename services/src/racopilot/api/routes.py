@@ -18,7 +18,7 @@ from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_pr
 from racopilot.api.ports import search_for
 from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, CloseIn, ConfirmIn,
                                    CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
-                                   RoleIn, UnmaskIn, WithdrawIn)
+                                   NoteIn, RoleIn, UnmaskIn, WithdrawIn)
 from racopilot.auth import service as auth_service
 from racopilot.auth.policy import (ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
                                    enforce_subscriber)
@@ -228,6 +228,41 @@ def build_router(deps: Deps) -> APIRouter:
                             object_type="incident", object_id=incident_id,
                             detail={"from_status": row["status"], "resolution": resolution, "note": note})
                 return 200, T.incident_view(conn, p, incident_id)
+
+        return idempotent(deps, request, p, body.model_dump(), run)
+
+    @r.post("/incidents/{incident_id}/restricted-notes")
+    def add_restricted_note(request: Request, p: P, incident_id: IncidentId, body: NoteIn) -> JSONResponse:
+        """不正調査のメモに1件足す(追記だけ。ほかの人の書いた分は書き換えない)。`fraud_investigator` だけ。
+
+        検索の文書(`fraud:<incident_id>`、restricted)も書き直し、索引に入れ直させる。"""
+        enforce(p, "incident.restricted_notes", object_type="incident", object_id=incident_id)
+
+        def run() -> tuple[int, Any]:
+            with deps.pool.connection() as conn:
+                row = conn.execute("SELECT status, title, signature, restricted_notes FROM incident"
+                                   " WHERE incident_id=%s FOR UPDATE", (incident_id,)).fetchone()
+                if not row:
+                    raise ApiError(404, "not_found", "このインシデントは無い")
+                if row["status"] == "merged":
+                    raise ApiError(409, "incident_merged", "このインシデントは別のインシデントにまとめられている")
+                now = datetime.now(timezone.utc)
+                entry = f"[{now:%Y-%m-%dT%H:%MZ} {p.user_id}] {deps.guard.redact(body.text)}"
+                notes = f"{row['restricted_notes']}\n\n{entry}" if row["restricted_notes"] else entry
+                conn.execute("UPDATE incident SET restricted_notes=%s, updated_at=now() WHERE incident_id=%s",
+                             (notes, incident_id))
+                sig = {x.get("column"): x.get("value") for x in row["signature"] or []}
+                conn.execute(
+                    """INSERT INTO document (doc_id, kind, title, body, plan, circle, doc_date, source_ref, restricted)
+                       VALUES (%s, 'fraud_note', %s, %s, %s, %s, %s, %s, true)
+                       ON CONFLICT (doc_id) DO UPDATE SET kind = 'fraud_note', title = EXCLUDED.title,
+                           body = EXCLUDED.body, doc_date = EXCLUDED.doc_date, restricted = true, indexed_at = NULL""",
+                    (f"fraud:{incident_id}", f"Investigation note {incident_id}: {row['title']}"[:200], notes,
+                     sig.get("tariff_id"), sig.get("circle"), now.date(), f"fraud note {incident_id}"))
+                # 中身は監査記録に書かない(監査記録を読む人は、不正調査のメモを読む権限を持たない)
+                audit.write(conn, actor=p.user_id, roles=p.roles, event="restricted_note_added", outcome="allowed",
+                            object_type="incident", object_id=incident_id, detail={"length": len(entry)})
+                return 200, {"incident_id": incident_id, "restricted_notes": notes}
 
         return idempotent(deps, request, p, body.model_dump(), run)
 

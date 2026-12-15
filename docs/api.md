@@ -195,6 +195,19 @@
 - 閉じたものは `GET /incidents?status=closed` で返る(既定の一覧にも入る)。`closure` は閉じていないインシデントでは `null`。
 - 閉じたインシデントに detector は触らない。同じ場所でまたアラームが出たら、別のインシデントになる。開き直す API は無い。
 
+### `POST /incidents/{incident_id}/restricted-notes`(`incident.restricted_notes`: `fraud_investigator` だけ)
+不正調査のメモに1件足す。追記だけで、ほかの人の書いた分は書き換えない・消せない。
+```json
+{"text": "dealer D-91 sold 40 SIMs to one buyer within an hour"}
+```
+`text` は 10〜4000 字。平文の番号らしいものは伏せてから残す。
+200: `{"incident_id": "INC-0001", "restricted_notes": "…\n\n[2026-12-15T10:04Z fraud1] dealer D-91 sold …"}`
+(メモの全文。1件ずつ `[時刻 利用者]` で始まり、空行で区切る)。`GET /incidents/{id}` の `restricted_notes` も同じ文になる。
+- 検索の文書 `fraud:<incident_id>`(`fraud_note`、restricted)も同じ全文に書き直し、索引に入れ直させる。`search.restricted` を
+  持たない人の検索には出ない。
+- `merged` は `409 incident_merged`。ほかの役割は 403(理由は返さない)。
+- 監査記録: `restricted_note_added`(`detail` は `length` だけ。監査記録を読む人は不正調査のメモを読めないので、中身は書かない)。
+
 ### `GET /incidents/{incident_id}/impact?top=20`
 分析用のストアで、いまの検査結果から数え直す。LLM は使わない。
 ```json

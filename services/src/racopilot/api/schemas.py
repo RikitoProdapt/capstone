@@ -33,6 +33,10 @@ class WithdrawIn(Body):
     reason: str = Field(min_length=10, max_length=500)
 
 
+class NoteIn(Body):
+    text: str = Field(min_length=10, max_length=4000)
+
+
 class CloseIn(Body):
     note: str = Field(min_length=10, max_length=1000)
 
