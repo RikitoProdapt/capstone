@@ -3,7 +3,7 @@ import type { Adjustment, Incident, Me } from '../src/api/types';
 import { normalizeAdjustment, normalizeCitation, normalizeEvidence, normalizeImpact, normalizeIncident, normalizeMetrics, normalizeReply } from '../src/api/endpoints';
 import { citeChipLabel, splitAnswer } from '../src/components/bits';
 import { formatAmount, formatDuration, formatShare, formatSignedAmount, formatTime, since } from '../src/lib/format';
-import { approveGate, canReverse, deviation, orderIncidents, outsidePast, requiredApprovals, statusTimeline, visibleViews } from '../src/lib/logic';
+import { approveGate, canReverse, myLimit, deviation, orderIncidents, outsidePast, requiredApprovals, statusTimeline, visibleViews } from '../src/lib/logic';
 
 const inc = (id: string, over: number, under: number, subs: number, first = '2026-12-14T06:00:00Z'): Incident => ({
   incident_id: id,
@@ -86,8 +86,24 @@ describe('程度側の表', () => {
   });
 });
 
+describe('上限', () => {
+  const lim = (role: string, action: 'propose' | 'approve', per: number | null, total: number | null) => ({ role, action, kind: 'credit' as const, scope: 'bulk' as const, max_per_subscriber: per, max_total: total });
+  const me = (roles: Me['roles'], limits: Me['limits']): Me => ({ user_id: 'u', display_name: 'u', roles, entitlements: [], circle: null, channel: null, limits });
+  it('どれか1つの役割に収まればよい。null は上限なし。読めていなければ止めない', () => {
+    expect(myLimit(me(['approver_ops'], []), 'approve', 'credit', 'bulk')).toBeUndefined();
+    expect(myLimit(me(['approver_ops'], [lim('approver_finance', 'approve', 1, 1)]), 'approve', 'credit', 'bulk')).toBeNull();
+    expect(myLimit(me(['approver_ops', 'approver_finance'], [lim('approver_ops', 'approve', 100, 1000), lim('approver_finance', 'approve', null, 500)]), 'approve', 'credit', 'bulk')).toEqual({ per: null, total: 1000 });
+  });
+  it('上限を超える承認は押せない', () => {
+    const a = { ...normalizeAdjustment({ adjustment_id: 'x', kind: 'credit', scope: 'bulk', requested_by: 'analyst01', status: 'proposed', total_amount: 4_107_000 }) };
+    const g = approveGate(a, { ...me(['approver_finance'], [lim('approver_finance', 'approve', null, 3_000_000)]), user_id: 'fin01' });
+    expect(g.allowed).toBe(false);
+    expect(g.reason).toContain('Over your approval limit');
+  });
+});
+
 describe('承認', () => {
-  const me = (user_id: string, ...roles: Me['roles']): Me => ({ user_id, display_name: user_id, roles, entitlements: [], circle: null, channel: null });
+  const me = (user_id: string, ...roles: Me['roles']): Me => ({ user_id, display_name: user_id, roles, entitlements: [], circle: null, channel: null, limits: [] });
   const adj = (over: Partial<Adjustment> = {}): Adjustment => ({
     ...normalizeAdjustment({ adjustment_id: 'x', kind: 'credit', scope: 'bulk', requested_by: 'analyst01', status: 'proposed' }),
     ...over,

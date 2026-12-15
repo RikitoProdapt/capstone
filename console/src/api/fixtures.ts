@@ -624,7 +624,26 @@ export const fixtureTransport: Transport = async (url, init) => {
   let m: RegExpExecArray | null;
 
   if (path === '/auth/logout') return json(200, { ok: true });
-  if (path === '/me') return json(200, me);
+  if (path === '/me') {
+    // 役割ごとの上限(合成)。サーバーの adjustment_limit と同じ形
+    const L = (role: string, action: string, kind: string, scope: string, per: number | null, total: number | null) => ({ role, action, kind, scope, max_per_subscriber: per, max_total: total });
+    const limits = [
+      L('care_agent', 'propose', 'credit', 'single', 500, 500),
+      L('ra_analyst', 'propose', 'credit', 'bulk', 1000, 10_000_000),
+      L('ra_analyst', 'propose', 'credit', 'single', 1000, 1000),
+      L('ra_analyst', 'propose', 'tariff_rollback', 'bulk', null, null),
+      L('ra_analyst', 'propose', 'settlement_hold', 'single', null, null),
+      L('approver_ops', 'approve', 'credit', 'bulk', 1000, 5_000_000),
+      L('approver_ops', 'approve', 'credit', 'single', 1000, 1000),
+      L('approver_ops', 'approve', 'tariff_rollback', 'bulk', null, null),
+      L('approver_ops', 'approve', 'settlement_hold', 'single', null, null),
+      L('approver_finance', 'approve', 'credit', 'bulk', null, 3_000_000),
+      L('approver_finance', 'approve', 'credit', 'single', null, 5000),
+      L('approver_finance', 'approve', 'tariff_rollback', 'bulk', null, null),
+      L('approver_finance', 'approve', 'settlement_hold', 'single', null, null),
+    ].filter((l) => me.roles.includes(l.role));
+    return json(200, { ...me, limits });
+  }
 
   if (path === '/incidents') {
     if (!is('ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance')) return forbidden();

@@ -47,6 +47,24 @@ export interface ApproveGate {
   reason: string | null;
 }
 
+export interface MyLimit {
+  /** null は上限なし。 */
+  per: number | null;
+  total: number | null;
+}
+
+/**
+ * 自分の上限(サーバーの adjust._check_limit と同じ: どれか1つの役割の行に収まれば通る)。
+ * 上限を読めていない(me.limits が空)ときは undefined で、画面では止めない。行が無い種類は null(できない)。
+ */
+export function myLimit(me: Me, action: 'propose' | 'approve', kind: AdjustmentKind, scope: 'single' | 'bulk'): MyLimit | null | undefined {
+  if (!me.limits.length) return undefined;
+  const rows = me.limits.filter((l) => l.action === action && l.kind === kind && l.scope === scope && me.roles.includes(l.role as Role));
+  if (!rows.length) return null;
+  const pick = (xs: (number | null)[]) => (xs.some((x) => x === null) ? null : Math.max(...(xs as number[])));
+  return { per: pick(rows.map((r) => r.max_per_subscriber)), total: pick(rows.map((r) => r.max_total)) };
+}
+
 /** このユーザーがこの提案を承認・却下できるか。最終の判定はサーバーが行う。 */
 export function approveGate(a: Adjustment, me: Me): ApproveGate {
   if (a.status !== 'proposed') return { allowed: false, reason: null };
@@ -54,6 +72,12 @@ export function approveGate(a: Adjustment, me: Me): ApproveGate {
   if (a.approvals.some((x) => x.approver === me.user_id)) return { allowed: false, reason: 'You already decided' };
   if (!a.missing_approvals.some((r) => satisfies(r, me.roles)))
     return { allowed: false, reason: `Waiting for ${a.missing_approvals.map(roleLabel).join(', ')}` };
+  if (a.kind === 'credit') {
+    const lim = myLimit(me, 'approve', a.kind, a.scope);
+    if (lim === null) return { allowed: false, reason: 'Your role cannot approve this kind of adjustment' };
+    if (lim && lim.total !== null && a.total_amount > lim.total)
+      return { allowed: false, reason: `Over your approval limit (₹${lim.total.toLocaleString('en-US')} total)` };
+  }
   return { allowed: true, reason: null };
 }
 

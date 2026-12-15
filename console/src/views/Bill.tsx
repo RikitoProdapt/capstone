@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { Bill, CopilotReply } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { controlLabel, formatAmount, formatCount, formatQuantity, formatSignedAmount, formatTime } from '../lib/format';
-import { canUnmask, hasRole, seesFullBill } from '../lib/logic';
+import { canUnmask, hasRole, myLimit, seesFullBill } from '../lib/logic';
 import { Answer, Async, InlineError, PageHead } from '../components/bits';
 
 export function BillView({ token }: { token: string }) {
@@ -359,6 +359,9 @@ export function Unmask({ token, label = 'Unmask' }: { token: string; label?: str
 function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
   const token = bill.sub_token;
   const api = useApi();
+  const { me } = useSession();
+  const limit = myLimit(me, 'propose', 'credit', 'single');
+  const cap = limit ? (limit.per === null ? limit.total : limit.total === null ? limit.per : Math.min(limit.per, limit.total)) : null;
   const [amount, setAmount] = useState(bill.totals?.overcharged ? String(bill.totals.overcharged) : '');
   const [reason, setReason] = useState('');
   const [doneId, setDoneId] = useState<string | null>(null);
@@ -398,8 +401,8 @@ function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
           }}
         >
           <label>
-            Amount (₹)
-            <input type="number" min="0.01" max="100000" step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} />
+            Amount (₹){cap !== null && <span className="dim"> · your limit {formatAmount(cap)}</span>}
+            <input type="number" min="0.01" max={cap ?? 100000} step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} />
           </label>
           <label>
             Reason

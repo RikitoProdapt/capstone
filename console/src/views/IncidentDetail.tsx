@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import type { AdjustmentKind, Alarm, Evidence, ImpactView, IncidentDetail } from '../api/types';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
-import { canUnmask, hasRole, requiredApprovals, roleLabel } from '../lib/logic';
+import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
 import { Unmask } from './Bill';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips } from '../components/bits';
 import { CopilotPanel } from '../components/CopilotPanel';
@@ -447,6 +447,8 @@ function Actions({
 
 function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (id: string) => void; onCancel: () => void }) {
   const api = useApi();
+  const { me } = useSession();
+  const limit = myLimit(me, 'propose', 'credit', 'bulk');
   const sig = Object.fromEntries(inc.signature.map((p) => [p.column, p.value]));
   const [kind, setKind] = useState<AdjustmentKind>('credit');
   // 巻き戻しのタリフと保留の相手先。インシデントの特徴にあればそれを、無ければここで選ぶ。
@@ -526,8 +528,21 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
             </div>
             <div>
               <dt>Total</dt>
-              <dd className="num">{total === null ? '—' : formatAmount(total)}</dd>
+              <dd className="num">
+                {total === null ? '—' : formatAmount(total)}
+                {limit && limit.total !== null && total !== null && total > limit.total && <span className="tag attn">Over your limit</span>}
+              </dd>
             </div>
+            {limit !== undefined && (
+              <div>
+                <dt>Your limit</dt>
+                <dd className="num">
+                  {limit === null
+                    ? 'Not allowed'
+                    : `${limit.per === null ? 'any' : formatAmount(limit.per)} each · ${limit.total === null ? 'any' : formatAmount(limit.total)} total`}
+                </dd>
+              </div>
+            )}
           </dl>
         </>
       )}

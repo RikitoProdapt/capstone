@@ -37,6 +37,7 @@ import type {
   Page,
   AffectedSubscriber,
   AdjustmentItem,
+  Limit,
 } from './types';
 import { requiredApprovals } from '../lib/logic';
 
@@ -264,6 +265,17 @@ function normalizeMe(v: unknown): Me {
     entitlements: arr(o.entitlements).map((r) => str(r)),
     circle: strOrNull(o.circle),
     channel: strOrNull(o.channel),
+    limits: arr(o.limits).map((x) => {
+      const lo = obj(x);
+      return {
+        role: str(lo.role),
+        action: lo.action === 'approve' ? 'approve' : 'propose',
+        kind: str(lo.kind, 'credit') as Limit['kind'],
+        scope: lo.scope === 'bulk' ? 'bulk' : 'single',
+        max_per_subscriber: numOrNull(lo.max_per_subscriber),
+        max_total: numOrNull(lo.max_total),
+      };
+    }),
   };
 }
 

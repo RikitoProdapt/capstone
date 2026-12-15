@@ -12,6 +12,15 @@ export type ApiErrorKind =
   | 'server'
   | 'network';
 
+/** 403 のうち、本人の権限の範囲についての拒否の理由(サーバーが reason を返すものだけ)。 */
+const FORBIDDEN_REASON: Record<string, string> = {
+  limit_exceeded: 'Over your limit for this adjustment',
+  no_limit_for_role: 'Your role cannot do this kind of adjustment',
+  self_approval: 'You cannot approve your own request',
+  already_approved_by_same_person: 'You already approved this',
+  role_already_covered: 'Your role has already approved. It needs the other approver.',
+};
+
 /** 業務の code ごとの画面の文(サーバーの日本語の文は出さない)。知らない code は種類ごとの文になる。 */
 const CODE_MESSAGES: Record<string, string> = {
   illegal_transition: 'Not allowed in its current state. Reload.',
@@ -90,6 +99,8 @@ export function kindForStatus(status: number): ApiErrorKind {
 
 interface ErrorInfo {
   message?: string;
+  /** 403 の本人の権限の範囲についての理由(limit_exceeded など)。 */
+  reason?: string;
   code?: string;
   traceId?: string;
 }
@@ -118,6 +129,7 @@ function errorInfo(body: unknown): ErrorInfo {
   }
   return {
     message,
+    reason: typeof e.reason === 'string' ? e.reason : undefined,
     code: typeof e.code === 'string' ? e.code : undefined,
     traceId: typeof e.trace_id === 'string' ? e.trace_id : undefined,
   };
@@ -224,7 +236,8 @@ export class ApiClient {
         throw new ApiError(kind, res.status, path === '/auth/login' ? 'Wrong user ID or password' : undefined, traceId, code);
       }
       // 403・404・500 は、対象が在るかどうかや中身を漏らさないために、決まった文だけを出す。
-      if (kind === 'forbidden' || kind === 'not_found' || kind === 'server') throw new ApiError(kind, res.status, undefined, traceId, code);
+      if (kind === 'forbidden') throw new ApiError(kind, res.status, (info.reason && FORBIDDEN_REASON[info.reason]) || undefined, traceId, code);
+      if (kind === 'not_found' || kind === 'server') throw new ApiError(kind, res.status, undefined, traceId, code);
       throw new ApiError(kind, res.status, (code && CODE_MESSAGES[code]) ?? info.message, traceId, code);
     }
 

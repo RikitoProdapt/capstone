@@ -18,6 +18,17 @@ export interface Me {
   entitlements: string[];
   circle: string | null;
   channel: string | null;
+  /** 自分の役割の是正の上限(GET /me だけ)。null はその軸に上限なし。行が無い種類は提案・承認できない。 */
+  limits: Limit[];
+}
+
+export interface Limit {
+  role: string;
+  action: 'propose' | 'approve';
+  kind: AdjustmentKind;
+  scope: 'single' | 'bulk';
+  max_per_subscriber: number | null;
+  max_total: number | null;
 }
 
 export interface LoginResponse {

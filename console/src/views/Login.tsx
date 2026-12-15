@@ -8,7 +8,8 @@ export function Login({ ctx, notice, onLogin }: { ctx: AppCtx; notice: string | 
   const [password, setPassword] = useState('');
   const login = useAction(async (u: string, p: string) => {
     const r = await ctx.api.login(u, p);
-    onLogin(r.user);
+    // 上限(limits)は /me にだけある。読めなければ、ログインの応答の利用者で入る
+    onLogin(await ctx.api.me().catch(() => r.user));
   });
 
   function submit(e: FormEvent) {
