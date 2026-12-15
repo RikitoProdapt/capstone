@@ -137,3 +137,34 @@ def test_api_me_returns_the_limits_of_the_users_roles(env):
     assert fin[("approve", "credit", "single")]["max_total"] == 5000.0
     assert fin[("approve", "tariff_rollback", "bulk")]["max_per_subscriber"] is None
     assert env.get("partner1", "/me").json()["limits"] == []
+
+
+# --- 苦情の量(O4、docs/plan.md 19.9) ---
+
+def test_api_ops_metrics_counts_ingested_complaints_by_period_circle_and_plan(env):
+    from datetime import date, timedelta
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from racopilot.api import metrics
+
+    # 取り込み済みの苦情は 2026-12-12 の2件(CIRCLE07 と CIRCLE03、どちらも PP199)。前の週の分と、プランの無い分を足す
+    for i, (day, circle, plan) in enumerate((("2026-12-05", "CIRCLE07", "PP199"), ("2026-12-11", "CIRCLE07", None),
+                                             ("2026-11-20", "CIRCLE07", "PP199"))):
+        env.sql("""INSERT INTO document (doc_id, kind, title, body, plan, circle, doc_date, source_ref)
+                   VALUES (%s, 'complaint', 't', 'b', %s, %s, %s, %s)""",
+                (f"complaint:X-{i}", plan, circle, day, f"complaint X-{i}"))
+    with psycopg.connect(env.pg_dsn, row_factory=dict_row) as conn:
+        c = metrics.complaints(conn, 7, date(2026, 12, 12))
+    assert (c["from"], c["to"], c["total"], c["previous_total"]) == (date(2026, 12, 6), date(2026, 12, 12), 3, 1)
+    assert [d["count"] for d in c["by_day"]] == [0, 0, 0, 0, 0, 1, 2] and c["by_day"][0]["day"] == date(2026, 12, 6)
+    assert c["by_circle"] == [{"circle": "CIRCLE07", "count": 2, "previous": 1},
+                              {"circle": "CIRCLE03", "count": 1, "previous": 0}]
+    assert c["by_plan"] == [{"plan": "PP199", "count": 2, "previous": 1}, {"plan": None, "count": 1, "previous": 0}]
+
+    m = env.get("ops1", "/ops/metrics", complaint_days=90).json()["complaints"]
+    assert m["days"] == 90 and m["to"] >= "2026-12-12" and len(m["by_day"]) == 90
+    assert m.keys() >= {"total", "previous_total", "by_circle", "by_plan"}      # 期間の端は、届いた記録と時計で決まる
+    assert env.get("ops1", "/ops/metrics", complaint_days=91).status_code == 422
+    assert date.fromisoformat(m["to"]) - date.fromisoformat(m["from"]) == timedelta(days=89)

@@ -574,7 +574,8 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
 - `DELETE /admin/users/{user_id}/roles/{role}` → `{"user_id": "…", "role": "…", "revoked": true}`
 - `POST /admin/users/{user_id}/revoke-sessions` → `{"user_id": "…", "revoked_sessions": 2}`
 
-### `GET /ops/metrics`
+### `GET /ops/metrics?complaint_days=7`
+`complaint_days`(1〜90)は苦情の量を数える日数。
 ```json
 {"generated_at": "…",
  "pipeline": [{"component": "loader", "last_event_time": "…", "last_arrived_at": "…", "records": 1000, "errors": 2,
@@ -594,7 +595,11 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
              "incidents_open": 1, "incidents_by_status": {"open": 1},
              "time_to_detect_seconds": {"incidents": 1, "median": 600.0, "p95": 600.0}},
  "adjustments": {"by_status": {"reconciled": 1}},
- "security_24h": {"access_denied:denied": 4, "login": 12, "unmask": 1, "leakage_blocked:denied": 0}}
+ "security_24h": {"access_denied:denied": 4, "login": 12, "unmask": 1, "leakage_blocked:denied": 0},
+ "complaints": {"days": 7, "from": "2026-12-06", "to": "2026-12-12", "total": 3, "previous_total": 1,
+                "by_day": [{"day": "2026-12-06", "count": 0}],
+                "by_circle": [{"circle": "CIRCLE07", "count": 2, "previous": 1}],
+                "by_plan": [{"plan": "PP199", "count": 2, "previous": 1}, {"plan": null, "count": 1, "previous": 0}]}}
 ```
 - `lag_seconds`: 出来事の時刻から、届くまで。`idle_seconds`: そのコンポーネントが最後に進んでから、いままで。
 - `pipeline` の `component`: 取り込みは `loader:<topic>`(`records` は入れた記録、`errors` は読めずに飛ばした記録)、
@@ -607,6 +612,11 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
 - `leakage_recovered`: 手当ての済んだ(`mitigated` `closed`)インシデントの取り漏れと、突き合わせまで済んだ補償の額。
 - `time_to_detect_seconds`: アラームの最初の出来事の時刻から、インシデントを開くまで。`cleared` と `merged` のインシデントは
   母集団に入れない。
+- `complaints`: 取り込んだ苦情(`docintake` が入れた `document` の `complaint`)の量。苦情の受付と管理は既存の CRM の仕事で、
+  ここは増え方を見るためだけに数える(苦情を管理する API は無い)。期間は `to`(いま = 届いている記録の最新の時刻と時計の
+  遅いほうの日付)までの `days` 日で、日付は受付日。`previous_total` と各行の `previous` は、その前の同じ長さの期間。
+  `by_day` は期間の全日(0 の日も入る)、`by_circle` `by_plan` は多い順で、どちらの期間にも 0 の行は入らない。
+  サークル・プランの分からない苦情は `null` の行。受付日の無い苦情は数えない。
 - `all_time` は `last_24h` と同じ形。`security_24h` のキーは `event`(許可)または `event:outcome`。
 
 ### `GET /ops/traces/{trace_id}`(契約への追加、`ra_analyst` / `security_admin`)

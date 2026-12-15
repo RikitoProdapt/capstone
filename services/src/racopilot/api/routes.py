@@ -593,10 +593,12 @@ def build_router(deps: Deps) -> APIRouter:
         return idempotent(deps, request, p, {}, run)
 
     @r.get("/ops/metrics")
-    def ops_metrics(p: P) -> dict[str, Any]:
+    def ops_metrics(p: P, complaint_days: int = Query(7, ge=1, le=90)) -> dict[str, Any]:
+        """運用の指標。苦情の量は、いま(届いている記録の最新の時刻と時計の遅いほう)までの `complaint_days` 日。"""
         enforce(p, "ops.metrics")
+        as_of = max(T.reference_time(deps.analytics), datetime.now(timezone.utc))
         with deps.pool.connection() as conn:
-            return metrics.collect(conn)
+            return metrics.collect(conn, complaint_days=complaint_days, as_of=as_of)
 
     @r.get("/ops/traces/{trace_id}")
     def ops_trace(p: P, trace_id: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]) -> dict[str, Any]:

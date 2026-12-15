@@ -4,10 +4,11 @@
 - エラー率: API は trace_span の入口の足跡、LLM は llm_call、取り込みは pipeline_progress
 - トークン数と費用: llm_call
 - 金額の指標: incident と adjustment
+- 苦情の量: document(kind = complaint)。苦情の受付と管理は既存の CRM の仕事で、ここは取り込んだ分を数えるだけ
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 
@@ -15,7 +16,33 @@ def _f(v: Any) -> float | None:
     return float(v) if v is not None else None
 
 
-def collect(conn) -> dict[str, Any]:
+def complaints(conn, days: int, as_of: date) -> dict[str, Any]:
+    """取り込んだ苦情の量。`as_of` までの `days` 日(受付日)と、その前の同じ長さの期間。
+
+    受付日の無い苦情は期間に入らない。サークルかプランの分からない苦情は `null` の行に数える。
+    """
+    start, prev_start = as_of - timedelta(days=days - 1), as_of - timedelta(days=2 * days - 1)
+    base = "FROM document WHERE kind = 'complaint' AND doc_date BETWEEN %s AND %s"
+    window = (start, as_of)
+
+    def by(column: str) -> list[dict[str, Any]]:
+        return [{column: r["k"], "count": r["n"], "previous": r["p"]} for r in conn.execute(
+            f"""SELECT {column} AS k, count(*) FILTER (WHERE doc_date >= %s) AS n,
+                       count(*) FILTER (WHERE doc_date < %s) AS p
+                {base} GROUP BY 1 ORDER BY 2 DESC, 1 NULLS LAST""",          # noqa: S608 列名は固定の語
+            (start, start, prev_start, as_of)).fetchall()]
+
+    total = conn.execute(f"SELECT count(*) AS n {base}", window).fetchone()["n"]           # noqa: S608
+    previous = conn.execute(f"SELECT count(*) AS n {base}", (prev_start, start - timedelta(days=1))).fetchone()["n"]  # noqa: S608
+    per_day = {r["d"]: r["n"] for r in conn.execute(
+        f"SELECT doc_date AS d, count(*) AS n {base} GROUP BY 1", window)}                 # noqa: S608
+    return {"days": days, "from": start, "to": as_of, "total": total, "previous_total": previous,
+            "by_day": [{"day": d, "count": per_day.get(d, 0)} for d in (start + timedelta(days=i) for i in range(days))],
+            "by_circle": [x for x in by("circle") if x["count"] or x["previous"]],
+            "by_plan": [x for x in by("plan") if x["count"] or x["previous"]]}
+
+
+def collect(conn, *, complaint_days: int = 7, as_of: datetime | None = None) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
 
     pipeline = []
@@ -121,4 +148,5 @@ def collect(conn) -> dict[str, Any]:
         },
         "adjustments": {"by_status": adj},
         "security_24h": security,
+        "complaints": complaints(conn, complaint_days, (as_of or now).date()),
     }

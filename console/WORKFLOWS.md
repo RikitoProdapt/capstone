@@ -73,7 +73,7 @@ flowchart LR
     D6["D6  △"]:::part
     D7["D7  △"]:::part
     D8["D8  ×"]:::ui
-    D4["D4  —"]:::none
+    D4["D4  ×"]:::ui
     D5["D5  —"]:::none
     D9["D9  —"]:::none
   end
@@ -103,10 +103,10 @@ flowchart LR
     T1["T1  △"]:::part
   end
   subgraph Operations運用["Operations(運用)"]
-    O1["O1  △"]:::part
+    O1["O1  ×"]:::ui
     O2["O2  ×"]:::ui
     O3["O3  ○"]:::ok
-    O4["O4  —"]:::none
+    O4["O4  ×"]:::ui
     O5["O5  ○"]:::ok
   end
   subgraph Audit監査["Audit(監査)"]
@@ -248,7 +248,7 @@ flowchart LR
 | O1 | 流れは健全か | 運用を見る人 | 部品ごとの状態(Healthy / Stalled / Errors)、遅れ、エラー | 該当の部品を調べる | × 検知の失敗は API が出す(`/ops/metrics` の `pipeline` の `failing`・`last_error_at`。成功した回も `records` に数える)が、画面が使っていない(`Ops.tsx` は `errors > 0` で Errors にするので、一度落ちると直っても Errors のまま) |
 | O2 | どこで遅れているか | 分析担当・セキュリティ管理 | 処理の区間ごとの時間(トレース) | 遅れている部品を調べる | × `GET /ops/traces/{trace_id}` を画面が使っていない。監査の画面の trace id は監査記録だけを引く |
 | O3 | 収益の状況は悪化しているか | 運用を見る人 | 危険な収益、返す義務のある額、止めた取り漏れ、未解決のインシデント、検知までの時間 | インシデントへ(L1) | ○ `Ops.tsx` |
-| O4 | 苦情が増えているか | 運用を見る人 | 取り込んだ苦情の量(サークル・タリフごと) | 該当のインシデントを探す(L1) | — `docs/plan.md` 19.9 |
+| O4 | 苦情が増えているか | 運用を見る人 | 取り込んだ苦情の量(サークル・タリフごと) | 該当のインシデントを探す(L1) | × 苦情の量は API が出す(`/ops/metrics?complaint_days=` の `complaints`。期間・前の期間・サークル・プラン・日ごと)が、画面が無い |
 | O5 | AI の費用と品質は許容内か | 運用を見る人 | 呼び出し、トークン、費用、エラー率、縮退の回数 | (なし) | ○ `Ops.tsx` |
 
 ### Audit(監査)
@@ -290,4 +290,4 @@ flowchart LR
 | タリフ文書の全文 | T1 | 画面と API |
 | 検知の失敗を運用の画面に出す(いま落ちているかは `failing` で見る) | O1 | 画面(API は `/ops/metrics` の `failing`・`last_error_at`。`docs/plan.md` 24.7) |
 | トレースの表示 | O2 | 画面 |
-| 苦情の量 | O4 | 画面と API |
+| 苦情の量 | O4 | 画面(API は `/ops/metrics` の `complaints`) |
