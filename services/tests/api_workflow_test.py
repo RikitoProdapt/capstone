@@ -219,3 +219,31 @@ def test_api_fraud_investigator_appends_restricted_notes_and_they_stay_restricte
     # 監査記録には中身を書かない
     row = env.audit("restricted_note_added", "allowed", "fraud1")[-1]
     assert row["object_id"] == INCIDENT and "D-91" not in str(row["detail"])
+
+
+# --- 担当を決める(D5) ---
+
+def test_api_assign_incident_to_an_analyst_and_filter_the_list(env):
+    def assign(user, who):
+        return env.client.put(f"/api/v1/incidents/{INCIDENT}/assignee", headers=env.write(user), json={"user_id": who})
+
+    people = {x["user_id"]: x for x in env.get("analyst1", "/incidents/assignees").json()["items"]}
+    assert {"analyst1", "fraud1"} <= people.keys() and not {"ops1", "care07", "secadmin"} & people.keys()
+    assert people["fraud1"]["open_incidents"] == 0
+    assert env.get("ops1", "/incidents/assignees").status_code == 403
+
+    assert assign("ops1", "analyst1").status_code == 403                       # 承認者は読むだけ
+    r = assign("analyst1", "ops1")                                             # 分析の役割の無い人は担当にできない
+    assert r.status_code == 422 and r.json()["error"]["code"] == "not_assignable"
+    assert assign("analyst1", "nobody").status_code == 422
+    r = assign("analyst1", "fraud1")
+    assert r.status_code == 200 and (r.json()["assigned_to"], r.json()["assigned_by"]) == ("fraud1", "analyst1")
+    people = {x["user_id"]: x for x in env.get("analyst1", "/incidents/assignees").json()["items"]}
+    assert people["fraud1"]["open_incidents"] == 1
+    assert [x["assigned_to"] for x in env.get("ops1", "/incidents", assignee="fraud1").json()["items"]] == ["fraud1"]
+    assert env.get("ops1", "/incidents", unassigned=True).json()["items"] == []
+    assert env.audit("incident_assigned", "allowed", "analyst1")[-1]["detail"] == {"from": None, "to": "fraud1"}
+
+    r = assign("fraud1", None)                                                 # 担当を外す
+    assert r.status_code == 200 and (r.json()["assigned_to"], r.json()["assigned_at"]) == (None, None)
+    assert env.get("ops1", "/incidents", unassigned=True).json()["total"] == 1

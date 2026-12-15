@@ -133,6 +133,10 @@ ALTER TABLE incident ADD COLUMN IF NOT EXISTS closed_at timestamptz;
 ALTER TABLE incident ADD COLUMN IF NOT EXISTS closed_by text;
 ALTER TABLE incident ADD COLUMN IF NOT EXISTS close_resolution text;
 ALTER TABLE incident ADD COLUMN IF NOT EXISTS close_note text;
+-- 担当(分析の役割を持つ利用者)。null は未割り当て
+ALTER TABLE incident ADD COLUMN IF NOT EXISTS assigned_to text;
+ALTER TABLE incident ADD COLUMN IF NOT EXISTS assigned_by text;
+ALTER TABLE incident ADD COLUMN IF NOT EXISTS assigned_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS adjustment (
     adjustment_id    uuid PRIMARY KEY,

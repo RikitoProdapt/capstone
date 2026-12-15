@@ -60,7 +60,7 @@
 | 404 | `not_found` | 対象が無い、経路が無い |
 | 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` `adjustment_in_progress` `not_confirmed` | |
 | 413 | `payload_too_large` | 本文が 64 KiB を超える(読みながら数える。`Content-Length` の無い chunked の本文にも効く) |
-| 422 | `validation_error` `clear_identifier_in_query` `unknown_tariff_version` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある / 巻き戻し先の版の記録が無い |
+| 422 | `validation_error` `clear_identifier_in_query` `unknown_tariff_version` `not_assignable` | 型・範囲・知らない項目 / 検索の語に平文の番号らしいものがある / 巻き戻し先の版の記録が無い |
 | 500 | `internal_error` | 中身は返さない |
 | 503 | `vault_unavailable` | 保管庫につながっていない |
 
@@ -117,8 +117,9 @@
 
 ## 3. インシデント
 
-### `GET /incidents?status=&limit=50&offset=0`
+### `GET /incidents?status=&limit=50&offset=0&assignee=&unassigned=false`
 `status`: `open|confirmed|mitigated|closed|merged|cleared|all`。`limit` 1〜200。
+`assignee`(利用者 ID)でその人が担当のものだけ、`unassigned=true` で担当の無いものだけに絞る(`status` と組み合わせられる)。
 - 省くと、手を付けるものだけ(`merged` と `cleared` を除く)。`cleared` は、アラームが上流で全部消えたもの(`alarm_count` 0)。
   見るときは `status=cleared`。全部は `status=all`。
 - 並びは影響の大きい順: 数えた額(`impact.measured` の `amount_under + amount_over`)の大きい順、次に見積もりの額
@@ -129,11 +130,29 @@
             "signature": [{"column": "tariff_id", "value": "PP199"}],
             "opened_at": "2026-12-12T06:20:00Z", "first_alarm_at": "2026-12-12T06:20:00Z",
             "updated_at": "2026-12-12T06:40:00Z", "alarm_count": 1,
-            "top_cause": {"cause": "tariff", "score": 0.82}, "confirmed_cause": null,
+            "top_cause": {"cause": "tariff", "score": 0.82}, "confirmed_cause": null, "assigned_to": null,
             "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "estimated": false}}],
  "total": 1, "limit": 50, "offset": 0}
 ```
 一覧には、誰に対しても不正調査のメモを入れない。
+
+### `GET /incidents/assignees`(`incident.assign`: `ra_analyst` / `fraud_investigator`)
+担当にできる人(分析の役割 `ra_analyst` か `fraud_investigator` を持つ有効な利用者)と、それぞれが担当している閉じていない
+(`open` `confirmed` `mitigated`)インシデントの数。担当を決めるときの負荷を見るのに使う。
+```json
+{"items": [{"user_id": "analyst1", "display_name": "RA analyst 1", "open_incidents": 3}]}
+```
+
+### `PUT /incidents/{incident_id}/assignee`(`incident.assign`: `ra_analyst` / `fraud_investigator`)
+担当を決める。`null` で担当を外す。
+```json
+{"user_id": "fraud1"}
+```
+200: `GET /incidents/{id}` と同じ形(`assigned_to` `assigned_by` `assigned_at` が入る。外したときは3つとも `null`)。
+- 担当にできるのは `/incidents/assignees` に出る人だけ。それ以外(承認者、無効な利用者、いない利用者)は `422 not_assignable`。
+- 閉じていれば `409 illegal_transition`、`merged` は `409 incident_merged`。
+- 監査記録: `incident_assigned`(`detail`: `from`、`to`)。
+- 担当は目印で、権限は変えない(担当でない分析担当も、これまでどおり確定・提案・閉じることができる)。
 
 ### `GET /incidents/{incident_id}`
 ```json
@@ -143,7 +162,7 @@
              "evidence": [{"kind": "tariff_release", "strength": 0.9, "text": "…", "alarm_ids": ["…"]}]}],
  "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "findings": 13, "by_circle": [],
             "estimated": false, "measured": {}, "measured_from": "findings", "estimate": null},
- "confirmed_cause": null, "confirmed_by": null,
+ "confirmed_cause": null, "confirmed_by": null, "assigned_to": null, "assigned_by": null, "assigned_at": null,
  "alarms": [{"alarm_id": "…", "control": "RATING_MISMATCH",
              "dims": {"service": "data", "rating_group": "default", "tariff_id": "PP199", "circle": "CIRCLE07"},
              "bucket_start": "2026-12-12T06:00:00Z", "count": 13, "amount_over": 260.0, "amount_under": 0.0,

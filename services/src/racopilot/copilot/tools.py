@@ -402,7 +402,7 @@ def incident_view(conn, principal: Principal, incident_id: str) -> dict[str, Any
            FROM adjustment WHERE incident_id=%s ORDER BY created_at""", (incident_id,)).fetchall()
     out = {k: row[k] for k in ("incident_id", "status", "merged_into", "signature", "title", "opened_at",
                                "first_alarm_at", "updated_at", "alarm_count", "causes", "impact",
-                               "confirmed_cause", "confirmed_by")}
+                               "confirmed_cause", "confirmed_by", "assigned_to", "assigned_by", "assigned_at")}
     out["closure"] = ({"closed_at": row["closed_at"], "closed_by": row["closed_by"],
                        "resolution": row["close_resolution"], "note": row["close_note"]}
                       if row["status"] == "closed" else None)

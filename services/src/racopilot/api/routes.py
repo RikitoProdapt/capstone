@@ -16,11 +16,11 @@ from racopilot.adjust.scopes import incident_scopes
 from racopilot.api import metrics
 from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_principal, idempotent
 from racopilot.api.ports import search_for
-from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, CloseIn, ConfirmIn,
+from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, AssignIn, CloseIn, ConfirmIn,
                                    CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
                                    NoteIn, RoleIn, UnmaskIn, WithdrawIn)
 from racopilot.auth import service as auth_service
-from racopilot.auth.policy import (ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
+from racopilot.auth.policy import (PERMISSIONS, ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
                                    enforce_subscriber)
 from racopilot.copilot import tools as T
 from racopilot.vault.client import VaultUnavailable
@@ -94,12 +94,13 @@ def build_router(deps: Deps) -> APIRouter:
                 "first_alarm_at": row["first_alarm_at"], "updated_at": row["updated_at"],
                 "alarm_count": row["alarm_count"],
                 "top_cause": ({"cause": causes[0].get("cause"), "score": causes[0].get("score")} if causes else None),
-                "confirmed_cause": row["confirmed_cause"],
+                "confirmed_cause": row["confirmed_cause"], "assigned_to": row["assigned_to"],
                 "impact": {k: impact.get(k) for k in ("subscribers", "amount_over", "amount_under", "estimated")}}
 
     @r.get("/incidents")
     def incidents(p: P, status: INCIDENT_STATUSES | None = None, limit: int = Query(50, ge=1, le=200),
-                  offset: int = Query(0, ge=0, le=100000)) -> dict[str, Any]:
+                  offset: int = Query(0, ge=0, le=100000),
+                  assignee: str | None = Query(None, pattern=USER_PATTERN), unassigned: bool = False) -> dict[str, Any]:
         enforce(p, "incident.read")
         # 既定は、手を付けるもの(merged と cleared を除く)。cleared は、アラームが上流で全部消えたもの
         if status == "all":
@@ -108,17 +109,70 @@ def build_router(deps: Deps) -> APIRouter:
             where, args = "status = %s", [status]
         else:
             where, args = "status NOT IN ('merged','cleared')", []
+        if unassigned:
+            where += " AND assigned_to IS NULL"
+        elif assignee:
+            where += " AND assigned_to = %s"
+            args = [*args, assignee]
         with deps.pool.connection() as conn:
             # 不正調査のメモ(restricted_notes)は一覧では読まない。
             # 並びは影響の大きい順: まず数えた額(取り漏れ+取りすぎ)、次に見積もりの額、同じなら新しい順
             rows = conn.execute(
                 f"""SELECT incident_id, status, merged_into, signature, title, opened_at, first_alarm_at, updated_at,
-                           alarm_count, causes, impact, confirmed_cause FROM incident WHERE {where}
+                           alarm_count, causes, impact, confirmed_cause, assigned_to FROM incident WHERE {where}
                     ORDER BY {_IMPACT_MEASURED} DESC, {_IMPACT_ESTIMATED} DESC, first_alarm_at DESC, incident_id
                     LIMIT %s OFFSET %s""",   # noqa: S608 条件と並びの語は固定
                 (*args, limit, offset)).fetchall()
             total = conn.execute(f"SELECT count(*) AS n FROM incident WHERE {where}", args).fetchone()["n"]  # noqa: S608
         return {"items": [_incident_summary(x) for x in rows], "total": total, "limit": limit, "offset": offset}
+
+    _ASSIGNABLE_ROLES = sorted(PERMISSIONS["incident.confirm"])
+
+    @r.get("/incidents/assignees")
+    def assignees(p: P) -> dict[str, Any]:
+        """担当にできる人(分析の役割を持つ有効な利用者)と、それぞれが持っている、閉じていないインシデントの数。"""
+        enforce(p, "incident.assign")
+        with deps.pool.connection() as conn:
+            rows = conn.execute(
+                """SELECT u.user_id, u.display_name,
+                          (SELECT count(*) FROM incident i WHERE i.assigned_to = u.user_id
+                             AND i.status IN ('open','confirmed','mitigated')) AS open_incidents
+                   FROM app_user u WHERE u.active AND EXISTS (
+                       SELECT 1 FROM user_role r WHERE r.user_id = u.user_id AND r.role = ANY(%s))
+                   ORDER BY u.user_id""", (_ASSIGNABLE_ROLES,)).fetchall()
+        return {"items": rows}
+
+    @r.put("/incidents/{incident_id}/assignee")
+    def assign(request: Request, p: P, incident_id: IncidentId, body: AssignIn) -> JSONResponse:
+        """担当を決める(`user_id: null` で外す)。担当にできるのは、分析の役割を持つ有効な利用者だけ。"""
+        enforce(p, "incident.assign", object_type="incident", object_id=incident_id)
+
+        def run() -> tuple[int, Any]:
+            with deps.pool.connection() as conn:
+                row = conn.execute("SELECT status, assigned_to FROM incident WHERE incident_id=%s FOR UPDATE",
+                                   (incident_id,)).fetchone()
+                if not row:
+                    raise ApiError(404, "not_found", "このインシデントは無い")
+                if row["status"] == "merged":
+                    raise ApiError(409, "incident_merged", "このインシデントは別のインシデントにまとめられている")
+                if row["status"] == "closed":
+                    raise ApiError(409, "illegal_transition", "閉じたインシデントの担当は変えられない")
+                if body.user_id is not None and not conn.execute(
+                        """SELECT 1 FROM app_user u JOIN user_role r USING (user_id)
+                           WHERE u.user_id = %s AND u.active AND r.role = ANY(%s)""",
+                        (body.user_id, _ASSIGNABLE_ROLES)).fetchone():
+                    raise ApiError(422, "not_assignable", "この利用者は担当にできない(分析の役割を持つ有効な利用者だけ)")
+                assigned = body.user_id is not None
+                conn.execute(
+                    """UPDATE incident SET assigned_to=%s, assigned_by=%s, updated_at=now(),
+                              assigned_at = CASE WHEN %s THEN now() END WHERE incident_id=%s""",
+                    (body.user_id, p.user_id if assigned else None, assigned, incident_id))
+                audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_assigned", outcome="allowed",
+                            object_type="incident", object_id=incident_id,
+                            detail={"from": row["assigned_to"], "to": body.user_id})
+                return 200, T.incident_view(conn, p, incident_id)
+
+        return idempotent(deps, request, p, body.model_dump(), run)
 
     @r.get("/incidents/{incident_id}")
     def incident(p: P, incident_id: IncidentId) -> dict[str, Any]:
