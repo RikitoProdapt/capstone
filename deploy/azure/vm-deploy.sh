@@ -71,7 +71,11 @@ mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/re
 # data/runtime/sftp/authorized_keys があれば、受け口の sftp を起こす。
 UP=(--profile public up -d)   # 外からの入り口(caddy)も起こす
 if [ -e data/runtime/sftp/authorized_keys ]; then UP=(--profile public --profile sender up -d); fi
-if ! { $C --profile jobs build "$@" && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
+# PostgreSQL の形は、ボリュームを最初に作ったときにしか当たらない(initdb)。足した列や表を既存の DB にも当てるため、
+# 部品を起こす前に毎回流す。schema.sql は IF NOT EXISTS で書いてあり、何度流してもデータを消さない(racopilot.db)。
+# (2026-12-15 に、新しい API が無い列 assigned_to を読み、一覧が 500 になった)
+SCHEMA=(exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/10-schema.sql')
+if ! { $C --profile jobs build "$@" && $C up -d --wait postgres && $C "${SCHEMA[@]}" && $C "${UP[@]}" "$@"; } > ~/deploy.log 2>&1; then
   tail -40 ~/deploy.log >&2
   exit 1
 fi
