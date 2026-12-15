@@ -55,6 +55,8 @@ cd capstone-v2
 bash deploy/secrets.sh     # 足りない鍵だけを作る(ある鍵は作り直さない)。要る鍵が増えた時のため、毎回流す
 export KEY_VAULT_URL=https://example-kv.vault.azure.net   # 外部のサービスの鍵のストア(README.md)
 export PUBLIC_HOST=app.example.com     # 画面を HTTPS で出す名前(公開 IP の DNS ラベル。README.md)
+# API を呼んでよい別のオリジン: 画面の確認用の置き場(fe-preview.sh)。VM の画面は同じオリジンなので要らない
+export CONSOLE_ORIGINS=http://localhost:8080,https://examplefrontend.z00.web.core.windows.net
 C="docker compose -f deploy/compose.yaml"
 # Kafka の VNET の口と SFTP は、この VM のプライベート IP にだけ開く(deploy/compose.yaml)
 echo "VNET_IP=$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)" > deploy/.env
