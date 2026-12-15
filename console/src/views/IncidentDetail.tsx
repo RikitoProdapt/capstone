@@ -695,7 +695,7 @@ function Breakdown({ inc, im, view }: { inc: IncidentDetail; im: IncidentDetail[
           <h3>
             Most affected subscribers <span className="dim num">top {top.length} of {formatCount(view?.affected_total)}</span>
           </h3>
-          <table className="rows narrow">
+          <table className="rows">
             <thead>
               <tr>
                 <th scope="col">Subscriber</th>
@@ -804,6 +804,8 @@ function Actions({
                 )}
                 <span className="dim small num">
                   <span className="mono">{a.requested_by}</span> · {formatTime(a.created_at)}
+                  {/* 承認の画面と同じ札: あと誰の承認が要るか */}
+                  {full && full.status === 'proposed' && full.missing_approvals.length > 0 && <span className="tag active">Needs {full.missing_approvals.map(roleLabel).join(', ')}</span>}
                 </span>
               </li>
             );

@@ -2349,3 +2349,24 @@ td.nowrap {
 .sub-head {
   align-items: flex-start;
 }
+
+/* 引用は押せる部品: 縁と主役の色の文字で、特徴の札(塗りの灰)と分ける */
+.chip-btn {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--md-outline);
+  color: var(--accent);
+}
+.chip-btn .chip-k {
+  color: var(--accent);
+}
+.chip-btn:hover,
+.chip-btn.on {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.rank-inc {
+  margin-left: 8px;
+}
+.chip-btn.on,
+.chip-btn.on .chip-k {
+  color: var(--text);
+}

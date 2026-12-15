@@ -118,7 +118,9 @@ function AuditTable({ rows, onPick }: { rows: AuditEvent[]; onPick?: (traceId: s
                   {a.trace_id.slice(0, 10)}…
                 </button>
               ) : a.trace_id ? (
-                <span title={a.trace_id}>{a.trace_id.slice(0, 10)}…</span>
+                <span className="mono small" title={a.trace_id}>
+                  {a.trace_id.slice(0, 10)}…
+                </span>
               ) : (
                 '—'
               )}

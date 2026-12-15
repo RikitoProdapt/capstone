@@ -350,9 +350,18 @@ function Proposal({
           )}
           {/* 額は、開いたときと同じ規則で選び、何の額かを名前で添える */}
           {a.total_amount > 0 ? (
-            <span className="num">
-              <span className="dim small">{a.kind === 'credit' ? 'Total credit' : 'Amount'}</span> {formatAmount(a.total_amount)}
-            </span>
+            <>
+              <span className="num">
+                <span className="dim small">{a.kind === 'credit' ? 'Total credit' : 'Amount'}</span> {formatAmount(a.total_amount)}
+                {a.kind === 'credit' && <span className="dim small"> · {formatCount(a.subscriber_count)} subs</span>}
+              </span>
+              {/* どの種類でも、元のインシデントの影響額を同じ色で並べる(定額と1人あたりの取りすぎを比べる材料) */}
+              {impact && impact.amount_over > 0 && (
+                <span className="num">
+                  <span className="dim small">Incident overcharge</span> <span className="over">{formatAmount(impact.amount_over)}</span>
+                </span>
+              )}
+            </>
           ) : (
             scale && (
               <span className="num">

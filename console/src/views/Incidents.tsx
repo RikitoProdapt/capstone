@@ -146,7 +146,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         {top && (
           <span className="cause-line">
             Cause {causeLabel(i.confirmed_cause ?? top.cause)}
-            {!i.confirmed_cause && ' · likely'} · {formatCount(i.impact.subscribers)} subscribers
+            {i.confirmed_cause ? ' · confirmed' : ' · likely'} · {formatCount(i.impact.subscribers)} subscribers
             {i.impact.estimated && <Est />}
           </span>
         )}
@@ -154,11 +154,15 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           {fresh && <span className="tag attn">New</span>}
           {/* 狭い幅では、原因の列を外し、件名の下に出す */}
 
-          {i.status !== 'open' && i.status !== 'merged' && <span className={statusTag(i.status)}>{statusLabel(i.status)}</span>}
+          {/* 原因の確定は原因の列に。ここは確定より先の状態だけ */}
+          {i.status !== 'open' && i.status !== 'confirmed' && i.status !== 'merged' && <span className={statusTag(i.status)}>{statusLabel(i.status)}</span>}
           {i.status === 'merged' && i.merged_into && (
-            <a className="tag link" href={href('incidents', i.merged_into)}>
-              Merged → {i.merged_into}
-            </a>
+            <span className="small">
+              <span className="tag">Merged</span> →{' '}
+              <a className="mono" href={href('incidents', i.merged_into)}>
+                {i.merged_into}
+              </a>
+            </span>
           )}
           <SigChips pairs={i.signature} />
           {/* 狭い幅では担当の列を外し、ここに出す */}
@@ -170,7 +174,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           <>
             <CauseMark cause={i.confirmed_cause ?? top.cause} />
             {/* 詳細と同じ書き分け: 確定前は likely を添える */}
-            {!i.confirmed_cause && <span className="dim small"> · likely</span>}
+            {!i.confirmed_cause ? <span className="dim small"> · likely</span> : <span className="tag ok">Confirmed</span>}
 
           </>
         ) : (
