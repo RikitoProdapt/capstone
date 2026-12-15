@@ -499,25 +499,106 @@ public final class IntakeProcessor {
         }
     }
 
+    /** 出力の欄の種類。確かめ方は種類で決める(checked)。 */
+    private enum Kind {
+        /** こちらが作った値(定数、参照表の値、こちらで書いた時刻・日付)。入力の文字は入らない。 */
+        OURS,
+        /** 読むときに、通してよい ID の形(Masker.isOpaqueId)を確かめた値。同じ確かめをもう一度はしない。 */
+        OPAQUE_ID,
+        /** マスクが作ったトークン。その形であること。 */
+        TOKEN,
+        /** 読むときに決まった形(Fields)を確かめたコード。数字・点・@ を含むときだけ、識別子に見えないこと。 */
+        CODE,
+        /** 自由文(ログの本文と属性)。自由文の規則にかけても変わらないこと。 */
+        FREE
+    }
+
+    /** 出力の欄の名前 → 種類。ここに無い欄は FREE として確かめる(新しい欄を足しても、確かめが緩まない)。 */
+    private static final Map<String, Kind> KINDS = Map.ofEntries(
+            Map.entry("unit", Kind.OURS), Map.entry("format", Kind.OURS), Map.entry("stream", Kind.OURS),
+            Map.entry("kind", Kind.OURS), Map.entry("circle", Kind.OURS), Map.entry("cell_cluster", Kind.OURS),
+            Map.entry("start_time", Kind.OURS), Map.entry("ts", Kind.OURS), Map.entry("arrived_at", Kind.OURS),
+            Map.entry("created_at", Kind.OURS), Map.entry("usage_date", Kind.OURS),
+            Map.entry("record_id", Kind.OPAQUE_ID), Map.entry("recharge_id", Kind.OPAQUE_ID),
+            Map.entry("source_file", Kind.OPAQUE_ID),
+            Map.entry("sub_token", Kind.TOKEN), Map.entry("imsi_token", Kind.TOKEN), Map.entry("imei_token", Kind.TOKEN),
+            Map.entry("cell_token", Kind.TOKEN), Map.entry("ne_token", Kind.TOKEN), Map.entry("net_token", Kind.TOKEN),
+            Map.entry("service", Kind.CODE), Map.entry("rating_group", Kind.CODE), Map.entry("tariff_id", Kind.CODE),
+            Map.entry("partner_id", Kind.CODE), Map.entry("channel", Kind.CODE), Map.entry("gt_incident_id", Kind.CODE),
+            Map.entry("level", Kind.CODE), Map.entry("component", Kind.CODE), Map.entry("event", Kind.CODE));
+
     /**
-     * 出力する記録すべてに共通の確認。JSON の中の文字列(欄の名前も)を1つずつ見る。
+     * 出力する記録すべてに共通の確認。欄の種類(KINDS)ごとに確かめる。
      * <ul>
-     * <li>ID とファイル名の欄(record_id、recharge_id、source_file、attrs.file、attrs.record)は、
-     *     形が合い、識別子(数字だけの値、IP、ホスト名、セル ID)に見えないこと。
-     * <li>それ以外の文字列は、自由文の規則にかけても変わらないこと(平文らしいものが残っていない)。
+     * <li>こちらが作った値と、読むときに ID の形を確かめた値は、そのまま。
+     * <li>トークンの欄は、マスクが作る形であること。
+     * <li>コードの欄は、数字・点・@ を含むなら識別子(数字だけの値、IP、ホスト名、セル ID、メール)に見えないこと。
+     * <li>自由文の欄(ログの本文、属性の名前と値)と、KINDS に無い欄は、自由文の規則にかけても変わらないこと。
+     *     属性の file と record は、形が合い識別子に見えないこと。
      * <li>数値は整数部が10桁未満であること(欄がずれて電話番号が数値の欄に入った場合の備え)。
      * </ul>
-     * 1つでも合わなければ、その行を LEAK_GUARD で退ける。
+     * 1つでも合わなければ、その行を LEAK_GUARD で退ける。その行の平文の識別子がそのまま残っていないかは、
+     * これとは別に guard で見る。
      */
     private OutRecord checked(String topic, String key, ObjectNode n) throws RejectException {
-        if (key != null && (masker.looksLikeIdentifier(key) || !masker.isOpaqueId(key) && !masker.isClean(key))) {
+        if (key != null && !(Masker.isToken(key) || masker.isOpaqueId(key))) {
             throw new RejectException("LEAK_GUARD");
         }
-        checkNode(null, n);
+        java.util.Iterator<Map.Entry<String, JsonNode>> it = n.fields();
+        while (it.hasNext()) {
+            Map.Entry<String, JsonNode> e = it.next();
+            JsonNode v = e.getValue();
+            if (v == null || v.isNull() || v.isBoolean()) {
+                continue;
+            }
+            if (v.isNumber()) {
+                checkNumber(v);
+                continue;
+            }
+            Kind kind = v.isTextual() ? KINDS.getOrDefault(e.getKey(), Kind.FREE) : Kind.FREE;
+            String text = v.isTextual() ? v.asText() : null;
+            boolean ok;
+            switch (kind) {
+                case OURS:
+                case OPAQUE_ID:
+                    ok = true;
+                    break;
+                case TOKEN:
+                    ok = Masker.isToken(text) || Masker.REMOVED.equals(text);
+                    break;
+                case CODE:
+                    ok = !mayBeIdentifier(text) || !masker.looksLikeIdentifier(text);
+                    break;
+                default:
+                    checkFree(e.getKey(), v);
+                    ok = true;
+            }
+            if (!ok) {
+                throw new RejectException("LEAK_GUARD");
+            }
+        }
         return new OutRecord(topic, key, Json.write(n));
     }
 
-    private void checkNode(String field, JsonNode node) throws RejectException {
+    /** 数字・点・@ のどれも含まない値は、電話番号・IMSI・IP・ホスト名・セル ID・メールのどれにもなりえない。 */
+    private static boolean mayBeIdentifier(String v) {
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if ((c >= '0' && c <= '9') || c == '.' || c == '@') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void checkNumber(JsonNode node) throws RejectException {
+        if (node.decimalValue().abs().precision() - node.decimalValue().scale() >= 10) {
+            throw new RejectException("LEAK_GUARD");
+        }
+    }
+
+    /** 自由文の欄。欄の名前(属性の名前)も値も、自由文の規則にかけても変わらないこと。 */
+    private void checkFree(String field, JsonNode node) throws RejectException {
         if (node == null || node.isNull() || node.isBoolean()) {
             return;
         }
@@ -528,16 +609,14 @@ public final class IntakeProcessor {
                 if (!masker.isClean(e.getKey())) {
                     throw new RejectException("LEAK_GUARD");
                 }
-                checkNode(e.getKey(), e.getValue());
+                checkFree(e.getKey(), e.getValue());
             }
         } else if (node.isArray()) {
             for (JsonNode child : node) {
-                checkNode(field, child);
+                checkFree(field, child);
             }
         } else if (node.isNumber()) {
-            if (node.decimalValue().abs().precision() - node.decimalValue().scale() >= 10) {
-                throw new RejectException("LEAK_GUARD");
-            }
+            checkNumber(node);
         } else {
             String v = node.asText();
             boolean ok = OPAQUE_FIELDS.contains(field)

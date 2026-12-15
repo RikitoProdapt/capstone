@@ -103,6 +103,22 @@ class IntakeProcessorTest {
         assertEquals(TestData.CSV_FILE, u.get("source_file").asText());
     }
 
+    /** コードの欄(相手先など)は、読むときの形(英数字と _ . -)に合っても、識別子に見えれば出さない。 */
+    @Test
+    void identifierInACodeFieldIsHeldBack() {
+        for (String partner : new String[] {"10.20.30.40", "gw-07.opnet.example", "123456789", "MH-MUM-04512"}) {
+            String line = String.join(",", "R-0002", "9820012345", "404200123456789", "352099001761481", "roaming",
+                    "2026-12-11T10:00:00Z", "60", "MH-MUM-04512", "T100", "1.00", "roam-voice", partner, "");
+            List<OutRecord> r = csv(6, line);
+            assertEquals(Topics.RA_REJECT, r.get(0).topic, partner);
+            assertEquals("LEAK_GUARD", Json.parseOrNull(r.get(0).value).get("reason").asText(), partner);
+            assertFalse(r.get(0).value.contains(partner), partner);
+        }
+        String ok = String.join(",", "R-0003", "9820012345", "404200123456789", "352099001761481", "roaming",
+                "2026-12-11T10:00:00Z", "60", "MH-MUM-04512", "T100", "1.00", "roam-voice", "AREX1", "");
+        assertEquals(Topics.RA_USAGE, csv(7, ok).get(0).topic);
+    }
+
     @Test
     void fixedWidthFile() {
         String host = "med-gw-02.blr.opnet.example";

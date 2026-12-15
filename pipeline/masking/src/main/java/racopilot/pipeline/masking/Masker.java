@@ -112,6 +112,14 @@ public final class Masker {
         return digits.substring(0, 2) + "XX-" + c + "-SUB_" + h("msisdn", digits);
     }
 
+    private static final Pattern TOKEN_VALUE = Pattern.compile(
+            "(?:\\d{2}XX-[A-Za-z0-9_-]{1,32}-SUB|IMSI|IMEI|ACC|CELL|NE)_[A-Z2-7]{12}|NET_[A-Z2-7]{8}\\.[A-Z2-7]{4}");
+
+    /** このクラスが作るトークンの形そのものか(msisdn、imsi、imei、account、cell、host、ipv4 の出力)。 */
+    public static boolean isToken(String v) {
+        return v != null && TOKEN_VALUE.matcher(v).matches();
+    }
+
     public String imsi(String raw) {
         return "IMSI_" + h("imsi", digitsOf(raw));
     }
