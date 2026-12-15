@@ -199,7 +199,7 @@ class SubscriberChecksTest {
         in(ev(voice("O1", "2026-12-11T10:00:00Z", "125", "1.50")));
         in(ev(voice("C1", "2026-12-11T10:00:00Z", "125", "1.50")));
         assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(fresh()));
-        // 元の再送も、複製の再送も、指紋の項目の ID で見分けて捨てる(もう一度重複課金にしない)
+        // 元の再送も、複製の再送も、fingerprint の項目の ID で見分けて捨てる(もう一度重複課金にしない)
         in(ev(voice("O1", "2026-12-11T10:00:00Z", "125", "1.50")));
         in(ev(voice("C1", "2026-12-11T10:00:00Z", "125", "1.50")));
         assertEquals(List.of(), fresh(), "再送はアラームにしない");
@@ -233,7 +233,7 @@ class SubscriberChecksTest {
         assertEquals(List.of(), fresh(), "再送はアラームにしない");
         in(ev(voice("W2", "2026-12-11T10:00:00Z", "125", "1.50")), 5 * hour);
         assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(fresh()));
-        // 窓を過ぎると、再送の確かめも指紋も捨てる(ADR 0011。遅れた複製は流れの中では拾わない)
+        // 窓を過ぎると、再送の確かめもfingerprintも捨てる(ADR 0011。遅れた複製は流れの中では拾わない)
         progress(12 * hour);
         in(ev(voice("W9", "2026-12-11T09:00:00Z", "60", "0.50")), 12 * hour); // 掃除を起こすための別の記録
         progress(19 * hour);
@@ -250,7 +250,7 @@ class SubscriberChecksTest {
         // 進み具合は止めたまま(窓で捨てる作業は動かない)。実時間だけが窓の2倍(12時間)を過ぎる
         h.setStateTtlProcessingTime(13 * hour);
         in(ev(voice("Q2", "2026-12-11T10:00:00Z", "125", "1.50")), 0);
-        assertEquals(List.of(), fresh(), "指紋は実時間の TTL で捨てられていて、重複課金にしない");
+        assertEquals(List.of(), fresh(), "fingerprintは実時間の TTL で捨てられていて、重複課金にしない");
     }
 
     // --- チャージ ---
