@@ -444,9 +444,9 @@ def build_router(deps: Deps) -> APIRouter:
         return idempotent(deps, request, p, body.model_dump(), run)
 
     @r.get("/copilot/sessions/{session_id}")
-    def copilot_history(p: P, session_id: Uuid) -> dict[str, Any]:
+    def copilot_history(p: P, session_id: Uuid, context: bool = False) -> dict[str, Any]:
         _session(p, session_id)
-        return deps.engine.history(p, session_id)
+        return deps.engine.history(p, session_id, context=context)
 
     @r.post("/copilot/sessions/{session_id}/messages")
     def copilot_message(request: Request, p: P, session_id: Uuid, body: CopilotMessageIn) -> JSONResponse:

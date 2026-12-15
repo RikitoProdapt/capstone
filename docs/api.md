@@ -317,6 +317,14 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ```
 会話は作った本人だけが開ける。
 
+`?context=true` を付けると、答えごとに `context` が加わる。その回に LLM へ渡したツールの結果(呼び出しと、渡したとおりの
+中身)で、何を見てその答えを書いたかを後から確かめるためのもの(評価の「根拠への忠実さ」もこれと比べる)。中身は
+本人の権限でツールが返し、マスクと外に出す文の検査を通ったものだけ。止めた回(`blocked`)は残さないので `[]`。
+```json
+{"message_id": 12, "role": "assistant", "text": "…", "context": [
+   {"tool": "get_incident_status", "input": {"incident_id": "INC-0001"}, "output": {"incident_id": "INC-0001", "…": "…"}}]}
+```
+
 ## 6. 是正
 
 状態は次のものだけ。ほかの移り方は `409 illegal_transition`。

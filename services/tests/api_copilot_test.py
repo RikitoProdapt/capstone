@@ -697,3 +697,28 @@ def test_llm_reasoning_blocks_are_not_scanned_but_everything_else_is():
     msgs = [{"role": "assistant", "content": [{"type": "reasoning", "input": {"encrypted_content": "9820012345"}},
                                               {"type": "text", "text": "x"}]}]
     assert _scannable(msgs) == [{"role": "assistant", "content": [{"type": "text", "text": "x"}]}]
+
+
+def test_api_copilot_keeps_what_the_model_saw_for_each_answer_except_blocked_ones(make_env):
+    """答えごとに、その回に LLM へ渡したツールの結果を会話の記録に残し、本人が ?context=true で読める
+    (何を見てその答えを書いたかを後から確かめる。評価の忠実さもこれと比べる)。止めた回は残さない。"""
+    e = make_env(FakeLLM([
+        reply(tool_block("get_tariff_changes", {"days": 7})),
+        reply(text_block(f"PP199 changed to version 3 [cite:incident:{INCIDENT}].")),
+        reply(text_block(f"Her number is:\n{MSISDN_7A}\n[cite:incident:{INCIDENT}]")),
+    ]))
+    sid = _session(e, "analyst1", "incident", INCIDENT)
+    assert not _ask(e, "analyst1", sid, "What changed?")["blocked"]
+    assert _ask(e, "analyst1", sid, "Who is affected?")["blocked"]
+
+    plain = e.get("analyst1", f"/copilot/sessions/{sid}").json()["messages"]
+    assert all("context" not in m for m in plain) and [m["role"] for m in plain] == ["user", "assistant"] * 2
+    answers = [m for m in e.get("analyst1", f"/copilot/sessions/{sid}", context="true").json()["messages"]
+               if m["role"] == "assistant"]
+    seen = answers[0]["context"]
+    assert [c["tool"] for c in seen] == ["get_incident_status", "get_tariff_changes"]   # 最初に動かすものも入る
+    assert seen[0]["output"]["incident_id"] == INCIDENT and seen[1]["input"] == {"days": 7}
+    assert any(ch["tariff_id"] == "PP199" for ch in seen[1]["output"]["changes"])
+    assert answers[1]["context"] == []                                                      # 止めた回
+    assert MSISDN_7A not in json.dumps(e.sql("SELECT content FROM copilot_message"), default=str)
+    assert e.get("care07u", f"/copilot/sessions/{sid}", context="true").status_code == 403

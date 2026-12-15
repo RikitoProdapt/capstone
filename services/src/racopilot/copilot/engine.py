@@ -124,6 +124,9 @@ class TurnResult:
     proposals: list[dict[str, Any]] = field(default_factory=list)
     proposal_drafts: list[dict[str, Any]] = field(default_factory=list)
     message_id: int | None = None
+    # この回に LLM へ渡したツールの結果(呼び出しと、渡したとおりの中身)。応答には入れず、会話の記録に残す
+    # (何を見てその答えを書いたかを、後から確かめるため。評価の「根拠への忠実さ」もこれと比べる)
+    context: list[dict[str, Any]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {"session_id": self.session_id, "message_id": self.message_id, "answer": self.answer,
@@ -171,16 +174,26 @@ class CopilotEngine:
         self.authorize_scope(principal, row["scope_type"], row["scope_id"])
         return row
 
-    def history(self, principal: Principal, session_id: str) -> dict[str, Any]:
+    def history(self, principal: Principal, session_id: str, context: bool = False) -> dict[str, Any]:
+        """`context`: 答えごとに、その回に LLM へ渡したツールの結果(`context`)を付ける。"""
         sess = self.load_session(principal, session_id)
         with self._pool.connection() as conn:
             rows = conn.execute(
                 "SELECT message_id, role, content, created_at FROM copilot_message"
-                " WHERE session_id=%s AND role IN ('user','assistant') ORDER BY message_id", (session_id,)).fetchall()
+                " WHERE session_id=%s ORDER BY message_id", (session_id,)).fetchall()
+        messages, pending = [], []
+        for r in rows:
+            if r["role"] == "tool":            # 同じ回の答えの直前に書く
+                pending = (r["content"] or {}).get("context") or []
+                continue
+            m = {"message_id": r["message_id"], "role": r["role"], "created_at": r["created_at"], **r["content"]}
+            if r["role"] == "assistant":
+                if context:
+                    m["context"] = pending
+                pending = []
+            messages.append(m)
         return {"session_id": session_id, "scope_type": sess["scope_type"], "scope_id": sess["scope_id"],
-                "created_at": sess["created_at"],
-                "messages": [{"message_id": r["message_id"], "role": r["role"], "created_at": r["created_at"],
-                              **r["content"]} for r in rows]}
+                "created_at": sess["created_at"], "messages": messages}
 
     # --- 1回の発言 ---
 
@@ -373,8 +386,9 @@ class CopilotEngine:
                 payload = {"error": "tool_failed", "message": type(exc).__name__}
             span["status"] = status
         result.tool_calls.append({"name": name, "status": status, **({"opening": True} if opening else {})})
-        return {"type": "tool_result", "tool_use_id": getattr(block, "id", ""),
-                "content": json.dumps(payload, ensure_ascii=False, default=_json_default),
+        content = json.dumps(payload, ensure_ascii=False, default=_json_default)
+        result.context.append({"tool": name, "input": tool_input, "output": json.loads(content)})
+        return {"type": "tool_result", "tool_use_id": getattr(block, "id", ""), "content": content,
                 **({"is_error": True} if status != "ok" else {})}
 
     @staticmethod
@@ -422,9 +436,11 @@ class CopilotEngine:
 
     def _finish(self, ctx: T.ToolContext, result: TurnResult) -> TurnResult:
         result.proposals, result.proposal_drafts = ctx.proposals, ctx.drafts
-        if ctx.new_evidence or ctx.tainted:
+        # 止めた回(識別子らしいものがあった)は、渡そうとした中身を残さない
+        context = [] if result.blocked else result.context
+        if ctx.new_evidence or ctx.tainted or context:
             self._save(result.session_id, "tool", {"evidence": ctx.new_evidence, "tainted": ctx.tainted,
-                                                   "tools": result.tool_calls})
+                                                   "tools": result.tool_calls, "context": context})
         result.message_id = self._save(result.session_id, "assistant", {
             "text": result.answer, "citations": result.citations, "degraded": result.degraded,
             "degraded_reason": result.degraded_reason, "abstained": result.abstained, "blocked": result.blocked,
