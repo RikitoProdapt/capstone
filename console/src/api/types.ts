@@ -86,6 +86,8 @@ export interface Incident {
   confirmed_by: string | null;
   /** status=merged のとき、統合先のインシデント。 */
   merged_into: string | null;
+  /** 閉じたときだけ。resolution はサーバーが決める(是正済みから閉じたら remediated、それ以外は no_action)。 */
+  closure: { closed_at: string; closed_by: string; resolution: string; note: string } | null;
 }
 
 export interface Alarm {

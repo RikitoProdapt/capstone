@@ -109,6 +109,12 @@ export function normalizeIncident(v: unknown): Incident {
     confirmed_cause: strOrNull(o.confirmed_cause),
     confirmed_by: strOrNull(o.confirmed_by),
     merged_into: strOrNull(o.merged_into),
+    closure: o.closure
+      ? (() => {
+          const c = obj(o.closure);
+          return { closed_at: str(c.closed_at), closed_by: str(c.closed_by), resolution: str(c.resolution), note: str(c.note) };
+        })()
+      : null,
   };
 }
 
@@ -654,6 +660,10 @@ export function makeApi(c: ApiClient) {
           };
         }),
       };
+    },
+    /** 人がインシデントを閉じる(incident.close)。note は 10〜1000 字。 */
+    async closeIncident(id: string, note: string): Promise<void> {
+      await c.request(`/incidents/${enc(id)}/close`, { method: 'POST', body: { note } });
     },
     /** 1件と、対象の加入者(items 件まで)。 */
     async adjustment(id: string, items: number, signal?: AbortSignal): Promise<Adjustment> {

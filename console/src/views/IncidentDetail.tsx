@@ -31,7 +31,11 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   const { me } = useSession();
   const canAct = hasRole(me, 'ra_analyst', 'fraud_investigator');
   const [proposing, setProposing] = useState(false);
+  const [closing, setClosing] = useState(false);
   const actionsRef = useRef<HTMLElement>(null);
+  const done = inc.status === 'closed' || inc.status === 'merged';
+  // 是正が済んだら、次の一手は「閉じる」。それまでは「是正を提案」。
+  const closeFirst = inc.status === 'mitigated';
   // 見出しの数字はインシデントに保存された値。専用の API からは加入者の上位も取る。
   const impact = useAsync((s) => api.impact(inc.incident_id, s), [inc.incident_id, inc.updated_at]);
   const stored = impact.data?.stored;
@@ -66,15 +70,23 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
             </>
           }
           right={
-            canAct && (
-              <button type="button" className="btn primary" onClick={openPropose}>
-                Propose adjustment
-              </button>
+            canAct &&
+            !done && (
+              <div className="head-actions">
+                <button type="button" className={`btn${closeFirst ? ' primary' : ' quiet'}`} onClick={() => setClosing(true)}>
+                  Close incident
+                </button>
+                <button type="button" className={`btn${closeFirst ? '' : ' primary'}`} onClick={openPropose}>
+                  Propose adjustment
+                </button>
+              </div>
             )
           }
         />
+        {inc.closure && <Closure inc={inc} />}
+        {closing && !done && <CloseForm inc={inc} onDone={reload} onCancel={() => setClosing(false)} />}
         <Summary inc={inc} im={im} />
-        <Causes inc={inc} onChanged={reload} canConfirm={canAct} />
+        <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} />
         <Breakdown inc={inc} im={im} view={impact.data} />
         <Actions inc={inc} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
         {inc.restricted_notes !== undefined && (
@@ -98,6 +110,62 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         />
       </aside>
     </div>
+  );
+}
+
+/** 閉じた記録。 */
+function Closure({ inc }: { inc: IncidentDetail }) {
+  const c = inc.closure!;
+  return (
+    <section className="block" aria-label="Closure">
+      <p>
+        <span className="tag ok">{c.resolution === 'remediated' ? 'Closed · remediated' : 'Closed · no action'}</span>{' '}
+        <span className="mono">{c.closed_by}</span> <span className="dim num">· {formatTime(c.closed_at)}</span>
+      </p>
+      <p>{c.note}</p>
+    </section>
+  );
+}
+
+/** D4: この件は終わったか。理由(10 字以上)を残して閉じる。 */
+function CloseForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: () => void; onCancel: () => void }) {
+  const api = useApi();
+  const [note, setNote] = useState('');
+  const close = useAction(async () => {
+    await api.closeIncident(inc.incident_id, note.trim());
+    onDone();
+  });
+  const open = inc.adjustments.filter((a) => a.status === 'proposed' || a.status === 'approved' || a.status === 'executed');
+  return (
+    <section className="block next" aria-labelledby="h-close">
+      <h2 id="h-close">Close incident</h2>
+      {open.length > 0 && (
+        <p className="small">
+          <span className="tag warn">{open.length} open adjustment{open.length > 1 ? 's' : ''}</span>
+        </p>
+      )}
+      <form
+        className="form wide"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void close.run();
+        }}
+      >
+        <label>
+          Note
+          <textarea required rows={2} minLength={10} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Credits reconciled, no new alarms for 24 hours" />
+        </label>
+        <InlineError error={close.error} />
+        <div className="actions">
+          <button type="submit" className="btn" disabled={close.busy || note.trim().length < 10}>
+            Close incident
+          </button>
+          <button type="button" className="btn quiet" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }
 

@@ -776,6 +776,18 @@ export const fixtureTransport: Transport = async (url, init) => {
     adjustments.unshift(a);
     return json(201, adjView(a));
   }
+  if ((m = /^\/incidents\/([^/]+)\/close$/.exec(path)) && method === 'POST') {
+    if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
+    const inc = incidents.find((i) => i.incident_id === m![1]);
+    if (!inc) return notFound();
+    if (String(body.note ?? '').trim().length < 10) return fail(422, 'validation_error', 'invalid input', [{ path: 'body.note', reason: 'string_too_short' }]);
+    if (adjustments.some((x) => x.incident_id === inc.incident_id && ['proposed', 'approved', 'executed'].includes(String(x.status))))
+      return fail(409, 'adjustment_in_progress', 'adjustment in progress');
+    const from = inc.status;
+    inc.status = 'closed';
+    inc.closure = { closed_at: new Date().toISOString(), closed_by: me.user_id, resolution: from === 'mitigated' ? 'remediated' : 'no_action', note: String(body.note) };
+    return json(200, inc);
+  }
   // 全件をたどる一覧(合成)。並びはトークンの順で、after の次から limit 件
   const pageOf = <T extends { sub_token: string }>(all: T[]) => {
     const after = u.searchParams.get('after');

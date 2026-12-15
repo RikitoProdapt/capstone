@@ -1497,13 +1497,16 @@ details.fold[open] > summary {
 }
 .figures.summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: max-content repeat(3, minmax(0, 1fr));
   gap: 12px 32px;
   margin-bottom: 0;
 }
 .figures.summary .cause {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
+}
+.figures.summary dd {
+  white-space: nowrap;
 }
 .figures.summary .cause-dot {
   width: 12px;
@@ -1519,7 +1522,7 @@ details.fold[open] > summary {
 }
 @media (max-width: 1240px) {
   .figures.summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: max-content minmax(0, 1fr);
   }
 }
 

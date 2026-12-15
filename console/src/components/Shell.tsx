@@ -30,7 +30,8 @@ export function Shell({ views, current, children }: { views: ViewKey[]; current:
     return () => window.removeEventListener('ra-seen', on);
   }, []);
   const fresh = useMemo(
-    () => unseen((list.data ?? []).filter((i) => i.status === 'open' || i.status === 'confirmed').map((i) => i.incident_id)).length,
+    // 読めるまでは数えない(空の一覧で「全部見た」と覚えてしまわないように)
+    () => (list.data ? unseen(list.data.filter((i) => i.status === 'open' || i.status === 'confirmed').map((i) => i.incident_id)).length : 0),
     // tick: 一覧で見たら数え直す
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [list.data, tick],

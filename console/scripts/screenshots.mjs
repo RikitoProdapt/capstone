@@ -157,6 +157,19 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.close();
 }
 
+// 8c. 分析担当: 是正の無いインシデントを閉じる(誤検知として)
+{
+  const s = await session('analyst01');
+  await s.go('#/incidents/INC-FX-0002');
+  await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
+  await s.page.getByRole('button', { name: 'Close incident' }).first().click();
+  await s.page.getByLabel('Note').fill('Element NE_FIXTUREMEDA replayed the missing files; counts now match.');
+  await s.page.getByRole('button', { name: 'Close incident' }).last().click();
+  await s.page.getByText('Closed · no action').waitFor();
+  await s.shot('35-incident-closed');
+  await s.close();
+}
+
 // 8b. 運用の承認者: 失敗した実行のやり直し、取り消しの承認、対象の一覧
 {
   const s = await session('ops01');
