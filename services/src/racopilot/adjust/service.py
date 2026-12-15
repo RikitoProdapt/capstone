@@ -145,7 +145,7 @@ def _live_credits(conn, incident_id: str | None, tokens: list[str]) -> dict[str,
 _LIVE_ITEM = """a.kind = 'credit' AND a.status <> ALL(%(dead)s) AND i.state NOT IN ('failed','reversed')"""
 
 
-def _covering_bulks(conn, sub_token: str) -> list[str]:
+def covering_bulks(conn, sub_token: str) -> list[str]:
     """その加入者を含む、生きている一括の補償の ID。"""
     rows = conn.execute(
         f"""SELECT DISTINCT a.adjustment_id::text AS id FROM adjustment_item i JOIN adjustment a USING (adjustment_id)
@@ -155,7 +155,7 @@ def _covering_bulks(conn, sub_token: str) -> list[str]:
 
 
 def _require_not_covered(conn, sub_token: str, separate: bool) -> list[str]:
-    covering = _covering_bulks(conn, sub_token)
+    covering = covering_bulks(conn, sub_token)
     if covering and not separate:
         raise WorkflowError("covered_by_bulk_credit",
                             "この加入者は、生きている一括の補償に入っている: " + ", ".join(covering[:5])

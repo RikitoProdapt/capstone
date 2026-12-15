@@ -321,6 +321,15 @@ def get_usage_summary(ctx: ToolContext, a: SubscriberPeriodIn) -> dict[str, Any]
             evidence_records.append(view)
     facts["findings"] = findings
     facts["evidence_records"] = evidence_records
+    # この加入者への、生きている補償(単発も一括も)。同じ取りすぎに、もう一度補償を勧めないため
+    with ctx.pool.connection() as conn:
+        live = [c for c in adjust.credits_of(conn, a.sub_token) if c["live"]]
+    facts["existing_credits"] = [
+        {"cite": ctx.cite(f"adjustment:{c['adjustment_id']}", "adjustment",
+                          f"{'Bulk' if c['scope'] == 'bulk' else 'Single'} credit ({c['status']})",
+                          sub_token=a.sub_token),
+         "scope": c["scope"], "incident_id": c["incident_id"], "status": c["status"], "amount": c["amount"],
+         "netted": c["netted"], "separate": c["separate"]} for c in live[:10]]
     return facts
 
 
@@ -523,6 +532,16 @@ def propose_adjustment(ctx: ToolContext, a: ProposeIn) -> dict[str, Any]:
         raise ToolInputError("evidence_cites must only contain cite IDs from tool results")
     if a.sub_token:
         _check_session_subscriber(ctx, a.sub_token)
+    if a.kind == "credit" and a.scope == "single" and a.sub_token:
+        # サーバーの提案と同じ判定。生きている一括の補償に入っていれば、提案も下書きも作らない
+        # (別件だと決められるのは人だけ。モデルには separate を渡させない)
+        with ctx.pool.connection() as conn:
+            covering = adjust.covering_bulks(conn, a.sub_token)
+        if covering:
+            raise ToolInputError(
+                "covered_by_bulk_credit: this subscriber is already in a live bulk compensation ("
+                + ", ".join(covering[:3]) + "). Do not propose another credit for the same over-charge; tell the "
+                "user the bulk compensation covers it. Only the user can file a separate credit for a different issue.")
     draft = {
         "kind": a.kind, "scope": a.scope, "reason": a.reason, "rollback_plan": a.rollback_plan,
         "evidence": [{"type": ctx.evidence[c]["type"], "ref": c, "note": ctx.evidence[c]["label"]}

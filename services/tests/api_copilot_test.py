@@ -722,3 +722,32 @@ def test_api_copilot_keeps_what_the_model_saw_for_each_answer_except_blocked_one
     assert answers[1]["context"] == []                                                      # 止めた回
     assert MSISDN_7A not in json.dumps(e.sql("SELECT content FROM copilot_message"), default=str)
     assert e.get("care07u", f"/copilot/sessions/{sid}", context="true").status_code == 403
+
+
+def test_api_copilot_sees_existing_credits_and_does_not_propose_a_covered_credit(make_env):
+    """加入者が生きている一括の補償に入っていれば、モデルはそれを見て、もう一度の単発の補償を提案も下書きもできない。"""
+    def propose(messages):
+        usage = tool_results(messages)[0]
+        credits = usage["existing_credits"]
+        assert [(c["scope"], c["incident_id"], c["amount"]) for c in credits] == [("bulk", INCIDENT, 50.0)]
+        assert credits[0]["cite"].startswith("adjustment:")
+        f = next(x for x in usage["findings"] if x["control"] == "RATING_MISMATCH")
+        return reply(tool_block("propose_adjustment", _propose_input(evidence_cites=[f["cite"]], sub_token=S7A)))
+
+    def final(messages):
+        result = tool_results(messages)[0]
+        assert result["error"] == "invalid_input" and result["message"].startswith("covered_by_bulk_credit")
+        return reply(text_block("The bulk compensation for the incident already covers this over-charge."))
+
+    llm = FakeLLM([reply(tool_block("get_usage_summary", {"sub_token": S7A, "date_from": None, "date_to": None})),
+                   propose, final])
+    e = make_env(llm)
+    bulk = e.post("analyst1", "/adjustments", {
+        "kind": "credit", "scope": "bulk", "incident_id": INCIDENT, "amount": 50, "amount_mode": "fixed",
+        "reason": "Rs 50 to every subscriber over-charged by the PP199 tariff error",
+        "rollback_plan": "reverse each credit by its OCS credit id", "evidence": [{"type": "incident", "ref": INCIDENT}]})
+    assert bulk.status_code == 201
+    out = _ask(e, "care07", _session(e, "care07", "subscriber", S7A), "Refund Rs 20 for the over-charged session.")
+    assert out["proposals"] == [] and out["proposal_drafts"] == []
+    assert e.sql("SELECT count(*) AS n FROM adjustment WHERE scope = 'single'")[0]["n"] == 0
+    assert "existing_credits" in llm.requests[0]["system"][0]["text"]
