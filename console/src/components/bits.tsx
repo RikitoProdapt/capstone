@@ -3,8 +3,9 @@ import { useId, useState, type ReactNode } from 'react';
 import { ApiError, messageFor } from '../api/client';
 import type { Citation, CopilotReply, DimPair } from '../api/types';
 import { causeLabel, columnLabel, formatAmount, formatAmountWhole, kindLabel } from '../lib/format';
-import type { AsyncState } from '../lib/app';
+import { useSession, type AsyncState } from '../lib/app';
 import { Drafts } from './Drafts';
+import { tariffDocHref } from '../lib/links';
 
 export function Loading({ label = 'Loading' }: { label?: string }) {
   return (
@@ -170,7 +171,9 @@ export function Citations({ items }: { items: Citation[] }) {
             {cur.source_ref && (
               <>
                 <dt>Source</dt>
-                <dd className="mono">{cur.source_ref}</dd>
+                <dd className="mono">
+                  {cur.doc_id && tariffDocHref(cur.doc_id) ? <a href={tariffDocHref(cur.doc_id)!}>{cur.source_ref}</a> : cur.source_ref}
+                </dd>
               </>
             )}
             {cur.ref_id && (
@@ -215,16 +218,39 @@ export function splitAnswer(text: string, citations: Citation[]): (string | numb
   return out;
 }
 
+/** Copilot が見たもの(道具)を、業務の言葉で。知らない名前は語に分けて出す。 */
+const TOOL_LABEL: Record<string, string> = {
+  get_usage_summary: 'Usage',
+  get_subscriber_usage: 'Usage',
+  get_recharge_history: 'Recharges',
+  lookup_tariff: 'Tariff',
+  get_tariff_changes: 'Tariff changes',
+  get_incident_status: 'Incident',
+  get_traffic_aggregate: 'Traffic',
+  get_degree_tables: 'Deviations',
+  search_documents: 'Documents',
+  propose_adjustment: 'Draft',
+};
+const toolLabel = (n: string) =>
+  TOOL_LABEL[n] ?? n.replace(/^(get|lookup|search|list)_/, '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
 /** copilot の答え1回分。請求の説明と会話で同じ見せ方にする。 */
 export function Answer({ reply }: { reply: CopilotReply }) {
+  const { me } = useSession();
+  // trace の番号は、それで調べる役割(運用と監査)にだけ出す
+  const seesTrace = me.roles.some((r) => r === 'ra_analyst' || r === 'security_admin');
   return (
     <div className="turn assistant">
-      {reply.tool_calls.map((tc, j) => (
-        <p key={j} className="tool-note">
-          <span className="mono">{tc.name}</span>
-          {tc.status !== 'ok' && ` — ${tc.status === 'denied' ? 'denied' : tc.status === 'invalid_input' ? 'invalid input' : 'failed'}`}
+      {reply.tool_calls.length > 0 && (
+        <p className="tool-note">
+          {reply.tool_calls.map((tc, j) => (
+            <span key={j} className={`tag${tc.status === 'ok' ? '' : ' warn'}`}>
+              {toolLabel(tc.name)}
+              {tc.status !== 'ok' && ` · ${tc.status === 'denied' ? 'denied' : tc.status === 'invalid_input' ? 'invalid input' : 'failed'}`}
+            </span>
+          ))}
         </p>
-      ))}
+      )}
       {reply.degraded && (
         <p className="answer-flag">
           <span className="tag warn">Fallback</span>
@@ -256,13 +282,13 @@ export function Answer({ reply }: { reply: CopilotReply }) {
       </p>
       {reply.proposals.map((p, i) => (
         <p key={i} className="small">
-          <span className="tag">Proposed</span> {kindLabel(p.kind) || 'Adjustment'}{' '}
+          <span className="tag active">Proposed</span> {kindLabel(p.kind) || 'Adjustment'}{' '}
           {p.adjustment_id && <a href={`#/approvals?id=${encodeURIComponent(p.adjustment_id)}`}>Open in approvals</a>}
         </p>
       ))}
       <Drafts drafts={reply.proposal_drafts} />
       {!reply.blocked && <Citations items={reply.citations} />}
-      {reply.trace_id && <p className="dim mono small">trace {reply.trace_id}</p>}
+      {seesTrace && reply.trace_id && <p className="dim mono small">trace {reply.trace_id}</p>}
     </div>
   );
 }

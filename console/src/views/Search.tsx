@@ -1,23 +1,26 @@
 // 検索。タリフ文書・過去のインシデント・苦情を、プラン・サークル・日付で絞って探す。
 import { useState, type FormEvent } from 'react';
 import type { SearchQuery } from '../api/types';
-import { href, useApi, useAsync } from '../lib/app';
+import { tariffDocHref } from '../lib/links';
+import { href, useApi, useAsync, useSession } from '../lib/app';
+import { hasRole } from '../lib/logic';
 import type { SearchResult } from '../api/types';
 import { Async, PageHead } from '../components/bits';
 
 const KIND: Record<string, string> = { tariff_clause: 'Tariff', complaint: 'Complaint', incident: 'Incident', fraud_note: 'Fraud note' };
 
-/** 結果から開く先。インシデントは詳細、タリフはタリフの画面。苦情は開く先が無い(苦情の画面が無い)。 */
+/** 結果から開く先。インシデントは詳細、タリフは文書の全文のその条項。苦情は開く先が無い(苦情の画面が無い)。 */
 function link(d: SearchResult): string | null {
   if (d.kind === 'incident') {
     const id = d.source_ref ?? d.doc_id.replace(/^incident:/, '');
     return /^INC-/.test(id) ? href('incidents', id) : null;
   }
-  if (d.kind === 'tariff_clause' && d.plan) return `#/tariffs?plan=${encodeURIComponent(d.plan)}`;
+  if (d.kind === 'tariff_clause') return tariffDocHref(d.doc_id) ?? (d.plan ? `#/tariffs?plan=${encodeURIComponent(d.plan)}` : null);
   return null;
 }
 
 export function SearchView() {
+  const { me } = useSession();
   const [f, setF] = useState({ q: '', kind: '', plan: '', circle: '', date_from: '', date_to: '' });
   const [query, setQuery] = useState<SearchQuery | null>(null);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
@@ -42,6 +45,7 @@ export function SearchView() {
             <option value="tariff_clause">Tariff</option>
             <option value="incident">Incident</option>
             <option value="complaint">Complaint</option>
+            {hasRole(me, 'fraud_investigator') && <option value="fraud_note">Fraud note</option>}
           </select>
         </label>
         <label>
@@ -89,7 +93,7 @@ function Results({ query }: { query: SearchQuery }) {
                 <li key={d.doc_id}>
                   <p>
                     <strong>{link(d) ? <a href={link(d)!}>{d.title}</a> : d.title}</strong>
-                    <span className={`tag kind-${d.kind}`}>{KIND[d.kind] ?? d.kind}</span>
+                    <span className="tag">{KIND[d.kind] ?? d.kind}</span>
                   </p>
                   <p className="dim">{d.snippet}</p>
                   <p className="mono faint small">{[d.source_ref, d.plan, d.circle, d.doc_date].filter(Boolean).join('  ')}</p>

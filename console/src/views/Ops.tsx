@@ -124,7 +124,7 @@ function Body({ m }: { m: OpsMetrics }) {
                     <td className="r num">{formatDuration(c.lag_seconds)}</td>
                     <td className="r num">{formatDuration(c.idle_seconds)}</td>
                     <td className="r num">{formatCount(c.records)}</td>
-                    <td className={`r num${c.errors > 0 ? ' bad' : ''}`}>{formatCount(c.errors)}</td>
+                    <td className={`r num${shown(c.error_rate) ? ' bad' : ''}`}>{formatCount(c.errors)}</td>
                     <td className={`r num${shown(c.error_rate) ? ' bad' : ''}`}>{formatShare(c.error_rate)}</td>
                     <td className="r num">{formatTime(c.last_event_time)}</td>
                   </tr>
@@ -173,7 +173,7 @@ function Body({ m }: { m: OpsMetrics }) {
             </div>
             <div>
               <dt>Error rate</dt>
-              <dd className={`num${shown(llm.error_rate) ? ' bad' : ''}`}>{formatShare(llm.error_rate)}</dd>
+              <dd className={`num${shown(llm.error_rate, 0.05) ? ' bad' : ''}`}>{formatShare(llm.error_rate)}</dd>
             </div>
             <div>
               <dt>Tokens in / out</dt>
@@ -284,8 +284,8 @@ function ChangeTable({ title, rows }: { title: string; rows: { key: string; labe
   );
 }
 
-/** 表示する値(丸めた後)が 0 でないか。色は見える数字に合わせる。 */
-const shown = (rate: number | null) => !!rate && formatShare(rate) !== '0.0%';
+/** 赤にするのは、閾値を超えたときだけ(少しのエラーを毎回赤にすると、本当の異常が埋もれる)。 */
+const shown = (rate: number | null, limit = 0.01) => !!rate && rate > limit && formatShare(rate) !== '0.0%';
 
 function Tile({ name, h, detail }: { name: string; h: Health; detail: string }) {
   return (

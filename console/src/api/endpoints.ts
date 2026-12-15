@@ -3,6 +3,9 @@
 // 応答は normalize* を通して、欠けた値を既定で埋める(画面側で undefined を踏まないため)。
 import { ApiClient } from './client';
 import type {
+  CreditPreview,
+  TariffDocument,
+  IncidentStatus,
   BillCredit,
   Adjustment,
   AdjustmentProposal,
@@ -175,6 +178,7 @@ export function normalizeCitation(v: unknown): Citation {
     label: str(o.label) || id,
     source_ref: strOrNull(o.source_ref),
     ref_id: strOrNull(o.ref_id ?? o.doc_id) ?? (id.includes(':') ? id.slice(id.indexOf(':') + 1) : id || null),
+    doc_id: strOrNull(o.doc_id),
   };
 }
 
@@ -556,6 +560,56 @@ export function makeApi(c: ApiClient) {
       const r = obj(await c.request('/incidents', { query: { limit: 200 }, signal }));
       return arr(r.items).map(normalizeIncident);
     },
+    /** 状態・担当で絞った一覧と、状態ごとの件数(タブの数)。counts は担当の絞り込みだけが効く。 */
+    async incidentPage(
+      f: { status: IncidentStatus[]; assignee?: string; unassigned?: boolean },
+      signal?: AbortSignal,
+    ): Promise<{ items: Incident[]; counts: Partial<Record<IncidentStatus, number>> }> {
+      const r = obj(
+        await c.request('/incidents', { query: { limit: 200, status: f.status, assignee: f.assignee, unassigned: f.unassigned || undefined }, signal }),
+      );
+      const counts = obj(r.counts);
+      return { items: arr(r.items).map(normalizeIncident), counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, num(v)])) };
+    },
+    async creditPreview(id: string, mode: 'fixed' | 'overcharged', amount: number | null, signal?: AbortSignal): Promise<CreditPreview> {
+      const o = obj(await c.request(`/incidents/${enc(id)}/credit-preview`, { query: { amount_mode: mode, amount: mode === 'fixed' ? amount : undefined }, signal }));
+      const n = o.netted ? obj(o.netted) : null;
+      return {
+        overcharged_subscribers: num(o.overcharged_subscribers),
+        subscriber_count: num(o.subscriber_count),
+        total_amount: num(o.total_amount),
+        netted: n && { subscribers: num(n.subscribers) },
+        overlapping_adjustments: arr(o.overlapping_adjustments).map((x) => str(x)),
+        within_my_limit: o.within_my_limit !== false,
+        limit_reason: strOrNull(o.limit_reason),
+      };
+    },
+    /** タリフ文書の全文。version か at(その日に効いていた版)。省けば最新の版。 */
+    async tariffDocument(id: string, pick: { version?: string; at?: string }, signal?: AbortSignal): Promise<TariffDocument> {
+      const o = obj(await c.request(`/tariffs/${enc(id)}/document`, { query: pick, signal }));
+      return {
+        tariff_id: str(o.tariff_id, id),
+        version: str(o.version),
+        name: strOrNull(o.name),
+        effective_from: strOrNull(o.effective_from),
+        source_doc: strOrNull(o.source_doc),
+        circles: arr(o.circles).map((x) => str(x)),
+        pack_price: o.pack_price === null || o.pack_price === undefined ? null : num(o.pack_price),
+        rates: arr(o.rates).map((r) => {
+          const ro = obj(r);
+          return { service: str(ro.service), rating_group: str(ro.rating_group), unit: str(ro.unit), unit_size: num(ro.unit_size), price_per_unit: num(ro.price_per_unit) };
+        }),
+        zero_rated_groups: arr(o.zero_rated_groups).map((x) => str(x)),
+        sections: arr(o.sections).map((x) => {
+          const so = obj(x);
+          return { doc_id: str(so.doc_id), title: str(so.title), body: str(so.body), source_ref: strOrNull(so.source_ref) };
+        }),
+        versions: arr(o.versions).map((x) => {
+          const vo = obj(x);
+          return { version: str(vo.version), effective_from: strOrNull(vo.effective_from) };
+        }),
+      };
+    },
     async incident(id: string, signal?: AbortSignal): Promise<IncidentDetail> {
       return normalizeIncidentDetail(await c.request(`/incidents/${enc(id)}`, { signal }));
     },
@@ -699,10 +753,12 @@ export function makeApi(c: ApiClient) {
       };
     },
     /** 是正の対象の全員を、ページ送りでたどる。 */
-    async adjustmentItems(id: string, after: string | null, limit: number, signal?: AbortSignal): Promise<Page<AdjustmentItem>> {
-      const o = obj(await c.request(`/adjustments/${enc(id)}/items`, { query: { after: after ?? undefined, limit }, signal }));
+    /** state を渡すと、その状態の対象だけ(例: failed)。total もその件数。 */
+    async adjustmentItems(id: string, after: string | null, limit: number, signal?: AbortSignal, state?: AdjustmentItem['state']): Promise<Page<AdjustmentItem>> {
+      const o = obj(await c.request(`/adjustments/${enc(id)}/items`, { query: { after: after ?? undefined, limit, state }, signal }));
+      const counts = obj(o.item_states);
       return {
-        total: num(o.subscriber_count),
+        total: state ? num(counts[state]) : num(o.subscriber_count),
         next_after: strOrNull(o.next_after),
         items: arr(o.items).map((x) => {
           const io = obj(x);
@@ -730,6 +786,10 @@ export function makeApi(c: ApiClient) {
       await c.request(`/incidents/${enc(id)}/assignee`, { method: 'PUT', body: { user_id: userId } });
     },
     /** 人がインシデントを閉じる(incident.close)。note は 10〜1000 字。 */
+    /** このインシデントを into にまとめる(人が同じ件と判断した)。 */
+    async mergeIncident(id: string, into: string, reason: string): Promise<void> {
+      await c.request(`/incidents/${enc(id)}/merge`, { method: 'POST', body: { into, reason } });
+    },
     async closeIncident(id: string, note: string): Promise<void> {
       await c.request(`/incidents/${enc(id)}/close`, { method: 'POST', body: { note } });
     },

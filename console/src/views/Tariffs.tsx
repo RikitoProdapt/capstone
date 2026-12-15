@@ -79,7 +79,9 @@ export function TariffsView({ query }: { query: URLSearchParams }) {
                   return (
                     <tr key={changeKey(t)} className={cls || undefined}>
                       <th scope="row">
-                        <span className="mono">{t.tariff_id}</span>
+                        <a className="mono" href={`#/tariffs/${encodeURIComponent(t.tariff_id)}?${t.kind === 'document' ? `version=${encodeURIComponent(t.version)}` : `at=${t.changed_at.slice(0, 10)}`}`}>
+                          {t.tariff_id}
+                        </a>
                         {t.tariff_name && <div className="dim small">{t.tariff_name}</div>}
                       </th>
                       <td className="nw">{CHANGE_KIND[t.kind] ?? t.kind}</td>

@@ -146,7 +146,7 @@ describe('承認', () => {
     expect(canReverse(adj({ status: 'reconciled' }), me('ops01', 'approver_ops'))).toBe(true);
     expect(canReverse(adj({ status: 'proposed' }), me('ops01', 'approver_ops'))).toBe(false);
     expect(canReverse(adj({ status: 'executed' }), me('ops01', 'approver_ops'))).toBe(false);
-    expect(canReverse(adj({ status: 'reconciled', kind: 'settlement_hold' }), me('ops01', 'approver_ops'))).toBe(false);
+    expect(canReverse(adj({ status: 'reconciled', kind: 'settlement_hold' }), me('ops01', 'approver_ops'))).toBe(true); // 保留の取り消しは、止めた精算を解くこと(P7)
     expect(canReverse(adj({ status: 'reconciled', reversal_requested: true }), me('ops01', 'approver_ops'))).toBe(false);
     expect(canReverse(adj({ status: 'executed' }), me('a', 'ra_analyst'))).toBe(false);
   });

@@ -165,7 +165,7 @@ export const STATUS_LABEL: Record<string, string> = {
   reversed: 'Reversed',
   failed: 'Failed',
   needs_attention: 'Needs attention',
-  open: 'Open',
+  open: 'Active',
   confirmed: 'Cause confirmed',
   mitigated: 'Mitigated',
   cleared: 'Cleared',
@@ -178,7 +178,6 @@ export const statusLabel = (s: string): string => STATUS_LABEL[s] ?? s;
 const STATUS_TONE: Record<string, 'ok' | 'attn' | 'active'> = {
   proposed: 'active',
   approved: 'active',
-  executed: 'active',
   reconciled: 'ok',
   confirmed: 'ok',
   mitigated: 'ok',

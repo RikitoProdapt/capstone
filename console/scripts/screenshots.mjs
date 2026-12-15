@@ -110,6 +110,13 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByRole('tab', { name: '30 days' }).click();
   await s.page.waitForTimeout(600);
   await s.shot('32-tariffs');
+  await s.go('#/tariffs/T-014?version=3&section=tariff%3AT-014%3Av3%3Ac3');
+  await s.page.getByRole('heading', { name: 'Document' }).waitFor();
+  await s.shot('40-tariff-document');
+  await s.go('#/incidents');
+  await s.page.getByRole('tab', { name: /^Closed/ }).click();
+  await s.page.getByText(/Merged →/).waitFor();
+  await s.shot('41-incidents-closed-merged');
 
   await s.go('#/search');
   await s.page.getByLabel('Keywords').fill('data rate');
@@ -210,7 +217,8 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.go('#/approvals');
   await s.page.getByRole('button', { name: 'Retry failed and held items' }).waitFor();
   await s.page.getByRole('button', { name: 'View list' }).first().click();
-  await s.page.getByText(/of 2,310/).waitFor();
+  await s.page.getByRole('tab', { name: /^Failed/ }).waitFor();
+  await s.page.waitForTimeout(500);
   await s.page.screenshot({ path: `${OUT}31-approvals-ops-full.png`, fullPage: true });
   await s.close();
 }

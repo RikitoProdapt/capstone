@@ -1,7 +1,7 @@
 // インシデントの一覧。分析担当が「どれから手を付けるか」を決める画面。
 // 状態で分け(既定は対応中)、影響の大きい順に並べる。新しく開いたインシデントの行には、一度だけ光が通る。
 import { useEffect, useMemo, useState } from 'react';
-import type { Incident } from '../api/types';
+import type { Incident, IncidentStatus } from '../api/types';
 import { href, useApi, useAsync, useSession } from '../lib/app';
 import { formatCount, formatScore, since, statusLabel, statusTag } from '../lib/format';
 import { orderIncidents } from '../lib/logic';
@@ -11,11 +11,12 @@ import { Amount, Async, CauseMark, Est, PageHead, SigChips } from '../components
 // 既に見たインシデント。画面を行き来しても、同じ行に二度は光を通さない。
 let seen: Set<string> | null = null;
 
-const TABS = [
-  { key: 'active', label: 'Active', match: (i: Incident) => i.status === 'open' || i.status === 'confirmed' },
-  { key: 'mitigated', label: 'Mitigated', match: (i: Incident) => i.status === 'mitigated' },
-  { key: 'closed', label: 'Closed', match: (i: Incident) => i.status === 'closed' || i.status === 'merged' },
-] as const;
+// タブごとに、状態で絞ってサーバーから読む(手元で分けると、上限を超えた分がタブから欠ける)
+const TABS: { key: 'active' | 'mitigated' | 'closed'; label: string; status: IncidentStatus[] }[] = [
+  { key: 'active', label: 'Active', status: ['open', 'confirmed'] },
+  { key: 'mitigated', label: 'Mitigated', status: ['mitigated'] },
+  { key: 'closed', label: 'Closed', status: ['closed', 'merged'] },
+];
 type TabKey = (typeof TABS)[number]['key'];
 
 // 1日を過ぎても閉じていないものは、経過時間を注意の色にする
@@ -23,12 +24,17 @@ const STALE_MS = 24 * 3600 * 1000;
 
 export function Incidents() {
   const api = useApi();
-  const state = useAsync((s) => api.incidents(s), [], 15_000);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<TabKey>('active');
   const { me } = useSession();
   const [owner, setOwner] = useState<'all' | 'mine' | 'unassigned'>('all');
-  const byOwner = (i: Incident) => (owner === 'mine' ? i.assigned_to === me.user_id : owner === 'unassigned' ? !i.assigned_to : true);
+  const current = TABS.find((t) => t.key === tab)!;
+  const page = useAsync(
+    (s) => api.incidentPage({ status: current.status, assignee: owner === 'mine' ? me.user_id : undefined, unassigned: owner === 'unassigned' }, s),
+    [tab, owner],
+    15_000,
+  );
+  const state = { ...page, data: page.data?.items };
 
   useEffect(() => {
     if (!state.data) return;
@@ -39,15 +45,20 @@ export function Incidents() {
       return;
     }
     const added = ids.filter((id) => !seen!.has(id));
+    // 新しく開いたものに光を通すのは、対応中のタブだけ(閉じたものをタブで開いて「新規」とは言わない)
+    if (tab !== 'active') {
+      added.forEach((id) => seen!.add(id));
+      return;
+    }
     if (added.length) {
       added.forEach((id) => seen!.add(id));
       setFresh(new Set(added));
     }
   }, [state.data]);
 
-  const all = state.data ?? [];
-  const current = TABS.find((t) => t.key === tab)!;
-  const rows = useMemo(() => orderIncidents(all.filter((i) => current.match(i) && byOwner(i))), [all, current, owner]);
+  const rows = useMemo(() => orderIncidents(state.data ?? []), [state.data]);
+  const counts = page.data?.counts ?? {};
+  const countOf = (t: (typeof TABS)[number]) => t.status.reduce((n, st) => n + (counts[st] ?? 0), 0);
 
   return (
     <>
@@ -65,7 +76,7 @@ export function Incidents() {
           <div className="segmented" role="tablist" aria-label="Status">
             {TABS.map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={tab === t.key ? 'on' : ''} onClick={() => setTab(t.key)}>
-                {t.label} <span className="num">{formatCount(all.filter((i) => t.match(i) && byOwner(i)).length)}</span>
+                {t.label} <span className="num">{page.data ? formatCount(countOf(t)) : ''}</span>
               </button>
             ))}
           </div>
@@ -82,7 +93,7 @@ export function Incidents() {
                 <th scope="col" className="r">Subscribers</th>
                 <th scope="col" className="r">Overcharge</th>
                 <th scope="col" className="r">Leakage</th>
-                <th scope="col" className="r">Alarms</th>
+                <th scope="col" className="r opt">Alarms</th>
                 <th scope="col" className="r">Age</th>
                 <th scope="col">Owner</th>
               </tr>
@@ -109,7 +120,12 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         </a>
         <div className="row-sub">
           {fresh && <span className="tag attn">New</span>}
-          {i.status !== 'open' && <span className={statusTag(i.status)}>{statusLabel(i.status)}</span>}
+          {i.status !== 'open' && i.status !== 'merged' && <span className={statusTag(i.status)}>{statusLabel(i.status)}</span>}
+          {i.status === 'merged' && i.merged_into && (
+            <a className="tag" href={href('incidents', i.merged_into)}>
+              Merged → {i.merged_into}
+            </a>
+          )}
           <SigChips pairs={i.signature} />
         </div>
       </th>
@@ -133,8 +149,8 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
       <td className="r">
         <Amount value={i.impact.amount_under} side="under" />
       </td>
-      <td className="r num">{formatCount(i.alarm_count)}</td>
-      <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && i.status !== 'closed' ? ' aging' : ''}`}>{since(i.first_alarm_at)}</td>
+      <td className="r num opt">{formatCount(i.alarm_count)}</td>
+      <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && ['open', 'confirmed', 'mitigated'].includes(i.status) ? ' aging' : ''}`}>{since(i.first_alarm_at)}</td>
       <td className="mono small">{i.assigned_to ?? <span className="faint">—</span>}</td>
     </tr>
   );
