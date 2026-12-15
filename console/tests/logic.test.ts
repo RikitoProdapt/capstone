@@ -54,7 +54,7 @@ describe('金額と時刻の整形', () => {
   });
   it('割合', () => {
     expect(formatShare(0.81)).toBe('81%');
-    expect(formatShare(0.0002)).toBe('0.0%');
+    expect(formatShare(0.0002)).toBe('<0.1%'); // 0 でない小さな率は 0.0% と出さない
     expect(formatShare(-0.07)).toBe('-7.0%');
   });
 });

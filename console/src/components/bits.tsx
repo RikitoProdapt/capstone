@@ -242,7 +242,7 @@ export function Answer({ reply }: { reply: CopilotReply }) {
         <p className="tool-note">
           Checked{' '}
           {reply.tool_calls.map((tc, j) => (
-            <span key={j} className={tc.status === 'ok' ? undefined : 'warn-text'}>
+            <span key={j} className={tc.status === 'ok' ? undefined : tc.status === 'denied' ? 'bad' : 'warn-text'}>
               {j > 0 && ' · '}
               {toolLabel(tc.name)}
               {tc.status !== 'ok' && ` (${tc.status === 'denied' ? 'denied' : tc.status === 'invalid_input' ? 'invalid input' : 'failed'})`}

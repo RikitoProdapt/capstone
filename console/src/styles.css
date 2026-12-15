@@ -2258,3 +2258,7 @@ tr.match > td:last-child {
 .figures dd a {
   text-decoration-thickness: 1px;
 }
+
+.compact-line .btn {
+  white-space: nowrap;
+}
