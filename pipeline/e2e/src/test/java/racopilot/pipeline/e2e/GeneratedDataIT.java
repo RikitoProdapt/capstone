@@ -176,11 +176,19 @@ class GeneratedDataIT {
     /** intake の出力(マスク済み)。テストの間で使い回す。 */
     static List<OutRecord> maskedCache;
 
+    /** データセットの場所。既定はリポジトリの data/generated。RA_GENERATED_DIR で変えられる(関門は縮小版を別の場所に作る)。 */
     static Path dataDir() {
+        String override = System.getenv("RA_GENERATED_DIR");
         Path root = repoRoot();
-        Assumptions.assumeTrue(root != null && Files.isDirectory(root.resolve("data/generated/usage")),
+        Path gen = override != null ? Paths.get(override) : (root == null ? null : root.resolve("data/generated"));
+        boolean present = gen != null && Files.isDirectory(gen.resolve("usage"));
+        // 関門(CI=1)では飛ばさずに落とす。データが無いまま「通った」にしない(ci/gates.py が先にデータを作る)
+        if (System.getenv("CI") != null && !present) {
+            throw new AssertionError("データセットが無い: " + gen + "(関門では e2e を飛ばさない)");
+        }
+        Assumptions.assumeTrue(present,
                 "data/generated が無いので飛ばす。先に simulator で `uv run python -m opsim.generate --seed 7 --out data/generated` を実行すること");
-        return root.resolve("data/generated");
+        return gen;
     }
 
     static synchronized List<OutRecord> masked(Path dir) throws Exception {
@@ -419,8 +427,13 @@ class GeneratedDataIT {
         long balanceLogs = masked.stream().filter(r -> r.topic.equals(Topics.RA_LOG)
                 && r.value.contains("BALANCE_QUERY_TIMEOUT") && r.value.contains("XX-CIRCLE")
                 && r.value.matches(".*\"msisdn\":\"\\d\\dXX-CIRCLE\\d\\d-SUB_[A-Z2-7]{12}\".*")).count();
-        assertEquals(100, cellLogs);
-        assertEquals(102, balanceLogs);
+        // 期待する件数は、元のログ(logs.txt)の同じ出来事の行の数。どれも退けられずにトークンになって出ていること
+        List<String> rawLogs = Files.readAllLines(data.resolve("logs.txt"), StandardCharsets.UTF_8);
+        long rawCell = rawLogs.stream().filter(l -> l.contains("event=CELL_LOOKUP_MISS")).count();
+        long rawBalance = rawLogs.stream().filter(l -> l.contains("event=BALANCE_QUERY_TIMEOUT")).count();
+        assertTrue(rawCell > 0 && rawBalance > 0, "元のログに、確かめる出来事が無い");
+        assertEquals(rawCell, cellLogs);
+        assertEquals(rawBalance, balanceLogs);
 
         // (b) checks。料金表を先に、あとは intake が出した順に渡す。
         List<KafkaMsg> ra = new ArrayList<>(tariffMessages(data));
