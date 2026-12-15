@@ -4,7 +4,8 @@ import { useRef, useState, type FormEvent } from 'react';
 import type { AdjustmentKind, Alarm, Evidence, ImpactView, IncidentDetail } from '../api/types';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
-import { hasRole, requiredApprovals, roleLabel } from '../lib/logic';
+import { canUnmask, hasRole, requiredApprovals, roleLabel } from '../lib/logic';
+import { Unmask } from './Bill';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips } from '../components/bits';
 import { CopilotPanel } from '../components/CopilotPanel';
 
@@ -57,6 +58,10 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                 {formatCount(inc.alarm_count)} alarms · started {since(inc.first_alarm_at)} ago
               </span>
               <SigChips pairs={inc.signature} />
+              {canUnmask(me) &&
+                inc.signature
+                  .filter((p) => p.column === 'ne_token')
+                  .map((p) => <Unmask key={p.value} token={p.value} label="Unmask element" />)}
             </>
           }
           right={
@@ -341,6 +346,15 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
   const api = useApi();
   const sig = Object.fromEntries(inc.signature.map((p) => [p.column, p.value]));
   const [kind, setKind] = useState<AdjustmentKind>('credit');
+  // 巻き戻しのタリフと保留の相手先。インシデントの特徴にあればそれを、無ければここで選ぶ。
+  const [tariffId, setTariffId] = useState(sig.tariff_id ?? '');
+  const [partnerId, setPartnerId] = useState(sig.partner_id ?? '');
+  // 戻せる版は、記録にある設定の版(config_release / rollback)。サーバーの adjust.propose と同じ。
+  const changes = useAsync((s) => api.tariffChanges(90, s), []);
+  const tariffIds = [...new Set((changes.data ?? []).map((c) => c.tariff_id))].sort();
+  const versions = [
+    ...new Set((changes.data ?? []).filter((c) => c.tariff_id === tariffId && (c.kind === 'config_release' || c.kind === 'rollback')).map((c) => c.version)),
+  ].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
   const [mode, setMode] = useState<'fixed' | 'overcharged'>('overcharged');
   const [amount, setAmount] = useState('');
   const [toVersion, setToVersion] = useState('');
@@ -362,8 +376,8 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
       kind === 'credit'
         ? { ...base, kind, scope: 'bulk', amount_mode: mode, ...(mode === 'fixed' ? { amount: Number(amount) } : {}) }
         : kind === 'tariff_rollback'
-          ? { ...base, kind, scope: 'bulk', tariff_id: sig.tariff_id, to_version: toVersion.trim() }
-          : { ...base, kind, scope: 'single', partner_id: sig.partner_id, usage_date: usageDate },
+          ? { ...base, kind, scope: 'bulk', tariff_id: tariffId.trim(), to_version: toVersion.trim() }
+          : { ...base, kind, scope: 'single', partner_id: partnerId.trim(), usage_date: usageDate },
     );
     onDone(a.adjustment_id);
   });
@@ -380,15 +394,11 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
   return (
     <form className="form wide" onSubmit={onSubmit}>
       <div className="segmented" role="radiogroup" aria-label="Type">
-        {(['credit', 'tariff_rollback', 'settlement_hold'] as const).map((k) => {
-          // 巻き戻しはタリフ、保留は相手先が、このインシデントの特徴に入っているときだけ選べる。
-          const missing = k === 'tariff_rollback' ? !sig.tariff_id : k === 'settlement_hold' ? !sig.partner_id : false;
-          return (
-            <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'on' : ''} disabled={missing} onClick={() => setKind(k)}>
-              {kindLabel(k)}
-            </button>
-          );
-        })}
+        {(['credit', 'tariff_rollback', 'settlement_hold'] as const).map((k) => (
+          <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>
+            {kindLabel(k)}
+          </button>
+        ))}
       </div>
       {kind === 'credit' && (
         <>
@@ -419,16 +429,64 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
         </>
       )}
       {kind === 'tariff_rollback' && (
-        <label>
-          Roll back <span className="mono">{sig.tariff_id}</span> to version
-          <input required value={toVersion} onChange={(e) => setToVersion(e.target.value)} maxLength={32} pattern="[A-Za-z0-9_.\-]{1,32}" />
-        </label>
+        <div className="form-row">
+          <label>
+            Tariff
+            {sig.tariff_id ? (
+              <input className="mono" value={tariffId} readOnly />
+            ) : (
+              <select
+                required
+                value={tariffId}
+                onChange={(e) => {
+                  setTariffId(e.target.value);
+                  setToVersion('');
+                }}
+              >
+                <option value="">Choose</option>
+                {tariffIds.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            )}
+          </label>
+          <label>
+            Roll back to version
+            <input
+              required
+              list="rollback-versions"
+              value={toVersion}
+              onChange={(e) => setToVersion(e.target.value)}
+              maxLength={32}
+              pattern="[A-Za-z0-9_.\-]{1,32}"
+              placeholder={versions[1] ?? versions[0] ?? ''}
+            />
+            <datalist id="rollback-versions">
+              {versions.map((v) => (
+                <option key={v} value={v} />
+              ))}
+            </datalist>
+          </label>
+          {versions.length > 0 && (
+            <p className="small dim">
+              Recorded <span className="mono">{versions.join(' · ')}</span>
+            </p>
+          )}
+        </div>
       )}
       {kind === 'settlement_hold' && (
-        <label>
-          Hold <span className="mono">{sig.partner_id}</span> for usage date
-          <input type="date" required value={usageDate} onChange={(e) => setUsageDate(e.target.value)} />
-        </label>
+        <div className="form-row">
+          <label>
+            Partner
+            <input className="mono" required value={partnerId} readOnly={!!sig.partner_id} onChange={(e) => setPartnerId(e.target.value)} pattern="[A-Za-z0-9_.\-]{1,32}" placeholder="P-031" />
+          </label>
+          <label>
+            Usage date
+            <input type="date" required value={usageDate} onChange={(e) => setUsageDate(e.target.value)} />
+          </label>
+        </div>
       )}
       <label>
         Reason

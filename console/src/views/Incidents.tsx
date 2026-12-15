@@ -5,6 +5,7 @@ import type { Incident } from '../api/types';
 import { href, useApi, useAsync } from '../lib/app';
 import { formatCount, formatScore, since, statusLabel, statusTag } from '../lib/format';
 import { orderIncidents } from '../lib/logic';
+import { markSeen } from '../lib/seen';
 import { Amount, Async, CauseMark, Est, PageHead, SigChips } from '../components/bits';
 
 // 既に見たインシデント。画面を行き来しても、同じ行に二度は光を通さない。
@@ -26,6 +27,7 @@ export function Incidents() {
   useEffect(() => {
     if (!state.data) return;
     const ids = state.data.map((i) => i.incident_id);
+    markSeen(ids); // 一覧に出たものは見たことにする(案内の数を消す)
     if (seen === null) {
       seen = new Set(ids);
       return;

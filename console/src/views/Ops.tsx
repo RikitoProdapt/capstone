@@ -1,6 +1,8 @@
 // 運用。「流れは健全か」を最初に答える。部品ごとの状態 → 金額の指標 → 取り込みの詳細 → API と言語モデル → 出来事の数。
 import type { OpsMetrics } from '../api/types';
-import { useApi, useAsync } from '../lib/app';
+import { useApi, useAsync, useSession } from '../lib/app';
+import { hasRole } from '../lib/logic';
+import { TraceLookup } from '../components/Trace';
 import { formatAmount, formatCount, formatDuration, formatShare, formatTime, formatUsd, statusLabel } from '../lib/format';
 import { Async, Degraded, PageHead } from '../components/bits';
 import { eventLabel } from './Audit';
@@ -20,11 +22,14 @@ function componentHealth(c: OpsMetrics['pipeline'][number]): Health {
 
 export function Ops() {
   const api = useApi();
+  const { me } = useSession();
   const state = useAsync((s) => api.opsMetrics(s), [], 10_000);
   return (
     <>
       <PageHead title="Operations" />
       <Async state={state}>{(m) => <Body m={m} />}</Async>
+      {/* セキュリティ管理は監査の画面でたどる。分析担当はここで区間だけを見る(ops.traces) */}
+      {hasRole(me, 'ra_analyst') && <TraceLookup />}
     </>
   );
 }

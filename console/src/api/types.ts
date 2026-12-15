@@ -283,6 +283,39 @@ export interface ToolNote {
   status: string;
 }
 
+/** Copilot が作った是正の下書き(services の copilot.tools.propose_adjustment の draft と同じ形)。 */
+export interface ProposalDraft {
+  kind: AdjustmentKind;
+  scope: 'single' | 'bulk';
+  reason: string;
+  rollback_plan: string;
+  evidence: EvidenceIn[];
+  sub_token: string | null;
+  incident_id: string | null;
+  amount: number | null;
+  amount_mode: 'fixed' | 'overcharged';
+  tariff_id: string | null;
+  to_version: string | null;
+  partner_id: string | null;
+  usage_date: string | null;
+}
+
+/** GET /ops/traces/{trace_id} の区間。 */
+export interface TraceSpan {
+  span_id: string;
+  parent: string | null;
+  name: string;
+  started_at: string;
+  duration_ms: number | null;
+  attrs: Record<string, unknown>;
+}
+
+export interface TraceView {
+  trace_id: string;
+  spans: TraceSpan[];
+  llm_calls: { call_id: string; at: string; purpose: string; model: string; input_tokens: number; output_tokens: number; latency_ms: number | null; outcome: string }[];
+}
+
 export interface ProposalNote {
   adjustment_id: string | null;
   kind: string;
@@ -307,7 +340,8 @@ export interface CopilotReply {
   /** copilot が出した是正の提案(承認待ちに入っている)。 */
   proposals: ProposalNote[];
   /** 提案にしなかった下書き(外から来た文を読んだ後など)。 */
-  proposal_drafts: ProposalNote[];
+  /** 外から来た文(苦情など)を読んだ後の提案は、ここに下書きとして返る。人が確かめて出す。 */
+  proposal_drafts: ProposalDraft[];
   trace_id: string | null;
 }
 

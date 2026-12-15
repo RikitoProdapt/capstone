@@ -98,7 +98,13 @@ function BillBody({ token }: { token: string }) {
   const { me } = useSession();
   const full = seesFullBill(me);
   // partner / retail は、自分の経路のチャージの状況だけ。利用の履歴と位置は取りに行かない。
-  const state = useAsync((s) => (full ? api.bill(token, s) : api.recharges(token, s)), [token, full]);
+  // 期間は空ならサーバーの既定(直近 7 日)。
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const state = useAsync(
+    (s) => (full ? api.bill(token, s, { date_from: from || undefined, date_to: to || undefined }) : api.recharges(token, s)),
+    [token, full, from, to],
+  );
   const lines = useMemo(() => (state.data ? timeline(state.data) : []), [state.data]);
   const [crediting, setCrediting] = useState(false);
 
@@ -120,6 +126,19 @@ function BillBody({ token }: { token: string }) {
                 </p>
               </div>
               <div className="head-actions">
+                {!b.recharges_only && (
+                  <span className="period">
+                    <label className="sr-only" htmlFor="bill-from">
+                      From
+                    </label>
+                    <input id="bill-from" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+                    <span aria-hidden="true">–</span>
+                    <label className="sr-only" htmlFor="bill-to">
+                      To
+                    </label>
+                    <input id="bill-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+                  </span>
+                )}
                 {canUnmask(me) && <Unmask token={b.sub_token} />}
                 {canCredit && !crediting && (
                   <button type="button" className="btn" onClick={() => setCrediting(true)}>
@@ -274,7 +293,7 @@ function Explain({ token }: { token: string }) {
 const SHOW_SECONDS = 30;
 
 /** 解除。理由が要る。平文は state にだけ置き、30 秒で消す。保存もログ出力もしない。 */
-function Unmask({ token }: { token: string }) {
+export function Unmask({ token, label = 'Unmask' }: { token: string; label?: string }) {
   const api = useApi();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
@@ -311,7 +330,7 @@ function Unmask({ token }: { token: string }) {
   if (!open)
     return (
       <button type="button" className="btn quiet" onClick={() => setOpen(true)}>
-        Unmask
+        {label}
       </button>
     );
   return (

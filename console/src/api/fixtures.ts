@@ -709,6 +709,17 @@ export const fixtureTransport: Transport = async (url, init) => {
     await wait(fast ? 0 : 1200);
     const bill = billFor(token);
     const extra = { bill: { period: bill.period, totals: bill.totals, usage_summary: bill.usage_summary, findings: bill.findings } };
+    // お客様の申し出(外から来た文)を読んだ答えでは、補償は下書きとして返る(サーバーの copilot と同じ)
+    const drafts = String(body.question ?? '').trim()
+      ? [
+          {
+            kind: 'credit', scope: 'single', reason: 'Refund the duplicate ₹199 data pack charge from yesterday.',
+            rollback_plan: 'Reverse the same amount in the OCS.',
+            evidence: [{ type: 'finding', ref: 'finding:FXFND-0031', note: 'Finding DUPLICATE_CHARGE' }],
+            sub_token: token, incident_id: null, amount: 199, amount_mode: 'fixed', tariff_id: null, to_version: null, partner_id: null, usage_date: null,
+          },
+        ]
+      : [];
     if (llmDown)
       return json(200, {
         ...turn('[Fallback] The language model is unavailable. Key facts from the records:\n• 1 duplicate charge finding (+₹199.00)\n• 2 usage records with the same start time and volume', citations.slice(1), ['get_subscriber_usage'], true),
@@ -720,6 +731,7 @@ export const fixtureTransport: Transport = async (url, init) => {
         citations,
         ['get_subscriber_usage', 'get_recharge_history', 'lookup_tariff'],
       ),
+      proposal_drafts: drafts,
       ...extra,
     });
   }
@@ -763,6 +775,22 @@ export const fixtureTransport: Transport = async (url, init) => {
     };
     adjustments.unshift(a);
     return json(201, adjView(a));
+  }
+  if ((m = /^\/ops\/traces\/([0-9a-f]{32})$/.exec(path))) {
+    if (!is('ra_analyst', 'security_admin')) return forbidden();
+    const t0 = Date.now() - 60_000;
+    const at = (ms: number) => new Date(t0 + ms).toISOString();
+    return json(200, {
+      trace_id: m[1],
+      spans: [
+        { span_id: 's1', parent: null, name: 'api POST /adjustments', started_at: at(0), duration_ms: 182, attrs: {} },
+        { span_id: 's2', parent: 's1', name: 'adjust.propose', started_at: at(6), duration_ms: 141, attrs: {} },
+        { span_id: 's3', parent: 's2', name: 'analytics.affected_subscribers', started_at: at(12), duration_ms: 96, attrs: {} },
+        { span_id: 's4', parent: 's1', name: 'audit.write', started_at: at(150), duration_ms: 9, attrs: {} },
+      ],
+      audit: null,
+      llm_calls: [],
+    });
   }
   if ((m = /^\/adjustments\/([^/]+)$/.exec(path)) && method === 'GET') {
     const a = adjustments.find((x) => x.adjustment_id === m![1]);

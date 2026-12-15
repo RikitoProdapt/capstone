@@ -1,5 +1,6 @@
 // 監査。セキュリティ管理が「何が起きたか」をたどる画面。改ざんの検査、trace id からの追跡、監査記録。
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
+import { TraceLookup } from '../components/Trace';
 import type { AuditEvent } from '../api/types';
 import { useApi, useAsync } from '../lib/app';
 import { formatCount, formatTime } from '../lib/format';
@@ -47,43 +48,23 @@ export function AuditView() {
           ))
         }
       />
-      <TraceLookup />
+      <TraceLookup>{(id) => <TraceBody key={`audit-${id}`} id={id} />}</TraceLookup>
       <Log />
     </>
   );
 }
 
-/** trace id から、その処理で残った監査記録をたどる(GET /audit?trace_id=)。 */
-function TraceLookup() {
+function TraceBody({ id }: { id: string }) {
   const api = useApi();
-  const [input, setInput] = useState('');
-  const [traceId, setTraceId] = useState('');
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    setTraceId(input.trim().toLowerCase());
-  }
+  const state = useAsync((s) => api.audit({ trace_id: id, limit: 200 }, s), [id]);
   return (
-    <section className="block" aria-labelledby="h-trace">
-      <h2 id="h-trace">Trace</h2>
-      <form className="lookup-inline" onSubmit={submit} role="search">
-        <label htmlFor="trace-id" className="sr-only">
-          Trace ID
-        </label>
-        <input id="trace-id" className="mono" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Trace ID" required pattern="[0-9a-fA-F]{32}" title="32 hex characters" spellCheck={false} />
-        <button type="submit" className="btn">
-          Trace
-        </button>
-      </form>
-      {traceId && <TraceBody key={traceId} load={(s) => api.audit({ trace_id: traceId, limit: 200 }, s)} />}
-    </section>
-  );
-}
-
-function TraceBody({ load }: { load: (s: AbortSignal) => Promise<AuditEvent[]> }) {
-  const state = useAsync(load, []);
-  return (
-    <Async state={state} isEmpty={(t) => t.length === 0} empty="No records for this trace">
-      {(rows) => <AuditTable rows={[...rows].sort((a, b) => a.seq - b.seq)} />}
+    <Async state={state} isEmpty={(t) => t.length === 0} empty="No audit records for this trace">
+      {(rows) => (
+        <>
+          <h3>Audit records</h3>
+          <AuditTable rows={[...rows].sort((a, b) => a.seq - b.seq)} />
+        </>
+      )}
     </Async>
   );
 }

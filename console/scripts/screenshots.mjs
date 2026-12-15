@@ -119,10 +119,15 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByRole('button', { name: 'Open' }).click();
   await s.page.getByRole('heading', { name: 'Activity' }).waitFor();
   await s.shot('15-bill');
+  await s.page.getByPlaceholder(/Customer says/).fill('Customer says ₹199 was deducted twice yesterday');
   await s.page.getByRole('button', { name: 'Explain', exact: true }).click();
   await s.page.getByText('was charged twice').waitFor({ timeout: 10_000 });
   await s.page.getByRole('button', { name: /T-007_v4\.pdf/ }).click();
   await s.shot('16-bill-explained');
+  await s.page.getByRole('button', { name: 'Review and propose' }).click();
+  await s.page.getByRole('button', { name: 'Submit for approval' }).scrollIntoViewIfNeeded();
+  await s.shot('33-bill-draft-review');
+  await s.page.getByRole('button', { name: 'Cancel' }).last().click();
   await s.page.getByRole('button', { name: 'Unmask' }).click();
   await s.shot('17-bill-unmask-reason');
   await s.page.getByLabel('Reason').fill('Calling back for an identity check');

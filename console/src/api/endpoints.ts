@@ -32,6 +32,8 @@ import type {
   TariffChange,
   UnmaskResult,
   Reversal,
+  ProposalDraft,
+  TraceView,
 } from './types';
 import { requiredApprovals } from '../lib/logic';
 
@@ -256,6 +258,29 @@ function normalizeMe(v: unknown): Me {
   };
 }
 
+function normalizeDraft(v: unknown): ProposalDraft {
+  const o = obj(v);
+  const kind = str(o.kind, 'credit');
+  return {
+    kind: (['credit', 'tariff_rollback', 'settlement_hold'].includes(kind) ? kind : 'credit') as ProposalDraft['kind'],
+    scope: o.scope === 'bulk' ? 'bulk' : 'single',
+    reason: str(o.reason),
+    rollback_plan: str(o.rollback_plan),
+    evidence: arr(o.evidence).map((e) => {
+      const eo = obj(e);
+      return { type: str(eo.type, 'record'), ref: str(eo.ref), note: str(eo.note) || undefined };
+    }),
+    sub_token: strOrNull(o.sub_token),
+    incident_id: strOrNull(o.incident_id),
+    amount: numOrNull(o.amount),
+    amount_mode: o.amount_mode === 'overcharged' ? 'overcharged' : 'fixed',
+    tariff_id: strOrNull(o.tariff_id),
+    to_version: strOrNull(o.to_version),
+    partner_id: strOrNull(o.partner_id),
+    usage_date: strOrNull(o.usage_date),
+  };
+}
+
 function normalizeProposalNote(v: unknown): ProposalNote {
   const o = obj(v);
   return {
@@ -281,7 +306,7 @@ export function normalizeReply(v: unknown, traceId: string | null = null): Copil
     abstained: o.abstained === true,
     blocked: o.blocked === true,
     proposals: arr(o.proposals).map(normalizeProposalNote),
-    proposal_drafts: arr(o.proposal_drafts).map(normalizeProposalNote),
+    proposal_drafts: arr(o.proposal_drafts).map(normalizeDraft),
     trace_id: traceId,
   };
 }
@@ -571,8 +596,9 @@ export function makeApi(c: ApiClient) {
       });
     },
 
-    async bill(subToken: string, signal?: AbortSignal): Promise<Bill> {
-      return normalizeBill(await c.request(`/subscribers/${enc(subToken)}/bill`, { signal }), subToken);
+    /** 期間を省くとサーバーの既定(直近 7 日)。 */
+    async bill(subToken: string, signal?: AbortSignal, period?: { date_from?: string; date_to?: string }): Promise<Bill> {
+      return normalizeBill(await c.request(`/subscribers/${enc(subToken)}/bill`, { query: period, signal }), subToken);
     },
     /** チャージの状況だけ(partner / retail は自分の経路の分だけが返る)。 */
     async recharges(subToken: string, signal?: AbortSignal): Promise<Bill> {
@@ -641,6 +667,24 @@ export function makeApi(c: ApiClient) {
     async audit(query: { event?: string; outcome?: string; trace_id?: string; limit?: number }, signal?: AbortSignal): Promise<AuditEvent[]> {
       const r = obj(await c.request('/audit', { query, signal }));
       return arr(r.items).map(normalizeAudit);
+    },
+    /** 1つの trace id の区間と、言語モデルの呼び出し(ops.traces: 分析担当とセキュリティ管理)。 */
+    async trace(traceId: string, signal?: AbortSignal): Promise<TraceView> {
+      const o = obj(await c.request(`/ops/traces/${enc(traceId)}`, { signal }));
+      return {
+        trace_id: str(o.trace_id),
+        spans: arr(o.spans).map((x) => {
+          const so = obj(x);
+          return { span_id: str(so.span_id), parent: strOrNull(so.parent), name: str(so.name), started_at: str(so.started_at), duration_ms: numOrNull(so.duration_ms), attrs: obj(so.attrs) };
+        }),
+        llm_calls: arr(o.llm_calls).map((x) => {
+          const lo = obj(x);
+          return {
+            call_id: str(lo.call_id), at: str(lo.at), purpose: str(lo.purpose), model: str(lo.model),
+            input_tokens: num(lo.input_tokens), output_tokens: num(lo.output_tokens), latency_ms: numOrNull(lo.latency_ms), outcome: str(lo.outcome),
+          };
+        }),
+      };
     },
     async auditVerify(signal?: AbortSignal): Promise<AuditVerify> {
       const o = obj(await c.request('/audit/verify', { signal }));

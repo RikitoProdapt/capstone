@@ -4,6 +4,7 @@ import { ApiError, messageFor } from '../api/client';
 import type { Citation, CopilotReply, DimPair } from '../api/types';
 import { causeLabel, columnLabel, formatAmount, formatAmountWhole, kindLabel } from '../lib/format';
 import type { AsyncState } from '../lib/app';
+import { Drafts } from './Drafts';
 
 export function Loading({ label = 'Loading' }: { label?: string }) {
   return (
@@ -255,11 +256,7 @@ export function Answer({ reply }: { reply: CopilotReply }) {
           {p.adjustment_id && <a href={`#/approvals?id=${encodeURIComponent(p.adjustment_id)}`}>Open in approvals</a>}
         </p>
       ))}
-      {reply.proposal_drafts.length > 0 && (
-        <p className="small">
-          <span className="tag warn">Draft</span> {reply.proposal_drafts.length} adjustment {reply.proposal_drafts.length === 1 ? 'draft' : 'drafts'} — review and propose manually
-        </p>
-      )}
+      <Drafts drafts={reply.proposal_drafts} />
       {!reply.blocked && <Citations items={reply.citations} />}
       {reply.trace_id && <p className="dim mono small">trace {reply.trace_id}</p>}
     </div>
