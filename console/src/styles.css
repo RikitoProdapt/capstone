@@ -2386,3 +2386,12 @@ table.board .row-link {
 table.board td > div > .tag {
   margin-left: 0;
 }
+/* 札は flex なので、省略記号は値の部分に付ける */
+.chip-v {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.figures dd .figure-note {
+  font-weight: 400;
+}

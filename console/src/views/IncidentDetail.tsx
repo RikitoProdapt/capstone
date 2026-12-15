@@ -50,6 +50,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   // まとめられるのは、対応中で、終わっていない是正が無いもの(D9)
   const mergeable = (inc.status === 'open' || inc.status === 'confirmed') && !inc.adjustments.some((a) => ['proposed', 'approved', 'executed'].includes(a.status));
   const canMergeLater = inc.status === 'open' || inc.status === 'confirmed';
+  const canSplit = canMergeLater && inc.alarms.filter((a) => a.status === 'open').length > 1;
   const fulls = useAsync((s) => (inc.adjustments.length ? api.adjustments(s, inc.incident_id) : Promise.resolve([])), [inc.incident_id, inc.updated_at]);
   // 止まった是正(要確認・失敗)があれば、それがこの件でいちばん重い状態。見出しに出し、承認の画面への移動を主にする
   const stuck = (fulls.data ?? []).find((a) => a.needs_attention || a.status === 'failed');
@@ -120,7 +121,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                         <button type="button" className="btn outlined" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setMerging(true)}>
                           Merge
                         </button>
-                        {inc.alarms.filter((a) => a.status === 'open').length > 1 && (
+                        {canSplit && (
                           <button type="button" className="btn outlined" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setSplitting(true)}>
                             Split
                           </button>
@@ -136,7 +137,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                       <a href="#h-actions" onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}>
                         {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
                       </a>{' '}
-                      · {stuck ? 'fix or reverse the stuck credit' : 'finish them'} to {canMergeLater ? 'merge or close' : 'close'}
+                      · {stuck ? 'fix or reverse the stuck credit' : 'finish them'} to {canMergeLater ? (canSplit ? 'merge, split or close' : 'merge or close') : 'close'}
                     </span>
                   )}
                 </div>
@@ -151,7 +152,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         {closing && !done && <CloseForm inc={inc} onDone={reload} onCancel={() => setClosing(false)} />}
         {merging && mergeable && <MergeForm inc={inc} onCancel={() => setMerging(false)} />}
         {splitting && mergeable && <SplitForm inc={inc} onCancel={() => setSplitting(false)} />}
-        <Summary inc={inc} im={im} />
+        <Summary inc={inc} im={im} credited={(fulls.data ?? []).filter((a) => a.kind === 'credit' && a.scope === 'bulk').reduce((n, a) => Math.max(n, a.item_states.done), 0)} />
         <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} leadConfirm={causeFirst} withdrawing={withdrawing} setWithdrawing={setWithdrawing} />
         <Breakdown inc={inc} im={im} view={impact.data} />
         <Actions inc={inc} fulls={fulls.data ?? []} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
@@ -455,7 +456,7 @@ function CloseForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: () 
 }
 
 /** 要約。判断に要る4つの数字だけ。 */
-function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'] }) {
+function Summary({ inc, im, credited }: { inc: IncidentDetail; im: IncidentDetail['impact']; credited: number }) {
   const top = inc.causes[0];
   const cause = inc.confirmed_cause ?? top?.cause;
   return (
@@ -481,6 +482,7 @@ function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'
           <dt>Overcharge</dt>
           <dd>
             <Amount value={im.amount_over} side="over" />
+            {credited > 0 && im.amount_over > 0 && <span className="figure-note">credited to {formatCount(credited)} of {formatCount(im.subscribers)} subscribers</span>}
           </dd>
         </div>
         <div>

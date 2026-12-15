@@ -54,7 +54,7 @@ function Body({ m }: { m: OpsMetrics }) {
             <dd className="num under">{formatAmount(r.revenue_at_risk.undercharged)}</dd>
           </div>
           <div>
-            <dt>Overcharge owed</dt>
+            <dt>Overcharge found</dt>
             <dd className="num over">{formatAmount(r.revenue_at_risk.overcharged)}</dd>
           </div>
           <div>
@@ -62,7 +62,7 @@ function Body({ m }: { m: OpsMetrics }) {
             <dd className="num">{formatAmount(r.leakage_recovered.undercharge_stopped)}</dd>
           </div>
           <div>
-            <dt>Credits refunded · {formatCount(r.leakage_recovered.credited_subscribers)}</dt>
+            <dt>Credits reconciled · {formatCount(r.leakage_recovered.credited_subscribers)}</dt>
             <dd className="num">{formatAmount(r.leakage_recovered.credits_refunded)}</dd>
           </div>
           <div>

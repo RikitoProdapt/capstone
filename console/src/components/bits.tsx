@@ -93,9 +93,9 @@ export function SigChips({ pairs }: { pairs: DimPair[] }) {
   return (
     <span className="chips">
       {pairs.map((p) => (
-        <span className="chip" key={p.column + p.value}>
+        <span className="chip" key={p.column + p.value} title={`${columnLabel(p.column)} ${p.value}`}>
           <span className="chip-k">{columnLabel(p.column)}</span>
-          <span className="mono">{p.value}</span>
+          <span className="mono chip-v">{p.value}</span>
         </span>
       ))}
     </span>

@@ -140,7 +140,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                     doc={(docs.data ?? []).find((d) => d && d.tariff_id === String((a.params as Record<string, unknown>).tariff_id ?? '')) ?? undefined}
                     focused={a.adjustment_id === focus}
                     lead={focus ? a.adjustment_id === focus : a.adjustment_id === leadId}
-                    compact={focus ? a.adjustment_id !== focus : a.adjustment_id !== leadId}
+                    compact={focus ? a.adjustment_id !== focus : a.adjustment_id !== leadId && !hasPrimary(a, me)}
                     onChanged={state.reload}
                   />
                 ))}
