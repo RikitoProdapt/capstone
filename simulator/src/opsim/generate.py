@@ -19,6 +19,7 @@ import csv
 import hashlib
 import json
 import os
+import random
 import shutil
 import subprocess
 from email.utils import formatdate
@@ -110,7 +111,18 @@ def world_json(world: World, pattern, plan: inc.Plan, ocs_releases: list[dict], 
                  "tariff_label": {plan.tariff_id: inc.GT1}},
         "opening": [opening[s.idx] for s in world.subscribers],
         "watch": sorted(set(watch)),
+        "cell_variants": cell_variants(world, subscribers),
     }
+
+
+SUBS_PER_CELL = 1250
+
+
+def cell_variants(world: World, subscribers: int) -> int:
+    """セル1つあたりの写しの数。本番の人数では、セル1つあたり約 1,250 人になるよう、国内のセルを増やす(最大 100 倍)。
+    写しの名前は元の名前 + 2桁(01〜)。送り手(cell_var)と参照表(cells.csv)が同じ決まりで作る。"""
+    n = subscribers or len(world.subscribers)
+    return max(1, min(100, round(n / (len(world.cells) * SUBS_PER_CELL))))
 
 
 def people(world_file: Path, idxs: list[int]) -> dict[int, SimpleNamespace]:
@@ -412,11 +424,15 @@ def prepare(su: Setup, out: Path, landing: Path, *, peak_rate: float, subscriber
     ), ensure_ascii=False))
     subprocess.run([str(engine_path()), "reference", "--world", str(out / "world.json"), "--landing", str(landing)],
                    check=True, capture_output=True)
-    _write(
-        landing / "ref" / "cells.csv",
-        "cell_id,lat,lon,cell_cluster,circle\n"
-        + "".join(f"{c.cell_id},{c.lat:.5f},{c.lon:.5f},{c.cluster},{c.circle}\n" for c in world.cells),
-    )
+    m = cell_variants(world, subscribers)
+    rng = random.Random(f"{world.seed}-cell-variants")
+    rows = []
+    for c in world.cells:
+        rows.append(f"{c.cell_id},{c.lat:.5f},{c.lon:.5f},{c.cluster},{c.circle}\n")
+        for j in range(1, m):   # 同じ場所の周りに建てた別のセル
+            rows.append(f"{c.cell_id}{j:02d},{c.lat + rng.uniform(-0.01, 0.01):.5f},{c.lon + rng.uniform(-0.01, 0.01):.5f},"
+                        f"{c.cluster},{c.circle}\n")
+    _write(landing / "ref" / "cells.csv", "cell_id,lat,lon,cell_cluster,circle\n" + "".join(rows))
     (landing / "tariffs").mkdir(parents=True, exist_ok=True)
     tariffs_json = []
     for t_ in world.tariffs:
@@ -551,6 +567,8 @@ def finish(su: Setup, out: Path, landing: Path, *, quiet: bool = True) -> dict:
         "counts": counts,
         "incident_labelled_records": {i["gt_incident_id"]: i["labelled_record_count"] for i in gt["incidents"]},
         "delivered": made["delivered"],
+        # 装置の時計のずれ(秒)。ファイルの記録の時刻とログの時刻に乗っている(正解。受ける側には渡さない)
+        "clock_skew_s": made["clock_skew_s"],
         "sha256": {name: _sha256(out / name) for name in ("recharges.jsonl", "logs.txt") if (out / name).exists()},
     }
     _json(out / "manifest.json", manifest)

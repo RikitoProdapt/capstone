@@ -15,7 +15,21 @@ use std::io::Write;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub const MIN_GAP: i64 = 5;
+/// 同じ人の記録は、課金の順番が決まるよう、少なくとも1秒ずらす
+pub const MIN_GAP: i64 = 1;
+/// 残高が足りないとき、使う前にチャージする割合。残りは、残高の分だけ使えて(足りなければ使えずに)、しばらく使わない
+const TOPUP_FIRST_P: f64 = 0.5;
+/// たくさん使う人(型ごとに決まる)の割合と、1回の量の倍率
+const HEAVY_P: f64 = 0.03;
+const HEAVY_FACTOR: f64 = 25.0;
+/// SMS は続けて送られる: 1通のあとに、もう1通が続く確からしさ(最大 5 通まで)
+const SMS_BURST_P: f64 = 0.45;
+/// ふだんのファイルの遅れ: この割合のファイルは、転送が詰まって数分〜2時間遅れる
+const LATE_FILE_P: f64 = 0.03;
+/// 同じファイルがもう一度届く(転送のやり直し)割合
+const RESEND_P: f64 = 0.002;
+/// 壊れた行(途中で切れる、欄が空、形が違う)の割合
+const BAD_LINE_P: f64 = 0.0002;
 pub const SETTLEMENT_DELAY_S: i64 = DAY + 2 * 3600;
 pub const PARTNER_SYNC_S: i64 = 6 * 3600;
 pub const PARTNER_SYNC_FAILED_S: i64 = 2 * 3600;
@@ -163,6 +177,10 @@ pub struct Engine {
     pub cells: Vec<String>,
     cell_ix: HashMap<String, u32>,
     sub_cells: Vec<[u32; 3]>,
+    /// セル → その写し(先頭は自分)。本番の人数のとき、人数に合わせてセルを増やす
+    cell_var: Vec<Vec<u32>>,
+    /// 装置ごとの時計のずれ(秒)。記録の時刻、ファイルの作成時刻、ログの時刻に乗る
+    pub(crate) skew: Vec<i64>,
     pub(crate) sub_tariff: Vec<u16>,
     partner_cells: Vec<Vec<u32>>,
     partner_cum: Vec<f64>,
@@ -218,6 +236,7 @@ pub struct Engine {
     pub facts: Option<Facts>,
     pub ocs: Option<String>,
     pending_labels: Vec<(i64, String, Value)>,
+    resend: Vec<(i64, Rc<LiveFile>)>,
 }
 
 pub struct MsgOrd(pub Msg);
@@ -297,7 +316,23 @@ impl Engine {
                 intern(c, &mut cells);
             }
         }
+        // 国内のセルだけ、人数に合わせて写しを作る(名前は元の名前 + 2桁。参照表 cells.csv も同じ決まりで書く)
+        let domestic: HashSet<&String> = w.cells.iter().collect();
+        let m = w.cell_variants.clamp(1, 100);
+        let base = cells.len();
+        let mut cell_var: Vec<Vec<u32>> = (0..base).map(|i| vec![i as u32]).collect();
+        if m > 1 {
+            for i in 0..base {
+                if domestic.contains(&cells[i]) {
+                    for j in 1..m {
+                        cells.push(format!("{}{j:02}", cells[i]));
+                        cell_var[i].push((cells.len() - 1) as u32);
+                    }
+                }
+            }
+        }
         let cell_ix: HashMap<String, u32> = cells.iter().enumerate().map(|(i, c)| (c.clone(), i as u32)).collect();
+        let skew: Vec<i64> = els.iter().map(clock_skew).collect();
         let sub_tariff: Vec<u16> = w.types.iter().map(|s| tariff_ix[&s.tariff_id]).collect();
         let mut acc = 0.0;
         let partner_cum: Vec<f64> = w.partners.iter().map(|p| { acc += p.weight; acc }).collect();
@@ -336,7 +371,7 @@ impl Engine {
             rng: SmallRng::seed_from_u64(seed ^ (shard as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
             mixer, els, by_label, gw, msc, smsc, roam, cfg_ne, charging, noise_all, noise_med, hosts,
             tariff_ids, tariff_ix, rates: doc_rates.clone(), doc_rates, active_version: vec![0; ntar],
-            cells, cell_ix, sub_cells, sub_tariff, partner_cells, partner_cum, book, log_from: None,
+            cells, cell_ix, sub_cells, cell_var, skew, sub_tariff, partner_cells, partner_cum, book, log_from: None,
             labels: vec![String::new()], label_ix: HashMap::new(), tariff_label: BTreeMap::new(),
             habit_idx, habit_cum, habit_rate, peak_rate: w.peak_rate / shards as f64, file_records: w.file_records.max(1),
             release_lag: 0, log_ratio: 0.03, schedule, plan_199, retention: w.plan.retention.clone(), planned_dups,
@@ -347,7 +382,7 @@ impl Engine {
             open: BTreeMap::new(), outq: BTreeMap::new(), history: BTreeMap::new(), copies: BinaryHeap::new(),
             copy_src: HashMap::new(), copy_no: 0, unstalled: BTreeMap::new(), gap_after: BTreeMap::new(),
             timed: BinaryHeap::new(), timed_no: 0, stats: BTreeMap::new(), records: 0, skipped: 0, facts: None, ocs: None,
-            pending_labels: vec![],
+            pending_labels: vec![], resend: vec![],
         };
         for (tid, lab) in &w.plan.tariff_label {
             let l = e.label_of(lab);
@@ -410,7 +445,7 @@ impl Engine {
         self.log_no += 1;
         let e = &self.els[ne];
         let kv: String = attrs.iter().map(|(k, v)| format!(" {k}={v}")).collect();
-        let line = format!("{} host={} ip={} level={level} comp={comp} event={event}{kv} msg=\"{msg}\"", ts(when), e.host, e.ip);
+        let line = format!("{} host={} ip={} level={level} comp={comp} event={event}{kv} msg=\"{msg}\"", ts(when + self.skew[ne]), e.host, e.ip);
         let host = e.host.clone();
         let no = self.log_no;
         self.later(when, "op.log", host, no, line);
@@ -540,11 +575,24 @@ impl Engine {
         }
         events.sort_unstable();
         let vol: Vec<usize> = [self.active_of("surge"), self.active_of("decline")].concat();
-        for (start, b, svc, ci) in events {
-            if let Some(idx) = self.free(b, ci, start) {
-                self.usage_event(idx, svc, start, &vol, 0, ci);
+        let mut lost = 0;
+        for (start, mut b, svc, ci) in events {
+            // 残高が無くて使えなかったら、その利用は起きない。量(毎秒の件数)はそろえるので、同じ種類の別の人に回し、
+            // それでも回せなければ次の区切りに回す
+            let mut done = false;
+            for _ in 0..4 {
+                match self.free(b, ci, start) {
+                    Some(idx) if !self.usage_event(idx, svc, start, &vol, 0, ci) => b = self.mixer.pick_in(&mut self.rng, ci),
+                    Some(_) => {
+                        done = true;
+                        break;
+                    }
+                    None => break,
+                }
             }
+            lost += !done as usize;
         }
+        *self.carry.get_mut("usage").unwrap() += lost as f64;
         self.fraud(t0, t1);
         // 習慣のチャージ(加入者1人あたり1日 0.05 回)と、ふだんのログ(利用の件数に比例)
         let c = self.carry.entry("habit".into()).or_insert(0.0);
@@ -609,7 +657,13 @@ impl Engine {
         inj.ts_list("elements").iter().any(|l| *l == self.els[ne].label)
     }
 
-    fn usage_event(&mut self, idx: usize, svc: u8, start: i64, vol: &[usize], label: u16, ci: usize) {
+    /// 使えなかった(残高が無かった)ときだけ false
+    fn usage_event(&mut self, idx: usize, svc: u8, start: i64, vol: &[usize], label: u16, ci: usize) -> bool {
+        // SMS は続けて送られる(下で続きを足す)。続きの分だけ、ひとまとまりの始まりを間引いて、量をそろえる
+        let burst_mean = (1.0 - SMS_BURST_P.powi(5)) / (1.0 - SMS_BURST_P);
+        if svc == SVC_SMS && label == 0 && self.rng.gen::<f64>() >= 1.0 / burst_mean {
+            return true;
+        }
         let ne = self.route(idx, svc);
         if !vol.is_empty() && label == 0 {
             let mut mult = 1.0;
@@ -629,7 +683,7 @@ impl Engine {
                     for i in hit {
                         self.injections[i].add("records_absent", 1);
                     }
-                    return;
+                    return true;
                 }
                 let mut extra = mult - 1.0;
                 let lab = self.injections[hit[0]].label;
@@ -662,10 +716,14 @@ impl Engine {
                 }
             };
             let r = self.rng.gen::<f64>();
-            cell = self.sub_cells[b][if r < 0.70 { 0 } else if r < 0.85 { 1 } else { 2 }];
+            let slot = if r < 0.70 { 0 } else if r < 0.85 { 1 } else { 2 };
+            // 同じ人はいつも同じセルの写しを使う(写しの番号は人ごとに決まる)
+            let vars = &self.cell_var[self.sub_cells[b][slot] as usize];
+            cell = vars[(mix64(idx as u64 * 4 + slot as u64) % vars.len() as u64) as usize];
             partner = 255;
         }
-        let qty = draw_quantity(&mut self.rng, rg);
+        let heavy = unit(mix64(b as u64 ^ 0x4845_4156_5955_5345)) < HEAVY_P;
+        let qty = draw_quantity(&mut self.rng, rg, heavy);
         let mut rec = Rec { idx: idx as u32, svc, rg, tariff: self.sub_tariff[b], partner, state: ST_OK, gt: 0, cell, start, qty,
                             rated: NONE, expected: 0, rid: 0 };
         if label != 0 {
@@ -673,7 +731,24 @@ impl Engine {
             let i = self.inj_by_label(label);
             self.injections[i].add("records_labelled", 1);
         }
-        self.place(rec, ne, false);
+        let next = if svc == SVC_SMS && label == 0 { Some(rec.clone()) } else { None };
+        if self.place(rec, ne, false).is_none() {
+            return false;
+        }
+        if let Some(mut r) = next {
+            let li = self.li(idx);
+            for _ in 1..5 {
+                if self.rng.gen::<f64>() >= SMS_BURST_P {
+                    break;
+                }
+                r.start += self.rng.gen_range(5..=90);
+                if self.last[li] > r.start {
+                    break; // 残高が尽きて使えなくなった
+                }
+                self.place(r.clone(), ne, false);
+            }
+        }
+        true
     }
 
     fn inj_by_label(&self, label: u16) -> usize {
@@ -707,10 +782,12 @@ impl Engine {
                     let cs = &self.w.cluster_cells[&cluster];
                     let c = cs[self.rng.gen_range(0..cs.len())].clone();
                     let b = idx % self.pop.b;
+                    let vars = &self.cell_var[self.cell_ix[&c] as usize];
+                    let cell = vars[self.rng.gen_range(0..vars.len())];
                     let rec = Rec { idx: idx as u32, svc: SVC_DATA, rg: RG_ZR_SOCIAL, tariff: self.sub_tariff[b], partner: 255,
-                                    state: ST_OK, gt: label, cell: self.cell_ix[&c], start, qty, rated: NONE, expected: 0, rid: 0 };
+                                    state: ST_OK, gt: label, cell, start, qty, rated: NONE, expected: 0, rid: 0 };
                     let ne = self.route(idx, SVC_DATA);
-                    let exp = self.place(rec, ne, true);
+                    let exp = self.place(rec, ne, true).unwrap_or(0);
                     self.injections[i].add("records_labelled", 1);
                     self.injections[i].add("amount_under_paise", exp);
                 }
@@ -719,11 +796,11 @@ impl Engine {
     }
 
     /// 課金し、残高を動かし、装置の開いたファイルに入れる。戻り値は文書どおりの額。
-    fn place(&mut self, mut rec: Rec, ne: usize, zero: bool) -> i64 {
+    fn place(&mut self, mut rec: Rec, ne: usize, zero: bool) -> Option<i64> {
         let idx = rec.idx as usize;
         let li = self.li(idx);
         let last = self.last[li];
-        if rec.start < last + MIN_GAP {
+        if rec.start < last + MIN_GAP && !zero {
             rec.start = last + MIN_GAP + self.rng.gen_range(0..20);
         }
         let mut pinj = None;
@@ -763,7 +840,7 @@ impl Engine {
                     self.facts.as_mut().unwrap().put(v);
                 }
                 self.last[li] = rec.start;
-                return rec.expected;
+                return Some(rec.expected);
             }
             if self.injections[pi].pb("unrated") {
                 rec.rated = NONE;
@@ -795,7 +872,9 @@ impl Engine {
         if rec.state == ST_OK && rec.rated != NONE && rec.rated != 0 {
             let dbl = self.planned_dups.get(&self.els[ne].label).map(|w| w.0 <= rec.start && rec.start < w.1).unwrap_or(false);
             let amt = rec.rated * if dbl { 2 } else { 1 };
-            self.charge(&mut rec, amt);
+            if !self.charge(&mut rec, amt, dbl) {
+                return None; // 残高が無く、使えなかった(記録は作られない)
+            }
         } else {
             self.last[li] = last.max(rec.start);
         }
@@ -809,7 +888,7 @@ impl Engine {
             let f = self.open.remove(&ne).unwrap();
             self.close(f, when);
         }
-        exp
+        Some(exp)
     }
 
     /// 段取りどおり、ちょうど 199.00 になる量の記録を1件作る(読み直しで二重になる時間帯の、ゲートウェイの記録)。
@@ -833,14 +912,36 @@ impl Engine {
         }
     }
 
-    fn charge(&mut self, rec: &mut Rec, amount: i64) {
+    /// 残高から引く。足りなければ、半分はその前にチャージし、残りは残高の分だけ使えて(1単位も買えなければ使えない)、
+    /// しばらく(中央値6時間、長いと何日も)使わない。使えなかったら false(記録は作らない)。
+    fn charge(&mut self, rec: &mut Rec, amount: i64, dbl: bool) -> bool {
         let idx = rec.idx as usize;
         let li = self.li(idx);
         let bal = self.bal[li];
         let last = self.last[li];
+        if bal < amount && rec.gt == 0 && !dbl && self.rng.gen::<f64>() >= TOPUP_FIRST_P {
+            let ti = rec.tariff as usize;
+            let (u, p) = self.rates[ti].unit[rec.rg as usize];
+            let units = if bal > 0 && p > 0 && (rec.svc == SVC_DATA || rec.svc == SVC_VOICE) { bal / p } else { 0 };
+            // 本番の人は1日に約20回使う。試験の小さい世界はそれより濃いので、休む時間を濃さで割り、休む時間の割合をそろえる
+            let per_day = self.peak_rate * self.shards as f64 * 0.6 * 86400.0 / self.pop.n as f64;
+            let dense = (per_day / 20.0).max(1.0);
+            let away = ((LogNormal::new((6.0 * 3600.0f64).ln(), 1.2).unwrap().sample(&mut self.rng) / dense) as i64).clamp(60, 14 * DAY);
+            self.last[li] = rec.start + away;
+            if units == 0 {
+                return false;
+            }
+            rec.qty = units * u; // 残高の分で打ち切られた
+            rec.rated = self.rates[ti].amount(rec.rg, rec.qty);
+            rec.expected = self.doc_rates[ti].amount(rec.rg, rec.qty);
+            self.bal[li] -= rec.rated;
+            return true;
+        }
         if bal < amount {
+            // 足りない分ちょうどではなく、その人のふだんの額面で入れる(足りなければ、足りる額面まで上げる)
             let need = amount - bal;
-            let top = DENOMS.iter().copied().find(|d| *d >= need).unwrap_or((need + 9999) / 10000 * 10000);
+            let usual = self.usual_denom(idx);
+            let top = DENOMS.iter().copied().find(|d| *d >= need.max(usual)).unwrap_or((need + 9999) / 10000 * 10000);
             if rec.start <= last + 1 {
                 rec.start = last + 2;
             }
@@ -850,15 +951,25 @@ impl Engine {
         }
         self.bal[li] -= amount;
         self.last[li] = rec.start;
+        true
+    }
+
+    /// その人のふだんの額面(使う額が多い人ほど大きい。79〜299 ルピーが中心)
+    fn usual_denom(&mut self, idx: usize) -> i64 {
+        let centre = 3 + ((self.pop.ty(idx).monthly / 15.0) as i64).min(6);
+        let k = (centre + self.rng.gen_range(-3..=2)).clamp(0, DENOMS.len() as i64 - 1);
+        DENOMS[k as usize]
     }
 
     fn habit_recharge(&mut self, idx: usize, t: i64) {
         let li = self.li(idx);
+        if self.last[li] > t {
+            return; // 残高が尽きて、しばらく使っていない人
+        }
         let t = t.max(self.last[li] + 1);
-        let centre = 3 + ((self.pop.ty(idx).monthly / 15.0) as i64).min(6);
-        let k = (centre + self.rng.gen_range(-3..=2)).clamp(0, DENOMS.len() as i64 - 1);
+        let amount = self.usual_denom(idx);
         let ch = self.channel(idx);
-        self.recharge(idx, t, DENOMS[k as usize], &ch);
+        self.recharge(idx, t, amount, &ch);
         self.last[li] = t;
     }
 
@@ -1034,6 +1145,10 @@ impl Engine {
                 extra = extra.max((self.injections[i].pf("minutes") * 60.0) as i64);
             }
         }
+        // ふだんも、一部のファイルは転送が詰まって遅れる(数分〜2時間。中央値5分)
+        if self.rng.gen::<f64>() < LATE_FILE_P {
+            extra += (LogNormal::new(300f64.ln(), 1.0).unwrap().sample(&mut self.rng) as i64).min(7200);
+        }
         f.due = created + extra;
         let keep_hist = !f.copy && !f.lost;
         let f = Rc::new(f);
@@ -1152,18 +1267,22 @@ impl Engine {
             if stalled.contains(&self.els[ne].label) && !force {
                 continue;
             }
-            loop {
-                let ok = self.outq[&ne].front().map(|f| force || f.due <= t).unwrap_or(false);
-                if !ok {
-                    break;
-                }
-                let f = self.outq.get_mut(&ne).unwrap().pop_front().unwrap();
+            // 転送は並べて走るので、遅れたファイルは後のファイルを止めない(届く順番が入れ替わる)
+            let q = self.outq.get_mut(&ne).unwrap();
+            let (mut ready, keep): (Vec<Rc<LiveFile>>, Vec<Rc<LiveFile>>) = q.drain(..).partition(|f| force || f.due <= t);
+            q.extend(keep);
+            ready.sort_by_key(|f| (f.due, f.seq));
+            for f in ready {
                 if f.lost {
                     continue;
                 }
                 let arrived = if force { t.max(f.due) } else { f.due.max(self.unstalled.get(&ne).copied().unwrap_or(0)) };
                 let body = self.file_body(&f);
                 inbox.put("usage", &f.name, &body, arrived, &self.els[ne].label);
+                if self.rng.gen::<f64>() < RESEND_P {
+                    // 受け取りの確認が返らず、同じファイルをもう一度送る
+                    self.resend.push((arrived + self.rng.gen_range(60..=1800), f.clone()));
+                }
                 *self.stats.entry("usage_files").or_insert(0) += 1;
                 *self.stats.entry("usage_records").or_insert(0) += f.present_count() as u64;
                 if self.els[ne].fmt == Fmt::Csv {
@@ -1172,6 +1291,14 @@ impl Engine {
                     *self.stats.entry("usage_files_fw").or_insert(0) += 1;
                 }
             }
+        }
+        let (due, wait): (Vec<(i64, Rc<LiveFile>)>, Vec<(i64, Rc<LiveFile>)>) =
+            std::mem::take(&mut self.resend).into_iter().partition(|(at, _)| force || *at <= t);
+        self.resend = wait;
+        for (at, f) in due {
+            let body = self.file_body(&f);
+            inbox.put("usage", &f.name, &body, if force { t.max(at) } else { at }, &self.els[f.ne].label);
+            *self.stats.entry("usage_files_resent").or_insert(0) += 1;
         }
         while let Some(Reverse(MsgOrd(m))) = self.timed.peek() {
             if !force && m.0 > t - self.release_lag {
@@ -1197,7 +1324,8 @@ impl Engine {
 
     fn file_body(&self, f: &LiveFile) -> Vec<u8> {
         let e = &self.els[f.ne];
-        let created = ts(f.created);
+        let skew = self.skew[f.ne];
+        let created = ts(f.created + skew);
         let mut out = String::with_capacity(64 + f.recs.len() * 160);
         let pad = |s: &str, w: usize, right: bool| -> String {
             assert!(s.len() <= w, "{s} が {w} 桁を超える");
@@ -1209,16 +1337,29 @@ impl Engine {
             out.push_str(&format!("H{}{}{}{}\n", pad(&f.name, 40, false), pad(&e.host, 40, false), pad(&f.seq.to_string(), 6, true), pad(&created, 20, false)));
         }
         let roam = e.kind == "roaming-mediation";
-        for r in f.present() {
+        let fh = hstr(&f.name);
+        for (line, r) in f.present().enumerate() {
             let idx = r.idx as usize;
             let m = self.pop.msisdn(idx);
             let msisdn = if roam { format!("+91{m}") } else if e.fmt == Fmt::Fw { format!("91{m}") } else { m };
             let rid = self.rid_str(r, f.ne, &f.day);
             let rated = if r.rated == NONE { String::new() } else { money(r.rated) };
             let partner = if r.partner != 255 { self.w.partners[r.partner as usize].partner_id.as_str() } else { "" };
-            let fields = [rid, msisdn, self.pop.imsi(idx), self.pop.imei(idx), SVCS[r.svc as usize].to_string(), ts(r.start),
-                          r.qty.to_string(), self.cells[r.cell as usize].clone(), self.tariff_ids[r.tariff as usize].clone(), rated,
-                          RGS[r.rg as usize].to_string(), partner.to_string(), self.labels[r.gt as usize].clone()];
+            let mut fields = [rid, msisdn, self.pop.imsi(idx), self.pop.imei(idx), SVCS[r.svc as usize].to_string(), ts(r.start + skew),
+                              r.qty.to_string(), self.cells[r.cell as usize].clone(), self.tariff_ids[r.tariff as usize].clone(), rated,
+                              RGS[r.rg as usize].to_string(), partner.to_string(), self.labels[r.gt as usize].clone()];
+            // ごくまれに壊れた行が混ざる(障害の記録には混ぜない。正解の数を変えないため)
+            let h = mix64(fh ^ (line as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let bad = r.gt == 0 && unit(h) < BAD_LINE_P;
+            let kind = (mix64(h) % 4) as u8;
+            if bad && kind == 1 {
+                fields[1] = String::new(); // 番号が空
+            } else if bad && kind == 2 {
+                fields[6] = "N/A".into(); // 量が数でない
+            } else if bad && kind == 3 {
+                fields[5] = fields[5].replace('-', "/").replace('T', " ").replace('Z', ""); // 時刻の形が違う
+            }
+            let at = out.len();
             if e.fmt == Fmt::Csv {
                 out.push_str(&fields.join(","));
             } else {
@@ -1228,6 +1369,10 @@ impl Engine {
                 for (v, (w, right)) in fields.iter().zip(W) {
                     out.push_str(&pad(v, w, right));
                 }
+            }
+            if bad && kind == 0 {
+                let len = out.len() - at;
+                out.truncate(at + 10 + (mix64(h ^ 3) as usize) % (len - 10)); // 途中で切れた
             }
             out.push('\n');
         }
@@ -1271,8 +1416,11 @@ impl Engine {
         let name = format!("STL_{pid}_{}.csv", ymd(day));
         let date = ymd_dash(day);
         let mut body = format!("#HDR,{name},{pid},{date}\n");
+        // 相手先の額は相手先の通貨(SDR)で計算して換算するので、為替と端数で、日ごとに ±0.4% ほどずれる
+        let fx = (unit(mix64(hstr(pid) ^ day as u64)) * 2.0 - 1.0) * 0.004;
         for (rg, (c, a, _)) in rows {
-            body.push_str(&format!("{pid},{date},roaming,{},{c},{}\n", RGS[*rg as usize], money(*a)));
+            let a = *a + (*a as f64 * fx).round() as i64;
+            body.push_str(&format!("{pid},{date},roaming,{},{c},{}\n", RGS[*rg as usize], money(a)));
         }
         body.push_str(&format!("#TRL,{name},{}\n", rows.len()));
         inbox.put("settlement", &name, body.as_bytes(), at, "");
@@ -1408,12 +1556,25 @@ impl Engine {
         }
         let e = &self.els[ne];
         let kv: String = attrs.iter().map(|(k, v)| format!(" {k}={v}")).collect();
-        (e.host.clone(), format!("{} host={} ip={} level={level} comp={comp} event={event}{kv} msg=\"{msg}\"", ts(t), e.host, e.ip))
+        (e.host.clone(), format!("{} host={} ip={} level={level} comp={comp} event={event}{kv} msg=\"{msg}\"", ts(t + self.skew[ne]), e.host, e.ip))
     }
 }
 
-pub fn draw_quantity(rng: &mut SmallRng, rg: u8) -> i64 {
+/// 装置の時計のずれ(秒)。交換機・SMSC・ゲートウェイは、多くは NTP で ±2 秒、15% はずれたまま(±60 秒)。
+/// 課金、設定、ローミングの中継(IT のシステム)は合っている。装置の名前から決まる。
+pub fn clock_skew(e: &Ne) -> i64 {
+    if !matches!(e.kind.as_str(), "data-gateway" | "voice-mediation" | "sms-mediation") {
+        return 0;
+    }
+    let h = mix64(hstr(&e.label));
+    if unit(h) < 0.85 { (unit(mix64(h ^ 1)) * 5.0 - 2.5) as i64 } else { (unit(mix64(h ^ 2)) * 120.0 - 60.0) as i64 }
+}
+
+/// 1回の量。たくさん使う人(heavy)は、データの量が中央値で 25 倍、上限も 10 倍(数十 GB の動画の視聴など)。
+pub fn draw_quantity(rng: &mut SmallRng, rg: u8, heavy: bool) -> i64 {
+    let data = matches!(rg, RG_DEFAULT | RG_ZR_SOCIAL | RG_ZR_EDU) && heavy;
     let ln = |rng: &mut SmallRng, median: f64, sigma: f64, lo: i64, hi: i64| -> i64 {
+        let (median, hi) = if data { (median * HEAVY_FACTOR, hi * 10) } else { (median, hi) };
         let v = LogNormal::new(median.ln(), sigma).unwrap().sample(rng) as i64;
         v.clamp(lo, hi)
     };

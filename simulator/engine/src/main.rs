@@ -307,6 +307,8 @@ fn history(a: &HashMap<String, String>) {
         "usage_files_fw": stats.get("usage_files_fw").copied().unwrap_or(0),
         "recharges": n_rch, "log_lines": n_log, "settlement_files": stl_files, "settlement_lines": stl_lines,
         "records_made": records, "skipped": skipped, "subscribers": pop.n, "replicas": pop.r, "shards": shards,
+        "clock_skew_s": element_replicas(&world, pop.r).iter().filter(|e| clock_skew(e) != 0)
+            .map(|e| (e.label.clone(), json!(clock_skew(e)))).collect::<Map<String, Value>>(),
         "seconds": t0.elapsed().as_secs_f64(), "until_shards_done_seconds": t_gen,
         "shard_seconds": parts.iter().map(|p| p.stats.get("shard_ms").copied().unwrap_or(0) as f64 / 1000.0).collect::<Vec<_>>(),
     });

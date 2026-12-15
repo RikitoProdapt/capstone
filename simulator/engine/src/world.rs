@@ -185,6 +185,31 @@ pub struct WorldIn {
     /// 苦情の材料にする加入者(型の番号): その人のチャージを控える
     #[serde(default)]
     pub watch: Vec<usize>,
+    /// セル1つあたりの写しの数(本番の人数のとき、セルも人数に合わせて増やす。1 なら増やさない)
+    #[serde(default = "one")]
+    pub cell_variants: usize,
+}
+
+fn one() -> usize {
+    1
+}
+
+/// 決まった値から作る乱数(同じ入力からは同じ値。状態を持たずに、加入者・装置・ファイルごとの性質を決める)
+pub fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+pub fn hstr(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// [0, 1) の数にする
+pub fn unit(h: u64) -> f64 {
+    (h >> 11) as f64 / (1u64 << 53) as f64
 }
 
 #[derive(Deserialize, Clone, Default)]

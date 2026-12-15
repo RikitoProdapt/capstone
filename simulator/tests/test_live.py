@@ -24,6 +24,8 @@ from opsim import inject
 from opsim.common import to_epoch, to_paise
 from opsim.generate import engine_path
 
+from conftest import usage_line
+
 T0 = to_epoch("2026-12-14T00:00:00Z")  # データセットの終わり。送り手はここから続ける
 
 
@@ -85,11 +87,12 @@ class Live:
             if p.name.startswith("."):
                 continue
             kind = "csv" if p.suffix == ".csv" else "fw"
-            parsed = [fmt.parse_usage_line(line, kind) for line in p.read_text().splitlines()]
+            parsed = [usage_line(line, kind) for line in p.read_text().splitlines()]
             assert parsed[0][0] == "HEADER" and parsed[-1][0] == "TRAILER", p.name
             assert p.parent.name == p.name.split("_")[1]  # 装置ごとの場所に置く
             out.append({"name": p.name, "header": parsed[0][1], "trailer": parsed[-1][1],
-                        "records": [x[1] for x in parsed[1:-1]], "arrived": int(p.stat().st_mtime)})
+                        "records": [x[1] for x in parsed[1:-1] if x[0] == "RECORD"], "arrived": int(p.stat().st_mtime),
+                        "bad": sum(1 for x in parsed[1:-1] if x[0] == "BAD")})
         return out
 
     def msgs(self) -> list[dict]:
@@ -126,8 +129,9 @@ def test_continues_the_dataset(live, small):
     for f in files:
         lab = f["header"]["ne_host"].split(".")[0]
         first[lab] = min(first.get(lab, 10**9), f["header"]["seq"])
-        assert f["arrived"] >= to_epoch(f["header"]["created_utc"])  # 閉じてから届く
-        assert f["trailer"]["record_count"] == len(f["records"])
+        skew = small.manifest["clock_skew_s"].get(lab, 0)  # 装置の時計のずれ
+        assert f["arrived"] >= to_epoch(f["header"]["created_utc"]) - skew  # 閉じてから届く
+        assert f["trailer"]["record_count"] == len(f["records"]) + f["bad"]
     assert all(s == end["seq"][lab] + 1 for lab, s in first.items())
     ids = [r["record_id"] for f in files for r in f["records"]]
     assert len(ids) == len(set(ids))
@@ -143,23 +147,25 @@ def test_continues_the_dataset(live, small):
     with open(small.out / "ocs_subscribers.csv", newline="", encoding="utf-8") as f:
         bal = {m: to_paise(b) for m, b, _ in list(csv.reader(f))[1:]}
     ev = defaultdict(list)
+    skew = small.manifest["clock_skew_s"]
     for f in files:
+        s = skew.get(f["header"]["ne_host"].split(".")[0], 0)  # 装置の時計のずれを除いた時刻で並べる
         for r in f["records"]:
             if r["rated_amount"]:
-                ev[msisdn10(r["msisdn"])].append((to_epoch(r["start_time"]), 1, to_paise(r["rated_amount"])))
+                ev[msisdn10(r["msisdn"])].append((to_epoch(r["start_time"]) - s, 1, to_paise(r["rated_amount"])))
     for c in live.recharges():
         ev[c["msisdn"]].append((to_epoch(c["timestamp"]), 0, c))
-    checked = 0
+    checked = broken = 0
     for m, xs in ev.items():
         b = bal[m]
         for _, kind, v in sorted(xs, key=lambda e: (e[0], e[1])):
             if kind == 1:
                 b -= v
                 continue
-            assert to_paise(str(v["balance_before"])) == b, m
+            broken += to_paise(str(v["balance_before"])) != b  # 壊れた行で読めなかった利用が間にある
             b = to_paise(str(v["balance_after"]))
             checked += 1
-    assert checked > 20
+    assert checked > 20 and broken <= sum(f["bad"] for f in files)
 
 
 def test_restart_continues_numbering_and_balances(live):
@@ -204,7 +210,7 @@ def test_injections_are_applied_and_labelled(live, small):
     assert by[ids["surge"]]                                                  # 増えた分に印
     dup_files = [x["source_file"] for x in labels if x["injection_id"] == ids["duplicate"] and x["event"] == "file"]
     assert dup_files and all("med-gw-03" in n for n in dup_files)
-    short = [f for f in live.files() if f["header"]["ne_host"].startswith("med-gw-01.") and f["trailer"]["record_count"] > len(f["records"])]
+    short = [f for f in live.files() if f["header"]["ne_host"].startswith("med-gw-01.") and f["trailer"]["record_count"] > len(f["records"]) + f["bad"]]
     assert short                                                              # 落とした分だけ締めの件数より少ない
     stop = next(x for x in labels if x["injection_id"] == ids["drop"] and x["event"] == "stop")
     assert stop["counts"]["records_absent"] > 0
