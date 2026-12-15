@@ -2119,3 +2119,53 @@ a.tag.link-attn {
 form.unmask {
   align-items: end;
 }
+
+/* インシデントの一覧の列の幅(固定) */
+table.board {
+  table-layout: fixed;
+  width: 100%;
+}
+table.board col.c-title {
+  width: auto;
+}
+table.board col.c-cause {
+  width: 112px;
+}
+table.board col.c-num {
+  width: 84px;
+}
+table.board col.c-amount {
+  width: 128px;
+}
+table.board col.c-state {
+  width: 140px;
+}
+table.board col.c-age {
+  width: 84px;
+}
+table.board col.c-owner {
+  width: 72px;
+}
+@media (max-width: 1200px) {
+  table.board col.opt {
+    display: none;
+    width: 0;
+  }
+}
+/* 是正の行は決まった並び: 種類・札 / 中身 / 規模 / 状態 / 提案者 */
+.adj-row {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.adj-row > span:first-child {
+  white-space: nowrap;
+}
+.adj-row .tag {
+  margin-left: 6px;
+}
+/* 引用の札の押せる高さ */
+.cites .chip-btn {
+  min-height: 24px;
+}

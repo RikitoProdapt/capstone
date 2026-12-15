@@ -50,11 +50,11 @@ export function SearchView() {
         </label>
         <label>
           Plan
-          <input className="mono" value={f.plan} onChange={set('plan')} placeholder="T-014" pattern="[A-Za-z0-9_.\-]{1,32}" />
+          <input className="mono" value={f.plan} onChange={set('plan')} pattern="[A-Za-z0-9_.\-]{1,32}" />
         </label>
         <label>
           Circle
-          <input className="mono" value={f.circle} onChange={set('circle')} placeholder="CIRCLE07" pattern="CIRCLE[0-9]{2}" />
+          <input className="mono" value={f.circle} onChange={set('circle')} pattern="CIRCLE[0-9]{2}" />
         </label>
         <label>
           From

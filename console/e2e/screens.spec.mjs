@@ -126,6 +126,11 @@ test('2-6. アナリスト', async ({ browser }) => {
   await s.page.waitForTimeout(1500);
   await s.shot('08-incident-copilot-answered');
   await s.page.getByRole('button', { name: 'Propose adjustment' }).click();
+  // 一括の補償と巻き戻しは承認待ちなので、選べるのは精算の保留。要る欄を埋めた状態を写す
+  await s.page.getByLabel('Partner', { exact: true }).fill('P-031');
+  await s.page.getByLabel('Usage date').fill('2026-12-13');
+  await s.page.getByLabel(/^Reason/).last().fill('Hold the partner settlement until the counts match.');
+  await s.page.getByLabel(/^Rollback plan/).fill('Release the hold once the partner re-sends the file.');
   await s.page.getByRole('button', { name: 'Submit for approval' }).scrollIntoViewIfNeeded();
   await s.shot('09-incident-propose');
 

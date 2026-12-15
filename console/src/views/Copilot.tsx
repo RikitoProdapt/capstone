@@ -40,7 +40,7 @@ export function CopilotView({ query }: { query: URLSearchParams }) {
         <form onSubmit={bindSub}>
           <label>
             Subscriber
-            <input className="mono" value={token} onChange={(e) => setToken(e.target.value)} placeholder="98XX-CIRCLE07-SUB_…" spellCheck={false} autoComplete="off" />
+            <input className="mono" value={token} onChange={(e) => setToken(e.target.value)} spellCheck={false} autoComplete="off" />
           </label>
           <button type="submit" className="btn">
             Open

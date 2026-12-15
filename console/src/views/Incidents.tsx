@@ -97,6 +97,18 @@ export function Incidents() {
         {() => (
           <div className="board-scroll">
           <table className="rows board">
+            {/* 列の幅を決めておく(タブや絞り込みを変えても、列の位置が動かない) */}
+            <colgroup>
+              <col className="c-title" />
+              <col className="c-cause" />
+              <col className="c-num" />
+              <col className="c-amount" />
+              <col className="c-amount" />
+              <col className="c-state opt" />
+              <col className="c-num opt" />
+              <col className="c-age" />
+              <col className="c-owner" />
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col">Incident</th>

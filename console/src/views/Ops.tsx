@@ -216,8 +216,8 @@ function Complaints({ c }: { c: NonNullable<OpsMetrics['complaints']> }) {
   const change = c.previous_total ? (c.total - c.previous_total) / c.previous_total : c.total ? 1 : 0;
   const rising = change >= 0.5 && c.total - c.previous_total >= 5;
   const max = Math.max(1, ...c.by_day.map((d) => d.count));
-  // 前の期間の1日あたりより大きく多い日を、注意の色にする
-  const dayMean = c.previous_total / Math.max(1, c.days);
+  // この期間の平均より大きく多い日だけを、注意の色にする(増えている週に全部の棒が黄色にならないように)
+  const dayMean = c.total / Math.max(1, c.by_day.length);
   const rows = <T extends { count: number; previous: number }>(xs: T[]) => [...xs].sort((a, b) => b.count - b.previous - (a.count - a.previous)).slice(0, 5);
   return (
     <section className="block" aria-labelledby="h-cmp">
@@ -273,6 +273,7 @@ function ChangeTable({ title, rows }: { title: string; rows: { key: string; labe
                   <span className={r.count - r.previous >= 5 && r.count >= r.previous * 1.5 ? 'tag warn' : 'dim'}>
                     {r.count >= r.previous ? '+' : '−'}
                     {formatCount(Math.abs(r.count - r.previous))}
+                    {r.previous > 0 && ` · ${r.count >= r.previous ? '+' : '−'}${Math.round((Math.abs(r.count - r.previous) / r.previous) * 100)}%`}
                   </span>
                 </td>
               </tr>

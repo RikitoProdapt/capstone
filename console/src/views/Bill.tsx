@@ -33,7 +33,6 @@ export function BillView({ token }: { token: string }) {
               className="mono"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="98XX-CIRCLE07-SUB_…"
               pattern="[0-9]{2}XX-CIRCLE[0-9]{2}-SUB_[A-Z2-7]{12}"
               title="Subscriber token"
               spellCheck={false}

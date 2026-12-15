@@ -77,6 +77,11 @@ export function formatUsd(v: number): string {
 
 const UNIT_LABEL: Record<string, string> = { sec: 's', second: 's', seconds: 's', kb: 'KB', KB: 'KB', count: '', event: '' };
 export function formatQuantity(q: number, unit: string): string {
+  // データ量は KB のまま出さず、読みやすい単位に上げる(1,024 KB = 1 MB)
+  if (unit === 'KB' || unit === 'kb') {
+    if (q >= 1024 * 1024) return `${(q / 1024 / 1024).toFixed(2)} GB`;
+    if (q >= 1024) return `${(q / 1024).toFixed(1)} MB`;
+  }
   const u = UNIT_LABEL[unit] ?? unit;
   return u ? `${numFmt.format(q)} ${u}` : numFmt.format(q);
 }

@@ -54,6 +54,8 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   const stuck = (fulls.data ?? []).find((a) => a.needs_attention || a.status === 'failed');
   const causeFirst = !stuck && !formOpen && !closeFirst && !inc.confirmed_cause && inc.causes.length > 0;
   const proposedAlready = inc.adjustments.some((a) => a.status === 'proposed' || a.status === 'approved');
+  // 閉じるのを止める、終わっていない是正(閉じる書式と同じ判定)
+  const openAdj = inc.adjustments.filter((a) => a.status === 'proposed' || a.status === 'approved' || a.status === 'executed').length;
 
   function openPropose() {
     setProposing(true);
@@ -110,7 +112,8 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                     )}
                   </>
                 )}
-                <button type="button" className={`btn${closeFirst && !formOpen && !proposedAlready ? ' primary' : proposedAlready ? ' quiet' : ' outlined'}`} onClick={() => setClosing(true)}>
+                {openAdj > 0 && <span className="tag">{formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open</span>}
+                <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : openAdj > 0 ? ' quiet' : ' outlined'}`} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
                 <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen || stuck ? '' : ' primary'}`} onClick={openPropose}>
@@ -420,7 +423,7 @@ function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'
   const top = inc.causes[0];
   const cause = inc.confirmed_cause ?? top?.cause;
   return (
-    <section className="block lead" aria-label="Summary">
+    <section className={`block${inc.status === 'closed' || inc.status === 'merged' ? '' : ' lead'}`} aria-label="Summary">
       <dl className="figures summary">
         <div>
           <dt>{inc.confirmed_cause ? 'Cause' : 'Likely cause'}</dt>
@@ -734,10 +737,14 @@ function Actions({
             const full = fulls.find((x) => x.adjustment_id === a.adjustment_id);
             return (
               <li key={a.adjustment_id} className="adj-row">
-                <a href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>{kindLabel(a.kind)}</a>
-                <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
-                {full && <span className="mono">{adjustmentTarget(full)}</span>}
-                <span className="num">{a.kind === 'credit' && `${formatCount(a.subscriber_count)} subscribers · ${formatAmount(a.total_amount)}`}</span>
+                <span>
+                  <a href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>{kindLabel(a.kind)}</a>
+                  <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
+                </span>
+                <span>
+                  <span className="nw">{full ? adjustmentTarget(full) : ''}</span>
+                  {a.kind === 'credit' && <span className="num dim nw"> · {formatCount(a.subscriber_count)} subscribers · {formatAmount(a.total_amount)}</span>}
+                </span>
                 {full?.needs_attention ? (
                   <span className="tag attn">Needs attention</span>
                 ) : (
@@ -826,6 +833,15 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
   const pv = preview.data ?? null;
   const total = pv ? pv.total_amount : null;
   const overlapping = (pv?.overlapping_adjustments.length ?? 0) > 0;
+  // 送れるのは、要る欄がそろったときだけ(ほかの書式と同じく、満たすまで押せない)
+  const complete =
+    reason.trim().length >= 10 &&
+    plan.trim().length >= 10 &&
+    (kind === 'credit'
+      ? (mode === 'overcharged' || amt > 0) && !overlapping && !(pv !== null && !pv.within_my_limit)
+      : kind === 'tariff_rollback'
+        ? tariffId.trim() !== '' && toVersion.trim() !== ''
+        : partnerId.trim() !== '' && usageDate !== '');
   const needs = requiredApprovals(kind, kind === 'settlement_hold' ? 'single' : 'bulk');
 
   function onSubmit(e: FormEvent) {
@@ -962,7 +978,7 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
         <div className="form-row">
           <label>
             Partner
-            <input className="mono" required value={partnerId} readOnly={!!sig.partner_id} onChange={(e) => setPartnerId(e.target.value)} pattern="[A-Za-z0-9_.\-]{1,32}" placeholder="P-031" />
+            <input className="mono" required value={partnerId} readOnly={!!sig.partner_id} onChange={(e) => setPartnerId(e.target.value)} pattern="[A-Za-z0-9_.\-]{1,32}" />
           </label>
           <label>
             Usage date
@@ -989,7 +1005,7 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
       </p>
       <InlineError error={submit.error} />
       <div className="actions">
-        <button type="submit" className="btn primary" disabled={submit.busy || (kind === 'credit' && (overlapping || (pv !== null && !pv.within_my_limit)))}>
+        <button type="submit" className="btn primary" disabled={submit.busy || !complete}>
           {submit.busy ? 'Submitting' : 'Submit for approval'}
         </button>
         <button type="button" className="btn quiet" onClick={onCancel}>
