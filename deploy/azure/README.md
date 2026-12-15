@@ -57,8 +57,10 @@ deploy/azure/ui-env.sh reset               # 固定のデータに戻す(数分)
 deploy/azure/ui-env.sh stop | start        # 使わない間は止める
 ```
 
-- VM は GitHub の deploy key を持たない。`deploy` は、そのコミットの `git archive` を `ui-fixture/code/` に置き、短い期限の
-  読むだけの SAS の URL を `deploy.sh`(`CODE_URL`)に渡す。VM はそれを取り、中に書かれたコミットが合うか確かめてから載せる。
+- VM は GitHub の deploy key を持たない。`deploy` は、そのコミットの `git archive` を `ui-fixture/code/` に置き、その URL を
+  `deploy.sh`(`CODE_URL`)に渡す。VM は自分の ID(マネージド ID)で取り、中に書かれたコミットが合うか確かめてから載せる。
+- `examplestorage` は共有キー(SAS)を断る設定なので、置き場の読み書きは Entra の権限で行う。コンテナ `ui-fixture` にだけ、
+  サービスプリンシパル `example-vm-deployer` に Storage Blob Data Contributor、VM の ID に Storage Blob Data Reader を付けた(`create`)。
 - `reset` は、部品を止め、DB の volume(PostgreSQL、保管庫の PostgreSQL、ClickHouse、keeper、qdrant)を固定のデータに
   入れ替え、OCS の代役を初期状態(`ocs_seed.json`)から起こし直し、いま載っているコミットで `deploy` をもう一度流す
   (DB の形もそこで当たる)。最後に `seed` で利用者を入れ直す。

@@ -12,7 +12,7 @@
 # - docker compose の出力は ~/deploy.log に残し、最後にコンポーネントの状態だけを出す(run-command が返す出力は短い)。
 # - VM ごとに違うこと(公開する名前、起こす部品、コードの取り方など)は ~/capstone.env に書く。無ければ計測の VM
 #   (example-vm、racopilot)の値で動く。画面の確かめ用の VM(example-ui-vm)の分は ui-env.sh create が書く。
-#   CODE_URL(deploy.sh が渡す)があれば、コードは GitHub でなくその URL(git archive の tar.gz)から取る。
+#   CODE_URL(deploy.sh が渡す)があれば、コードは GitHub でなくその URL(git archive の tar.gz。ストレージの blob を VM の ID で読む)から取る。
 set -euo pipefail
 
 SHA=${1:?コミットを渡す}
@@ -35,8 +35,10 @@ exec 9> ~/.deploy.lock
 if ! flock -w 1800 9; then echo "ほかの再デプロイが30分たっても終わらない。あとでやり直す。" >&2; exit 1; fi
 rm -f capstone-v2.tar.gz
 if [ -n "$CODE_URL" ]; then
-  # deploy key の無い VM。deploy.sh が置いた git archive を取り、中に書かれたコミットが合うか確かめる
-  curl -sSf -o capstone-v2.tar.gz "$CODE_URL"
+  # deploy key の無い VM。deploy.sh が置いた git archive を、この VM の ID(マネージド ID)で取り、中に書かれたコミットが合うか確かめる
+  TOKEN=$(curl -sSf -H Metadata:true "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://storage.azure.com/" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+  curl -sSf -H "Authorization: Bearer $TOKEN" -H 'x-ms-version: 2023-11-03' -o capstone-v2.tar.gz "$CODE_URL"
   if [ "$(gzip -dc capstone-v2.tar.gz | git get-tar-commit-id)" != "$SHA" ]; then
     echo "取ったコードが $SHA でない。何も変えていない。" >&2
     exit 1
