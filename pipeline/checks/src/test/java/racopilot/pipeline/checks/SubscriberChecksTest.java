@@ -226,6 +226,7 @@ class SubscriberChecksTest {
     void resendAndDuplicateAreRememberedOnlyWithinTheWindow() throws Exception {
         tariff(Fixtures.t100());
         long hour = 3_600_000L;
+        h.setStateTtlProcessingTime(0);
         progress(0);
         in(ev(voice("W1", "2026-12-11T10:00:00Z", "125", "1.50")), 0);
         // 窓(6時間)の中: 再送は捨て、同じ内容で別の ID は重複課金
@@ -233,9 +234,9 @@ class SubscriberChecksTest {
         assertEquals(List.of(), fresh(), "再送はアラームにしない");
         in(ev(voice("W2", "2026-12-11T10:00:00Z", "125", "1.50")), 5 * hour);
         assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(fresh()));
-        // 窓を過ぎると、再送の確かめもfingerprintも捨てる(ADR 0011。遅れた複製は流れの中では拾わない)
-        progress(12 * hour);
-        in(ev(voice("W9", "2026-12-11T09:00:00Z", "60", "0.50")), 12 * hour); // 掃除を起こすための別の記録
+        // window の2倍の実時間(12時間)がたつと、再送の確かめも fingerprint も TTL で捨てる(ADR 0011。遅れた複製は
+        // 流れの中では拾わない)
+        h.setStateTtlProcessingTime(19 * hour);
         progress(19 * hour);
         in(ev(voice("W3", "2026-12-11T10:00:00Z", "125", "1.50")), 19 * hour);
         assertEquals(List.of(), fresh(), "窓より遅れて届いた複製は、流れの中では重複課金にしない");
@@ -250,7 +251,7 @@ class SubscriberChecksTest {
         // 進み具合は止めたまま(窓で捨てる作業は動かない)。実時間だけが窓の2倍(12時間)を過ぎる
         h.setStateTtlProcessingTime(13 * hour);
         in(ev(voice("Q2", "2026-12-11T10:00:00Z", "125", "1.50")), 0);
-        assertEquals(List.of(), fresh(), "fingerprintは実時間の TTL で捨てられていて、重複課金にしない");
+        assertEquals(List.of(), fresh(), "fingerprint は実時間の TTL で捨てられていて、重複課金にしない");
     }
 
     // --- チャージ ---
@@ -386,7 +387,9 @@ class SubscriberChecksTest {
         in(recharge("RC3", "2026-12-10T14:00:00Z", "50.00", "130.00", "180.00"), 9 * DAY + 1);
         progress(9 * DAY + 2);
         assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()));
-        // 保持期間より前に届いた record_id は忘れている(同じ ID がもう一度届くと、新しい記録として検査される)
+        // window の2倍の実時間がたつと、record_id(fingerprint の項目)は TTL で忘れている(同じ ID がもう一度届くと、
+        // 新しい記録として検査される)
+        h.setStateTtlProcessingTime(9 * DAY);
         in(ev(voice("R1", "2026-12-01T10:00:00Z", "125", "9.00")), 9 * DAY);
         assertEquals(true, controls(fresh()).contains("RATING_MISMATCH:open"));
     }
