@@ -13,14 +13,14 @@
 
 ## 構成図
 
-毎秒 2 万件が通るのは、受け口 → 拾い手 → Kafka → 取り込み → Kafka → 検査 → 入れ手 → ClickHouse。ほかのコンポーネント(文書の取り込み、
-検知、PostgreSQL、Qdrant、API と copilot、是正の実行役)は、記録の件数に比例しては動かない。
+毎秒 2 万件が通るのは、File Inbox → File Collector → Raw Queue → Masking Ingest → Masked Queue → Stream Checks → Store Loader → Analytics Store。ほかのコンポーネント(Document Ingest、
+Incident Detector、Operational DB、Document Search、API & Copilot、Remediation Executor)は、記録の件数に比例しては動かない。
 
-図は `docs/architecture.md`(各コンポーネントに実測の数字を書いてある)。
+図とコンポーネントの名前は `docs/architecture.md`(各コンポーネントに実測の数字を書いてある)。
 
 ## コンポーネントごと
 
-### 拾い手(collector)
+### File Collector
 
 - 実測: 1 プロセスで毎秒約 18 万行を Kafka に渡す。
 - 増やすもの: なし。
@@ -34,12 +34,12 @@
   - 保持のディスク: いまの上限(合計約 50GB)は、毎秒 2 万件で生の記録の約 1 時間分。障害から取り戻せる時間に比例して増やす
     (6 時間分なら約 260GB)。
 
-### 取り込み(Flink:intake)
+### Masking Ingest
 
 - 実測: 1 コアで毎秒約 2.8 万件(行を読み解く・番号を隠す・形を確かめる)。
 - 増やすもの: 1 コア(余裕込み 2 コア)。読み手を増やすには Kafka のパーティションも増やす。
 
-### 検査(Flink:checks) ― 最初に詰まる所
+### Stream Checks ― 最初に詰まる所
 
 - 実測: 加入者ごとの検査が、状態が頭打ちになった後で 1 コアあたり毎秒 6,000〜8,000 件(並列度 2)。ほかの検査(ファイル、ログ、精算、
   退けた行、アラームの足し込み)は軽い。
@@ -51,7 +51,7 @@
   8〜10GB を目安にし、台数で状態を分ける。
 - 本番の前に決めること: Flink の最大並列度(状態をキーで分ける単位の数。既定 128)。動き始めた後に変えると状態の作り直しになる。
 
-### 入れ手(loader)→ ClickHouse
+### Store Loader → Analytics Store(ClickHouse)
 
 - 未測定。いまは Python の 1 プロセス。複数起こして分けられる作りかも確かめていない。次に詰まる候補。
 - ClickHouse(推定): 利用を 14 日残すと、毎秒 2 万件で約 240 億行。1 行 30〜50 バイトに圧縮できるとして、ディスク約 1TB。
@@ -60,9 +60,9 @@
 
 | | ふだん | 余裕込み |
 |---|---|---|
-| コア | 拾い手 1 + Kafka 1 + 取り込み 1 + 検査 3〜4 + 入れ手・ClickHouse 2〜3 で約 8〜10 | 約 13〜16 |
-| メモリ | 検査 10〜20GB + ClickHouse・Kafka・ほか 16GB 前後で約 32〜40GB | 検査の台数に比例 |
-| ディスク | 検査 50GB + Kafka 50GB〜 + ClickHouse 約 1TB | 同じ |
+| コア | File Collector 1 + Kafka 1 + Masking Ingest 1 + Stream Checks 3〜4 + Store Loader・Analytics Store 2〜3 で約 8〜10 | 約 13〜16 |
+| メモリ | Stream Checks 10〜20GB + ClickHouse・Kafka・ほか 16GB 前後で約 32〜40GB | 検査の台数に比例 |
+| ディスク | Stream Checks 50GB + Kafka 50GB〜 + ClickHouse 約 1TB | 同じ |
 
 いまの VM(4 コア、32GB)では、コアが足りない。
 
