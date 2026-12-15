@@ -525,6 +525,12 @@ const metrics = () => ({
     time_to_detect_seconds: { incidents: 6, median: 142, p95: 268 },
   },
   adjustments: { by_status: { proposed: 3, reconciled: 1 } },
+  complaints: {
+    days: 7, from: '2026-12-09', to: '2026-12-15', total: 412, previous_total: 160,
+    by_day: [38, 41, 36, 44, 52, 88, 113].map((count, i) => ({ day: `2026-12-${String(9 + i).padStart(2, '0')}`, count })),
+    by_circle: [{ circle: 'CIRCLE07', count: 141, previous: 32 }, { circle: 'CIRCLE03', count: 98, previous: 30 }, { circle: 'CIRCLE11', count: 61, previous: 25 }, { circle: 'CIRCLE02', count: 44, previous: 28 }, { circle: null, count: 12, previous: 9 }],
+    by_plan: [{ plan: 'T-014', count: 236, previous: 41 }, { plan: 'T-007', count: 77, previous: 52 }, { plan: 'T-022', count: 31, previous: 29 }, { plan: null, count: 18, previous: 12 }],
+  },
   security_24h: { 'access_denied:denied': 2, approval_granted: 1, 'leakage_blocked:denied': 1, unmask: 1 },
 });
 

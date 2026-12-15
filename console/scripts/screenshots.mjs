@@ -102,6 +102,8 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.go('#/ops');
   await s.page.getByRole('heading', { name: 'Revenue' }).waitFor();
   await s.shot('14-ops-analyst');
+  await s.page.getByRole('heading', { name: /Complaints/ }).scrollIntoViewIfNeeded();
+  await s.shot('36-ops-complaints');
 
   await s.go('#/tariffs');
   await s.page.getByRole('heading', { name: 'Tariff changes' }).waitFor();

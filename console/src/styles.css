@@ -1635,3 +1635,18 @@ tr.picked td {
   align-items: center;
   gap: 12px;
 }
+
+/* 日ごとの量(小さな棒) */
+.days {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 48px;
+  margin-top: 8px;
+}
+.days span {
+  flex: 1;
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--md-on-surface-variant);
+}

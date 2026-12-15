@@ -200,11 +200,82 @@ function Body({ m }: { m: OpsMetrics }) {
         </section>
       </div>
 
+      {m.complaints && <Complaints c={m.complaints} />}
+
       <div className="cols two">
         <Counts id="h-sec" title="Security events · 24h" rows={Object.entries(m.security_24h).map(([k, n]) => [eventLabel(k), n, k.includes(':denied') || k.includes('denied') || k.includes('blocked')])} />
         <Counts id="h-adj" title="Adjustments" rows={Object.entries(m.adjustments_by_status).map(([k, n]) => [statusLabel(k), n, false])} />
       </div>
     </>
+  );
+}
+
+/** O4: 苦情が増えているか。前の同じ長さの期間と比べ、増えたサークル・プランを上に出す。 */
+function Complaints({ c }: { c: NonNullable<OpsMetrics['complaints']> }) {
+  const change = c.previous_total ? (c.total - c.previous_total) / c.previous_total : c.total ? 1 : 0;
+  const rising = change >= 0.5 && c.total - c.previous_total >= 5;
+  const max = Math.max(1, ...c.by_day.map((d) => d.count));
+  const rows = <T extends { count: number; previous: number }>(xs: T[]) => [...xs].sort((a, b) => b.count - b.previous - (a.count - a.previous)).slice(0, 5);
+  return (
+    <section className="block" aria-labelledby="h-cmp">
+      <h2 id="h-cmp">
+        Complaints · {c.days} days {rising && <span className="tag warn">Rising</span>}
+      </h2>
+      <div className="cols">
+        <div>
+          <dl className="figures">
+            <div>
+              <dt>Received</dt>
+              <dd className="num">
+                {formatCount(c.total)}{' '}
+                <span className={`small ${change > 0 ? 'bad' : 'dim'}`}>
+                  {change > 0 ? '+' : ''}
+                  {Math.round(change * 100)}% vs previous
+                </span>
+              </dd>
+            </div>
+          </dl>
+          <div className="days" aria-label="Complaints per day">
+            {c.by_day.map((d) => (
+              <span key={d.day} title={`${d.day}: ${d.count}`} style={{ height: `${(d.count / max) * 100}%` }} />
+            ))}
+          </div>
+        </div>
+        <ChangeTable title="By circle" rows={rows(c.by_circle).map((r) => ({ key: r.circle ?? '—', label: r.circle ?? 'Unknown', count: r.count, previous: r.previous }))} />
+        <ChangeTable
+          title="By plan"
+          rows={rows(c.by_plan).map((r) => ({ key: r.plan ?? '—', label: r.plan ?? 'Unknown', href: r.plan ? `#/tariffs?plan=${encodeURIComponent(r.plan)}` : undefined, count: r.count, previous: r.previous }))}
+        />
+      </div>
+    </section>
+  );
+}
+
+function ChangeTable({ title, rows }: { title: string; rows: { key: string; label: string; href?: string; count: number; previous: number }[] }) {
+  return (
+    <div>
+      <h3>{title}</h3>
+      {rows.length === 0 ? (
+        <p className="faint">—</p>
+      ) : (
+        <table className="rows narrow">
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <th scope="row" className="mono">
+                  {r.href ? <a href={r.href}>{r.label}</a> : r.label}
+                </th>
+                <td className="r num">{formatCount(r.count)}</td>
+                <td className={`r num small ${r.count > r.previous ? 'bad' : 'dim'}`}>
+                  {r.count >= r.previous ? '+' : '−'}
+                  {formatCount(Math.abs(r.count - r.previous))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
 

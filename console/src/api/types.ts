@@ -518,6 +518,15 @@ export interface OpsMetrics {
     failing: boolean;
   }[];
   api: { window_minutes: number; requests: number; errors_5xx: number; denied: number; error_rate: number; p50_ms: number | null; p95_ms: number | null };
+  /** 取り込んだ苦情の量(管理は既存の CRM。ここは増え方を見るだけ)。 */
+  complaints: {
+    days: number;
+    total: number;
+    previous_total: number;
+    by_day: { day: string; count: number }[];
+    by_circle: { circle: string | null; count: number; previous: number }[];
+    by_plan: { plan: string | null; count: number; previous: number }[];
+  } | null;
   llm: {
     last_24h: LlmWindow;
     all_time: LlmWindow;

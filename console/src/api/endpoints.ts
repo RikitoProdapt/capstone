@@ -430,7 +430,19 @@ export function normalizeMetrics(v: unknown): OpsMetrics {
   const risk = obj(rev.revenue_at_risk);
   const rec = obj(rev.leakage_recovered);
   const ttd = obj(rev.time_to_detect_seconds);
+  const cp = o.complaints ? obj(o.complaints) : null;
+  const complaints = cp
+    ? {
+        days: num(cp.days),
+        total: num(cp.total),
+        previous_total: num(cp.previous_total),
+        by_day: arr(cp.by_day).map((x) => ({ day: str(obj(x).day), count: num(obj(x).count) })),
+        by_circle: arr(cp.by_circle).map((x) => ({ circle: strOrNull(obj(x).circle), count: num(obj(x).count), previous: num(obj(x).previous) })),
+        by_plan: arr(cp.by_plan).map((x) => ({ plan: strOrNull(obj(x).plan), count: num(obj(x).count), previous: num(obj(x).previous) })),
+      }
+    : null;
   return {
+    complaints,
     generated_at: strOrNull(o.generated_at),
     pipeline: arr(o.pipeline).map((c) => {
       const co = obj(c);
