@@ -1,5 +1,5 @@
 # main に入ったコミットを staging(VM。example-vm)に載せる。main に入るのは、関門(release-gates.yml)が全部通った
-# develop からの PR だけ。VM は1台で、最後に載せたもので上書きされる。手順は手で載せるときと同じ deploy/azure/deploy.sh。
+# release/<日時> の枝からの PR だけ。VM は1台で、最後に載せたもので上書きされる。手順は手で載せるときと同じ deploy/azure/deploy.sh。
 #
 # 要る秘密: AZURE_CLIENT_ID、AZURE_CLIENT_SECRET(サービスプリンシパル example-vm-deployer。deploy/azure/README.md)。
 name: deploy-staging

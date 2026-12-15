@@ -16,7 +16,7 @@ CLAUDE.md は、本人の承認なしに書き換えない。変える前に、�
 
 ## 並行して作業するとき
 - コンテナの中で枝を切って作業する。枝は push しない。終わったら `develop` に取り込んで push する(push の前に `git pull --rebase origin develop`)。`develop` を force push しない。
-- `main` には push も取り込みもしない。`main` に入るのは `develop` からの PR だけで、関門(`ci/gates.py`)が全部通ったものを取り込む。
+- `main` には push も取り込みもしない。`main` に入るのは、`develop` から切った `release/<日時>` の枝の PR だけで、関門(`ci/gates.py`)が全部通ったものを取り込む。`release/` の枝には、関門を通すための直し以外を足さない。
 
 ## Azure
 - Azure は `deploy/azure/` の道具で操作する。ARM を呼ぶのは `arm.sh`、VM(`example-rg` / `example-vm`)でシェルスクリプトを実行するのは `run.sh`(Managed Run Command。ほかのスレッドと同時に実行できる)、push 済みのコミットを載せるのは `deploy.sh`(VM の上で順番待ちをする)。
