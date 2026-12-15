@@ -92,6 +92,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                     release={rolloutOf(a, changes.data ?? [], firstAlarmOf)}
                     focused={a.adjustment_id === focus}
                     lead={focus ? a.adjustment_id === focus : a.adjustment_id === leadId}
+                    compact={focus ? a.adjustment_id !== focus : a.adjustment_id !== leadId}
                     onChanged={state.reload}
                   />
                 ))}
@@ -147,6 +148,9 @@ function myTurn(a: Adjustment, me: Me): boolean {
 
 /** ほかの人を待っている理由(畳んだ行に出す)。 */
 function waitingFor(a: Adjustment, me: Me): string {
+  if (approveGate(a, me).allowed) return 'Your approval';
+  if (a.reversal?.state === 'requested' && reversalGate(a, me).allowed) return 'Your reversal decision';
+  if (canRetry(a, me) && retryCounts(a).retryable > 0) return 'Retry is possible';
   if (a.reversal?.state === 'requested') return `Reversal waits for ${a.reversal.required_approvals.map(roleLabel).join(', ')}`;
   if ((a.needs_attention || a.status === 'failed') && retryCounts(a).retryable === 0) return 'Failed items need their records fixed';
   if (a.needs_attention || a.status === 'failed') return 'Waiting for an approver to retry';
@@ -220,7 +224,7 @@ function Proposal({
       {!open ? (
         <p className="compact-line">
           {/* 止まっているものは赤い札にし、開かずに失敗した対象へ進めるようにする */}
-          <span className={`tag${a.needs_attention || a.status === 'failed' ? ' attn' : ''}`}>{waitingFor(a, me)}</span>
+          <span className={`tag${a.needs_attention || a.status === 'failed' ? ' attn' : myTurn(a, me) ? ' active' : ''}`}>{waitingFor(a, me)}</span>
           {(a.needs_attention || a.status === 'failed') && (
             <button
               type="button"
@@ -269,10 +273,20 @@ function Proposal({
           </div>
         )}
         {a.kind === 'credit' || a.total_amount > 0 ? (
-          <div>
-            <dt>{a.kind === 'credit' ? 'Total credit' : 'Amount'}</dt>
-            <dd className="num">{formatAmount(a.total_amount)}</dd>
-          </div>
+          <>
+            <div>
+              <dt>{a.kind === 'credit' ? 'Total credit' : 'Amount'}</dt>
+              <dd className="num">{formatAmount(a.total_amount)}</dd>
+            </div>
+            {a.kind === 'credit' && a.scope === 'bulk' && impact && (
+              <div>
+                <dt>Incident overcharge</dt>
+                <dd className="num">
+                  {formatAmount(impact.amount_over)} <span className="dim small">· {formatCount(impact.subscribers)} subscribers</span>
+                </dd>
+              </div>
+            )}
+          </>
         ) : (
           scale && (
             <div>

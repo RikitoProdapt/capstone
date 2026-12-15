@@ -502,12 +502,12 @@ main {
 }
 .btn.quiet {
   background: transparent;
-  color: var(--text);
+  color: var(--accent);
   padding: 6px 12px;
 }
 .btn.quiet:hover:not(:disabled) {
-  background: var(--raise);
-  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
 }
 .btn:disabled {
   cursor: not-allowed;
@@ -2224,4 +2224,24 @@ input[type='datetime-local'] {
   background-color: var(--md-surface-container-highest);
   color: var(--text);
   color-scheme: dark;
+}
+
+/* 書式の欄の高さを1つに(日付の欄と文字の欄で段がずれない) */
+.form :is(input:not([type='checkbox']):not([type='radio']), select) {
+  height: 40px;
+}
+.form-row > label {
+  display: grid;
+  align-content: end;
+}
+/* 狭い幅で件名の下に出す原因は、札ではなく文 */
+.cause-line {
+  display: none;
+  font-size: 13px;
+  color: var(--text-2);
+}
+@media (max-width: 1200px) {
+  .cause-line {
+    display: block;
+  }
 }

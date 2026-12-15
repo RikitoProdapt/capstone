@@ -143,10 +143,15 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         <a className="row-link" href={href('incidents', i.incident_id)}>
           {i.title}
         </a>
+        {top && (
+          <span className="cause-line">
+            {i.confirmed_cause ? 'Cause' : 'Likely cause'} {causeLabel(i.confirmed_cause ?? top.cause)} · {formatCount(i.impact.subscribers)} subscribers
+          </span>
+        )}
         <div className="row-sub">
           {fresh && <span className="tag attn">New</span>}
           {/* 狭い幅では、原因の列を外し、件名の下に出す */}
-          {top && <span className="tag narrow-only">{causeLabel(i.confirmed_cause ?? top.cause)}</span>}
+
           {i.status !== 'open' && i.status !== 'merged' && <span className={statusTag(i.status)}>{statusLabel(i.status)}</span>}
           {i.status === 'merged' && i.merged_into && (
             <a className="tag link" href={href('incidents', i.merged_into)}>

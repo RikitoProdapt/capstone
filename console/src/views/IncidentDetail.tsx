@@ -646,7 +646,7 @@ function Breakdown({ inc, im, view }: { inc: IncidentDetail; im: IncidentDetail[
           </tbody>
         </table>
       )}
-      {top.length > 0 && (
+      {top.length > 0 && !all && (
         <>
           <h3>
             Most affected subscribers <span className="dim num">top {top.length} of {formatCount(view?.affected_total)}</span>
@@ -1163,7 +1163,8 @@ function formatSpan(min: number): string {
 
 /** Copilot の問いの候補。最有力の原因に合う問いを3つ目に。閉じた件には出さない。 */
 function suggestionsFor(inc: IncidentDetail): string[] {
-  if (inc.status === 'closed' || inc.status === 'merged') return [];
+  if (inc.status === 'closed') return ['Why was this incident closed?', 'What did the adjustments change?'];
+  if (inc.status === 'merged') return [];
   const cause = inc.confirmed_cause ?? inc.causes[0]?.cause;
   const third: Record<string, string> = {
     tariff: 'Which tariff changes in the last 7 days match?',
