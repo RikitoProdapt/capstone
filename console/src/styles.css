@@ -2300,9 +2300,6 @@ td.nowrap {
   white-space: nowrap;
 }
 
-.group-empty {
-  margin: 0 4px 8px;
-}
 
 /* 見出しの下の行: 状態の行と、担当・特徴の行を分け、件によって操作の場所が動かないように */
 .page-sub .head-line {
@@ -2336,4 +2333,19 @@ td.nowrap {
 }
 .notice label.check {
   flex-basis: 100%;
+}
+
+.figures dd .figure-note {
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+/* 見出しの操作は上端でそろえる(止められた操作の理由の行で、ボタンの高さがずれない) */
+.page-head-right .head-actions {
+  align-items: flex-start;
+}
+/* 請求の見出し: 本人確認の欄を開いても、右の操作は動かない */
+.sub-head {
+  align-items: flex-start;
 }

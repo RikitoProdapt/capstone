@@ -150,7 +150,9 @@ export function Approvals({ focus }: { focus: string | null }) {
                 <h2 className="group-label">
                   Your turn <span className="num">0</span>
                 </h2>
-                <p className="dim group-empty">Nothing for you right now</p>
+                <section className="block">
+                  <p className="dim">Nothing for you right now</p>
+                </section>
               </>
             )}
             {waiting.length > 0 && (
@@ -489,12 +491,6 @@ function Proposal({
       {stuckPermanent > 0 && (
         <div className="notice attn" role="note">
           <strong>{formatCount(stuckPermanent)} cannot be fixed by retrying</strong>
-          <span>
-            {Object.entries(a.item_issues.failed)
-              .filter(([r]) => PERMANENT.has(r))
-              .map(([r, n]) => `${FAIL_REASON[r] ?? r} ${formatCount(n)}`)
-              .join(' · ')}
-          </span>
           <button type="button" className={`btn small-btn${lead && handsOffFailures(a, me) ? ' primary' : ''}`} disabled={exportFailed.busy} onClick={() => void exportFailed.run()}>
             {exportFailed.busy ? 'Exporting' : `Export ${formatCount(stuckPermanent)} failed`}
           </button>

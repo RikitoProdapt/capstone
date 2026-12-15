@@ -248,7 +248,7 @@ function Closure({ inc }: { inc: IncidentDetail }) {
   return (
     <section className="block" aria-label="Closure">
       <p>
-        <span className="tag ok">{c.resolution === 'remediated' ? 'Closed · remediated' : 'Closed · no action'}</span>{' '}
+        <span className={c.resolution === 'remediated' ? 'tag ok' : 'tag'}>{c.resolution === 'remediated' ? 'Closed · remediated' : 'Closed · no action'}</span>{' '}
         <span className="mono">{c.closed_by}</span> <span className="dim num">· {formatTime(c.closed_at)}</span>
       </p>
       <p>{c.note}</p>
@@ -408,6 +408,12 @@ function CloseForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: () 
           <span>Closing records it as likely {causeLabel(inc.causes[0]!.cause)}.</span>
         </p>
       )}
+      {open.length === 0 && inc.impact.amount_under > 0 && !inc.adjustments.some((a) => a.status === 'reconciled') && (
+        <p className="notice warn" role="note">
+          <strong>{formatAmount(inc.impact.amount_under)} leakage has no adjustment</strong>
+          <span>If billing was not corrected another way, propose an adjustment first.</span>
+        </p>
+      )}
       {open.length > 0 && (
         <div className="notice warn" role="note">
           <strong>
@@ -481,9 +487,9 @@ function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'
           <dt>Leakage</dt>
           <dd>
             <Amount value={im.amount_under} side="under" />
+            {/* 是正せずに閉じた件の取り漏れは、調整では回収していない(再送などで直ったかは、閉じたときの記録を見る) */}
+            {inc.closure?.resolution === 'no_action' && im.amount_under > 0 && <span className="figure-note">no adjustment</span>}
           </dd>
-          {/* 是正せずに閉じた件の取り漏れは、回収されていない */}
-          {inc.closure?.resolution === 'no_action' && im.amount_under > 0 && <dd className="dim small">not recovered</dd>}
         </div>
       </dl>
     </section>
