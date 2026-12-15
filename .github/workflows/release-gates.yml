@@ -96,6 +96,7 @@ jobs:
           path: |
             .work/ci/
             .work/eval/
+            .work/sweep/
           include-hidden-files: true
 
   # 3つの関門の結果をまとめる。取り込んでよいのは、これが通ったときだけ
