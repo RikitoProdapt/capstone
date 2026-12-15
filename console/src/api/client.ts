@@ -39,6 +39,7 @@ const CODE_MESSAGES: Record<string, string> = {
   idempotency_key_reused: 'Already submitted with different content. Reload.',
   idempotency_in_progress: 'Already being processed. Wait a moment.',
   vault_unavailable: 'Unmasking is unavailable right now',
+  covered_by_bulk_credit: 'A bulk credit already covers this subscriber. Mark it as a separate issue only if it is unrelated.',
 };
 
 const MESSAGES: Record<ApiErrorKind, string> = {

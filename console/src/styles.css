@@ -1665,3 +1665,31 @@ tr.picked td {
 .page-head-right .head-actions {
   flex-wrap: nowrap;
 }
+
+/* ---- 請求: この加入者への補償 ---- */
+.credit {
+  color: var(--md-success);
+}
+tr.dead > * {
+  color: var(--text-3);
+}
+/* 注意の帯(先に知っておくこと)。中に確かめる印を置ける */
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  border-radius: var(--r-m);
+  background: var(--md-surface-container-highest);
+}
+.notice.warn {
+  background: var(--md-warning-container);
+  color: var(--md-on-warning-container);
+}
+.notice label.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
