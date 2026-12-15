@@ -194,6 +194,21 @@ class SubscriberChecksTest {
     }
 
     @Test
+    void resendOfTheOriginalOrOfACopyIsDroppedWithoutASeparateIdSet() throws Exception {
+        tariff(Fixtures.t100());
+        in(ev(voice("O1", "2026-12-11T10:00:00Z", "125", "1.50")));
+        in(ev(voice("C1", "2026-12-11T10:00:00Z", "125", "1.50")));
+        assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(fresh()));
+        // 元の再送も、複製の再送も、指紋の項目の ID で見分けて捨てる(もう一度重複課金にしない)
+        in(ev(voice("O1", "2026-12-11T10:00:00Z", "125", "1.50")));
+        in(ev(voice("C1", "2026-12-11T10:00:00Z", "125", "1.50")));
+        assertEquals(List.of(), fresh(), "再送はアラームにしない");
+        // 3件目の別の複製は、重複課金
+        in(ev(voice("C2", "2026-12-11T10:00:00Z", "125", "1.50")));
+        assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(fresh()));
+    }
+
+    @Test
     void duplicateIsTheRecordFromTheLaterFileEvenWhenItArrivesFirst() throws Exception {
         tariff(Fixtures.t100());
         // やり直しで作られたファイル(連番 200)の記録が、元のファイル(連番 123)の記録より先に届く

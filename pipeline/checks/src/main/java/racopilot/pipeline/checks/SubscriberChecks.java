@@ -40,7 +40,8 @@ import racopilot.pipeline.common.Hashing;
  * 窓より遅れて届いた記録は、流れの中の検査には反映されない。
  *
  * <ul>
- * <li>再送の除去: 窓の中で同じ record_id / recharge_id は捨てる(アラームにしない)。ID は要約値(8バイト)で持つ。
+ * <li>再送の除去: 窓の中で同じ record_id / recharge_id は捨てる(アラームにしない)。利用は重複課金の指紋の項目
+ * (元と複製の ID)で見分ける。チャージの ID は要約値(8バイト)で持つ。
  * <li>DUPLICATE_CHARGE: 同じサービス・開始時刻・量で別の record_id が既にある。
  * <li>UNRATED_USAGE / RATING_MISMATCH / INVALID_ZERO_RATING: 料金表(ブロードキャスト状態)と照合。
  * <li>RECHARGE_ARITHMETIC / BALANCE_CONTINUITY: チャージの計算と、前回のチャージからの残高のつながり。
@@ -87,7 +88,9 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     static final long SLOTS = 1000L;
 
     /**
-     * 重複課金の指紋の元の記録。どちらが元かを決めるのに要るものだけを持つ(利用の中身は持たない)。
+     * 重複課金の指紋の元の記録と、同じ指紋で届いた複製の ID。再送の確かめにも使う: 再送は ID も指紋も同じなので、
+     * この項目の ID(元か複製)と同じなら再送(利用の ID を別に持たない)。
+     * どちらが元かを決めるのに要るものだけを持つ(利用の中身は持たない)。
      * 複製は同じ出来事の記録なので、サービス・料金・場所などの軸は、後から届いた相手の記録と同じものを使う。
      */
     public static class FpEntry {
@@ -100,10 +103,24 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public Long lineNo;
         /** null は未課金。 */
         public BigDecimal ratedAmount;
-        /** 届いた時刻。窓で捨てるのに使う。 */
+        /** 同じ指紋で届いた複製の ID の要約値(複製はまれなので、ふつうは空)。 */
+        public long[] copyIds = new long[0];
+        /** この指紋の記録(元か複製)が最後に届いた時刻。窓で捨てるのに使う。 */
         public long arrivedMs;
 
         public FpEntry() {}
+
+        boolean has(long idKey) {
+            if (hash64(recordId) == idKey) {
+                return true;
+            }
+            for (long c : copyIds) {
+                if (c == idKey) {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         static FpEntry of(Usage u) {
             FpEntry e = new FpEntry();
@@ -229,8 +246,6 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
 
     /** 窓の中で見た recharge_id の要約値 → 届いた時刻。 */
     private transient MapState<Long, Long> seenRecharges;
-    /** 窓の中で見た record_id の要約値 → 届いた時刻。 */
-    private transient MapState<Long, Long> seenUsages;
     /** 料金の finding を出している利用(record_id →)。解消したら捨てる。 */
     private transient MapState<String, UsageEntry> flagged;
     /** 重複課金の指紋の要約値 → 元の記録。窓の間だけ。 */
@@ -256,14 +271,13 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     public void open(OpenContext openContext) {
         // 実時間の TTL は片付けのためだけ。判定に使う期限(stateTtlMs)より1日長くし、判定より先に切れないようにする。
         StateTtlConfig ttl = StateTtlConfig.newBuilder(Duration.ofMillis(stateTtlMs + 86_400_000L)).build();
-        // 1件ごとに持つもの(再送の確かめ、重複の指紋)は、窓で要らなくなる。窓で捨てる作業(prune)は、その加入者に次の記録が
+        // 1件ごとに持つもの(チャージの再送の確かめ、重複の指紋。利用の再送の確かめは指紋の項目で行う)は、窓で要らなくなる。窓で捨てる作業(prune)は、その加入者に次の記録が
         // 届いたときにしか動かないので、それだけだと記録の来ない加入者の分が上の TTL(30 日)まで残る。項目ごとの実時間の TTL を
         // 窓の2倍にして、加入者に記録が来なくても RocksDB の整理(compaction)で捨てる。2倍は、届いた時刻(窓の基準)と実時間の
         // ずれの余裕。溜まりを読むときは届いた時刻が実時間より速く進むので、TTL のほうが遅く切れる(早く捨てて見落とすことはない)。
         StateTtlConfig windowTtl = StateTtlConfig.newBuilder(Duration.ofMillis(2 * windowMs)).build();
         // 名前は前の版(中身を持っていた状態)と分ける。前の版のチェックポイントから戻しても、古い形の状態は読まない。
         MapStateDescriptor<Long, Long> seenD = new MapStateDescriptor<>("seen-recharge-ids", Types.LONG, Types.LONG);
-        MapStateDescriptor<Long, Long> seenUD = new MapStateDescriptor<>("seen-usage-ids", Types.LONG, Types.LONG);
         flaggedDescriptor = new MapStateDescriptor<>("flagged-usages", Types.STRING, TypeInformation.of(UsageEntry.class));
         MapStateDescriptor<Long, FpEntry> fpD =
                 new MapStateDescriptor<>("fingerprint-entries", Types.LONG, TypeInformation.of(FpEntry.class));
@@ -273,14 +287,12 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 new MapStateDescriptor<>("usage-ledger", Types.LONG, TypeInformation.of(LedgerEntry.class));
         ValueStateDescriptor<SubMeta> metaD = new ValueStateDescriptor<>("meta", SubMeta.class);
         seenD.enableTimeToLive(windowTtl);
-        seenUD.enableTimeToLive(windowTtl);
         flaggedDescriptor.enableTimeToLive(ttl);
         fpD.enableTimeToLive(windowTtl);
         rcD.enableTimeToLive(ttl);
         ledgerD.enableTimeToLive(ttl);
         metaD.enableTimeToLive(ttl);
         seenRecharges = getRuntimeContext().getMapState(seenD);
-        seenUsages = getRuntimeContext().getMapState(seenUD);
         flagged = getRuntimeContext().getMapState(flaggedDescriptor);
         fingerprints = getRuntimeContext().getMapState(fpD);
         recharges = getRuntimeContext().getMapState(rcD);
@@ -303,7 +315,6 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             // 台帳の項目が TTL に達した(長く記録の無かった加入者)。課金やチャージの一部だけが消えた台帳で
             // 判定すると誤った finding になるので、全部捨ててから始める。
             seenRecharges.clear();
-            seenUsages.clear();
             flagged.clear();
             fingerprints.clear();
             recharges.clear();
@@ -343,16 +354,15 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     private void onUsage(Usage u, SubMeta m, long arrived, long now, ReadOnlyContext ctx, Collector<FindingUpdate> out)
             throws Exception {
         long idKey = hash64(u.recordId);
-        if (seenUsages.contains(idKey)) {
-            resent.inc();
+        long fp = hash64(fingerprint(u));
+        FpEntry first = fingerprints.get(fp);
+        if (first != null && first.has(idKey)) {
+            resent.inc(); // 再送(同じ ID、同じ指紋)
             return;
         }
         u.arrivedMs = arrived;
-        seenUsages.put(idKey, arrived);
 
         // 重複課金
-        long fp = hash64(fingerprint(u));
-        FpEntry first = fingerprints.get(fp);
         if (first == null) {
             fingerprints.put(fp, FpEntry.of(u));
         } else {
@@ -360,11 +370,18 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             Usage original = first.asUsage(u);
             original.subToken = currentKey;
             Usage copy = u;
+            FpEntry kept = first;
             if (producedBefore(u, original)) {
                 copy = original;
                 original = u;
-                fingerprints.put(fp, FpEntry.of(u));
+                kept = FpEntry.of(u);
+                kept.copyIds = first.copyIds;
             }
+            long[] ids = Arrays.copyOf(kept.copyIds, kept.copyIds.length + 1);
+            ids[ids.length - 1] = hash64(copy.recordId);
+            kept.copyIds = ids;
+            kept.arrivedMs = Math.max(first.arrivedMs, arrived);
+            fingerprints.put(fp, kept);
             Finding f = Findings.forUsage(Findings.DUPLICATE_CHARGE, copy, now);
             f.expected = BigDecimal.ZERO.setScale(2);
             f.actual = Findings.money(copy.ratedAmount);
@@ -1042,7 +1059,6 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         // 再送の確かめと重複の指紋は、窓より前に届いたものを捨てる。finding を出している利用(flagged)は窓では捨てない
         // (解消・訂正に要る。解消したら捨てる。記録の来なくなった加入者は実時間の TTL)。
         removeOlder(seenRecharges, old);
-        removeOlder(seenUsages, old);
         List<Long> oldFps = new ArrayList<>();
         for (Map.Entry<Long, FpEntry> e : fingerprints.entries()) {
             if (e.getValue().arrivedMs < old) {
