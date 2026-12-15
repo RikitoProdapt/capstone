@@ -99,6 +99,30 @@ def build_router(deps: Deps) -> APIRouter:
                 "confirmed_cause": row["confirmed_cause"], "assigned_to": row["assigned_to"],
                 "impact": {k: impact.get(k) for k in ("subscribers", "amount_over", "amount_under", "estimated")}}
 
+    # 是正ごとの「人の手がどれだけ要るか」。手のかかる順。却下・取り消し済みは数えない
+    REMEDIATION_ORDER = ("needs_attention", "failed", "reversal_pending", "proposed", "running", "done")
+    _REMEDIATION_STATE = """CASE
+        WHEN params ? '_attention' THEN 'needs_attention'
+        WHEN status = 'failed' THEN 'failed'
+        WHEN params #>> '{_reversal,state}' IN ('requested','approved') THEN 'reversal_pending'
+        WHEN status = 'proposed' THEN 'proposed'
+        WHEN status IN ('approved','executed') THEN 'running'
+        WHEN status = 'reconciled' THEN 'done' END"""
+
+    def _remediation(conn, incident_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """インシデント -> {"counts": {状態: 件数}, "top": いちばん手のかかる状態}。是正の無いものは入らない。"""
+        out: dict[str, dict[str, Any]] = {}
+        for r in conn.execute(
+                f"""SELECT incident_id, {_REMEDIATION_STATE} AS state, count(*) AS n FROM adjustment
+                    WHERE incident_id = ANY(%s) AND status NOT IN ('rejected','reversed') GROUP BY 1, 2""",  # noqa: S608
+                (incident_ids,)):
+            if r["state"] is None:
+                continue
+            out.setdefault(r["incident_id"], {"counts": {}})["counts"][r["state"]] = r["n"]
+        for v in out.values():
+            v["top"] = next(s for s in REMEDIATION_ORDER if s in v["counts"])
+        return out
+
     @r.get("/incidents")
     def incidents(p: P, status: list[INCIDENT_STATUSES] | None = Query(None, max_length=7),
                   limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100000),
@@ -131,8 +155,9 @@ def build_router(deps: Deps) -> APIRouter:
             total = conn.execute(f"SELECT count(*) AS n FROM incident WHERE {where}", args).fetchone()["n"]  # noqa: S608
             counts = {r["status"]: r["n"] for r in conn.execute(
                 f"SELECT status, count(*) AS n FROM incident WHERE {who} GROUP BY status", who_args)}  # noqa: S608
-        return {"items": [_incident_summary(x) for x in rows], "total": total, "limit": limit, "offset": offset,
-                "counts": counts}
+            remediation = _remediation(conn, [x["incident_id"] for x in rows])
+        return {"items": [{**_incident_summary(x), "remediation": remediation.get(x["incident_id"])} for x in rows],
+                "total": total, "limit": limit, "offset": offset, "counts": counts}
 
     _ASSIGNABLE_ROLES = sorted(PERMISSIONS["incident.confirm"])
 

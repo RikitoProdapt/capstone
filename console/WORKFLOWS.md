@@ -64,7 +64,7 @@ flowchart LR
   CRM(["CRM ticket"]):::ext
   NEW(["New incident"]):::ext
   subgraph S0["Incidents(インシデントの一覧)"]
-    L1["L1 どのインシデントから手を付けるか<br/>○ できる"]:::ok
+    L1["L1 どのインシデントから手を付けるか<br/>△ 一部だけ(是正の要約を画面が出していない)"]:::part
   end
   subgraph S1["Incident detail(インシデントの詳細)"]
     D1["D1 原因はこれで合っているか<br/>○ できる"]:::ok
@@ -164,7 +164,7 @@ flowchart LR
 
 | ID | 判断 | 誰 | 判断に使うもの | 決めた後の操作 | 状態 |
 |---|---|---|---|---|---|
-| L1 | どのインシデントから手を付けるか | 分析担当 | 状態(Active / Mitigated / Closed)、影響額、加入者数、最有力の原因、経過時間、新規の印 | 開く | ○ 一覧は状態のタブ(Active / Mitigated / Closed)ごとにサーバーで絞って読み、件数は `counts`。統合された(`merged`)インシデントは Closed に出し、まとめ先へのリンクを付ける(`Incidents.tsx`)。案内の Incidents に、まだ見ていない対応中のインシデントの数を出す(`Shell.tsx`、`lib/seen.ts`) |
+| L1 | どのインシデントから手を付けるか | 分析担当 | 状態(Active / Mitigated / Closed)、影響額、加入者数、最有力の原因、経過時間、新規の印、是正の状態(要確認・失敗・承認待ち) | 開く | △ 一覧は状態のタブ(Active / Mitigated / Closed)ごとにサーバーで絞って読み、件数は `counts`。統合された(`merged`)インシデントは Closed に出し、まとめ先へのリンクを付ける(`Incidents.tsx`)。案内の Incidents に、まだ見ていない対応中のインシデントの数を出す(`Shell.tsx`、`lib/seen.ts`)。× 是正の要約(行の `remediation`: 状態ごとの件数と、いちばん手のかかる状態)は API が返すが、画面が出していない |
 
 ### Incident detail(インシデントの詳細)
 
@@ -268,5 +268,6 @@ flowchart LR
 
 | 足りないもの | 影響する判断 | 種類 |
 |---|---|---|
+| 一覧の各行に是正の要約(要確認・失敗・承認待ち)を出す | L1 | 画面(API は一覧の行の `remediation`) |
 | 対象ごとの失敗の理由(どの加入者がなぜ失敗したか) | P4 | 画面(API は対象の行の `failure` と `item_issues`) |
 | 程度側で、おかしいと判断したときに作るもの | V1 | 決めること(程度側の作り直しの後。`docs/to-confirm.md`) |

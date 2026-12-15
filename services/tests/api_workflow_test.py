@@ -455,3 +455,27 @@ def test_api_split_incident_keeps_the_human_split_after_rebundling(env):
     bundling.bundle(env.pg_dsn, env.analytics)
     again = {r["alarm_id"]: r["incident_id"] for r in env.sql("SELECT alarm_id, incident_id FROM alarm")}
     assert again["AL-1"] == again["AL-3"]
+
+
+# --- 一覧の是正の要約(L1) ---
+
+def test_api_incident_list_summarises_remediation_by_how_much_it_needs_people(env):
+    def summary():
+        return env.get("analyst1", "/incidents").json()["items"][0]["remediation"]
+
+    assert summary() is None                                             # 是正が無い
+    aid = env.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    assert summary() == {"counts": {"proposed": 1}, "top": "proposed"}
+    env.post("ops1", f"/adjustments/{aid}/approve")
+    env.post("fin1", f"/adjustments/{aid}/approve")                      # 実行され、照合まで済む
+    assert summary() == {"counts": {"done": 1}, "top": "done"}
+    env.sql("""UPDATE adjustment SET params = params || '{"_attention": {"reason": "mismatch"}}' WHERE adjustment_id = %s""",
+            (aid,))
+    hold = env.post("analyst1", "/adjustments", {
+        "kind": "settlement_hold", "scope": "single", "incident_id": INCIDENT, "partner_id": "AREX1",
+        "usage_date": "2026-12-12", "reason": "hold the partner settlement for the gap",
+        "rollback_plan": "release the hold in the settlement system", "evidence": [{"type": "incident", "ref": INCIDENT}]})
+    assert hold.status_code == 201
+    assert summary() == {"counts": {"needs_attention": 1, "proposed": 1}, "top": "needs_attention"}
+    env.post("ops1", f"/adjustments/{hold.json()['adjustment_id']}/reject", {"comment": "not needed"})
+    assert summary() == {"counts": {"needs_attention": 1}, "top": "needs_attention"}      # 却下は数えない

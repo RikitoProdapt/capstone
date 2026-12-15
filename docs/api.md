@@ -131,9 +131,14 @@
             "opened_at": "2026-12-12T06:20:00Z", "first_alarm_at": "2026-12-12T06:20:00Z",
             "updated_at": "2026-12-12T06:40:00Z", "alarm_count": 1,
             "top_cause": {"cause": "tariff", "score": 0.82}, "confirmed_cause": null, "assigned_to": null,
-            "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "estimated": false}}],
+            "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "estimated": false},
+            "remediation": {"counts": {"needs_attention": 1, "proposed": 1}, "top": "needs_attention"}}],
  "total": 1, "limit": 50, "offset": 0, "counts": {"open": 1, "merged": 1}}
 ```
+- `remediation`: その件の是正の要約(是正が無ければ `null`)。是正ごとに、人の手がどれだけ要るかの状態にまとめ、状態ごとの件数
+  (`counts`)と、いちばん手のかかる状態(`top`)を返す。手のかかる順: `needs_attention`(実行が止まり人を待つ)、`failed`、
+  `reversal_pending`(取り消しの依頼・承認済みで実行待ち)、`proposed`(承認待ち)、`running`(承認済み・実行中)、`done`(照合済み)。
+  却下(`rejected`)と取り消し済み(`reversed`)は数えない。「どれから手を付けるか」で、要対応の件を先に見つけるのに使う。
 - `counts`: 状態ごとの件数(画面のタブの件数に使う)。`assignee` / `unassigned` の絞り込みは効き、`status` の絞り込みは効かない。
   タブごとの中身は、手元で分けずに `status` で絞って読む(手元で分けると、`limit` を超えた分がタブから欠ける)。
 一覧には、誰に対しても不正調査のメモを入れない。
