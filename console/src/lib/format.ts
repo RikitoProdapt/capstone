@@ -209,8 +209,10 @@ export function adjustmentTarget(a: { kind: string; scope: string; params: Recor
   const str = (k: string) => (typeof p[k] === 'string' || typeof p[k] === 'number' ? String(p[k]) : '');
   if (a.kind === 'tariff_rollback') return `${str('tariff_id')} → ${str('to_version')}`;
   if (a.kind === 'settlement_hold') return `${str('partner_id')} · usage ${str('usage_date')}`;
-  const each = p.amount_mode === 'fixed' && typeof p.amount === 'number' ? `${formatAmount(p.amount)} each` : 'refund each overcharge';
-  return a.scope === 'single' && str('sub_token') ? `${str('sub_token')} · ${each}` : each;
+  const single = a.scope === 'single' && str('sub_token');
+  const fixed = p.amount_mode === 'fixed' && typeof p.amount === 'number' ? formatAmount(p.amount) : '';
+  if (single) return `${str('sub_token')} · ${fixed || 'refund the overcharge'}`;
+  return fixed ? `${fixed} each` : 'refund each overcharge';
 }
 
 /** 閉じた・統合したインシデントの、終わった時刻(閉じた記録が無ければ最後の更新)。続いている件は null。 */

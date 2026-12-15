@@ -112,32 +112,34 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                   </a>
                 )}
 
-                {canMergeLater && (
-                  <>
-                    <button type="button" className="btn quiet" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setMerging(true)}>
-                      Merge
-                    </button>
-                    {inc.alarms.filter((a) => a.status === 'open').length > 1 && (
-                      <button type="button" className="btn quiet" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setSplitting(true)}>
-                        Split
-                      </button>
+                {/* Merge・Split・Close は、終わっていない是正があると止まる。まとめて置き、理由はその下に1行 */}
+                <div className="held-actions">
+                  <div className="row">
+                    {canMergeLater && (
+                      <>
+                        <button type="button" className="btn quiet" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setMerging(true)}>
+                          Merge
+                        </button>
+                        {inc.alarms.filter((a) => a.status === 'open').length > 1 && (
+                          <button type="button" className="btn quiet" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setSplitting(true)}>
+                            Split
+                          </button>
+                        )}
+                      </>
                     )}
-                  </>
-                )}
-                {openAdj > 0 && (
-                  <a
-                    id="open-adj"
-                    className="tag link"
-                    href="#h-actions"
-                    onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}
-                  >
-                    {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
-                  </a>
-                )}
-                {openAdj > 0 && <span className="why-not">{stuck ? 'Fix or reverse it first' : 'Finish them first'}</span>}
-                <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} disabled={openAdj > 0} aria-describedby={openAdj > 0 ? 'open-adj' : undefined} title={openAdj > 0 ? 'Close after the open adjustments finish' : undefined} onClick={() => setClosing(true)}>
-                  Close incident
-                </button>
+                    <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} disabled={openAdj > 0} aria-describedby={openAdj > 0 ? 'open-adj' : undefined} onClick={() => setClosing(true)}>
+                      Close incident
+                    </button>
+                  </div>
+                  {openAdj > 0 && (
+                    <span className="why-not" id="open-adj">
+                      <a href="#h-actions" onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}>
+                        {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
+                      </a>{' '}
+                      · {stuck ? 'fix or reverse the stuck credit' : 'finish them'} to {canMergeLater ? 'merge or close' : 'close'}
+                    </span>
+                  )}
+                </div>
                 <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen || stuck ? '' : ' primary'}`} onClick={openPropose}>
                   Propose adjustment
                 </button>
@@ -480,6 +482,8 @@ function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'
           <dd>
             <Amount value={im.amount_under} side="under" />
           </dd>
+          {/* 是正せずに閉じた件の取り漏れは、回収されていない */}
+          {inc.closure?.resolution === 'no_action' && im.amount_under > 0 && <dd className="dim small">not recovered</dd>}
         </div>
       </dl>
     </section>
@@ -576,11 +580,13 @@ function Causes({
               <strong>
                 {live.length} adjustment{live.length > 1 ? 's' : ''} based on this cause stay as they are
               </strong>
-              {live.map((a) => (
-                <a key={a.adjustment_id} href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>
-                  {kindLabel(a.kind)} · {statusLabel(a.status)}
-                </a>
-              ))}
+              <span className="notice-links">
+                {live.map((a) => (
+                  <a key={a.adjustment_id} href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>
+                    {kindLabel(a.kind)} · {statusLabel(a.status)}
+                  </a>
+                ))}
+              </span>
               <label className="check">
                 <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
                 Withdraw anyway (reverse them separately if needed)
@@ -1065,7 +1071,7 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
             </dl>
           )}
           {sameHold.length > 0 && (
-            <p className="notice warn" role="note">
+            <p className="notice attn" role="note">
               <strong>
                 {partnerId.trim()} · {usageDate} is already held
               </strong>

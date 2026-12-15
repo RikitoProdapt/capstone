@@ -116,7 +116,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                       source={a.incident_id ? incidentOf.get(a.incident_id) : undefined}
                       focused={a.adjustment_id === focus}
                       lead={focus ? a.adjustment_id === focus : a.adjustment_id === leadId}
-                      compact={focus ? a.adjustment_id !== focus : a.adjustment_id !== leadId}
+                      compact={!!focus && a.adjustment_id !== focus}
                       onChanged={state.reload}
                     />
                   ))}
@@ -247,7 +247,9 @@ function Proposal({
   onChanged: () => void;
 }) {
   const { me } = useSession();
-  const [open, setOpen] = useState(!compact || focused);
+  // 人が開け閉めするまでは、主役かどうかに従う(インシデントの情報が後から届くと主役が替わる)
+  const [userOpen, setOpen] = useState<boolean | null>(null);
+  const open = userOpen ?? (!compact || !!focused);
   const [showItems, setShowItems] = useState(false);
   const [reversing, setReversing] = useState(false);
   const api = useApi();
@@ -325,6 +327,9 @@ function Proposal({
             <span className={`tag${a.needs_attention || a.status === 'failed' ? ' attn' : myTurn(a, me) ? ' active' : ''}`}>{waitingFor(a, me)}</span>
           ) : (
             <span className={statusTag(a.status)}>{statusLabel(a.status)}</span>
+          )}
+          {a.status === 'proposed' && a.missing_approvals.length > 0 && !approveGate(a, me).allowed && (
+            <span className="tag active">Needs {a.missing_approvals.map(roleLabel).join(', ')}</span>
           )}
           {a.status === 'proposed' && source && !source.confirmed_cause && source.causes.length > 0 && (
             <span className="tag warn">Cause not confirmed</span>
@@ -701,8 +706,8 @@ function ActionBar({
             {x.text}
           </button>
         ))}
-        {note && <span className="dim small">{note}</span>}
       </div>
+      {note && <p className="dim small decide-note">{note}</p>}
       <InlineError error={act.error} />
     </div>
   );

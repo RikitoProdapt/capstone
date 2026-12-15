@@ -289,8 +289,8 @@ test('8b. 運用の承認者: 失敗した実行のやり直し、取り消し�
   B = browser;
   const s = await session('ops01');
   await s.go('#/approvals');
-  // 直らない失敗だけの実行は、打つ手が無いので「ほかを待つ」に畳まれる。開いて、失敗した対象を見せる
-  await s.page.locator('li.proposal', { hasText: 'Needs attention' }).getByRole('button', { name: 'Show failed items' }).click();
+  // 要対応は役割を問わず開いて出る。失敗した対象を見せる
+  await s.page.locator('li.proposal', { hasText: 'Needs attention' }).getByRole('button', { name: 'Show', exact: true }).click();
   await s.page.getByRole('tab', { name: /^Failed/ }).waitFor();
   await s.page.waitForTimeout(500);
   await s.page.screenshot({ path: `${OUT}31-approvals-ops-full.png`, fullPage: true });
