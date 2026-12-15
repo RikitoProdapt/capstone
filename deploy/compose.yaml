@@ -457,17 +457,21 @@ services:
               "--disable_metrics=disk,diskIO,network,tcp,udp,percpu,sched,process,hugetlb,referenced_memory,cpu_topology,resctrl"]
     volumes: [/:/rootfs:ro, /var/run:/var/run:ro, /sys:/sys:ro, /var/lib/docker/:/var/lib/docker:ro, /dev/disk/:/dev/disk:ro]
 
+  # 設定とダッシュボードはイメージに焼く。vm-deploy.sh は載せるたびにコードのフォルダを置き換えるので、bind で渡すと、
+  # 作り直されなかったコンテナは古いフォルダ(次の次に載せると消える)を読み続ける。焼けば、中身が変わったときだけ作り直される
   prometheus:
-    image: prom/prometheus:v3.8.1
+    build: { context: ./observe, dockerfile_inline: "FROM prom/prometheus:v3.8.1\nCOPY prometheus.yml /etc/prometheus/prometheus.yml\n" }
     profiles: [observe]
     restart: unless-stopped
     networks: [masked, clear]   # clear: 取り込み(parse-and-mask)の Flink の数字を読む。数字だけで、番号は入らない
     depends_on: [kafka-exporter]
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=14d"]
-    volumes: [./observe/prometheus.yml:/etc/prometheus/prometheus.yml:ro, prometheus:/prometheus]
+    volumes: [prometheus:/prometheus]
 
   grafana:
-    image: grafana/grafana:12.3.1
+    build:
+      context: ./observe/grafana
+      dockerfile_inline: "FROM grafana/grafana:12.3.1\nCOPY provisioning /etc/grafana/provisioning\nCOPY dashboards /etc/grafana/dashboards\n"
     profiles: [observe]
     restart: unless-stopped
     networks: [masked, edge]   # edge: caddy から /grafana/ で届く
@@ -485,8 +489,6 @@ services:
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/intake.json
     ports: ["127.0.0.1:3000:3000"]   # 手元(と SSH のトンネル)から見る口
     volumes:
-      - ./observe/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./observe/grafana/dashboards:/etc/grafana/dashboards:ro
       - grafana:/var/lib/grafana
 
   seed:   # 利用者と承認の上限の初期値。パスワードは .secrets/demo-users.json に書き、表示しない

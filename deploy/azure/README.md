@@ -33,30 +33,20 @@
   FLINK_PROPERTIES に reporter を持つ compose で作った checks-* / intake-* からだけ取れる。collector と loader は
   `racopilot.metrics`(ポート 9464)で、数える版のイメージで作り直したものからだけ取れる。
 
-### 計測中に観測用の部品だけを起こす
+### 計測中に観測用の部品だけを載せ替える
 
-`deploy.sh` は依存をたどって部品を作り直すので、計測中の checks や intake を止めたくないときは使わない。
-VM のリポジトリには触らず、観測用の部品を含むコミットの `deploy/` を別のフォルダに展開し、同じ compose のプロジェクト名で `--no-deps` で起こす
-(2026-12-15 に 9d2f1ef で行った)。
+Prometheus の設定と Grafana のダッシュボードは、イメージに焼いてある(`deploy/compose.yaml`)。`vm-deploy.sh` は載せるたびに
+コードのフォルダを置き換えるので、bind で渡すと、作り直されなかったコンテナが古いフォルダを読み続けるため。
+
+計測中の部品を止めずに、観測用の部品だけを新しいコミットにするには、名前を渡して載せる。
 
 ```bash
-deploy/azure/run.sh <<'SH'
-set -euo pipefail
-cd /home/vmuser/capstone-v2
-COMMIT=<観測用の部品を含む push 済みのコミット>
-P=$(docker compose -f deploy/compose.yaml config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
-O=/home/vmuser/capstone-v2-observe
-rm -rf "$O" && mkdir -p "$O" && git fetch -q origin "$COMMIT" && git archive "$COMMIT" deploy | tar -x -C "$O"
-cp deploy/.env "$O/deploy/.env"; ln -sfn /home/vmuser/capstone-v2/.secrets "$O/.secrets"
-grep -q '^GRAFANA_ROOT_URL=' "$O/deploy/.env" || echo "GRAFANA_ROOT_URL=https://app.example.com/grafana/" >> "$O/deploy/.env"
-[ -s .secrets/grafana.password ] || (cd /home/vmuser/capstone-v2 && bash "$O/deploy/secrets.sh")
-docker compose -p "$P" -f "$O/deploy/compose.yaml" --profile observe --profile public up -d --no-deps \
-  kafka-exporter cadvisor prometheus grafana caddy
-SH
+deploy/azure/deploy.sh <コミット> prometheus grafana   # 数え方を変えたときは kafka-exporter や cadvisor も
 ```
 
-- caddy も作り直すのは、`/grafana*` を渡す Caddyfile を読ませるため(数秒、画面に届かない)。証明書は volume `caddy` に残る。
-- いつもの方法(`deploy.sh`)で VM 全体を載せ直したら、`~/capstone-v2-observe` は要らなくなるので消す。
+- compose は、依存先(kafka-exporter、kafka)を、定義が変わったときだけ作り直す。載せる前に、VM の
+  `~/capstone-v2/deploy/compose.yaml` と、載せるコミットの compose.yaml で、依存先の定義が同じことを確かめる。
+- 数え方の口を足した部品(collector、loader、Flink)は、その部品を作り直すまで数字を出さない。
 
 ## 画面の確かめ用の環境
 
