@@ -1,17 +1,17 @@
 {
   "errors": [],
-  "generated_at": "2026-12-15T06:37:46Z",
+  "generated_at": "2026-12-15T14:31:44Z",
   "metrics": {
     "_totals": {
-      "CONFIDENCE.HIGH": 19,
+      "CONFIDENCE.HIGH": 27,
       "CONFIDENCE.LOW": 29,
-      "CONFIDENCE.MEDIUM": 11,
+      "CONFIDENCE.MEDIUM": 12,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 20,
+      "SEVERITY.LOW": 29,
       "SEVERITY.MEDIUM": 39,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 10882,
+      "loc": 10974,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -29,15 +29,15 @@
       "skipped_tests": 0
     },
     "ci/gates.py": {
-      "CONFIDENCE.HIGH": 6,
+      "CONFIDENCE.HIGH": 10,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 6,
+      "SEVERITY.LOW": 10,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 167,
+      "loc": 186,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -51,6 +51,19 @@
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
       "loc": 64,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "ci/truth_check.py": {
+      "CONFIDENCE.HIGH": 3,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 3,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 44,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -538,13 +551,13 @@
     "services/src/racopilot/detector/bundling.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.MEDIUM": 1,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
+      "SEVERITY.LOW": 1,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 376,
+      "loc": 391,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -1069,15 +1082,15 @@
       "skipped_tests": 0
     },
     "simulator/src/opsim/generate.py": {
-      "CONFIDENCE.HIGH": 6,
+      "CONFIDENCE.HIGH": 7,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 6,
+      "SEVERITY.LOW": 7,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 561,
+      "loc": 575,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -1195,7 +1208,7 @@
       "test_name": "blacklist"
     },
     {
-      "code": "21 import shutil\n22 import subprocess\n23 import sys\n",
+      "code": "19 import shutil\n20 import subprocess\n21 import sys\n",
       "col_offset": 0,
       "end_col_offset": 17,
       "filename": "ci/gates.py",
@@ -1206,9 +1219,9 @@
       },
       "issue_severity": "LOW",
       "issue_text": "Consider possible security implications associated with the subprocess module.",
-      "line_number": 22,
+      "line_number": 20,
       "line_range": [
-        22
+        20
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_imports.html#b404-import-subprocess",
       "test_id": "B404",
@@ -1255,7 +1268,90 @@
       "test_name": "subprocess_without_shell_equals_true"
     },
     {
-      "code": "119     cache.mkdir(exist_ok=True)\n120     out = subprocess.run([\"uv\", \"export\", \"--frozen\", \"--no-dev\", \"--no-emit-project\", \"--no-hashes\", \"--extra\", \"embed\"],\n121                          cwd=ROOT / \"services\", capture_output=True, text=True, check=False)\n122     (cache / \"services.txt\").write_text(out.stdout, encoding=\"utf-8\")\n",
+      "code": "125         if not (gen / \"usage\").is_dir():\n126             out = subprocess.run(uv(\"python\", \"-m\", \"opsim.generate\", \"--seed\", \"7\", \"--scale\", \"1\", \"--peak-rate\", \"0.1\",\n127                                     \"--out\", str(gen), \"--quiet\"), cwd=ROOT / \"simulator\", capture_output=True, text=True,\n128                                  check=False)\n129             (log_dir / \"prepare-data.log\").write_text(out.stdout + out.stderr, encoding=\"utf-8\")\n",
+      "col_offset": 18,
+      "end_col_offset": 45,
+      "filename": "ci/gates.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "subprocess call - check for execution of untrusted input.",
+      "line_number": 126,
+      "line_range": [
+        126,
+        127,
+        128
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true"
+    },
+    {
+      "code": "132         if not os.environ.get(\"TEST_POSTGRES_URL\"):\n133             out = subprocess.run([\"bash\", \"dev/up.sh\"], cwd=ROOT, capture_output=True, text=True, check=False)\n134             (log_dir / \"prepare-db.log\").write_text(out.stderr, encoding=\"utf-8\")\n",
+      "col_offset": 18,
+      "end_col_offset": 110,
+      "filename": "ci/gates.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "Starting a process with a partial executable path",
+      "line_number": 133,
+      "line_range": [
+        133
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b607_start_process_with_partial_path.html",
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path"
+    },
+    {
+      "code": "132         if not os.environ.get(\"TEST_POSTGRES_URL\"):\n133             out = subprocess.run([\"bash\", \"dev/up.sh\"], cwd=ROOT, capture_output=True, text=True, check=False)\n134             (log_dir / \"prepare-db.log\").write_text(out.stderr, encoding=\"utf-8\")\n",
+      "col_offset": 18,
+      "end_col_offset": 110,
+      "filename": "ci/gates.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "subprocess call - check for execution of untrusted input.",
+      "line_number": 133,
+      "line_range": [
+        133
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true"
+    },
+    {
+      "code": "139         if not (ROOT / \"console\" / \"node_modules\").is_dir():\n140             out = subprocess.run([shutil.which(\"npm\") or \"npm\", \"ci\", \"--no-audit\", \"--no-fund\"], cwd=ROOT / \"console\",\n141                                  capture_output=True, text=True, check=False)\n142             (log_dir / \"prepare-console.log\").write_text(out.stdout + out.stderr, encoding=\"utf-8\")\n",
+      "col_offset": 18,
+      "end_col_offset": 77,
+      "filename": "ci/gates.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "subprocess call - check for execution of untrusted input.",
+      "line_number": 140,
+      "line_range": [
+        140,
+        141
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true"
+    },
+    {
+      "code": "144     cache.mkdir(exist_ok=True)\n145     out = subprocess.run([\"uv\", \"export\", \"--frozen\", \"--no-dev\", \"--no-emit-project\", \"--no-hashes\", \"--extra\", \"embed\"],\n146                          cwd=ROOT / \"services\", capture_output=True, text=True, check=False)\n147     (cache / \"services.txt\").write_text(out.stdout, encoding=\"utf-8\")\n",
       "col_offset": 10,
       "end_col_offset": 92,
       "filename": "ci/gates.py",
@@ -1266,17 +1362,17 @@
       },
       "issue_severity": "LOW",
       "issue_text": "Starting a process with a partial executable path",
-      "line_number": 120,
+      "line_number": 145,
       "line_range": [
-        120,
-        121
+        145,
+        146
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b607_start_process_with_partial_path.html",
       "test_id": "B607",
       "test_name": "start_process_with_partial_path"
     },
     {
-      "code": "119     cache.mkdir(exist_ok=True)\n120     out = subprocess.run([\"uv\", \"export\", \"--frozen\", \"--no-dev\", \"--no-emit-project\", \"--no-hashes\", \"--extra\", \"embed\"],\n121                          cwd=ROOT / \"services\", capture_output=True, text=True, check=False)\n122     (cache / \"services.txt\").write_text(out.stdout, encoding=\"utf-8\")\n",
+      "code": "144     cache.mkdir(exist_ok=True)\n145     out = subprocess.run([\"uv\", \"export\", \"--frozen\", \"--no-dev\", \"--no-emit-project\", \"--no-hashes\", \"--extra\", \"embed\"],\n146                          cwd=ROOT / \"services\", capture_output=True, text=True, check=False)\n147     (cache / \"services.txt\").write_text(out.stdout, encoding=\"utf-8\")\n",
       "col_offset": 10,
       "end_col_offset": 92,
       "filename": "ci/gates.py",
@@ -1287,17 +1383,17 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 120,
+      "line_number": 145,
       "line_range": [
-        120,
-        121
+        145,
+        146
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
       "test_name": "subprocess_without_shell_equals_true"
     },
     {
-      "code": "137         try:\n138             code = subprocess.run([exe, *check.cmd[1:]], cwd=ROOT / check.cwd, stdout=fh, stderr=subprocess.STDOUT,\n139                                   env=env, check=False).returncode\n140         except OSError as exc:\n",
+      "code": "162         try:\n163             code = subprocess.run([exe, *check.cmd[1:]], cwd=ROOT / check.cwd, stdout=fh, stderr=subprocess.STDOUT,\n164                                   env=env, check=False).returncode\n165         except OSError as exc:\n",
       "col_offset": 19,
       "end_col_offset": 55,
       "filename": "ci/gates.py",
@@ -1308,10 +1404,10 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 138,
+      "line_number": 163,
       "line_range": [
-        138,
-        139
+        163,
+        164
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
@@ -1372,6 +1468,68 @@
       "line_number": 46,
       "line_range": [
         46
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true"
+    },
+    {
+      "code": "14 import json\n15 import subprocess\n16 import sys\n",
+      "col_offset": 0,
+      "end_col_offset": 17,
+      "filename": "ci/truth_check.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "Consider possible security implications associated with the subprocess module.",
+      "line_number": 15,
+      "line_range": [
+        15
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_imports.html#b404-import-subprocess",
+      "test_id": "B404",
+      "test_name": "blacklist"
+    },
+    {
+      "code": "33 \n34     out = subprocess.run([\"docker\", \"compose\", \"exec\", \"-T\", \"clickhouse\", \"clickhouse-client\", \"-q\", QUERY],\n35                          cwd=ROOT, capture_output=True, text=True, check=False)\n36     if out.returncode != 0:\n",
+      "col_offset": 10,
+      "end_col_offset": 79,
+      "filename": "ci/truth_check.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "Starting a process with a partial executable path",
+      "line_number": 34,
+      "line_range": [
+        34,
+        35
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b607_start_process_with_partial_path.html",
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path"
+    },
+    {
+      "code": "33 \n34     out = subprocess.run([\"docker\", \"compose\", \"exec\", \"-T\", \"clickhouse\", \"clickhouse-client\", \"-q\", QUERY],\n35                          cwd=ROOT, capture_output=True, text=True, check=False)\n36     if out.returncode != 0:\n",
+      "col_offset": 10,
+      "end_col_offset": 79,
+      "filename": "ci/truth_check.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "subprocess call - check for execution of untrusted input.",
+      "line_number": 34,
+      "line_range": [
+        34,
+        35
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
@@ -2179,6 +2337,29 @@
       "test_name": "hardcoded_sql_expressions"
     },
     {
+      "code": "337 _COLUMN_NAME = {\n338     \"tariff_id\": \"tariff\", \"ne_token\": \"element\", \"partner_id\": \"partner\", \"circle\": \"\", \"cell_cluster\": \"cell cluster\",\n339     \"service\": \"\", \"rating_group\": \"rating group\", \"format\": \"format\", \"source_file\": \"file\",\n340 }\n341 \n342 \n",
+      "col_offset": 27,
+      "end_col_offset": 37,
+      "filename": "services/src/racopilot/detector/bundling.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 259,
+        "link": "https://cwe.mitre.org/data/definitions/259.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "Possible hardcoded password: 'element'",
+      "line_number": 338,
+      "line_range": [
+        337,
+        338,
+        339,
+        340
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html",
+      "test_id": "B105",
+      "test_name": "hardcoded_password_string"
+    },
+    {
       "code": "81             {**r, \"kind\": \"tariff_clause\", \"plan\": doc.tariff_id, \"circle\": circle,\n82              \"doc_date\": doc.effective_from.date(), \"sub_token\": None} for r in rows])\n83     return len(doc.clauses)\n84 \n",
       "col_offset": 52,
       "end_col_offset": 63,
@@ -2301,7 +2482,7 @@
       "test_name": "blacklist"
     },
     {
-      "code": "22 import shutil\n23 import subprocess\n24 from email.utils import formatdate\n",
+      "code": "23 import shutil\n24 import subprocess\n25 from email.utils import formatdate\n",
       "col_offset": 0,
       "end_col_offset": 17,
       "filename": "simulator/src/opsim/generate.py",
@@ -2312,16 +2493,16 @@
       },
       "issue_severity": "LOW",
       "issue_text": "Consider possible security implications associated with the subprocess module.",
-      "line_number": 23,
+      "line_number": 24,
       "line_range": [
-        23
+        24
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_imports.html#b404-import-subprocess",
       "test_id": "B404",
       "test_name": "blacklist"
     },
     {
-      "code": "53         try:\n54             r = subprocess.run([\"cargo\", \"build\", \"--release\", \"--quiet\", \"--manifest-path\", str(manifest)],\n55                                capture_output=True, text=True, check=False)\n56         except FileNotFoundError:\n",
+      "code": "54         try:\n55             r = subprocess.run([\"cargo\", \"build\", \"--release\", \"--quiet\", \"--manifest-path\", str(manifest)],\n56                                capture_output=True, text=True, check=False)\n57         except FileNotFoundError:\n",
       "col_offset": 16,
       "end_col_offset": 75,
       "filename": "simulator/src/opsim/generate.py",
@@ -2332,17 +2513,17 @@
       },
       "issue_severity": "LOW",
       "issue_text": "Starting a process with a partial executable path",
-      "line_number": 54,
+      "line_number": 55,
       "line_range": [
-        54,
-        55
+        55,
+        56
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b607_start_process_with_partial_path.html",
       "test_id": "B607",
       "test_name": "start_process_with_partial_path"
     },
     {
-      "code": "53         try:\n54             r = subprocess.run([\"cargo\", \"build\", \"--release\", \"--quiet\", \"--manifest-path\", str(manifest)],\n55                                capture_output=True, text=True, check=False)\n56         except FileNotFoundError:\n",
+      "code": "54         try:\n55             r = subprocess.run([\"cargo\", \"build\", \"--release\", \"--quiet\", \"--manifest-path\", str(manifest)],\n56                                capture_output=True, text=True, check=False)\n57         except FileNotFoundError:\n",
       "col_offset": 16,
       "end_col_offset": 75,
       "filename": "simulator/src/opsim/generate.py",
@@ -2353,17 +2534,17 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 54,
+      "line_number": 55,
       "line_range": [
-        54,
-        55
+        55,
+        56
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
       "test_name": "subprocess_without_shell_equals_true"
     },
     {
-      "code": "119         return {}\n120     r = subprocess.run([str(engine_path()), \"people\", \"--world\", str(world_file)], input=\"\\n\".join(map(str, idxs)) + \"\\n\",\n121                        capture_output=True, text=True, check=True)\n122     out = {}\n",
+      "code": "131         return {}\n132     r = subprocess.run([str(engine_path()), \"people\", \"--world\", str(world_file)], input=\"\\n\".join(map(str, idxs)) + \"\\n\",\n133                        capture_output=True, text=True, check=True)\n134     out = {}\n",
       "col_offset": 8,
       "end_col_offset": 66,
       "filename": "simulator/src/opsim/generate.py",
@@ -2374,17 +2555,17 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 120,
+      "line_number": 132,
       "line_range": [
-        120,
-        121
+        132,
+        133
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
       "test_name": "subprocess_without_shell_equals_true"
     },
     {
-      "code": "412     ), ensure_ascii=False))\n413     subprocess.run([str(engine_path()), \"reference\", \"--world\", str(out / \"world.json\"), \"--landing\", str(landing)],\n414                    check=True, capture_output=True)\n415     _write(\n",
+      "code": "424     ), ensure_ascii=False))\n425     subprocess.run([str(engine_path()), \"reference\", \"--world\", str(out / \"world.json\"), \"--landing\", str(landing)],\n426                    check=True, capture_output=True)\n427     m = cell_variants(world, subscribers)\n",
       "col_offset": 4,
       "end_col_offset": 51,
       "filename": "simulator/src/opsim/generate.py",
@@ -2395,17 +2576,37 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 413,
+      "line_number": 425,
       "line_range": [
-        413,
-        414
+        425,
+        426
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
       "test_name": "subprocess_without_shell_equals_true"
     },
     {
-      "code": "438             cmd += [f\"--{k}\", str(v)]\n439     r = subprocess.run(cmd, capture_output=True, text=True, check=False)\n440     if r.returncode != 0:\n",
+      "code": "427     m = cell_variants(world, subscribers)\n428     rng = random.Random(f\"{world.seed}-cell-variants\")\n429     rows = []\n",
+      "col_offset": 10,
+      "end_col_offset": 54,
+      "filename": "simulator/src/opsim/generate.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 330,
+        "link": "https://cwe.mitre.org/data/definitions/330.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "Standard pseudo-random generators are not suitable for security/cryptographic purposes.",
+      "line_number": 428,
+      "line_range": [
+        428
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b311-random",
+      "test_id": "B311",
+      "test_name": "blacklist"
+    },
+    {
+      "code": "454             cmd += [f\"--{k}\", str(v)]\n455     r = subprocess.run(cmd, capture_output=True, text=True, check=False)\n456     if r.returncode != 0:\n",
       "col_offset": 8,
       "end_col_offset": 72,
       "filename": "simulator/src/opsim/generate.py",
@@ -2416,9 +2617,9 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 439,
+      "line_number": 455,
       "line_range": [
-        439
+        455
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",

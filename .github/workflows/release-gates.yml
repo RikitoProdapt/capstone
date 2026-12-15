@@ -2,7 +2,8 @@
 # 全部通った PR だけを main に取り込む(無料のプランで枝の保護が使えないので、取り込みは決まりとして守る。CLAUDE.md)。
 # main に入ったものが staging(VM)に載る(deploy-staging.yml)。develop への push では回さない(テストは開発の中で手元で回す)。
 # 枝を切るのは、develop が動き続けても、確かめた中身と取り込む中身を同じにするため。release/ 以外からの PR では回さない。
-# ジョブはそれぞれ別のランナーで並んで動く。PR の画面には関門ごとに1行出る。
+# 流れ: functional と security を並べて回す → 両方通ったら ai-quality(高い。環境を起こし、正解と突き合わせ、LLM で評価)
+# → release-decision が3つの結果をまとめて「全部通った / どこで落ちた」を出す。取り込んでよいかは release-decision の1行で見る。
 # 下書き(draft)の PR では回さない。回すときは「レビュー可能」にする。
 #
 # 要る秘密: OPENAI_API_KEY(copilot と、AI 品質の採点役)。
@@ -65,8 +66,10 @@ jobs:
           path: .work/ci/
           include-hidden-files: true
 
-  # AI 品質。ランナーの中に試験用の環境を起こし、課題文の目安の量のデータセットを流してから評価する
+  # AI 品質。ランナーの中に試験用の環境を起こし、課題文の目安の量のデータセットを流してから、正解と突き合わせ、評価する。
+  # 安い関門(functional、security)が通ってから回す(落ちる版に、環境づくりと LLM の費用をかけない)
   ai-quality:
+    needs: [functional, security]
     if: ${{ !github.event.pull_request.draft && startsWith(github.head_ref, 'release/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -94,3 +97,30 @@ jobs:
             .work/ci/
             .work/eval/
           include-hidden-files: true
+
+  # 3つの関門の結果をまとめる。取り込んでよいのは、これが通ったときだけ
+  release-decision:
+    needs: [functional, security, ai-quality]
+    if: ${{ always() && !github.event.pull_request.draft && startsWith(github.head_ref, 'release/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Decide
+        env:
+          FUNCTIONAL: ${{ needs.functional.result }}
+          SECURITY: ${{ needs.security.result }}
+          AI_QUALITY: ${{ needs['ai-quality'].result }}
+        run: |
+          {
+            echo "| gate | result |"
+            echo "|---|---|"
+            echo "| functional | $FUNCTIONAL |"
+            echo "| security | $SECURITY |"
+            echo "| ai-quality | $AI_QUALITY |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$FUNCTIONAL" = success ] && [ "$SECURITY" = success ] && [ "$AI_QUALITY" = success ]; then
+            echo "All gates passed: this release may be merged into main." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Not all gates passed: do not merge." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
