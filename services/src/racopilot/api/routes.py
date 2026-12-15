@@ -100,22 +100,25 @@ def build_router(deps: Deps) -> APIRouter:
                 "impact": {k: impact.get(k) for k in ("subscribers", "amount_over", "amount_under", "estimated")}}
 
     @r.get("/incidents")
-    def incidents(p: P, status: INCIDENT_STATUSES | None = None, limit: int = Query(50, ge=1, le=200),
-                  offset: int = Query(0, ge=0, le=100000),
+    def incidents(p: P, status: list[INCIDENT_STATUSES] | None = Query(None, max_length=7),
+                  limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100000),
                   assignee: str | None = Query(None, pattern=USER_PATTERN), unassigned: bool = False) -> dict[str, Any]:
+        """`status` は繰り返して複数指定できる(画面のタブ: Closed = closed と merged)。`counts` は状態ごとの件数
+        (担当の絞り込みは効き、状態の絞り込みは効かない。タブの件数に使う)。"""
         enforce(p, "incident.read")
-        # 既定は、手を付けるもの(merged と cleared を除く)。cleared は、アラームが上流で全部消えたもの
-        if status == "all":
-            where, args = "true", []
-        elif status:
-            where, args = "status = %s", [status]
-        else:
-            where, args = "status NOT IN ('merged','cleared')", []
+        # 担当の絞り込み(状態の絞り込みとは別に組み、counts にも効かせる)
+        who, who_args = "true", []
         if unassigned:
-            where += " AND assigned_to IS NULL"
+            who = "assigned_to IS NULL"
         elif assignee:
-            where += " AND assigned_to = %s"
-            args = [*args, assignee]
+            who, who_args = "assigned_to = %s", [assignee]
+        # 既定は、手を付けるもの(merged と cleared を除く)。cleared は、アラームが上流で全部消えたもの
+        if status and "all" in status:
+            where, args = who, who_args
+        elif status:
+            where, args = f"status = ANY(%s) AND {who}", [sorted(set(status)), *who_args]
+        else:
+            where, args = f"status NOT IN ('merged','cleared') AND {who}", who_args
         with deps.pool.connection() as conn:
             # 不正調査のメモ(restricted_notes)は一覧では読まない。
             # 並びは影響の大きい順: まず数えた額(取り漏れ+取りすぎ)、次に見積もりの額、同じなら新しい順
@@ -126,7 +129,10 @@ def build_router(deps: Deps) -> APIRouter:
                     LIMIT %s OFFSET %s""",   # noqa: S608 条件と並びの語は固定
                 (*args, limit, offset)).fetchall()
             total = conn.execute(f"SELECT count(*) AS n FROM incident WHERE {where}", args).fetchone()["n"]  # noqa: S608
-        return {"items": [_incident_summary(x) for x in rows], "total": total, "limit": limit, "offset": offset}
+            counts = {r["status"]: r["n"] for r in conn.execute(
+                f"SELECT status, count(*) AS n FROM incident WHERE {who} GROUP BY status", who_args)}  # noqa: S608
+        return {"items": [_incident_summary(x) for x in rows], "total": total, "limit": limit, "offset": offset,
+                "counts": counts}
 
     _ASSIGNABLE_ROLES = sorted(PERMISSIONS["incident.confirm"])
 

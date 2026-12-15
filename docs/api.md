@@ -118,7 +118,7 @@
 ## 3. インシデント
 
 ### `GET /incidents?status=&limit=50&offset=0&assignee=&unassigned=false`
-`status`: `open|confirmed|mitigated|closed|merged|cleared|all`。`limit` 1〜200。
+`status`: `open|confirmed|mitigated|closed|merged|cleared|all`。繰り返して複数指定できる(`?status=closed&status=merged`)。`limit` 1〜200。
 `assignee`(利用者 ID)でその人が担当のものだけ、`unassigned=true` で担当の無いものだけに絞る(`status` と組み合わせられる)。
 - 省くと、手を付けるものだけ(`merged` と `cleared` を除く)。`cleared` は、アラームが上流で全部消えたもの(`alarm_count` 0)。
   見るときは `status=cleared`。全部は `status=all`。
@@ -132,8 +132,10 @@
             "updated_at": "2026-12-12T06:40:00Z", "alarm_count": 1,
             "top_cause": {"cause": "tariff", "score": 0.82}, "confirmed_cause": null, "assigned_to": null,
             "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "estimated": false}}],
- "total": 1, "limit": 50, "offset": 0}
+ "total": 1, "limit": 50, "offset": 0, "counts": {"open": 1, "merged": 1}}
 ```
+- `counts`: 状態ごとの件数(画面のタブの件数に使う)。`assignee` / `unassigned` の絞り込みは効き、`status` の絞り込みは効かない。
+  タブごとの中身は、手元で分けずに `status` で絞って読む(手元で分けると、`limit` を超えた分がタブから欠ける)。
 一覧には、誰に対しても不正調査のメモを入れない。
 
 ### `GET /incidents/assignees`(`incident.assign`: `ra_analyst` / `fraud_investigator`)

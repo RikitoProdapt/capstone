@@ -164,7 +164,7 @@ flowchart LR
 
 | ID | 判断 | 誰 | 判断に使うもの | 決めた後の操作 | 状態 |
 |---|---|---|---|---|---|
-| L1 | どのインシデントから手を付けるか | 分析担当 | 状態(Active / Mitigated / Closed)、影響額、加入者数、最有力の原因、経過時間、新規の印 | 開く | ○ 一覧は状態で分ける(`Incidents.tsx`)。案内の Incidents に、まだ見ていない対応中のインシデントの数を出す(`Shell.tsx`、`lib/seen.ts`)。△ 統合された(`merged`)インシデントは、一覧の API の既定で返らない(`routes.py` の `incidents`) |
+| L1 | どのインシデントから手を付けるか | 分析担当 | 状態(Active / Mitigated / Closed)、影響額、加入者数、最有力の原因、経過時間、新規の印 | 開く | ○ 一覧は状態で分ける(`Incidents.tsx`)。案内の Incidents に、まだ見ていない対応中のインシデントの数を出す(`Shell.tsx`、`lib/seen.ts`)。△ 統合された(`merged`)インシデントは、一覧の API の既定で返らない(既定は手を付けるものだけのまま)。× API は `status` を複数取り(Closed のタブ = `status=closed&status=merged`)、状態ごとの件数(`counts`)を返すが、画面は既定の 200 件を手元でタブに分けている |
 
 ### Incident detail(インシデントの詳細)
 
@@ -268,7 +268,7 @@ flowchart LR
 
 | 足りないもの | 影響する判断 | 種類 |
 |---|---|---|
-| 統合された(merged)インシデントを一覧の既定に出す | L1 | API と画面 |
+| 統合された(merged)インシデントを Closed のタブに出す。タブごとに状態で絞って読む | L1 | 画面(API は `status` の複数指定と `counts`) |
 | 一括の補償の人数と合計を、提案の前に実際の対象(取りすぎた加入者)で数える | D6 | 画面(API は `GET /incidents/{id}/credit-preview`) |
 | インシデントをまとめる・分ける | D9 | 画面と API |
 | 程度側の表から先へ進む | V1 | 画面(程度側の作り直しの後) |

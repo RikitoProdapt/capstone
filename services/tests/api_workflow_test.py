@@ -283,3 +283,22 @@ def test_api_credit_preview_counts_the_real_targets_like_the_proposal(env):
         r = env.get("care07", f"/incidents/{inc}/credit-preview", amount=50)
         assert r.status_code == 403 and r.json()["error"]["reason"] == "no_limit_for_role"
     assert env.get("ops1", path, amount=50).status_code == 403
+
+
+# --- 一覧の状態の絞り込み(L1) ---
+
+def test_api_incident_list_takes_several_statuses_and_returns_counts_per_status(env):
+    env.sql("""INSERT INTO incident (incident_id, status, merged_into, signature, title, opened_at, first_alarm_at,
+                                     updated_at) SELECT 'INC-0002', 'merged', %s, signature, 'Merged part', opened_at,
+                                     first_alarm_at, updated_at FROM incident WHERE incident_id = %s""",
+            (INCIDENT, INCIDENT))
+    default = env.get("analyst1", "/incidents").json()                  # 既定は手を付けるものだけ(変えない)
+    assert [x["incident_id"] for x in default["items"]] == [INCIDENT]
+    assert default["counts"] == {"open": 1, "merged": 1}
+    r = env.client.get("/api/v1/incidents", headers=env.auth("analyst1"), params=[("status", "closed"),
+                                                                              ("status", "merged")])
+    assert r.status_code == 200 and [x["incident_id"] for x in r.json()["items"]] == ["INC-0002"]
+    assert r.json()["items"][0]["merged_into"] == INCIDENT and r.json()["total"] == 1
+    assert env.get("analyst1", "/incidents", status="all").json()["total"] == 2
+    assert env.get("analyst1", "/incidents", status="nope").status_code == 422
+    assert env.get("analyst1", "/incidents", status="merged", assignee="fraud1").json()["counts"] == {}
