@@ -143,10 +143,18 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         <a className="row-link" href={href('incidents', i.incident_id)}>
           {i.title}
         </a>
-        {top && (
+        {top && i.status !== 'merged' && (
           <span className="cause-line">
             Cause {causeLabel(i.confirmed_cause ?? top.cause)}
-            {i.confirmed_cause ? ' · confirmed' : ' · likely'} · {formatCount(i.impact.subscribers)} subscribers
+            {i.confirmed_cause ? (
+              <>
+                {' '}
+                <span className="tag ok">Confirmed</span>
+              </>
+            ) : (
+              ' · likely'
+            )}{' '}
+            · {formatCount(i.impact.subscribers)} subscribers
             {i.impact.estimated && <Est />}
           </span>
         )}
@@ -170,7 +178,8 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         </div>
       </th>
       <td className="opt-narrow nowrap">
-        {top ? (
+        {/* 統合した件は、統合先で判断する(原因の推定を残さない) */}
+        {top && i.status !== 'merged' ? (
           <>
             <CauseMark cause={i.confirmed_cause ?? top.cause} />
             {/* 詳細と同じ書き分け: 確定前は likely を添える */}
@@ -197,7 +206,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
       <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && ['open', 'confirmed', 'mitigated'].includes(i.status) ? ' aging' : ''}`}>
         {incidentEnd(i) ? openFor(i.first_alarm_at, incidentEnd(i)) : since(i.first_alarm_at)}
       </td>
-      <td className="mono small opt-narrow">{i.assigned_to ?? <span className="faint">—</span>}</td>
+      <td className="small opt-narrow">{i.assigned_to ? <span className="mono">{i.assigned_to}</span> : <span className="dim">Unassigned</span>}</td>
     </tr>
   );
 }

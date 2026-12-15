@@ -134,8 +134,20 @@ export function citeChipLabel(c: Citation): string {
   return c.ref_id ?? c.label;
 }
 
+/** 同じものを指す引用(同じ記録・同じ条項)は1つにまとめる。答えの番号もこの並びに合わせる。 */
+export function uniqueCitations(citations: Citation[]): Citation[] {
+  const seen = new Set<string>();
+  return citations.filter((c) => {
+    const k = `${c.kind}:${citeChipLabel(c)}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 /** 根拠の引用。押すと種類・出典(文書とページ・条項)・記録の ID が開く。 */
-export function Citations({ items }: { items: Citation[] }) {
+export function Citations({ items: all }: { items: Citation[] }) {
+  const items = uniqueCitations(all);
   const [open, setOpen] = useState<number | null>(null);
   const panelId = useId();
   if (!items.length) return null;
@@ -204,11 +216,15 @@ const DEGRADED_REASON: Record<string, string> = {
  */
 export function splitAnswer(text: string, citations: Citation[]): (string | number)[] {
   const out: (string | number)[] = [];
+  const shown = uniqueCitations(citations);
+  const key = (c: Citation) => `${c.kind}:${citeChipLabel(c)}`;
   let last = 0;
   for (const m of text.matchAll(/\s*\[cite:([^\]\s]+)\]/g)) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    const i = citations.findIndex((c) => c.id === m[1]);
-    if (i >= 0) out.push(i + 1);
+    const c = citations.find((x) => x.id === m[1]);
+    const i = c ? shown.findIndex((x) => key(x) === key(c)) : -1;
+    // 同じ引用が続けて並ぶときは、番号を1つだけ
+    if (i >= 0 && out[out.length - 1] !== i + 1) out.push(i + 1);
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));

@@ -353,7 +353,7 @@ function Proposal({
             <>
               <span className="num">
                 <span className="dim small">{a.kind === 'credit' ? 'Total credit' : 'Amount'}</span> {formatAmount(a.total_amount)}
-                {a.kind === 'credit' && <span className="dim small"> · {formatCount(a.subscriber_count)} subs</span>}
+                {a.kind === 'credit' && a.subscriber_count > 1 && <span className="dim small"> · {formatCount(a.subscriber_count)} subs</span>}
               </span>
               {/* どの種類でも、元のインシデントの影響額を同じ色で並べる(定額と1人あたりの取りすぎを比べる材料) */}
               {impact && impact.amount_over > 0 && a.scope !== 'single' && (

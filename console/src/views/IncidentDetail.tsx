@@ -640,7 +640,7 @@ function EvidenceMeta({ e }: { e: Evidence }) {
   return (
     <>
       {e.ref_id && <span className="mono dim small"> {e.ref_id}</span>}
-      {e.alarm_count > 0 && <span className="faint small num"> · {formatCount(e.alarm_count)} alarms</span>}
+      {e.alarm_count > 0 && <span className="faint small num"> · {formatCount(e.alarm_count)} linked alarm{e.alarm_count > 1 ? 's' : ''}</span>}
     </>
   );
 }
@@ -797,7 +797,7 @@ function Actions({
                   <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
                 </span>
                 <span>{full ? <Target a={full} /> : ''}</span>
-                <span className="num dim r">{a.kind === 'credit' ? `${formatCount(a.subscriber_count)} subs` : ''}</span>
+                <span className="num dim r">{a.kind === 'credit' ? `${formatCount(a.subscriber_count)} sub${a.subscriber_count === 1 ? '' : 's'}` : ''}</span>
                 <span className="num r">{a.kind === 'credit' ? formatAmount(a.total_amount) : ''}</span>
                 {full?.needs_attention ? (
                   <span className="tag attn">Needs attention</span>

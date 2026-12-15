@@ -178,7 +178,8 @@ test('2-6. アナリスト', async ({ browser }) => {
   await s.go('#/ops');
   await s.page.getByRole('heading', { name: 'Revenue' }).waitFor();
   await s.shot('14-ops-analyst');
-  await s.page.getByRole('heading', { name: /Complaints/ }).scrollIntoViewIfNeeded();
+  // 苦情のまとまりを画面の上端に合わせて、中身(サークル別・プラン別)まで写す
+  await s.page.getByRole('heading', { name: /Complaints/ }).evaluate((el) => el.closest('section')?.scrollIntoView({ block: 'start' }));
   await s.shot('36-ops-complaints');
 
   await s.go('#/tariffs');

@@ -1682,10 +1682,6 @@ tr.dead > * {
   border-radius: var(--r-m);
   background: var(--md-surface-container-highest);
 }
-.notice.warn {
-  background: var(--md-warning-container);
-  color: var(--md-on-warning-container);
-}
 .notice label.check {
   display: inline-flex;
   align-items: center;
@@ -1756,16 +1752,6 @@ tr.dead > * {
   color: var(--text);
 }
 
-/* 読めなかった・拒否された: 地に置かず、エラーの面に入れる */
-.state.failed {
-  padding: 14px 18px;
-  border-radius: var(--r-m);
-  background: var(--md-error-container);
-  color: var(--md-on-error-container);
-}
-.state.failed .dim {
-  color: color-mix(in srgb, var(--md-on-error-container) 75%, transparent);
-}
 
 /* 料金変更: アラームにいちばん近い変更(原因の候補)を主役の色の面にする */
 tr.match > * {
@@ -1969,11 +1955,6 @@ table.ranking .bar-col .bar.neg.out span {
   }
 }
 
-/* 失敗の帯は、札と同じエラーの面 */
-.notice.attn {
-  background: var(--md-error-container);
-  color: var(--md-on-error-container);
-}
 /* 帯の中のリンクは、帯の文字色に下線(主役の青は帯の上で読みにくい) */
 .notice a {
   color: inherit;
@@ -2064,15 +2045,6 @@ label.check {
   color: var(--text);
   text-decoration-color: var(--accent);
   text-decoration-thickness: 2px;
-}
-/* 失敗の帯は、面を塗らずに赤の縁。赤は縁と見出しの文だけ、本文は地の文字色(何が大事かを埋もれさせない) */
-.notice.attn {
-  background: transparent;
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--md-error);
-}
-.notice.attn > strong {
-  color: var(--md-error);
 }
 /* 区分のボタンは折り返さない */
 .segmented {
@@ -2394,4 +2366,32 @@ table.board td > div > .tag {
 }
 .figures dd .figure-note {
   font-weight: 400;
+}
+
+/* 帯は1つの描き方: 面は塗らず、縁と見出しの文だけを状態の色に、本文は地の文字色。
+   重さは縁の太さで読む(エラー 2px ≥ 注意 1px)。読めなかった・拒否された(.state.failed)も同じエラーの帯 */
+.notice.warn,
+.notice.attn,
+.state.failed {
+  background: transparent;
+  color: var(--text);
+  border-radius: var(--r-m);
+}
+.notice.warn {
+  box-shadow: inset 0 0 0 1px var(--md-warning);
+}
+.notice.attn,
+.state.failed {
+  box-shadow: inset 0 0 0 2px var(--md-error);
+}
+.state.failed {
+  padding: 14px 18px;
+}
+.notice.warn > strong {
+  color: var(--md-warning);
+}
+.notice.attn > strong,
+.state.failed .state-title {
+  color: var(--md-error);
+  font-weight: 600;
 }
