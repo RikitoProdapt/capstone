@@ -373,7 +373,7 @@ function Proposal({
           <span className="dim small num">
             {a.requested_by} · {awaitsPeople(a) ? `waiting ${since(a.created_at)}` : formatTime(a.updated_at ?? a.created_at)}
           </span>
-          <button type="button" className="btn quiet small-btn" onClick={() => setOpen(true)}>
+          <button type="button" className="btn quiet small-btn details-link" onClick={() => setOpen(true)}>
             Details
           </button>
         </p>
@@ -600,17 +600,26 @@ function Decide({ a, headId, lead, caution, onChanged }: { a: Adjustment; headId
       </p>
     ) : null;
   return (
-    <ActionBar
-      id={a.adjustment_id}
-      label="Decision"
-      comment={{ label: 'Comment', min: 0 }}
-      actions={[
-        { action: 'approve', text: 'Approve', primary: lead && !caution },
-        { action: 'reject', text: 'Reject', needsComment: true },
-      ]}
-      note={[caution && 'Cause not confirmed yet', others.length > 0 && `Also needs ${others.map(roleLabel).join(', ')}`].filter(Boolean).join(' · ') || undefined}
-      onChanged={onChanged}
-    />
+    <>
+      {/* 提案の書式と同じ注意の帯: 原因が確定する前の承認は、推定の原因に基づく */}
+      {caution && (
+        <p className="notice warn" role="note">
+          <strong>The cause is not confirmed</strong>
+          <span>This adjustment is based on the likely cause. Approve only if the evidence is enough.</span>
+        </p>
+      )}
+      <ActionBar
+        id={a.adjustment_id}
+        label="Decision"
+        comment={{ label: 'Comment', min: 0 }}
+        actions={[
+          { action: 'approve', text: 'Approve', primary: lead && !caution },
+          { action: 'reject', text: 'Reject', needsComment: true },
+        ]}
+        note={others.length > 0 ? `Also needs ${others.map(roleLabel).join(', ')}` : undefined}
+        onChanged={onChanged}
+      />
+    </>
   );
 }
 

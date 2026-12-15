@@ -118,7 +118,7 @@ function TableBlock({
         <span className="tag num">
           {t.values} values
           {bases.map((b) => (
-            <span key={b} className={b === rankBy ? undefined : 'opt-basis'}>
+            <span key={b}>
               {` · ${basisLabel(b).toLowerCase()} ×${periods[b] ?? 0}`}
             </span>
           ))}
@@ -159,6 +159,15 @@ function TableBlock({
                 {bases.map((b) => (
                   <td key={b} className={b === rankBy ? 'r num dim' : 'r num dim opt'}>
                     <Yard now={r.now} y={r.bases[b]} />
+                    {/* 狭い幅では、外した列の比較を並べる側の欄の下に重ねる(黙って消さない) */}
+                    {b === rankBy &&
+                      bases
+                        .filter((o) => o !== rankBy)
+                        .map((o) => (
+                          <span key={o} className="narrow-only small faint other-basis">
+                            {basisLabel(o).toLowerCase()} <Yard now={r.now} y={r.bases[o]} />
+                          </span>
+                        ))}
                   </td>
                 ))}
                 <td className="bar-col">

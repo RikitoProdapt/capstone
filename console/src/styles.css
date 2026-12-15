@@ -1811,8 +1811,7 @@ tr.match > * {
 /* 狭い幅では、判断に要らない列を外す(表が面からはみ出さないように) */
 @media (max-width: 1200px) {
   table.board .opt,
-  table.ranking .opt,
-  .opt-basis {
+  table.ranking .opt {
     display: none;
   }
 }
@@ -2411,4 +2410,13 @@ table.board td > div > .tag {
 .head-link {
   margin-left: 12px;
   font-weight: 500;
+}
+/* 畳んだ行の Details は右端に固定(札の並びと一緒に折り返さない) */
+.compact-line .details-link {
+  margin-left: auto;
+}
+@media (max-width: 1200px) {
+  .other-basis.narrow-only {
+    display: block;
+  }
 }

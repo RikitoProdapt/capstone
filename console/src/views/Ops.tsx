@@ -1,9 +1,9 @@
 // 運用。「流れは健全か」を最初に答える。部品ごとの状態 → 金額の指標 → 取り込みの詳細 → API と言語モデル → 出来事の数。
-import type { OpsMetrics } from '../api/types';
+import type { Adjustment, OpsMetrics } from '../api/types';
 import { useApi, useAsync, useSession } from '../lib/app';
 import { hasRole } from '../lib/logic';
 import { TraceLookup } from '../components/Trace';
-import { formatAmount, formatCount, formatDuration, formatShare, formatTime, formatUsd, statusLabel } from '../lib/format';
+import { formatAmount, formatCount, formatDuration, formatShare, formatTime, formatUsd, statusLabel, adjustmentState } from '../lib/format';
 import { Async, Degraded, PageHead } from '../components/bits';
 import { eventLabel } from './Audit';
 
@@ -27,17 +27,29 @@ export function Ops() {
   const api = useApi();
   const { me } = useSession();
   const state = useAsync((s) => api.opsMetrics(s), [], 10_000);
+  // 是正の件数は承認の画面と同じ分け方(要対応・取り消し待ちを状態とは別に)。見られない役割は、サーバーの状態ごとの件数
+  const adjs = useAsync((s) => api.adjustments(s).catch(() => null), [], 10_000);
   return (
     <>
       <PageHead title="Operations" />
-      <Async state={state}>{(m) => <Body m={m} />}</Async>
+      <Async state={state}>{(m) => <Body m={m} adjs={adjs.data ?? null} />}</Async>
       {/* セキュリティ管理は監査の画面でたどる。分析担当はここで区間だけを見る(ops.traces) */}
       {hasRole(me, 'ra_analyst') && <TraceLookup />}
     </>
   );
 }
 
-function Body({ m }: { m: OpsMetrics }) {
+function Body({ m, adjs }: { m: OpsMetrics; adjs: Adjustment[] | null }) {
+  const adjRows: [string, number, 'bad' | 'warn-text' | null][] = adjs
+    ? Object.values(
+        adjs.reduce<Record<string, [string, number, 'bad' | 'warn-text' | null]>>((acc, a) => {
+          const st = adjustmentState(a);
+          const tone = st.tag.includes('attn') ? 'bad' : st.tag.includes('warn') ? 'warn-text' : null;
+          acc[st.label] = [st.label, (acc[st.label]?.[1] ?? 0) + 1, tone];
+          return acc;
+        }, {}),
+      ).sort((x, y) => (x[2] === 'bad' ? 0 : x[2] ? 1 : 2) - (y[2] === 'bad' ? 0 : y[2] ? 1 : 2))
+    : Object.entries(m.adjustments_by_status).map(([k, n]) => [statusLabel(k), n, k === 'failed' ? 'bad' : null]);
   const r = m.revenue;
   const llm = m.llm.last_24h;
   const apiHealth: Health = (m.api.error_rate ?? 0) > 0.01 ? { label: 'Errors', tone: 'attn' } : { label: 'Healthy', tone: 'ok' };
@@ -198,13 +210,8 @@ function Body({ m }: { m: OpsMetrics }) {
             const ev = k.split(':')[0]!;
             return [eventLabel(k), n, ev.includes('blocked') ? 'warn-text' : k.includes('denied') ? 'bad' : null] as [string, number, 'bad' | 'warn-text' | null];
           })} />
-        {/* 止まった是正は赤、取り消しの依頼は注意(承認の画面と同じ) */}
-        <Counts
-          id="h-adj"
-          title="Adjustments"
-          link="#/approvals"
-          rows={Object.entries(m.adjustments_by_status).map(([k, n]) => [statusLabel(k), n, k === 'failed' || k === 'needs_attention' ? 'bad' : k === 'reversal_requested' ? 'warn-text' : null])}
-        />
+        {/* 止まった是正は赤、取り消しの依頼は注意(承認の画面と同じ言葉と色) */}
+        <Counts id="h-adj" title="Adjustments" link="#/approvals" rows={adjRows} />
       </div>
     </>
   );

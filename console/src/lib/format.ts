@@ -233,3 +233,11 @@ export function incidentPhase(status: string): { label: string; tag: string } {
   if (status === 'merged') return { label: 'Merged', tag: 'tag' };
   return { label: 'Active', tag: 'tag' };
 }
+
+/** 是正のいちばん手のかかる状態(止まった実行 > 取り消しの依頼 > 進み具合)。承認・詳細・運用で同じ言葉と色。 */
+export function adjustmentState(a: { status: string; needs_attention?: boolean; reversal?: { state: string } | null }): { label: string; tag: string } {
+  if (a.needs_attention) return { label: 'Needs attention', tag: 'tag attn' };
+  if (a.status === 'failed') return { label: 'Failed', tag: 'tag attn' };
+  if (a.reversal?.state === 'requested') return { label: 'Reversal requested', tag: 'tag warn' };
+  return { label: statusLabel(a.status), tag: statusTag(a.status) };
+}

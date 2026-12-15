@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { Adjustment, AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { incidentEnd, incidentPhase, openFor, causeLabel, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { adjustmentState, incidentEnd, incidentPhase, openFor, causeLabel, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel } from '../lib/format';
 import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
 import { Unmask } from './Bill';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips, Target } from '../components/bits';
@@ -154,7 +154,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         {merging && mergeable && <MergeForm inc={inc} onCancel={() => setMerging(false)} />}
         {splitting && mergeable && <SplitForm inc={inc} onCancel={() => setSplitting(false)} />}
         <Summary inc={inc} im={im} credited={(fulls.data ?? []).filter((a) => a.kind === 'credit' && a.scope === 'bulk').reduce((n, a) => Math.max(n, a.item_states.done), 0)} />
-        <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} leadConfirm={causeFirst} withdrawing={withdrawing} setWithdrawing={setWithdrawing} />
+        <Causes inc={inc} fulls={fulls.data ?? []} onChanged={reload} canConfirm={canAct && !done} leadConfirm={causeFirst} withdrawing={withdrawing} setWithdrawing={setWithdrawing} />
         <Breakdown inc={inc} im={im} view={impact.data} />
         <Actions inc={inc} fulls={fulls.data ?? []} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
         {inc.restricted_notes !== undefined && <FraudNotes inc={inc} canWrite={hasRole(me, 'fraud_investigator') && !done} onChanged={reload} />}
@@ -503,6 +503,7 @@ function Summary({ inc, im, credited }: { inc: IncidentDetail; im: IncidentDetai
 
 function Causes({
   inc,
+  fulls,
   onChanged,
   canConfirm,
   leadConfirm,
@@ -510,6 +511,7 @@ function Causes({
   setWithdrawing,
 }: {
   inc: IncidentDetail;
+  fulls: Adjustment[];
   onChanged: () => void;
   canConfirm: boolean;
   leadConfirm: boolean;
@@ -592,11 +594,15 @@ function Causes({
                 {live.length} adjustment{live.length > 1 ? 's' : ''} based on this cause stay as they are
               </strong>
               <span className="notice-links">
-                {live.map((a) => (
-                  <a key={a.adjustment_id} href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>
-                    {kindLabel(a.kind)} · {statusLabel(a.status)}
-                  </a>
-                ))}
+                {live.map((a) => {
+                  // 承認の画面と同じ、いちばん手のかかる状態
+                  const st = adjustmentState(fulls.find((x) => x.adjustment_id === a.adjustment_id) ?? a);
+                  return (
+                    <a key={a.adjustment_id} href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>
+                      {kindLabel(a.kind)} · {st.label}
+                    </a>
+                  );
+                })}
               </span>
               <label className="check">
                 <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
@@ -804,11 +810,7 @@ function Actions({
                 <span>{full ? <Target a={full} /> : ''}</span>
                 <span className="num dim r">{a.kind === 'credit' ? `${formatCount(a.subscriber_count)} sub${a.subscriber_count === 1 ? '' : 's'}` : ''}</span>
                 <span className="num r">{a.kind === 'credit' ? formatAmount(a.total_amount) : ''}</span>
-                {full?.needs_attention ? (
-                  <span className="tag attn">Needs attention</span>
-                ) : (
-                  <span className={statusTag(a.status)}>{statusLabel(a.status)}</span>
-                )}
+                <span className={adjustmentState(full ?? a).tag}>{adjustmentState(full ?? a).label}</span>
                 <span className="dim small num">
                   <span className="mono">{a.requested_by}</span> · {formatTime(a.created_at)}
                   {/* 承認の画面と同じ札: あと誰の承認が要るか */}
