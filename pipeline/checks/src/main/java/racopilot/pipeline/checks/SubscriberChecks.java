@@ -274,6 +274,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         } else {
             // どちらが元でどちらが重複かは、届いた順ではなくファイルの順で決める(まとめ読みでは届く順が入れ替わる)。
             Usage original = firstEntry.usage;
+            original.subToken = currentKey;
             Usage copy = u;
             if (producedBefore(u, original)) {
                 copy = original;
@@ -294,7 +295,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
 
         // 残高の台帳
         if (u.ratedAmount != null && u.ratedAmount.signum() != 0) {
-            if (u.startMs <= m.frozenUntilMs && lowerRecharge(m, u.startMs * SLOTS) == null) {
+            if (u.startMs <= m.frozenUntilMs && lowerPoint(m, u.startMs * SLOTS) == null) {
                 // 保持期間より遅れて届いた課金で、入る区間はもう畳んである。判定には使えない。
                 lateUsage.inc();
             } else {
@@ -307,13 +308,12 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 le.seenMs = now;
                 m.oldestSeenMs = Math.min(m.oldestSeenMs, now);
                 ledger.put(u.startMs, le);
-                Long next = ceilingRecharge(m, u.startMs * SLOTS);
+                Found next = ceilingPoint(m, u.startMs * SLOTS);
                 if (next != null) {
-                    RechargePoint np = recharges.get(next);
-                    np.between = np.between.add(u.ratedAmount);
-                    recharges.put(next, np);
+                    next.point.between = next.point.between.add(u.ratedAmount);
+                    recharges.put(next.key, next.point);
                     // 判定を待っているチャージなら、待ちが明けたときにまとめて判定する
-                    evaluateBalance(m, next, now, out);
+                    evaluateBalance(m, next.key, next.point, now, out);
                 } else {
                     m.tailSum = m.tailSum.add(u.ratedAmount);
                     m.tailMaxMs = Math.max(m.tailMaxMs, u.startMs);
@@ -325,8 +325,33 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         UsageEntry entry = new UsageEntry();
         entry.usage = u;
         transition(entry, Rating.judge(u, ctx.getBroadcastState(TARIFFS).get(u.tariffId)), now, out);
+        entry.usage = forState(u);
         usages.put(u.recordId, entry);
         prune(m, ctx.currentWatermark());
+    }
+
+    /**
+     * 状態に置く利用。判定に使わない開始時刻の文字列(startMs がある)と、キーと同じ加入者(読むときにキーから戻す)は置かない。
+     * 出力や side output に渡した記録を書き換えないよう、写しを作る。
+     */
+    private static Usage forState(Usage u) {
+        Usage c = new Usage();
+        c.recordId = u.recordId;
+        c.circle = u.circle;
+        c.service = u.service;
+        c.ratingGroup = u.ratingGroup;
+        c.startMs = u.startMs;
+        c.quantity = u.quantity;
+        c.cellCluster = u.cellCluster;
+        c.tariffId = u.tariffId;
+        c.ratedAmount = u.ratedAmount;
+        c.partnerId = u.partnerId;
+        c.neToken = u.neToken;
+        c.sourceFile = u.sourceFile;
+        c.fileSeq = u.fileSeq;
+        c.lineNo = u.lineNo;
+        c.arrivedMs = u.arrivedMs;
+        return c;
     }
 
     /** 重複課金の指紋: サービス、開始時刻、量。 */
@@ -415,6 +440,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             List<UsageEntry> hits = new ArrayList<>();
             for (UsageEntry e : held.values()) {
                 if (tv.tariffId.equals(e.usage.tariffId) && e.usage.startMs >= tv.effectiveFromMs) {
+                    e.usage.subToken = key;
                     hits.add(e);
                 }
             }
@@ -425,6 +451,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 transition(e, Rating.judge(e.usage, current), now, out);
                 if (!Objects.equals(before, e.control) || !Objects.equals(beforeDelta, e.delta)
                         || !Objects.equals(beforeReason, e.reason)) {
+                    e.usage = forState(e.usage);
                     held.put(e.usage.recordId, e);
                 }
             }
@@ -484,16 +511,16 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             interval = interval.add(q.between);
         }
         if (sameTime.isEmpty()) {
-            Long prevKey = lowerRecharge(m, first);
-            Long nextKey = ceilingRecharge(m, first);
-            if (nextKey == null && r.tsMs >= m.tailMaxMs) {
+            Found prev = lowerPoint(m, first);
+            Found next = ceilingPoint(m, first);
+            if (next == null && r.tsMs >= m.tailMaxMs) {
                 // 最も新しいチャージで、後ろの課金はどれもこの時刻以前(ふつうの届き方)。後ろの課金の合計がそのまま区間になる。
                 interval = interval.add(m.tailSum);
                 m.tailSum = BigDecimal.ZERO;
                 m.tailMaxMs = Long.MIN_VALUE;
             } else {
-                long fromMs = prevKey == null ? Long.MIN_VALUE : Math.floorDiv(prevKey, SLOTS);
-                long toMs = nextKey == null ? Long.MAX_VALUE : Math.floorDiv(nextKey, SLOTS);
+                long fromMs = prev == null ? Long.MIN_VALUE : Math.floorDiv(prev.key, SLOTS);
+                long toMs = next == null ? Long.MAX_VALUE : Math.floorDiv(next.key, SLOTS);
                 BigDecimal after = BigDecimal.ZERO;
                 long afterMaxMs = Long.MIN_VALUE;
                 for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
@@ -504,10 +531,9 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                         afterMaxMs = Math.max(afterMaxMs, e.getKey());
                     }
                 }
-                if (nextKey != null) {
-                    RechargePoint np = recharges.get(nextKey);
-                    np.between = after;
-                    recharges.put(nextKey, np);
+                if (next != null) {
+                    next.point.between = after;
+                    recharges.put(next.key, next.point);
                 } else {
                     m.tailSum = after;
                     m.tailMaxMs = afterMaxMs;
@@ -550,14 +576,18 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     }
 
     /** key のチャージについて、残高のつながりを判定する。結果が前と変わったときだけ出す。 */
-    private void evaluateBalance(SubMeta m, long key, long now, Collector<FindingUpdate> out) throws Exception {
-        RechargePoint s = recharges.get(key);
-        Long prevKey = lowerRecharge(m, key);
-        RechargePoint p = prevKey == null ? null : recharges.get(prevKey);
-        if (s == null || !s.released || p == null) {
+    private void evaluateBalance(SubMeta m, long key, RechargePoint s, long now, Collector<FindingUpdate> out)
+            throws Exception {
+        if (s == null || !s.released) {
+            return;
+        }
+        Found prev = lowerPoint(m, key);
+        if (prev == null) {
             // 比べる相手がない(最初のチャージか、相手はもう畳んだ)。出してある finding はそのままにする。
             return;
         }
+        long prevKey = prev.key;
+        RechargePoint p = prev.point;
         BigDecimal target = null;
         BigDecimal expected = null;
         BigDecimal usageSum = null;
@@ -620,17 +650,30 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             p.released = true;
             recharges.put(k, p);
             m.pendingKeys = without(m.pendingKeys, k);
-            evaluateBalance(m, k, now, out);
-            Long next = ceilingRecharge(m, k + 1);
+            evaluateBalance(m, k, p, now, out);
+            Found next = ceilingPoint(m, k + 1);
             if (next != null) {
-                evaluateBalance(m, next, now, out);
+                evaluateBalance(m, next.key, next.point, now, out);
             }
         }
         meta.update(m);
     }
 
-    /** key 以上で最も早いチャージ。TTL で消えていたキーは一覧から外して、次を探す。 */
-    private Long ceilingRecharge(SubMeta m, long key) throws Exception {
+    /** チャージのキーと、その中身。 */
+    private static final class Found {
+        final long key;
+        final RechargePoint point;
+
+        Found(long key, RechargePoint point) {
+            this.key = key;
+            this.point = point;
+        }
+    }
+
+    /**
+     * key 以上で最も早いチャージ。キーの一覧で探して1回だけ読む。TTL で消えていたキーは一覧から外して、次を探す。
+     */
+    private Found ceilingPoint(SubMeta m, long key) throws Exception {
         while (true) {
             int i = Arrays.binarySearch(m.rechargeKeys, key);
             i = i >= 0 ? i : -i - 1;
@@ -638,15 +681,17 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 return null;
             }
             long k = m.rechargeKeys[i];
-            if (recharges.contains(k)) {
-                return k;
+            RechargePoint p = recharges.get(k);
+            if (p != null) {
+                return new Found(k, p);
             }
             m.rechargeKeys = without(m.rechargeKeys, k);
+            m.pendingKeys = without(m.pendingKeys, k);
         }
     }
 
-    /** key より前で最も遅いチャージ。TTL で消えていたキーは一覧から外して、次を探す。 */
-    private Long lowerRecharge(SubMeta m, long key) throws Exception {
+    /** key より前で最も遅いチャージ。ceilingPoint と同じく1回だけ読む。 */
+    private Found lowerPoint(SubMeta m, long key) throws Exception {
         while (true) {
             int i = Arrays.binarySearch(m.rechargeKeys, key);
             i = (i >= 0 ? i : -i - 1) - 1;
@@ -654,10 +699,12 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 return null;
             }
             long k = m.rechargeKeys[i];
-            if (recharges.contains(k)) {
-                return k;
+            RechargePoint p = recharges.get(k);
+            if (p != null) {
+                return new Found(k, p);
             }
             m.rechargeKeys = without(m.rechargeKeys, k);
+            m.pendingKeys = without(m.pendingKeys, k);
         }
     }
 
