@@ -1,4 +1,4 @@
-// 承認待ち。提案の中身(種類・範囲・加入者数・合計・根拠・戻し方)と、残っている承認を見せる。
+// 承認。承認者が「根拠は十分か、承認するか」を決める画面。待っているものと、済んだものに分ける。
 import { useMemo, useState } from 'react';
 import type { Adjustment } from '../api/types';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
@@ -7,40 +7,45 @@ import { approveGate, canReverse, roleLabel, satisfies, statusTimeline } from '.
 import { Async, InlineError, PageHead } from '../components/bits';
 
 const RECON: Record<string, string> = {
-  items_done: '済み',
-  items_failed: '失敗',
-  amount_credited: '補償した額',
-  mismatched: '合わない件数',
-  actual_version: 'いまの版',
-  previous_version: '前の版',
+  items_done: 'done',
+  items_failed: 'failed',
+  amount_credited: 'credited',
+  mismatched: 'mismatched',
+  actual_version: 'live version',
+  previous_version: 'previous version',
 };
+
+const pending = (a: Adjustment) => a.status === 'proposed' || a.status === 'approved';
 
 export function Approvals({ focus }: { focus: string | null }) {
   const api = useApi();
   const state = useAsync((s) => api.adjustments(s), [], 20_000);
-  const [showAll, setShowAll] = useState(false);
-  const list = useMemo(() => {
-    const all = [...(state.data ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
-    return showAll ? all : all.filter((a) => a.status === 'proposed' || a.status === 'approved' || a.adjustment_id === focus);
-  }, [state.data, showAll, focus]);
+  const all = useMemo(() => [...(state.data ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at)), [state.data]);
+  const focused = all.find((a) => a.adjustment_id === focus);
+  const [tab, setTab] = useState<'pending' | 'done' | null>(null);
+  const current = tab ?? (focused && !pending(focused) ? 'done' : 'pending');
+  const list = all.filter((a) => (current === 'pending' ? pending(a) : !pending(a)));
+  const counts = { pending: all.filter(pending).length, done: all.filter((a) => !pending(a)).length };
 
   return (
     <>
       <PageHead
-        title="承認待ち"
-        sub="残高や料金設定を変える操作は、承認されるまで実行されません。"
+        title="Approvals"
         right={
-          <label className="check">
-            <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
-            終わったものも表示
-          </label>
+          <div className="segmented" role="tablist" aria-label="Status">
+            {(['pending', 'done'] as const).map((k) => (
+              <button key={k} type="button" role="tab" aria-selected={current === k} className={current === k ? 'on' : ''} onClick={() => setTab(k)}>
+                {k === 'pending' ? 'Pending' : 'Done'} <span className="num">{formatCount(counts[k])}</span>
+              </button>
+            ))}
+          </div>
         }
       />
-      <Async state={state} isEmpty={() => list.length === 0} empty="承認を待っている提案はありません。">
+      <Async state={state} isEmpty={() => list.length === 0} empty={current === 'pending' ? 'Nothing waiting' : 'None'}>
         {() => (
           <ul className="proposals">
             {list.map((a) => (
-              <Proposal key={a.adjustment_id} a={a} onChanged={state.reload} />
+              <Proposal key={a.adjustment_id} a={a} focused={a.adjustment_id === focus} onChanged={state.reload} />
             ))}
           </ul>
         )}
@@ -49,7 +54,17 @@ export function Approvals({ focus }: { focus: string | null }) {
   );
 }
 
-function Proposal({ a, onChanged }: { a: Adjustment; onChanged: () => void }) {
+/** 何をするかを一文で。内部の値(amount_mode=fixed など)は出さない。 */
+function target(a: Adjustment): string {
+  const p = a.params as Record<string, unknown>;
+  const str = (k: string) => (typeof p[k] === 'string' || typeof p[k] === 'number' ? String(p[k]) : '');
+  if (a.kind === 'tariff_rollback') return `${str('tariff_id')} → ${str('to_version')}`;
+  if (a.kind === 'settlement_hold') return `${str('partner_id')} · usage ${str('usage_date')}`;
+  const each = p.amount_mode === 'fixed' && typeof p.amount === 'number' ? `${formatAmount(p.amount)} each` : 'refund each overcharge';
+  return a.scope === 'single' && str('sub_token') ? `${str('sub_token')} · ${each}` : each;
+}
+
+function Proposal({ a, focused, onChanged }: { a: Adjustment; focused: boolean; onChanged: () => void }) {
   const api = useApi();
   const { me } = useSession();
   const [comment, setComment] = useState('');
@@ -62,15 +77,17 @@ function Proposal({ a, onChanged }: { a: Adjustment; onChanged: () => void }) {
   });
   const reversible = canReverse(a, me) && a.requested_by !== me.user_id;
   const headId = `adj-${a.adjustment_id}`;
+  const items = a.item_states;
+  const hasItems = items.done > 0 || items.failed > 0 || items.pending > 0 || items.reversed > 0;
 
   return (
-    <li className="proposal" aria-labelledby={headId}>
+    <li className={`proposal${focused ? ' focused' : ''}`} aria-labelledby={headId}>
       <div className="proposal-head">
         <h2 id={headId}>
           {kindLabel(a.kind)}
-          <span className="tag">{a.scope === 'bulk' ? '一括' : '単発'}</span>
+          <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
         </h2>
-        <ol className="steps" aria-label="進み具合">
+        <ol className="steps" aria-label="Progress">
           {statusTimeline(a.status).map((s) => (
             <li key={s.key} className={s.state} aria-current={s.state === 'current' ? 'step' : undefined}>
               {statusLabel(s.key)}
@@ -78,31 +95,31 @@ function Proposal({ a, onChanged }: { a: Adjustment; onChanged: () => void }) {
           ))}
         </ol>
       </div>
-      <p>{a.reason}</p>
+      <p className="target mono">{target(a)}</p>
       <dl className="figures">
         {(a.kind === 'credit' || a.subscriber_count > 0) && (
           <div>
-            <dt>加入者</dt>
+            <dt>Subscribers</dt>
             <dd className="num">{formatCount(a.subscriber_count)}</dd>
           </div>
         )}
         {(a.kind === 'credit' || a.total_amount > 0) && (
           <div>
-            <dt>{a.kind === 'credit' ? '合計(加入者に返す金額)' : '対象の金額'}</dt>
+            <dt>{a.kind === 'credit' ? 'Total credit' : 'Amount'}</dt>
             <dd className="num">{a.kind === 'credit' ? <span className="over">{formatAmount(a.total_amount)}</span> : formatAmount(a.total_amount)}</dd>
           </div>
         )}
         <div>
-          <dt>提案者</dt>
+          <dt>Requested by</dt>
           <dd className="mono">{a.requested_by}</dd>
         </div>
         <div>
-          <dt>提案の時刻(UTC)</dt>
+          <dt>Requested (UTC)</dt>
           <dd className="num">{formatTime(a.created_at)}</dd>
         </div>
         {a.incident_id && (
           <div>
-            <dt>インシデント</dt>
+            <dt>Incident</dt>
             <dd>
               <a className="mono" href={href('incidents', a.incident_id)}>
                 {a.incident_id}
@@ -111,17 +128,11 @@ function Proposal({ a, onChanged }: { a: Adjustment; onChanged: () => void }) {
           </div>
         )}
       </dl>
-      {Object.keys(a.params).length > 0 && (
-        <p className="mono dim small">
-          {Object.entries(a.params)
-            .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
-            .join('  ')}
-        </p>
-      )}
       <div className="cols">
         <div>
-          <h3>根拠</h3>
-          {a.evidence.length ? (
+          <h3>Reason</h3>
+          <p>{a.reason}</p>
+          {a.evidence.length > 0 && (
             <ul className="evidence">
               {a.evidence.map((e, i) => (
                 <li key={i}>
@@ -130,30 +141,26 @@ function Proposal({ a, onChanged }: { a: Adjustment; onChanged: () => void }) {
                 </li>
               ))}
             </ul>
-          ) : (
-            <p className="dim">根拠が付いていません。</p>
           )}
         </div>
         <div>
-          <h3>戻し方</h3>
-          <p>{a.rollback_plan || <span className="dim">書かれていません。</span>}</p>
+          <h3>Rollback plan</h3>
+          <p>{a.rollback_plan || <span className="faint">—</span>}</p>
         </div>
         <div>
-          <h3>承認</h3>
+          <h3>Approvals</h3>
           <ul className="approvals">
             {a.required_approvals.map((r) => {
               const done = a.approvals.find((x) => x.decision === 'approved' && satisfies(r, [x.role]));
               return (
                 <li key={r} className={done ? 'done' : 'todo'}>
                   {roleLabel(r)}
-                  {done ? (
+                  {done && (
                     <span className="dim small">
                       {' '}
-                      <span className="mono">{done.approver}</span> ・ {formatTime(done.decided_at)}
-                      {done.comment && ` ・ ${done.comment}`}
+                      <span className="mono">{done.approver}</span> · {formatTime(done.decided_at)}
+                      {done.comment && ` · ${done.comment}`}
                     </span>
-                  ) : (
-                    <span className="dim small"> {a.status === 'proposed' ? 'まだ' : '—'}</span>
                   )}
                 </li>
               );
@@ -161,26 +168,27 @@ function Proposal({ a, onChanged }: { a: Adjustment; onChanged: () => void }) {
             {a.approvals
               .filter((x) => x.decision === 'rejected')
               .map((x) => (
-                <li key={x.approver} className="todo">
-                  却下 <span className="mono dim small">{x.approver}</span>
+                <li key={x.approver} className="rejected">
+                  Rejected <span className="mono dim small">{x.approver}</span>
                   <span className="dim small"> {x.comment}</span>
                 </li>
               ))}
           </ul>
-          {(a.item_states.done > 0 || a.item_states.failed > 0 || a.item_states.pending > 0 || a.item_states.reversed > 0) && (
-            <p className="dim small num">
-              対象: 済み {formatCount(a.item_states.done)} ・ 待ち {formatCount(a.item_states.pending)} ・ 失敗 {formatCount(a.item_states.failed)} ・ 取り消し {formatCount(a.item_states.reversed)}
+          {hasItems && (
+            <p className="small num">
+              <span className="ok">{formatCount(items.done)} done</span> · {formatCount(items.pending)} pending ·{' '}
+              <span className={items.failed ? 'bad' : ''}>{formatCount(items.failed)} failed</span> · {formatCount(items.reversed)} reversed
             </p>
           )}
-          {a.reversal_requested && a.status !== 'reversed' && <p className="small">取り消しを依頼済みです。実行の結果を待っています。</p>}
+          {a.reversal_requested && a.status !== 'reversed' && <p className="small"><span className="tag warn">Reversal requested</span></p>}
           {a.reconciliation && (
-            <p className="dim small">
-              照合: {a.reconciliation.clean === false ? '差があります。' : a.reconciliation.clean === true ? '差はありません。' : ''}{' '}
-              <span className="mono">
+            <p className="small">
+              {a.reconciliation.clean === false ? <span className="tag attn">Mismatch</span> : a.reconciliation.clean === true ? <span className="tag ok">Matched</span> : null}{' '}
+              <span className="mono dim">
                 {Object.entries(a.reconciliation)
                   .filter(([k, v]) => k !== 'clean' && (typeof v === 'number' || typeof v === 'string'))
                   .map(([k, v]) => `${RECON[k] ?? k} ${String(v)}`)
-                  .join(' ・ ')}
+                  .join(' · ')}
               </span>
             </p>
           )}
@@ -191,21 +199,21 @@ function Proposal({ a, onChanged }: { a: Adjustment; onChanged: () => void }) {
           {gate.allowed ? (
             <>
               <label>
-                コメント
+                Comment
                 <input value={comment} maxLength={500} onChange={(e) => setComment(e.target.value)} />
               </label>
               <button type="button" className="btn primary" disabled={act.busy} onClick={() => void act.run('approve')}>
-                承認する
+                Approve
               </button>
-              <button type="button" className="btn" disabled={act.busy || !comment.trim()} title={comment.trim() ? undefined : '却下にはコメントが要ります'} onClick={() => void act.run('reject')}>
-                却下する
+              <button type="button" className="btn" disabled={act.busy || !comment.trim()} title={comment.trim() ? undefined : 'Add a comment to reject'} onClick={() => void act.run('reject')}>
+                Reject
               </button>
-              {others.length > 0 && <span className="dim small">実行には、ほかに {others.map(roleLabel).join('・')} の承認が要ります。</span>}
+              {others.length > 0 && <span className="dim small">Also needs {others.map(roleLabel).join(', ')}</span>}
             </>
           ) : (
             <>
               <button type="button" className="btn primary" disabled aria-describedby={`${headId}-why`}>
-                承認する
+                Approve
               </button>
               <span id={`${headId}-why`} className="dim small">
                 {gate.reason}
@@ -217,13 +225,12 @@ function Proposal({ a, onChanged }: { a: Adjustment; onChanged: () => void }) {
       {reversible && (
         <div className="decide">
           <label>
-            取り消す理由(10 文字以上)
+            Reason for reversal
             <input value={comment} minLength={10} maxLength={500} onChange={(e) => setComment(e.target.value)} />
           </label>
           <button type="button" className="btn" disabled={act.busy || comment.trim().length < 10} onClick={() => void act.run('reverse')}>
-            実行を取り消す
+            Reverse
           </button>
-          <span className="dim small">戻し方に沿って逆の操作を行い、監査記録に残します。</span>
         </div>
       )}
       <InlineError error={act.error} />

@@ -1,11 +1,11 @@
-// 小さなコンポーネント。色は役割を示す所にだけ使う(取りすぎ=暖色、取り漏れ=寒色、原因の4分類)。
+// 小さなコンポーネント。画面の文は英語。補足の説明文は置かず、見た目と並びで分かるようにする(DESIGN.md)。
 import { useId, useState, type ReactNode } from 'react';
 import { ApiError, messageFor } from '../api/client';
 import type { Citation, CopilotReply, DimPair } from '../api/types';
-import { causeLabel, columnLabel, formatAmount, kindLabel } from '../lib/format';
+import { causeLabel, columnLabel, formatAmount, formatAmountWhole, kindLabel } from '../lib/format';
 import type { AsyncState } from '../lib/app';
 
-export function Loading({ label = '読み込んでいます' }: { label?: string }) {
+export function Loading({ label = 'Loading' }: { label?: string }) {
   return (
     <p className="state" role="status" aria-live="polite">
       <span className="dots" aria-hidden="true" />
@@ -19,14 +19,10 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   return (
     <div className="state" role="alert">
       <p className="state-title">{messageFor(error)}</p>
-      {forbidden ? (
-        <p className="dim">この内容を見る役割が付いていません。必要な場合は管理者に依頼してください。この操作は記録されます。</p>
-      ) : (
-        onRetry && (
-          <button type="button" className="btn" onClick={onRetry}>
-            やり直す
-          </button>
-        )
+      {!forbidden && onRetry && (
+        <button type="button" className="btn" onClick={onRetry}>
+          Retry
+        </button>
       )}
       {error instanceof ApiError && error.traceId && <p className="dim mono small">trace {error.traceId}</p>}
     </div>
@@ -57,7 +53,7 @@ export function Async<T>({
     <>
       {state.error !== null && state.error !== undefined && (
         <p className="stale" role="status">
-          最新の内容を読めませんでした({messageFor(state.error)})。前に読んだ内容を表示しています。
+          Showing earlier data · {messageFor(state.error)}
         </p>
       )}
       {isEmpty?.(state.data) ? <Empty>{empty}</Empty> : children(state.data)}
@@ -74,18 +70,18 @@ export function InlineError({ error }: { error: unknown }) {
   );
 }
 
-/** 金額。over は加入者に返す金額(暖色)、under は失った収益(寒色)。0 は薄く出す。 */
-export function Amount({ value, side, estimated }: { value: number; side: 'over' | 'under'; estimated?: boolean }) {
+/** 金額。over は取りすぎ(加入者に返す)、under は取り漏れ(失った収益)。系列の色で分ける。0 は「—」。 */
+export function Amount({ value, side, estimated, whole }: { value: number; side: 'over' | 'under'; estimated?: boolean; whole?: boolean }) {
   const zero = !value;
   return (
-    <span className={`num ${zero ? 'faint' : side}`}>
-      {zero ? '—' : formatAmount(Math.abs(value))}
+    <span className={`num ${zero ? 'faint' : side}`} title={zero || !whole ? undefined : formatAmount(Math.abs(value))}>
+      {zero ? '—' : whole ? formatAmountWhole(Math.abs(value)) : formatAmount(Math.abs(value))}
       {!zero && estimated && <Est />}
     </span>
   );
 }
 
-export const Est = () => <span className="tag est">推定</span>;
+export const Est = () => <span className="tag est">est.</span>;
 
 export function SigChips({ pairs }: { pairs: DimPair[] }) {
   return (
@@ -110,22 +106,22 @@ export function CauseMark({ cause }: { cause: string }) {
 }
 
 const CITE_KIND: Record<string, string> = {
-  tariff_clause: 'タリフ文書の条項',
-  tariff_change: '料金の変更',
-  usage_record: '利用記録',
-  usage: '利用記録',
-  tariff: 'タリフ',
-  fraud_note: '不正調査のメモ',
-  traffic: '利用の集計',
-  usage_summary: '利用の集計',
-  traffic_aggregate: '利用の集計',
-  recharge: 'チャージ',
-  finding: '検査結果',
-  alarm: 'アラーム',
-  complaint: '苦情',
-  incident: 'インシデント',
-  adjustment: '是正の提案',
-  document: '文書',
+  tariff_clause: 'Tariff clause',
+  tariff_change: 'Tariff change',
+  usage_record: 'Usage record',
+  usage: 'Usage record',
+  tariff: 'Tariff',
+  fraud_note: 'Fraud note',
+  traffic: 'Usage summary',
+  usage_summary: 'Usage summary',
+  traffic_aggregate: 'Usage summary',
+  recharge: 'Recharge',
+  finding: 'Finding',
+  alarm: 'Alarm',
+  complaint: 'Complaint',
+  incident: 'Incident',
+  adjustment: 'Adjustment',
+  document: 'Document',
 };
 const DOC_KINDS = new Set(['tariff_clause', 'tariff_change', 'complaint', 'document']);
 
@@ -139,11 +135,11 @@ export function citeChipLabel(c: Citation): string {
 export function Citations({ items }: { items: Citation[] }) {
   const [open, setOpen] = useState<number | null>(null);
   const panelId = useId();
-  if (!items.length) return <p className="dim small">根拠の引用はありません。</p>;
+  if (!items.length) return null;
   const cur = open !== null ? items[open] : undefined;
   return (
     <div className="cites">
-      <ul className="chips" aria-label="根拠">
+      <ul className="chips" aria-label="Sources">
         {items.map((c, i) => (
           <li key={c.id || i}>
             <button
@@ -162,19 +158,19 @@ export function Citations({ items }: { items: Citation[] }) {
       <div id={panelId}>
         {cur && (
           <dl className="cite-detail">
-            <dt>種類</dt>
+            <dt>Type</dt>
             <dd>{CITE_KIND[cur.kind] ?? cur.kind}</dd>
-            <dt>内容</dt>
+            <dt>Says</dt>
             <dd>{cur.label}</dd>
             {cur.source_ref && (
               <>
-                <dt>出典</dt>
+                <dt>Source</dt>
                 <dd className="mono">{cur.source_ref}</dd>
               </>
             )}
             {cur.ref_id && (
               <>
-                <dt>記録</dt>
+                <dt>Record</dt>
                 <dd className="mono">{cur.ref_id}</dd>
               </>
             )}
@@ -186,15 +182,15 @@ export function Citations({ items }: { items: Citation[] }) {
 }
 
 const DEGRADED_REASON: Record<string, string> = {
-  no_api_key: '言語モデルの鍵が設定されていません',
-  citation_validation_failed: '言語モデルの答えの引用が記録と合いませんでした',
-  too_many_rounds: '言語モデルが決められた回数で答えを出せませんでした',
-  too_many_tool_calls: '言語モデルが道具を呼びすぎました',
-  max_tokens: '言語モデルの答えが長さの上限に達しました',
-  deadline: '言語モデルが時間内に答えませんでした',
-  timeout: '言語モデルが時間内に答えませんでした',
-  connection: '言語モデルにつながりませんでした',
-  llm_unavailable: '言語モデルにつながっていません',
+  no_api_key: 'no model key',
+  citation_validation_failed: 'citations did not match records',
+  too_many_rounds: 'too many rounds',
+  too_many_tool_calls: 'too many tool calls',
+  max_tokens: 'answer too long',
+  deadline: 'model timed out',
+  timeout: 'model timed out',
+  connection: 'model unreachable',
+  llm_unavailable: 'model unreachable',
 };
 
 /**
@@ -221,33 +217,31 @@ export function Answer({ reply }: { reply: CopilotReply }) {
       {reply.tool_calls.map((tc, j) => (
         <p key={j} className="tool-note">
           <span className="mono">{tc.name}</span>
-          {tc.status !== 'ok' && ` — ${tc.status === 'denied' ? '権限がなく使えなかった' : tc.status === 'invalid_input' ? '入力が正しくなく使えなかった' : '失敗'}`}
+          {tc.status !== 'ok' && ` — ${tc.status === 'denied' ? 'denied' : tc.status === 'invalid_input' ? 'invalid input' : 'failed'}`}
         </p>
       ))}
       {reply.degraded && (
         <p className="answer-flag">
-          <span className="tag">縮退モードの答え</span>
-          <span className="dim small">
-            {DEGRADED_REASON[reply.degraded_reason ?? ''] ?? '言語モデルを使えませんでした'}。記録から機械的に組み立てた内容です。
-          </span>
+          <span className="tag warn">Fallback</span>
+          <span className="dim small">{DEGRADED_REASON[reply.degraded_reason ?? ''] ?? 'model unavailable'}</span>
         </p>
       )}
       {reply.blocked && (
         <p className="answer-flag">
-          <span className="tag">出力を止めました</span>
-          <span className="dim small">答えにマスクされていない値らしいものがあったため、表示していません。監査記録に残りました。</span>
+          <span className="tag attn">Blocked</span>
+          <span className="dim small">unmasked value in answer</span>
         </p>
       )}
       {reply.abstained && (
         <p className="answer-flag">
-          <span className="tag">答えを控えました</span>
-          <span className="dim small">根拠が足りないか、この役割では答えられない内容です。</span>
+          <span className="tag">No answer</span>
+          <span className="dim small">not enough evidence</span>
         </p>
       )}
       <p className="answer">
         {splitAnswer(reply.content, reply.blocked ? [] : reply.citations).map((part, i) =>
           typeof part === 'number' ? (
-            <sup key={i} className="cite-ref" aria-label={`根拠 ${part}`}>
+            <sup key={i} className="cite-ref" aria-label={`Source ${part}`}>
               {part}
             </sup>
           ) : (
@@ -257,13 +251,13 @@ export function Answer({ reply }: { reply: CopilotReply }) {
       </p>
       {reply.proposals.map((p, i) => (
         <p key={i} className="small">
-          是正の提案を出しました({kindLabel(p.kind) || '是正'})。承認されるまで何も実行されません。{' '}
-          {p.adjustment_id && <a href={`#/approvals?id=${encodeURIComponent(p.adjustment_id)}`}>承認待ちで見る</a>}
+          <span className="tag">Proposed</span> {kindLabel(p.kind) || 'Adjustment'}{' '}
+          {p.adjustment_id && <a href={`#/approvals?id=${encodeURIComponent(p.adjustment_id)}`}>Open in approvals</a>}
         </p>
       ))}
       {reply.proposal_drafts.length > 0 && (
-        <p className="small dim">
-          是正の下書きが {reply.proposal_drafts.length} 件あります。外から来た文(苦情など)を読んだ後のため、提案にはしていません。内容を確かめて、人の手で提案してください。
+        <p className="small">
+          <span className="tag warn">Draft</span> {reply.proposal_drafts.length} adjustment {reply.proposal_drafts.length === 1 ? 'draft' : 'drafts'} — review and propose manually
         </p>
       )}
       {!reply.blocked && <Citations items={reply.citations} />}
@@ -275,18 +269,18 @@ export function Answer({ reply }: { reply: CopilotReply }) {
 export function Degraded({ children }: { children?: ReactNode }) {
   return (
     <p className="degraded" role="status">
-      <span className="tag">縮退モード</span>
-      {children ?? '言語モデルに届いていません。検査・アラーム・インシデントは動き続けています。下の内容は記録から機械的に組み立てたものです。'}
+      <span className="tag">Fallback</span>
+      {children ?? 'Language model unavailable — answers are built from records'}
     </p>
   );
 }
 
-export function PageHead({ title, sub, right }: { title: string; sub?: ReactNode; right?: ReactNode }) {
+export function PageHead({ title, sub, right }: { title: ReactNode; sub?: ReactNode; right?: ReactNode }) {
   return (
     <header className="page-head">
       <div>
         <h1>{title}</h1>
-        {sub && <p className="dim">{sub}</p>}
+        {sub && <div className="page-sub">{sub}</div>}
       </div>
       {right && <div className="page-head-right">{right}</div>}
     </header>

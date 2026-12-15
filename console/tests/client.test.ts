@@ -94,31 +94,31 @@ describe('エラーの対応づけ', () => {
     const e = (await c.request('/subscribers/x/bill').catch((x: unknown) => x)) as ApiError;
     expect(e).toBeInstanceOf(ApiError);
     expect(e.kind).toBe('forbidden');
-    expect(e.message).toBe('権限がありません');
+    expect(e.message).toBe('Not permitted');
     expect(e.message).not.toContain('CIRCLE03');
     expect(e.traceId).toBe('tr-1');
   });
   it('404 も対象の中身を出さない', async () => {
     const { c } = client(() => json(404, { detail: 'incident INC-9 not found' }));
     const e = (await c.request('/incidents/INC-9').catch((x: unknown) => x)) as ApiError;
-    expect(e.message).toBe('見つかりません');
+    expect(e.message).toBe('Not found');
   });
-  it('検証エラーは、サーバーの文と、だめだった項目を出す', async () => {
+  it('検証エラーは、決まった文と、だめだった項目を出す(サーバーの日本語の文は出さない)', async () => {
     const { c } = client(() => json(422, { error: { code: 'validation_error', message: '入力の形か範囲が正しくない', trace_id: 't', fields: [{ path: 'body.reason', reason: 'string_too_short' }] } }));
     const e = (await c.request('/unmask', { method: 'POST' }).catch((x: unknown) => x)) as ApiError;
     expect(e.kind).toBe('validation');
     expect(e.code).toBe('validation_error');
-    expect(e.message).toBe('入力の形か範囲が正しくない: reason(string_too_short)');
+    expect(e.message).toBe('Check the input: reason(string_too_short)');
     expect(e.traceId).toBe('t');
   });
-  it('409 は業務の文をそのまま出す', async () => {
+  it('409 は決まった文と、業務の code を返す', async () => {
     const { c } = client(() => json(409, { error: { code: 'illegal_transition', message: 'rejected の是正は承認できない' } }));
     const e = (await c.request('/adjustments/x/approve', { method: 'POST' }).catch((x: unknown) => x)) as ApiError;
-    expect(e).toMatchObject({ kind: 'conflict', code: 'illegal_transition', message: 'rejected の是正は承認できない' });
+    expect(e).toMatchObject({ kind: 'conflict', code: 'illegal_transition', message: 'This changed. Reload.' });
   });
   it('503 は unavailable', async () => {
     const { c } = client(() => json(503, { error: { code: 'vault_unavailable', message: '保管庫につながっていない' } }));
-    await expect(c.request('/unmask', { method: 'POST' })).rejects.toMatchObject({ kind: 'unavailable', message: '保管庫につながっていない' });
+    await expect(c.request('/unmask', { method: 'POST' })).rejects.toMatchObject({ kind: 'unavailable', code: 'vault_unavailable', message: 'Unavailable. Try again shortly.' });
   });
   it('応答の trace id を返す', async () => {
     const { c } = client(() => json(200, { answer: 'x' }, { 'X-Trace-Id': 'abc' }));
@@ -127,7 +127,7 @@ describe('エラーの対応づけ', () => {
   it('500 は中身を出さない', async () => {
     const { c } = client(() => json(500, { detail: 'Traceback …' }));
     const e = (await c.request('/x').catch((x: unknown) => x)) as ApiError;
-    expect(e.message).toBe('サーバーで問題が起きました');
+    expect(e.message).toBe('Server error');
   });
   it('届かないときは network。届いているかどうかを知らせる', async () => {
     const { c } = client(() => {

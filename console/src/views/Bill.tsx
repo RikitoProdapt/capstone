@@ -1,4 +1,6 @@
-// 請求の説明。加入者はトークンで引く。平文は、権限のある人が理由を添えて解除したときだけ、短い間だけ見える。
+// 請求。お客様対応が「請求は正しいか、補償するか」を決める画面。
+// 並び: 加入者(見出し、解除・補償の操作) → 期間の合計 → 説明(主役) → 利用の内訳 → 記録の時系列。
+// 加入者はトークンで引く。平文は、権限のある人が理由を添えて解除したときだけ、30 秒だけ見える。
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { Bill, CopilotReply } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
@@ -18,26 +20,32 @@ export function BillView({ token }: { token: string }) {
 
   return (
     <>
-      <PageHead title="請求の説明" sub="加入者のトークンで引きます。電話番号そのものは、この画面にも検索にも入れません。" />
-      <form className="lookup" onSubmit={lookup} role="search">
-        <label htmlFor="sub-token">加入者トークン</label>
-        <input
-          id="sub-token"
-          className="mono"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="98XX-CIRCLE07-SUB_…"
-          pattern="[0-9]{2}XX-CIRCLE[0-9]{2}-SUB_[A-Z2-7]{12}"
-          title="98XX-CIRCLE07-SUB_… の形のトークン"
-          spellCheck={false}
-          autoComplete="off"
-          required
-        />
-        <button type="submit" className="btn">
-          引く
-        </button>
-      </form>
-      {token ? <BillBody key={token} token={token} /> : <p className="state dim">トークンを入れると、利用・チャージ・検査結果を時刻の順に並べます。</p>}
+      <PageHead
+        title="Bills"
+        right={
+          <form className="lookup-inline" onSubmit={lookup} role="search">
+            <label htmlFor="sub-token" className="sr-only">
+              Subscriber token
+            </label>
+            <input
+              id="sub-token"
+              className="mono"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="98XX-CIRCLE07-SUB_…"
+              pattern="[0-9]{2}XX-CIRCLE[0-9]{2}-SUB_[A-Z2-7]{12}"
+              title="Subscriber token"
+              spellCheck={false}
+              autoComplete="off"
+              required
+            />
+            <button type="submit" className="btn">
+              Open
+            </button>
+          </form>
+        }
+      />
+      {token && <BillBody key={token} token={token} />}
     </>
   );
 }
@@ -54,8 +62,8 @@ function timeline(b: Bill): Line[] {
         t: u.start_time,
         kind: 'usage',
         id: u.record_id,
-        main: `${u.service} ・ ${u.rating_group} ・ ${formatQuantity(u.quantity, u.unit)}`,
-        sub: [u.tariff_id, u.cell_cluster].filter(Boolean).join(' ・ '),
+        main: `${u.service} · ${u.rating_group} · ${formatQuantity(u.quantity, u.unit)}`,
+        sub: [u.tariff_id, u.cell_cluster].filter(Boolean).join(' · '),
         amount: u.rated_amount,
       }),
     ),
@@ -64,8 +72,8 @@ function timeline(b: Bill): Line[] {
         t: r.ts,
         kind: 'recharge',
         id: r.recharge_id,
-        main: `チャージ(${r.channel})`,
-        sub: `残高 ${formatAmount(r.balance_before)} → ${formatAmount(r.balance_after)}`,
+        main: `Recharge · ${r.channel}`,
+        sub: `Balance ${formatAmount(r.balance_before)} → ${formatAmount(r.balance_after)}`,
         amount: r.amount,
       }),
     ),
@@ -75,7 +83,7 @@ function timeline(b: Bill): Line[] {
         kind: 'finding',
         id: f.finding_id,
         main: controlLabel(f.control),
-        sub: `${f.ref_id} ・ あるべき額 ${formatAmount(f.expected)} ・ 実際 ${formatAmount(f.actual)}`,
+        sub: `${f.ref_id} · expected ${formatAmount(f.expected)} · charged ${formatAmount(f.actual)}`,
         amount: f.delta,
       }),
     ),
@@ -83,7 +91,7 @@ function timeline(b: Bill): Line[] {
   return lines.sort((a, b2) => b2.t.localeCompare(a.t) || a.kind.localeCompare(b2.kind));
 }
 
-const KIND_LABEL = { usage: '利用', recharge: 'チャージ', finding: '検査結果' } as const;
+const KIND_LABEL = { usage: 'Usage', recharge: 'Recharge', finding: 'Finding' } as const;
 
 function BillBody({ token }: { token: string }) {
   const api = useApi();
@@ -92,100 +100,112 @@ function BillBody({ token }: { token: string }) {
   // partner / retail は、自分の経路のチャージの状況だけ。利用の履歴と位置は取りに行かない。
   const state = useAsync((s) => (full ? api.bill(token, s) : api.recharges(token, s)), [token, full]);
   const lines = useMemo(() => (state.data ? timeline(state.data) : []), [state.data]);
+  const [crediting, setCrediting] = useState(false);
 
   return (
     <Async state={state}>
-      {(b) => (
-        <div className="split">
-          <div className="split-main">
-            <section className="block" aria-labelledby="h-sub">
-              <h2 id="h-sub" className="mono">
-                {b.sub_token}
-              </h2>
-              <p className="dim">
-                {b.circle ?? (/CIRCLE\d{2}/.exec(b.sub_token)?.[0] ?? 'サークル不明')}
-                {b.period && (
-                  <span className="num">
-                    {' '}
-                    ・ {formatTime(b.period.from)} 〜 {formatTime(b.period.to)} UTC
-                  </span>
+      {(b) => {
+        const canCredit = !b.recharges_only && hasRole(me, 'care_agent', 'ra_analyst', 'fraud_investigator');
+        return (
+          <>
+            <section className="block sub-head" aria-labelledby="h-sub">
+              <div>
+                <h2 id="h-sub" className="mono">
+                  {b.sub_token}
+                </h2>
+                <p className="dim num">
+                  {b.circle ?? /CIRCLE\d{2}/.exec(b.sub_token)?.[0] ?? '—'}
+                  {b.period && ` · ${formatTime(b.period.from)} – ${formatTime(b.period.to)} UTC`}
+                  {b.recharges_only && <span className="tag">Recharges only</span>}
+                </p>
+              </div>
+              <div className="head-actions">
+                {canUnmask(me) && <Unmask token={b.sub_token} />}
+                {canCredit && !crediting && (
+                  <button type="button" className="btn" onClick={() => setCrediting(true)}>
+                    Propose credit
+                  </button>
                 )}
-              </p>
-              {b.recharges_only && <p className="dim small">この役割では、担当の経路のチャージの状況だけを表示します。利用の履歴と位置は表示しません。</p>}
-              {canUnmask(me) && <Unmask token={b.sub_token} />}
+              </div>
             </section>
             {b.totals && (
-              <section className="block lead" aria-labelledby="h-totals">
-                <h2 id="h-totals">期間の合計</h2>
+              <section className="block lead" aria-label="Totals">
                 <dl className="figures">
                   <div>
-                    <dt>課金({formatCount(b.totals.usage_records)} 件)</dt>
+                    <dt>Charged · {formatCount(b.totals.usage_records)} records</dt>
                     <dd className="num">{formatAmount(b.totals.charged_amount)}</dd>
                   </div>
                   <div>
-                    <dt>チャージ({formatCount(b.totals.recharge_count)} 回)</dt>
+                    <dt>Recharged · {formatCount(b.totals.recharge_count)}</dt>
                     <dd className="num">{formatAmount(b.totals.recharged_amount)}</dd>
                   </div>
                   <div>
-                    <dt>取りすぎ(検査結果)</dt>
+                    <dt>Overcharge</dt>
                     <dd className="num">{b.totals.overcharged ? <span className="over">{formatAmount(b.totals.overcharged)}</span> : <span className="faint">—</span>}</dd>
                   </div>
                   <div>
-                    <dt>取り漏れ(検査結果)</dt>
+                    <dt>Undercharge</dt>
                     <dd className="num">{b.totals.undercharged ? <span className="under">{formatAmount(b.totals.undercharged)}</span> : <span className="faint">—</span>}</dd>
                   </div>
                 </dl>
-                {b.usage_summary.length > 0 && (
-                  <table className="rows">
-                    <thead>
-                      <tr>
-                        <th scope="col">サービス</th>
-                        <th scope="col">課金区分</th>
-                        <th scope="col">タリフ</th>
-                        <th scope="col" className="r">件数</th>
-                        <th scope="col" className="r">量</th>
-                        <th scope="col" className="r">未課金</th>
-                        <th scope="col" className="r">金額</th>
+              </section>
+            )}
+            {crediting && <SingleCredit bill={b} onClose={() => setCrediting(false)} />}
+            {!b.recharges_only && <Explain token={b.sub_token} />}
+            {b.usage_summary.length > 0 && (
+              <section className="block" aria-labelledby="h-usage">
+                <h2 id="h-usage">Usage by service</h2>
+                <table className="rows">
+                  <thead>
+                    <tr>
+                      <th scope="col">Service</th>
+                      <th scope="col">Rating group</th>
+                      <th scope="col">Tariff</th>
+                      <th scope="col" className="r">Records</th>
+                      <th scope="col" className="r">Volume</th>
+                      <th scope="col" className="r">Unrated</th>
+                      <th scope="col" className="r">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {b.usage_summary.map((g) => (
+                      <tr key={g.service + g.rating_group + g.tariff_id}>
+                        <th scope="row">{g.service}</th>
+                        <td>{g.rating_group}</td>
+                        <td className="mono">{g.tariff_id}</td>
+                        <td className="r num">{formatCount(g.count)}</td>
+                        <td className="r num">{formatQuantity(g.quantity, g.unit)}</td>
+                        <td className="r num">{g.unrated ? <span className="bad">{formatCount(g.unrated)}</span> : <span className="faint">—</span>}</td>
+                        <td className="r num">{formatAmount(g.amount)}</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {b.usage_summary.map((g) => (
-                        <tr key={g.service + g.rating_group + g.tariff_id}>
-                          <th scope="row">{g.service}</th>
-                          <td>{g.rating_group}</td>
-                          <td className="mono">{g.tariff_id}</td>
-                          <td className="r num">{formatCount(g.count)}</td>
-                          <td className="r num">{formatQuantity(g.quantity, g.unit)}</td>
-                          <td className="r num">{g.unrated ? formatCount(g.unrated) : <span className="faint">—</span>}</td>
-                          <td className="r num">{formatAmount(g.amount)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
+                    ))}
+                  </tbody>
+                </table>
               </section>
             )}
             <section className="block" aria-labelledby="h-tl">
-              <h2 id="h-tl">{b.recharges_only ? 'チャージ' : '利用・チャージ・検査結果'}</h2>
-              {b.usage_truncated && <p className="dim small">利用記録は新しい {formatCount(b.usage.length)} 件までを表示しています。合計は上の表が全件です。</p>}
+              <h2 id="h-tl">
+                {b.recharges_only ? 'Recharges' : 'Activity'}
+                {b.usage_truncated && <span className="tag">Latest {formatCount(b.usage.length)} usage records</span>}
+              </h2>
               {lines.length === 0 ? (
-                <p className="state dim">この加入者の記録はありません。</p>
+                <p className="dim">No records</p>
               ) : (
                 <table className="rows timeline">
                   <thead>
                     <tr>
-                      <th scope="col">時刻(UTC)</th>
-                      <th scope="col">種類</th>
-                      <th scope="col">内容</th>
-                      <th scope="col">記録</th>
-                      <th scope="col" className="r">金額</th>
+                      <th scope="col">Time (UTC)</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Detail</th>
+                      <th scope="col">Record</th>
+                      <th scope="col" className="r">Amount</th>
                     </tr>
                   </thead>
                   <tbody>
                     {lines.map((l) => (
                       <tr key={l.kind + l.id} className={`k-${l.kind}`}>
                         <td className="num">{formatTime(l.t)}</td>
-                        <td>{KIND_LABEL[l.kind]}</td>
+                        <td>{l.kind === 'finding' ? <span className="tag attn">{KIND_LABEL[l.kind]}</span> : KIND_LABEL[l.kind]}</td>
                         <td>
                           {l.main}
                           <div className="dim small">{l.sub}</div>
@@ -193,13 +213,11 @@ function BillBody({ token }: { token: string }) {
                         <td className="mono dim small">{l.id}</td>
                         <td className="r num">
                           {l.kind === 'finding' ? (
-                            <span className={l.amount && l.amount > 0 ? 'over' : l.amount && l.amount < 0 ? 'under' : ''}>
-                              {formatSignedAmount(l.amount)}
-                            </span>
+                            <span className={l.amount && l.amount > 0 ? 'over' : l.amount && l.amount < 0 ? 'under' : ''}>{formatSignedAmount(l.amount)}</span>
                           ) : l.kind === 'recharge' ? (
                             formatSignedAmount(l.amount)
                           ) : l.amount === null ? (
-                            <span className="dim">未課金</span>
+                            <span className="bad">Unrated</span>
                           ) : (
                             formatAmount(l.amount)
                           )}
@@ -210,16 +228,9 @@ function BillBody({ token }: { token: string }) {
                 </table>
               )}
             </section>
-          </div>
-          <aside className="split-side">
-            {!b.recharges_only && <Explain token={b.sub_token} />}
-            {!b.recharges_only && hasRole(me, 'care_agent', 'ra_analyst', 'fraud_investigator') && <SingleCredit bill={b} />}
-            <p className="small">
-              <a href={`#/copilot?sub=${encodeURIComponent(b.sub_token)}`}>この加入者について Copilot に尋ねる</a>
-            </p>
-          </aside>
-        </div>
-      )}
+          </>
+        );
+      }}
     </Async>
   );
 }
@@ -233,21 +244,21 @@ function Explain({ token }: { token: string }) {
   });
 
   return (
-    <section className="block" aria-labelledby="h-explain">
-      <h2 id="h-explain">説明</h2>
+    <section className="block ai-block" aria-labelledby="h-explain">
+      <h2 id="h-explain">Explain this bill</h2>
       <form
-        className="form"
+        className="explain-form"
         onSubmit={(e) => {
           e.preventDefault();
           void explain.run();
         }}
       >
-        <label>
-          お客様の申し出(任意)
-          <textarea rows={2} maxLength={500} value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="例: 昨日 ₹199 が 2 回引かれた" />
+        <label className="sr-only" htmlFor="explain-q">
+          Customer's complaint
         </label>
+        <input id="explain-q" maxLength={500} value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Customer says ₹199 was deducted twice yesterday" />
         <button type="submit" className="btn primary" disabled={explain.busy}>
-          {explain.busy ? '記録を調べています' : '説明する'}
+          {explain.busy ? 'Checking records' : 'Explain'}
         </button>
       </form>
       <InlineError error={explain.error} />
@@ -289,56 +300,47 @@ function Unmask({ token }: { token: string }) {
   if (clear !== null) {
     return (
       <div className="unmask" role="status">
-        <p>
-          <span className="dim">解除した値: </span>
-          <span className="mono clear-value">{clear}</span>
-        </p>
-        <p className="dim small">
-          あと {left} 秒で消えます。この解除は監査記録に残りました。
-          <button type="button" className="btn quiet" onClick={() => setClear(null)}>
-            いま隠す
-          </button>
-        </p>
+        <span className="mono clear-value">{clear}</span>
+        <span className="dim small num">{left}s</span>
+        <button type="button" className="btn quiet" onClick={() => setClear(null)}>
+          Hide
+        </button>
       </div>
     );
   }
   if (!open)
     return (
       <button type="button" className="btn quiet" onClick={() => setOpen(true)}>
-        番号を解除して見る
+        Unmask
       </button>
     );
   return (
     <form
-      className="form unmask"
+      className="unmask"
       onSubmit={(e) => {
         e.preventDefault();
         void unmask.run();
       }}
     >
-      <label>
-        解除の理由(必須、10 文字以上)
-        <input required minLength={10} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
+      <label className="sr-only" htmlFor="unmask-reason">
+        Reason
       </label>
-      <p className="dim small">解除は毎回、あなたの名前・理由・時刻とともに監査記録に残ります。値は 30 秒だけ表示し、保存しません。</p>
+      <input id="unmask-reason" required minLength={10} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (audited)" autoFocus />
+      <button type="submit" className="btn" disabled={unmask.busy}>
+        Unmask
+      </button>
+      <button type="button" className="btn quiet" onClick={() => setOpen(false)}>
+        Cancel
+      </button>
       <InlineError error={unmask.error} />
-      <div className="actions">
-        <button type="submit" className="btn" disabled={unmask.busy}>
-          解除する
-        </button>
-        <button type="button" className="btn quiet" onClick={() => setOpen(false)}>
-          やめる
-        </button>
-      </div>
     </form>
   );
 }
 
-function SingleCredit({ bill }: { bill: Bill }) {
+function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
   const token = bill.sub_token;
   const api = useApi();
-  const [open, setOpen] = useState(false);
-  const [amount, setAmount] = useState('');
+  const [amount, setAmount] = useState(bill.totals?.overcharged ? String(bill.totals.overcharged) : '');
   const [reason, setReason] = useState('');
   const [doneId, setDoneId] = useState<string | null>(null);
   const submit = useAction(async () => {
@@ -349,28 +351,25 @@ function SingleCredit({ bill }: { bill: Bill }) {
       amount: Number(amount),
       amount_mode: 'fixed',
       reason: reason.trim(),
-      rollback_plan: '問題があれば、OCS の取り消しで同じ額を戻す。',
+      rollback_plan: 'Reverse the same amount through the OCS if needed.',
       // 根拠は、この加入者の検査結果。無ければ、見ている請求そのもの。
       evidence: bill.findings.length
         ? bill.findings.slice(0, 20).map((f) => ({ type: 'finding', ref: f.finding_id, note: f.control }))
         : [{ type: 'subscriber_bill', ref: token }],
     });
     setDoneId(a.adjustment_id);
-    setOpen(false);
   });
 
   return (
-    <section className="block" aria-labelledby="h-credit">
-      <h2 id="h-credit">補償</h2>
-      {doneId && (
+    <section className="block next" aria-labelledby="h-credit">
+      <h2 id="h-credit">Credit</h2>
+      {doneId ? (
         <p role="status">
-          提案を出しました。承認されるまで残高は変わりません。 <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>承認待ちで見る</a>
+          <span className="tag">Proposed</span> <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>Open in approvals</a>{' '}
+          <button type="button" className="btn quiet" onClick={onClose}>
+            Close
+          </button>
         </p>
-      )}
-      {!open ? (
-        <button type="button" className="btn" onClick={() => setOpen(true)}>
-          単発の補償を提案
-        </button>
       ) : (
         <form
           className="form"
@@ -380,21 +379,20 @@ function SingleCredit({ bill }: { bill: Bill }) {
           }}
         >
           <label>
-            金額(₹)
+            Amount (₹)
             <input type="number" min="0.01" max="100000" step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} />
           </label>
           <label>
-            理由
+            Reason
             <textarea required rows={2} minLength={10} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
           </label>
-          <p className="dim small">運用の承認者が承認するまで実行されません。あなた自身は承認できません。</p>
           <InlineError error={submit.error} />
           <div className="actions">
             <button type="submit" className="btn primary" disabled={submit.busy}>
-              提案を出す
+              Submit for approval
             </button>
-            <button type="button" className="btn quiet" onClick={() => setOpen(false)}>
-              やめる
+            <button type="button" className="btn quiet" onClick={onClose}>
+              Cancel
             </button>
           </div>
         </form>

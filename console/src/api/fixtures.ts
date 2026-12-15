@@ -18,19 +18,19 @@ interface FxUser {
 }
 
 export const FIXTURE_USERS: FxUser[] = [
-  { user_id: 'analyst01', display_name: '分析 太郎(合成)', roles: ['ra_analyst'], entitlements: [], circle: null, channel: null },
-  { user_id: 'care07', display_name: '対応 花子(合成)', roles: ['care_agent'], entitlements: ['unmask'], circle: 'CIRCLE07', channel: null },
-  { user_id: 'ops01', display_name: '運用 一郎(合成)', roles: ['approver_ops'], entitlements: [], circle: null, channel: null },
-  { user_id: 'fin01', display_name: '財務 恵(合成)', roles: ['approver_finance'], entitlements: [], circle: null, channel: null },
-  { user_id: 'partner01', display_name: '窓口 次郎(合成)', roles: ['partner_agent'], entitlements: [], circle: null, channel: 'partner' },
-  { user_id: 'secadmin', display_name: '監査 守(合成)', roles: ['security_admin'], entitlements: [], circle: null, channel: null },
+  { user_id: 'analyst01', display_name: 'Priya Analyst (synthetic)', roles: ['ra_analyst'], entitlements: [], circle: null, channel: null },
+  { user_id: 'care07', display_name: 'Rahul Care (synthetic)', roles: ['care_agent'], entitlements: ['unmask'], circle: 'CIRCLE07', channel: null },
+  { user_id: 'ops01', display_name: 'Arjun Ops (synthetic)', roles: ['approver_ops'], entitlements: [], circle: null, channel: null },
+  { user_id: 'fin01', display_name: 'Meera Finance (synthetic)', roles: ['approver_finance'], entitlements: [], circle: null, channel: null },
+  { user_id: 'partner01', display_name: 'Vikram Partner (synthetic)', roles: ['partner_agent'], entitlements: [], circle: null, channel: 'partner' },
+  { user_id: 'secadmin', display_name: 'Anita Security (synthetic)', roles: ['security_admin'], entitlements: [], circle: null, channel: null },
 ];
 
 const incidents: Record<string, unknown>[] = [
   {
     incident_id: 'INC-FX-0001',
     status: 'open',
-    title: 'T-014 のデータ課金が料金表より高い',
+    title: 'T-014 data charged above tariff',
     signature: [
       { column: 'tariff_id', value: 'T-014' },
       { column: 'service', value: 'data' },
@@ -45,17 +45,17 @@ const incidents: Record<string, unknown>[] = [
         cause: 'tariff',
         score: 0.86,
         evidence: [
-          { kind: 'log', strength: 0.8, text: 'T-014 の設定 v37 が最初のアラームの 6 分前に配布された(TARIFF_RELEASE T-014 v37)', alarm_ids: ['a', 'b'] },
-          { kind: 'alarm', strength: 0.8, text: '料金の不一致 158 件がすべて T-014・default に集まる(ALM-FX-A1)', alarm_ids: ['a', 'b'] },
-          { kind: 'tariff_clause', strength: 0.8, text: '文書 T-014 v3 の単価 ₹0.10/MB に対し、課金は ₹0.25/MB(T-014_v3.pdf p.2 §3.1)', alarm_ids: ['a', 'b'] },
+          { kind: 'log', strength: 0.8, text: 'T-014 config v37 released 6 min before the first alarm (TARIFF_RELEASE T-014 v37)', alarm_ids: ['a', 'b'] },
+          { kind: 'alarm', strength: 0.8, text: 'All 158 rating mismatches fall in T-014 · default (ALM-FX-A1)', alarm_ids: ['a', 'b'] },
+          { kind: 'tariff_clause', strength: 0.8, text: 'Tariff T-014 v3 says ₹0.10/MB; charged ₹0.25/MB (T-014_v3.pdf p.2 §3.1)', alarm_ids: ['a', 'b'] },
         ],
       },
       {
         cause: 'mediation',
         score: 0.09,
-        evidence: [{ kind: 'log', strength: 0.8, text: '同じ時間帯に中継の入出力差はない(FILE_CLOSE)', alarm_ids: ['a', 'b'] }],
+        evidence: [{ kind: 'log', strength: 0.8, text: 'No mediation in/out gap in the same window (FILE_CLOSE)', alarm_ids: ['a', 'b'] }],
       },
-      { cause: 'fraud', score: 0.03, evidence: [{ kind: 'alarm', strength: 0.2, text: '加入者ごとの利用量はふだんの範囲', alarm_ids: [] }] },
+      { cause: 'fraud', score: 0.03, evidence: [{ kind: 'alarm', strength: 0.2, text: 'Per-subscriber usage is normal', alarm_ids: [] }] },
     ],
     impact: {
       subscribers: 82140,
@@ -75,7 +75,7 @@ const incidents: Record<string, unknown>[] = [
   {
     incident_id: 'INC-FX-0002',
     status: 'open',
-    title: '装置 NE_FIXTUREMEDA の利用記録が届いていない',
+    title: 'Usage records missing from NE_FIXTUREMEDA',
     signature: [
       { column: 'ne_token', value: 'NE_FIXTUREMEDA' },
       { column: 'format', value: 'fw' },
@@ -89,11 +89,11 @@ const incidents: Record<string, unknown>[] = [
         cause: 'mediation',
         score: 0.78,
         evidence: [
-          { kind: 'file', strength: 0.8, text: 'ファイル連番 000412〜000419 が欠けている(USG_med-fx_20261214_000420.dat)', alarm_ids: ['a', 'b'] },
-          { kind: 'log', strength: 0.8, text: 'FILE_CLOSE で records_in 5,210 に対し records_out 3,980(FILE_CLOSE seq=000411)', alarm_ids: ['a', 'b'] },
+          { kind: 'file', strength: 0.8, text: 'File sequence 000412–000419 missing (USG_med-fx_20261214_000420.dat)', alarm_ids: ['a', 'b'] },
+          { kind: 'log', strength: 0.8, text: 'FILE_CLOSE records_in 5,210 vs records_out 3,980 (FILE_CLOSE seq=000411)', alarm_ids: ['a', 'b'] },
         ],
       },
-      { cause: 'partner', score: 0.12, evidence: [{ kind: 'alarm', strength: 0.2, text: 'ローミングの精算は一致している', alarm_ids: [] }] },
+      { cause: 'partner', score: 0.12, evidence: [{ kind: 'alarm', strength: 0.2, text: 'Roaming settlement matches', alarm_ids: [] }] },
     ],
     impact: {
       subscribers: 3120,
@@ -111,7 +111,7 @@ const incidents: Record<string, unknown>[] = [
   {
     incident_id: 'INC-FX-0003',
     status: 'confirmed',
-    title: 'パック ₹199 の二重引き落とし',
+    title: '₹199 pack charged twice',
     signature: [
       { column: 'service', value: 'data' },
       { column: 'circle', value: 'CIRCLE07' },
@@ -125,11 +125,11 @@ const incidents: Record<string, unknown>[] = [
         cause: 'mediation',
         score: 0.64,
         evidence: [
-          { kind: 'alarm', strength: 0.8, text: '同じ加入者・開始時刻・量で record_id だけが違う記録が 2,310 組(ALM-FX-C1)', alarm_ids: ['a', 'b'] },
-          { kind: 'file', strength: 0.8, text: '再送ではない(record_id が別)。同じファイルが 2 つの装置から届いた(USG_med-fx2_20261213_000088.csv)', alarm_ids: ['a', 'b'] },
+          { kind: 'alarm', strength: 0.8, text: '2,310 record pairs identical except record_id (ALM-FX-C1)', alarm_ids: ['a', 'b'] },
+          { kind: 'file', strength: 0.8, text: 'Not a resend (different record_id); the same file arrived from two elements (USG_med-fx2_20261213_000088.csv)', alarm_ids: ['a', 'b'] },
         ],
       },
-      { cause: 'tariff', score: 0.21, evidence: [{ kind: 'alarm', strength: 0.2, text: 'この期間に T-007 の変更はない', alarm_ids: [] }] },
+      { cause: 'tariff', score: 0.21, evidence: [{ kind: 'alarm', strength: 0.2, text: 'No T-007 change in this period', alarm_ids: [] }] },
     ],
     impact: {
       subscribers: 2310,
@@ -144,7 +144,7 @@ const incidents: Record<string, unknown>[] = [
   {
     incident_id: 'INC-FX-0004',
     status: 'open',
-    title: '相手先 P-031 のローミング精算が合わない',
+    title: 'Partner P-031 roaming settlement mismatch',
     signature: [
       { column: 'partner_id', value: 'P-031' },
       { column: 'service', value: 'roaming' },
@@ -158,11 +158,11 @@ const incidents: Record<string, unknown>[] = [
         cause: 'partner',
         score: 0.71,
         evidence: [
-          { kind: 'settlement', strength: 0.8, text: '相手先の件数 18,420 に対し、こちらの合計は 17,105(STL_P-031_20261213.csv)', alarm_ids: ['a', 'b'] },
-          { kind: 'log', strength: 0.8, text: 'PARTNER_SYNC が 3 回続けて失敗(PARTNER_SYNC status=timeout)', alarm_ids: ['a', 'b'] },
+          { kind: 'settlement', strength: 0.8, text: 'Partner counts 18,420; we have 17,105 (STL_P-031_20261213.csv)', alarm_ids: ['a', 'b'] },
+          { kind: 'log', strength: 0.8, text: 'PARTNER_SYNC failed 3 times in a row (PARTNER_SYNC status=timeout)', alarm_ids: ['a', 'b'] },
         ],
       },
-      { cause: 'tariff', score: 0.18, evidence: [{ kind: 'tariff_clause', strength: 0.8, text: 'roam-data の単価変更(T-022 v5)が 2 日前にある(T-022_v5.pdf p.4 §5.2)', alarm_ids: ['a', 'b'] }] },
+      { cause: 'tariff', score: 0.18, evidence: [{ kind: 'tariff_clause', strength: 0.8, text: 'roam-data rate changed 2 days earlier (T-022 v5) (T-022_v5.pdf p.4 §5.2)', alarm_ids: ['a', 'b'] }] },
     ],
     impact: {
       subscribers: 1315,
@@ -184,7 +184,7 @@ const incidents: Record<string, unknown>[] = [
 const lateIncident = {
   incident_id: 'INC-FX-0005',
   status: 'open',
-  title: 'セル群 C-118 で 0 円課金のデータ量が増えている',
+  title: 'Zero-rated data rising in cell cluster C-118',
   signature: [
     { column: 'cell_cluster', value: 'C-118' },
     { column: 'rating_group', value: 'zr-social' },
@@ -198,11 +198,11 @@ const lateIncident = {
       cause: 'fraud',
       score: 0.58,
       evidence: [
-        { kind: 'alarm', strength: 0.8, text: 'zr-social の量がふだんの最大の 6.2 倍。加入者 38 件に集中(ALM-FX-E1)', alarm_ids: ['a', 'b'] },
-        { kind: 'usage', strength: 0.8, text: '同じ端末トークンから複数の加入者(IMEI_FIXTUREAAAE)', alarm_ids: ['a', 'b'] },
+        { kind: 'alarm', strength: 0.8, text: 'zr-social volume 6.2× the usual maximum, concentrated in 38 subscribers (ALM-FX-E1)', alarm_ids: ['a', 'b'] },
+        { kind: 'usage', strength: 0.8, text: 'Several subscribers on one device token (IMEI_FIXTUREAAAE)', alarm_ids: ['a', 'b'] },
       ],
     },
-    { cause: 'tariff', score: 0.27, evidence: [{ kind: 'tariff_clause', strength: 0.8, text: 'T-019 は zr-social を 0 円にしている(正当な利用の可能性)(T-019_v2.pdf p.3 §4.1)', alarm_ids: ['a', 'b'] }] },
+    { cause: 'tariff', score: 0.27, evidence: [{ kind: 'tariff_clause', strength: 0.8, text: 'T-019 zero-rates zr-social — may be legitimate (T-019_v2.pdf p.3 §4.1)', alarm_ids: ['a', 'b'] }] },
   ],
   impact: {
     subscribers: 38,
@@ -351,18 +351,18 @@ const adjustments: Record<string, unknown>[] = [
     approved_by: ['ops01'],
     status: 'proposed',
     incident_id: 'INC-FX-0001',
-    reason: 'T-014 の設定 v37 による取りすぎ。1 加入者あたり ₹50 を返す。',
+    reason: 'Overcharge from T-014 config v37. Refund ₹50 per subscriber.',
     params: { amount_mode: 'fixed', amount: 50 },
     evidence: [
-      { type: 'incident', ref: 'INC-FX-0001', note: '料金の不一致 158 件、対象 82,140 加入者' },
-      { type: 'tariff_clause', ref: 'T-014_v3.pdf p.2 §3.1', note: '文書の単価 ₹0.10/MB' },
+      { type: 'incident', ref: 'INC-FX-0001', note: '158 rating mismatches, 82,140 subscribers' },
+      { type: 'tariff_clause', ref: 'T-014_v3.pdf p.2 §3.1', note: 'Tariff rate ₹0.10/MB' },
     ],
-    rollback_plan: '補償ごとに OCS の取り消しを呼ぶ。バッチ単位で照合し、差があれば止める。',
+    rollback_plan: 'Reverse each credit in the OCS. Reconcile per batch and stop on any mismatch.',
     created_at: ago(95),
     updated_at: ago(40),
     executed_at: null,
     reconciliation: null,
-    approvals: [{ approver: 'ops01', role: 'approver_ops', decision: 'approved', comment: '根拠を確かめた', decided_at: ago(40) }],
+    approvals: [{ approver: 'ops01', role: 'approver_ops', decision: 'approved', comment: 'Evidence checked', decided_at: ago(40) }],
     required_approvals: ['approver_ops', 'approver_finance'],
     item_states: { pending: 0, done: 0, failed: 0, reversed: 0 },
     reversal_requested: false,
@@ -377,10 +377,10 @@ const adjustments: Record<string, unknown>[] = [
     approved_by: [],
     status: 'proposed',
     incident_id: 'INC-FX-0001',
-    reason: 'T-014 の設定を v36 に戻す。',
+    reason: 'Roll T-014 back to v36.',
     params: { tariff_id: 'T-014', to_version: 'v36' },
-    evidence: [{ type: 'log', ref: 'TARIFF_RELEASE T-014 v37', note: 'v37 の配布の 6 分後から不一致が始まった' }],
-    rollback_plan: '問題があれば v37 を配布し直す。',
+    evidence: [{ type: 'log', ref: 'TARIFF_RELEASE T-014 v37', note: 'Mismatches started 6 min after v37 release' }],
+    rollback_plan: 'Re-release v37 if anything goes wrong.',
     created_at: ago(120),
     updated_at: ago(120),
     executed_at: null,
@@ -400,10 +400,10 @@ const adjustments: Record<string, unknown>[] = [
     approved_by: ['ops01'],
     status: 'reconciled',
     incident_id: 'INC-FX-0003',
-    reason: '₹199 の二重引き落としを返す。',
+    reason: 'Refund the duplicate ₹199 charge.',
     params: { sub_token: sub(1) },
-    evidence: [{ type: 'finding', ref: 'FXFND-0031', note: '二重課金の検査結果' }],
-    rollback_plan: 'OCS の取り消しを呼ぶ。',
+    evidence: [{ type: 'finding', ref: 'FXFND-0031', note: 'Duplicate charge finding' }],
+    rollback_plan: 'Reverse in the OCS.',
     created_at: ago(520),
     updated_at: ago(470),
     executed_at: ago(480),
@@ -424,10 +424,10 @@ const adjustments: Record<string, unknown>[] = [
     approved_by: [],
     status: 'proposed',
     incident_id: 'INC-FX-0004',
-    reason: 'P-031 の 12-13 分の精算を保留する。',
+    reason: 'Hold P-031 settlement for 12-13.',
     params: { partner_id: 'P-031', usage_date: '2026-12-13' },
-    evidence: [{ type: 'settlement', ref: 'STL_P-031_20261213.csv', note: '件数の差 1,315' }],
-    rollback_plan: '保留を外す。',
+    evidence: [{ type: 'settlement', ref: 'STL_P-031_20261213.csv', note: 'Count gap 1,315' }],
+    rollback_plan: 'Release the hold.',
     created_at: ago(300),
     updated_at: ago(300),
     executed_at: null,
@@ -441,7 +441,7 @@ const adjustments: Record<string, unknown>[] = [
 
 const audit: Record<string, unknown>[] = [
   { seq: 1042, at: ago(12), actor: 'partner01', actor_roles: ['partner_agent'], event: 'access_denied', outcome: 'denied', object_type: 'subscriber_bill', object_id: sub(1), detail: { reason: 'role' }, trace_id: trace(7) },
-  { seq: 1041, at: ago(38), actor: 'care07', actor_roles: ['care_agent'], event: 'unmask', outcome: 'allowed', object_type: 'sub_token', object_id: sub(1), detail: { reason: '本人確認の電話' }, trace_id: trace(6) },
+  { seq: 1041, at: ago(38), actor: 'care07', actor_roles: ['care_agent'], event: 'unmask', outcome: 'allowed', object_type: 'sub_token', object_id: sub(1), detail: { reason: 'Identity check call' }, trace_id: trace(6) },
   { seq: 1040, at: ago(40), actor: 'ops01', actor_roles: ['approver_ops'], event: 'approval_granted', outcome: 'allowed', object_type: 'adjustment', object_id: 'a1f1c0de-0000-4000-8000-00000000f001', detail: {}, trace_id: trace(5) },
   { seq: 1039, at: ago(61), actor: 'analyst01', actor_roles: ['ra_analyst'], event: 'approval_rejected', outcome: 'denied', object_type: 'adjustment', object_id: 'a1f1c0de-0000-4000-8000-00000000f001', detail: { reason: 'self_approval' }, trace_id: trace(4) },
   { seq: 1038, at: ago(95), actor: 'analyst01', actor_roles: ['ra_analyst'], event: 'adjustment_proposed', outcome: 'allowed', object_type: 'adjustment', object_id: 'a1f1c0de-0000-4000-8000-00000000f001', detail: { scope: 'bulk' }, trace_id: trace(3) },
@@ -476,10 +476,10 @@ const metrics = () => ({
 });
 
 const citations = [
-  { id: 'doc:T-007_v4:3.1', type: 'tariff_clause', label: 'データパック 2GB は ₹199。1 回の購入につき 1 回だけ引き落とす。', source_ref: 'T-007_v4.pdf p.2 §3.1', doc_id: 'T-007_v4:3.1' },
-  { id: 'usage:FXREC-000184', type: 'usage', label: '利用記録 FXREC-000184', sub_token: sub(1) },
-  { id: 'usage:FXREC-000185', type: 'usage', label: '利用記録 FXREC-000185', sub_token: sub(1) },
-  { id: 'finding:FXFND-0031', type: 'finding', label: '検査結果 DUPLICATE_CHARGE', ref_id: 'FXREC-000185', sub_token: sub(1) },
+  { id: 'doc:T-007_v4:3.1', type: 'tariff_clause', label: 'Data pack 2GB costs ₹199, charged once per purchase.', source_ref: 'T-007_v4.pdf p.2 §3.1', doc_id: 'T-007_v4:3.1' },
+  { id: 'usage:FXREC-000184', type: 'usage', label: 'Usage record FXREC-000184', sub_token: sub(1) },
+  { id: 'usage:FXREC-000185', type: 'usage', label: 'Usage record FXREC-000185', sub_token: sub(1) },
+  { id: 'finding:FXFND-0031', type: 'finding', label: 'Finding DUPLICATE_CHARGE', ref_id: 'FXREC-000185', sub_token: sub(1) },
 ];
 const turn = (answer: string, cites: unknown[], tools: string[], degraded = false) => ({
   session_id: crypto.randomUUID(),
@@ -501,8 +501,8 @@ const json = (status: number, body: unknown): Response =>
 /** サーバーと同じエラーの形。 */
 const fail = (status: number, code: string, message: string, fields?: { path: string; reason: string }[]): Response =>
   json(status, { error: { code, message, trace_id: trace(traceSeq + 1), ...(fields ? { fields } : {}) } });
-const forbidden = () => fail(403, 'forbidden', 'この操作は許可されていない');
-const notFound = () => fail(404, 'not_found', 'リクエストを処理できない');
+const forbidden = () => fail(403, 'forbidden', 'forbidden');
+const notFound = () => fail(404, 'not_found', 'not found');
 const adjView = (a: Record<string, unknown>) => {
   const approvals = a.approvals as { role: string; decision: string }[];
   const have = approvals.filter((x) => x.decision === 'approved').map((x) => x.role);
@@ -536,13 +536,13 @@ export const fixtureTransport: Transport = async (url, init) => {
 
   if (path === '/auth/login' && method === 'POST') {
     const user = FIXTURE_USERS.find((x) => x.user_id === body.user_id);
-    if (!user) return fail(401, 'invalid_credentials', '利用者 ID かパスワードが違う');
+    if (!user) return fail(401, 'invalid_credentials', 'invalid credentials');
     return json(200, { access_token: `fx.${user.user_id}`, token_type: 'Bearer', expires_at: ago(-480), user });
   }
   const auth = headers.Authorization ?? '';
   const me = FIXTURE_USERS.find((x) => auth === `Bearer fx.${x.user_id}`);
-  if (!me) return fail(401, 'unauthenticated', 'ログインが要る');
-  if (method !== 'GET' && !headers['Idempotency-Key']) return fail(400, 'idempotency_key_required', 'Idempotency-Key が要る');
+  if (!me) return fail(401, 'unauthenticated', 'login required');
+  if (method !== 'GET' && !headers['Idempotency-Key']) return fail(400, 'idempotency_key_required', 'Idempotency-Key required');
   const is = (...roles: string[]) => roles.some((r) => me.roles.includes(r));
   let m: RegExpExecArray | null;
 
@@ -620,26 +620,26 @@ export const fixtureTransport: Transport = async (url, init) => {
 
   if ((m = /^\/subscribers\/([^/]+)\/(bill|explain|recharges)$/.exec(path))) {
     const token = decodeURIComponent(m[1]!);
-    if (!/^\d{2}XX-CIRCLE\d{2}-SUB_[A-Z2-7]{12}$/.test(token)) return fail(422, 'validation_error', '入力の形か範囲が正しくない', [{ path: 'path.sub_token', reason: 'string_pattern_mismatch' }]);
+    if (!/^\d{2}XX-CIRCLE\d{2}-SUB_[A-Z2-7]{12}$/.test(token)) return fail(422, 'validation_error', 'invalid input', [{ path: 'path.sub_token', reason: 'string_pattern_mismatch' }]);
     if (m[2] !== 'recharges' && is('partner_agent', 'retail_agent')) return forbidden();
     if (is('care_agent') && me.circle && !token.includes(me.circle)) return forbidden();
     if (m[2] === 'recharges') {
       const rows = rechargeRows.filter((r) => !me.channel || r.channel === me.channel);
       return json(200, { sub_token: token, period: period(), total_amount: rows.reduce((t, r) => t + r.amount, 0), truncated: false, recharges: rows, ...(me.channel ? { channel: me.channel } : { findings: [] }) });
     }
-    if (!/SUB_FIXTURE/.test(token)) return fail(404, 'not_found', 'この加入者の記録が無い');
+    if (!/SUB_FIXTURE/.test(token)) return fail(404, 'not_found', 'no records');
     if (m[2] === 'bill') return json(200, billFor(token));
     await wait(fast ? 0 : 1200);
     const bill = billFor(token);
     const extra = { bill: { period: bill.period, totals: bill.totals, usage_summary: bill.usage_summary, findings: bill.findings } };
     if (llmDown)
       return json(200, {
-        ...turn('【縮退モード】言語モデルを使えないため、記録から要点だけを示します。\n・二重課金の検査結果が 1 件(差 +₹199.00)\n・同じ開始時刻・同じ量の利用記録が 2 件', citations.slice(1), ['get_subscriber_usage'], true),
+        ...turn('[Fallback] The language model is unavailable. Key facts from the records:\n• 1 duplicate charge finding (+₹199.00)\n• 2 usage records with the same start time and volume', citations.slice(1), ['get_subscriber_usage'], true),
         ...extra,
       });
     return json(200, {
       ...turn(
-        '昨日、データパック 2GB(₹199)が 2 回引き落とされています。開始時刻と量が同じ利用記録が 2 件あり、record_id だけが違います [cite:usage:FXREC-000184] [cite:usage:FXREC-000185]。タリフ文書では、このパックは 1 回の購入につき 1 回だけ引き落とすと定めています [cite:doc:T-007_v4:3.1]。2 件目は二重課金の検査でも検出されています [cite:finding:FXFND-0031]。\n\n対応の案: 2 件目の ₹199.00 を単発の補償として提案する(承認が要ります)。',
+        'Yesterday the 2GB data pack (₹199) was charged twice. Two usage records have the same start time and volume and differ only in record_id [cite:usage:FXREC-000184] [cite:usage:FXREC-000185]. The tariff charges this pack once per purchase [cite:doc:T-007_v4:3.1]. The second charge was also flagged as a duplicate [cite:finding:FXFND-0031].\n\nSuggested action: propose a single ₹199.00 credit for the second charge (needs approval).',
         citations,
         ['get_subscriber_usage', 'get_recharge_history', 'lookup_tariff'],
       ),
@@ -648,8 +648,8 @@ export const fixtureTransport: Transport = async (url, init) => {
   }
   if (path === '/unmask') {
     if (!me.entitlements.includes('unmask')) return forbidden();
-    if (String(body.reason ?? '').trim().length < 10) return fail(422, 'validation_error', '入力の形か範囲が正しくない', [{ path: 'body.reason', reason: 'string_too_short' }]);
-    return json(200, { token: body.token, kind: 'msisdn', value: '合成値-98XXXXXX01(フィクスチャ)' });
+    if (String(body.reason ?? '').trim().length < 10) return fail(422, 'validation_error', 'invalid input', [{ path: 'body.reason', reason: 'string_too_short' }]);
+    return json(200, { token: body.token, kind: 'msisdn', value: 'SYNTHETIC-98XXXXXX01' });
   }
 
   if (path === '/adjustments' && method === 'GET') {
@@ -719,14 +719,14 @@ export const fixtureTransport: Transport = async (url, init) => {
     return json(201, { session_id: crypto.randomUUID(), scope_type: body.scope_type, scope_id: body.scope_id, created_at: ago(0), llm_available: !llmDown });
   }
   if (/^\/copilot\/sessions\/[^/]+\/messages$/.test(path)) {
-    if (typeof body.message !== 'string' || !body.message) return fail(422, 'validation_error', '入力の形か範囲が正しくない', [{ path: 'body.message', reason: 'missing' }]);
+    if (typeof body.message !== 'string' || !body.message) return fail(422, 'validation_error', 'invalid input', [{ path: 'body.message', reason: 'missing' }]);
     await wait(fast ? 0 : 2600);
     if (llmDown)
       return json(
         200,
         turn(
-          '【縮退モード】言語モデルを使えないため、記録から要点だけを示します。検査・アラーム・インシデントの集計は動いています。アラーム 164 件、影響 82,140 加入者、取りすぎ ₹4,107,000.00。',
-          [{ id: 'incident:INC-FX-0001', type: 'incident', label: 'T-014 のデータ課金が料金表より高い' }],
+          '[Fallback] The language model is unavailable. From the records: 164 alarms, 82,140 subscribers affected, ₹4,107,000.00 overcharged.',
+          [{ id: 'incident:INC-FX-0001', type: 'incident', label: 'T-014 data charged above tariff' }],
           ['get_incident_status'],
           true,
         ),
@@ -734,10 +734,10 @@ export const fixtureTransport: Transport = async (url, init) => {
     return json(
       200,
       turn(
-        '最も有力な原因は料金設定です(スコア 0.86)。T-014 の設定 v37 が最初のアラームの 6 分前に配布され [cite:tariff-change:41]、その後の料金の不一致はすべて T-014 の default 区分に集まっています。文書の単価は ₹0.10/MB ですが、課金は ₹0.25/MB で行われています [cite:doc:T-014_v3:3.1]。影響は 82,140 加入者、取りすぎは ₹4,107,000.00 です。',
+        'The most likely cause is the tariff config (score 0.86). T-014 config v37 was released 6 minutes before the first alarm [cite:tariff-change:41], and every rating mismatch since then falls in the T-014 default rating group. The tariff says ₹0.10/MB but ₹0.25/MB was charged [cite:doc:T-014_v3:3.1]. 82,140 subscribers are affected, ₹4,107,000.00 overcharged.',
         [
-          { id: 'doc:T-014_v3:3.1', type: 'tariff_clause', label: 'データの単価は ₹0.10/MB。', source_ref: 'T-014_v3.pdf p.2 §3.1', doc_id: 'T-014_v3:3.1' },
-          { id: 'incident:INC-FX-0001', type: 'incident', label: 'T-014 のデータ課金が料金表より高い' },
+          { id: 'doc:T-014_v3:3.1', type: 'tariff_clause', label: 'Data rate ₹0.10/MB.', source_ref: 'T-014_v3.pdf p.2 §3.1', doc_id: 'T-014_v3:3.1' },
+          { id: 'incident:INC-FX-0001', type: 'incident', label: 'T-014 data charged above tariff' },
           { id: 'tariff-change:41', type: 'tariff_change', label: 'T-014 config_release v37', source_ref: 'NE_FIXTUREACHGB' },
         ],
         ['get_incident_status', 'lookup_tariff', 'get_tariff_changes'],
@@ -748,9 +748,9 @@ export const fixtureTransport: Transport = async (url, init) => {
   if (path === '/search') {
     if (!is('ra_analyst', 'fraud_investigator', 'care_agent')) return forbidden();
     const all = [
-      { doc_id: 'T-014_v3:3.1', kind: 'tariff_clause', title: 'T-014 Data Saver 2GB — 3.1 データの単価', snippet: 'データの単価は ₹0.10/MB。zero-rated の区分は無い。', plan: 'T-014', circle: null, doc_date: '2026-12-08', source_ref: 'T-014_v3.pdf p.2 §3.1', score: 0.91 },
-      { doc_id: 'incident:INC-FX-0003', kind: 'incident', title: 'パック ₹199 の二重引き落とし', snippet: '同じ加入者・開始時刻・量で record_id だけが違う記録。原因は中継。', plan: 'T-007', circle: 'CIRCLE07', doc_date: '2026-12-13', source_ref: 'INC-FX-0003', score: 0.74 },
-      { doc_id: 'complaint:FXCMP-0412', kind: 'complaint', title: 'データ料金が高い', snippet: '今朝からデータの残高の減りが早い。98XX-CIRCLE07-SUB_FIXTUREAAAAB', plan: 'T-014', circle: 'CIRCLE07', doc_date: '2026-12-14', source_ref: 'FXCMP-0412', score: 0.62 },
+      { doc_id: 'T-014_v3:3.1', kind: 'tariff_clause', title: 'T-014 Data Saver 2GB — 3.1 Data rate', snippet: 'Data rate ₹0.10/MB. No zero-rated group.', plan: 'T-014', circle: null, doc_date: '2026-12-08', source_ref: 'T-014_v3.pdf p.2 §3.1', score: 0.91 },
+      { doc_id: 'incident:INC-FX-0003', kind: 'incident', title: '₹199 pack charged twice', snippet: 'Records identical except record_id. Cause: mediation.', plan: 'T-007', circle: 'CIRCLE07', doc_date: '2026-12-13', source_ref: 'INC-FX-0003', score: 0.74 },
+      { doc_id: 'complaint:FXCMP-0412', kind: 'complaint', title: 'Data charges too high', snippet: 'Data balance draining fast since this morning. 98XX-CIRCLE07-SUB_FIXTUREAAAAB', plan: 'T-014', circle: 'CIRCLE07', doc_date: '2026-12-14', source_ref: 'FXCMP-0412', score: 0.62 },
     ];
     const kind = u.searchParams.get('kind');
     return json(200, { mode: llmDown ? 'keyword' : 'hybrid', results: all.filter((d) => (!kind || d.kind === kind) && (!is('care_agent') || d.kind !== 'incident')) });

@@ -87,7 +87,6 @@ export function CopilotPanel({
       <div className="copilot-log" ref={logRef} aria-live="polite">
         {turns.length === 0 && !thinking && (
           <div className="copilot-empty">
-            <p className="dim">この案件について尋ねられます。答えには根拠の引用が付きます。</p>
             {suggestions.map((s) => (
               <button type="button" key={s} className="suggest" onClick={() => void send(s)}>
                 {s}
@@ -110,20 +109,20 @@ export function CopilotPanel({
         )}
         {thinking && (
           <p className="turn thinking-note" role="status">
-            記録を調べています
+            Checking records
           </p>
         )}
       </div>
       <form onSubmit={onSubmit} className={`ask${thinking ? ' thinking' : ''}${receding ? ' receding' : ''}`}>
         <div className="ask-inner">
         <label className="sr-only" htmlFor={`ask-${scopeId}`}>
-          Copilot への質問
+          Ask Copilot
         </label>
         <textarea
           id={`ask-${scopeId}`}
           rows={compact ? 1 : 2}
           value={text}
-          placeholder={compact ? '質問を書く' : '質問を書く(Enter で送信、Shift+Enter で改行)'}
+          placeholder="Ask about this case"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -133,7 +132,7 @@ export function CopilotPanel({
           }}
         />
         <button type="submit" className="btn primary" disabled={thinking || !text.trim()}>
-          {thinking ? '考え中' : '送信'}
+          {thinking ? 'Thinking' : 'Send'}
         </button>
         </div>
       </form>

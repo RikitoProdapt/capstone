@@ -13,15 +13,15 @@ export type ApiErrorKind =
   | 'network';
 
 const MESSAGES: Record<ApiErrorKind, string> = {
-  unauthorized: 'セッションが切れました。もう一度ログインしてください。',
-  forbidden: '権限がありません',
-  not_found: '見つかりません',
-  validation: '入力を確かめてください',
-  conflict: '状態が変わっています。読み込み直してください。',
-  rate_limited: '混み合っています。少し待ってからやり直してください。',
-  unavailable: 'いまは使えません。少し待ってからやり直してください。',
-  server: 'サーバーで問題が起きました',
-  network: 'サーバーに届きません',
+  unauthorized: 'Session expired. Sign in again.',
+  forbidden: 'Not permitted',
+  not_found: 'Not found',
+  validation: 'Check the input',
+  conflict: 'This changed. Reload.',
+  rate_limited: 'Too many requests. Try again shortly.',
+  unavailable: 'Unavailable. Try again shortly.',
+  server: 'Server error',
+  network: 'Server unreachable',
 };
 
 export class ApiError extends Error {
@@ -85,7 +85,8 @@ function errorInfo(body: unknown): ErrorInfo {
   const err = (body as Record<string, unknown>).error;
   if (!err || typeof err !== 'object') return {};
   const e = err as Record<string, unknown>;
-  let message = typeof e.message === 'string' ? e.message : undefined;
+  // サーバーの文(日本語)は画面に出さない。画面の文は種類ごとに決めた英語にし、入力の誤りだけは項目を添える。
+  let message: string | undefined;
   if (Array.isArray(e.fields) && e.fields.length) {
     const parts = e.fields
       .map((f) => {
@@ -95,7 +96,7 @@ function errorInfo(body: unknown): ErrorInfo {
         return path ? `${path}(${typeof o.reason === 'string' ? o.reason : 'invalid'})` : null;
       })
       .filter((x): x is string => x !== null);
-    if (parts.length) message = `${message ?? MESSAGES.validation}: ${parts.slice(0, 4).join('、')}`;
+    if (parts.length) message = `${message ?? MESSAGES.validation}: ${parts.slice(0, 4).join(', ')}`;
   }
   return {
     message,
@@ -202,7 +203,7 @@ export class ApiClient {
           this.token = null;
           this.onUnauthorized?.();
         }
-        throw new ApiError(kind, res.status, path === '/auth/login' ? 'ユーザー ID かパスワードが違います' : undefined, traceId, code);
+        throw new ApiError(kind, res.status, path === '/auth/login' ? 'Wrong user ID or password' : undefined, traceId, code);
       }
       // 403・404・500 は、対象が在るかどうかや中身を漏らさないために、決まった文だけを出す。
       if (kind === 'forbidden' || kind === 'not_found' || kind === 'server') throw new ApiError(kind, res.status, undefined, traceId, code);
@@ -219,5 +220,5 @@ export class ApiClient {
 
 export function messageFor(e: unknown): string {
   if (e instanceof ApiError) return e.message;
-  return '予期しない問題が起きました';
+  return 'Something went wrong';
 }

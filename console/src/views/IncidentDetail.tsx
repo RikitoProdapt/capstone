@@ -1,18 +1,9 @@
-// インシデントの詳細。原因の順位と根拠、影響、アラーム、近い時刻の料金変更、是正の提案、copilot。
-import { useState, type FormEvent } from 'react';
-import type { AdjustmentKind, Alarm, Evidence, IncidentDetail } from '../api/types';
+// インシデントの詳細。分析担当が「原因はこれか・影響はいくらか・何をするか」を決める画面。
+// 並び: 見出し(主な操作) → 要約(最有力の原因と影響額) → 原因の順位と根拠 → 影響の内訳 → 是正 → 根拠の表(畳む)。
+import { useRef, useState, type FormEvent } from 'react';
+import type { AdjustmentKind, Alarm, Evidence, ImpactView, IncidentDetail } from '../api/types';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
-import {
-  controlLabel,
-  formatAmount,
-  formatCount,
-  formatScore,
-  formatTime,
-  kindLabel,
-  since,
-  statusLabel,
-  statusTag,
-} from '../lib/format';
+import { controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { hasRole, requiredApprovals, roleLabel } from '../lib/logic';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips } from '../components/bits';
 import { CopilotPanel } from '../components/CopilotPanel';
@@ -24,59 +15,124 @@ export function IncidentDetailView({ id }: { id: string }) {
   return (
     <>
       <p className="crumb">
-        <a href={href('incidents')}>インシデント</a>
+        <a href={href('incidents')}>Incidents</a>
         <span aria-hidden="true"> / </span>
         <span className="mono">{id}</span>
       </p>
-      <Async state={state}>
-        {(inc) => (
-          <div className="split">
-            <div className="split-main">
-              <PageHead
-                title={inc.title}
-                sub={
-                  <>
-                    <SigChips pairs={inc.signature} />
-                    <span className="meta">
-                      {statusLabel(inc.status)} ・ アラーム {formatCount(inc.alarm_count)} 件 ・ 最初のアラームから {since(inc.first_alarm_at)}
-                    </span>
-                  </>
-                }
-              />
-              <Causes inc={inc} onChanged={state.reload} />
-              <ImpactBlock inc={inc} />
-              <Alarms alarms={inc.alarms} />
-              <TariffChanges inc={inc} />
-              {inc.restricted_notes !== undefined && (
-                <section className="block" aria-labelledby="h-notes">
-                  <h2 id="h-notes">
-                    不正調査のメモ<span className="tag">不正調査の役割だけに表示</span>
-                  </h2>
-                  <p className="answer">{inc.restricted_notes || <span className="dim">メモはありません。</span>}</p>
-                </section>
-              )}
-              <Propose inc={inc} />
-            </div>
-            <aside className="split-side" aria-label="このインシデントの Copilot">
-              <h2>Copilot</h2>
-              <CopilotPanel
-                compact
-                scopeType="incident"
-                scopeId={inc.incident_id}
-                suggestions={['原因と、その根拠は?', '影響を受けた加入者と金額は?', '直近 7 日の料金変更で、この異常に合うものは?']}
-              />
-            </aside>
-          </div>
-        )}
-      </Async>
+      <Async state={state}>{(inc) => <Body inc={inc} reload={state.reload} />}</Async>
     </>
   );
 }
 
-function Causes({ inc, onChanged }: { inc: IncidentDetail; onChanged: () => void }) {
+function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   const api = useApi();
   const { me } = useSession();
-  const canConfirm = hasRole(me, 'ra_analyst', 'fraud_investigator');
+  const canAct = hasRole(me, 'ra_analyst', 'fraud_investigator');
+  const [proposing, setProposing] = useState(false);
+  const actionsRef = useRef<HTMLElement>(null);
+  // 見出しの数字はインシデントに保存された値。専用の API からは加入者の上位も取る。
+  const impact = useAsync((s) => api.impact(inc.incident_id, s), [inc.incident_id, inc.updated_at]);
+  const stored = impact.data?.stored;
+  const im = stored && (stored.subscribers || stored.amount_over || stored.amount_under) ? stored : inc.impact;
+
+  function openPropose() {
+    setProposing(true);
+    requestAnimationFrame(() => actionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+
+  return (
+    <div className="split">
+      <div className="split-main">
+        <PageHead
+          title={inc.title}
+          sub={
+            <>
+              <span className={statusTag(inc.status)}>{statusLabel(inc.status)}</span>
+              <span className="meta num">
+                {formatCount(inc.alarm_count)} alarms · started {since(inc.first_alarm_at)} ago
+              </span>
+              <SigChips pairs={inc.signature} />
+            </>
+          }
+          right={
+            canAct && (
+              <button type="button" className="btn primary" onClick={openPropose}>
+                Propose adjustment
+              </button>
+            )
+          }
+        />
+        <Summary inc={inc} im={im} />
+        <Causes inc={inc} onChanged={reload} canConfirm={canAct} />
+        <Breakdown im={im} view={impact.data} />
+        <Actions inc={inc} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
+        {inc.restricted_notes !== undefined && (
+          <section className="block" aria-labelledby="h-notes">
+            <h2 id="h-notes">
+              Fraud notes <span className="tag">Restricted</span>
+            </h2>
+            <p className="answer">{inc.restricted_notes || <span className="dim">None</span>}</p>
+          </section>
+        )}
+        <Alarms alarms={inc.alarms} />
+        <TariffChanges inc={inc} />
+      </div>
+      <aside className="split-side" aria-label="Copilot for this incident">
+        <h2>Copilot</h2>
+        <CopilotPanel
+          compact
+          scopeType="incident"
+          scopeId={inc.incident_id}
+          suggestions={['What is the root cause and the evidence?', 'Who is affected and how much?', 'Which tariff changes in the last 7 days match?']}
+        />
+      </aside>
+    </div>
+  );
+}
+
+/** 要約。判断に要る4つの数字だけ。 */
+function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'] }) {
+  const top = inc.causes[0];
+  const cause = inc.confirmed_cause ?? top?.cause;
+  return (
+    <section className="block lead" aria-label="Summary">
+      <dl className="figures summary">
+        <div>
+          <dt>Likely cause</dt>
+          <dd>
+            {cause ? (
+              <>
+                <CauseMark cause={cause} />{' '}
+                {inc.confirmed_cause ? <span className="tag ok">Confirmed</span> : <span className="score-num num">{formatScore(top!.score)}</span>}
+              </>
+            ) : (
+              <span className="faint">—</span>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Subscribers{im.estimated && <Est />}</dt>
+          <dd className="num">{formatCount(im.subscribers)}</dd>
+        </div>
+        <div>
+          <dt>Overcharge</dt>
+          <dd>
+            <Amount value={im.amount_over} side="over" whole />
+          </dd>
+        </div>
+        <div>
+          <dt>Leakage</dt>
+          <dd>
+            <Amount value={im.amount_under} side="under" whole />
+          </dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+function Causes({ inc, onChanged, canConfirm }: { inc: IncidentDetail; onChanged: () => void; canConfirm: boolean }) {
+  const api = useApi();
   const confirm = useAction(async (cause: string) => {
     await api.confirmCause(inc.incident_id, cause);
     onChanged();
@@ -85,9 +141,9 @@ function Causes({ inc, onChanged }: { inc: IncidentDetail; onChanged: () => void
 
   return (
     <section className="block" aria-labelledby="h-causes">
-      <h2 id="h-causes">原因の順位</h2>
+      <h2 id="h-causes">Causes</h2>
       {inc.causes.length === 0 ? (
-        <Empty>まだ原因を順位づけできていません。</Empty>
+        <Empty>Not ranked yet</Empty>
       ) : (
         <ol className="causes">
           {inc.causes.map((c, i) => {
@@ -101,31 +157,29 @@ function Causes({ inc, onChanged }: { inc: IncidentDetail; onChanged: () => void
                     <span style={{ width: `${(c.score / max) * 100}%` }} />
                   </span>
                   <span className="num">{formatScore(c.score)}</span>
-                  {confirmed && <span className="tag ok">確定({inc.confirmed_by ?? '—'})</span>}
+                  {confirmed && <span className="tag ok">Confirmed · {inc.confirmed_by ?? '—'}</span>}
                   {canConfirm && !inc.confirmed_cause && (
                     <button type="button" className="btn quiet" disabled={confirm.busy} onClick={() => void confirm.run(c.cause)}>
-                      この原因で確定
+                      Confirm
                     </button>
                   )}
                 </div>
-                <ul className="evidence">
-                  {c.evidence.map((e, j) => (
-                    <li key={j}>
-                      {e.text}
-                      <EvidenceMeta e={e} />
-                    </li>
-                  ))}
-                  {c.evidence.length === 0 && <li className="dim">この原因を支える根拠はありません。</li>}
-                </ul>
+                {c.evidence.length > 0 && (
+                  <ul className="evidence">
+                    {c.evidence.map((e, j) => (
+                      <li key={j}>
+                        {e.text}
+                        <EvidenceMeta e={e} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
             );
           })}
         </ol>
       )}
       <InlineError error={confirm.error} />
-      {canConfirm && !inc.confirmed_cause && inc.causes.length > 0 && (
-        <p className="dim small">確定すると、同じ特徴の苦情に反映され、次回からの順位づけに使われます。</p>
-      )}
     </section>
   );
 }
@@ -134,70 +188,30 @@ function EvidenceMeta({ e }: { e: Evidence }) {
   return (
     <>
       {e.ref_id && <span className="mono dim small"> {e.ref_id}</span>}
-      {e.alarm_count > 0 && <span className="faint small"> ・ アラーム {formatCount(e.alarm_count)} 件</span>}
+      {e.alarm_count > 0 && <span className="faint small num"> · {formatCount(e.alarm_count)} alarms</span>}
     </>
   );
 }
 
-function ImpactBlock({ inc }: { inc: IncidentDetail }) {
-  const api = useApi();
-  // 見出しの数字はインシデントに保存された値。専用の API からは、いま数え直した値と、加入者の一覧を取る。
-  const fetched = useAsync((s) => api.impact(inc.incident_id, s), [inc.incident_id, inc.updated_at]);
-  const im = fetched.data?.stored.subscribers || fetched.data?.stored.amount_over || fetched.data?.stored.amount_under ? fetched.data.stored : inc.impact;
-  const live = fetched.data?.live ?? null;
-  const top = fetched.data?.top_subscribers ?? [];
+/** 影響の内訳。サークルごとと、影響の大きい加入者。 */
+function Breakdown({ im, view }: { im: IncidentDetail['impact']; view: ImpactView | undefined }) {
+  const top = view?.top_subscribers ?? [];
   const max = im.by_circle.reduce((m, c) => Math.max(m, c.amount_over + c.amount_under), 0) || 1;
-
+  if (im.by_circle.length === 0 && top.length === 0) return null;
   return (
-    <section className="block lead" aria-labelledby="h-impact">
-      <h2 id="h-impact">
-        影響
-        {im.estimated && <Est />}
-      </h2>
-      <dl className="figures">
-        <div>
-          <dt>加入者</dt>
-          <dd className="num">{formatCount(im.subscribers)}</dd>
-        </div>
-        <div>
-          <dt>取りすぎ(加入者に返す金額)</dt>
-          <dd>
-            <Amount value={im.amount_over} side="over" />
-          </dd>
-        </div>
-        <div>
-          <dt>取り漏れ(失った収益)</dt>
-          <dd>
-            <Amount value={im.amount_under} side="under" />
-          </dd>
-        </div>
-      </dl>
-      {im.estimated && im.estimate && (
-        <p className="dim small">
-          推定を含みます。検査結果から数えた分は 加入者 {formatCount(im.measured?.subscribers)}・取り漏れ {formatAmount(im.measured?.amount_under)}。
-          届いていない記録の分を見積もりとして足しています。相手先の分は、精算の行の差額のうち記録の検査結果で説明がつかない分
-          (相手先は数えているが、こちらに記録が無い分)。自社の装置の分は、装置やファイルが消えたと言っている件数に、その装置の同じ時間帯の
-          消える前の1件あたりの課金額を掛けたもの:
-          取り漏れ {formatAmount(im.estimate.amount_under)}・取りすぎ {formatAmount(im.estimate.amount_over)}
-          {im.estimate.missing_records > 0 && `・記録 ${formatCount(im.estimate.missing_records)} 件`}。
-        </p>
-      )}
-      {live && (
-        <p className="dim small">
-          いま記録から数え直した値: 加入者 {formatCount(live.subscribers)}・取りすぎ {formatAmount(live.amount_over)}・取り漏れ {formatAmount(live.amount_under)}
-          {fetched.data?.computed_at && <span className="num">({formatTime(fetched.data.computed_at)} UTC)</span>}
-        </p>
-      )}
+    <section className="block" aria-labelledby="h-impact">
+      <h2 id="h-impact">Impact</h2>
       {im.by_circle.length > 0 && (
         <table className="rows barlist">
-          <caption className="sr-only">サークルごとの内訳</caption>
           <thead>
             <tr>
-              <th scope="col">サークル</th>
-              <th scope="col" className="bar-col">金額</th>
-              <th scope="col" className="r">取りすぎ</th>
-              <th scope="col" className="r">取り漏れ</th>
-              <th scope="col" className="r">加入者</th>
+              <th scope="col">Circle</th>
+              <th scope="col" className="bar-col">
+                <span className="sr-only">Share</span>
+              </th>
+              <th scope="col" className="r">Overcharge</th>
+              <th scope="col" className="r">Leakage</th>
+              <th scope="col" className="r">Subscribers</th>
             </tr>
           </thead>
           <tbody>
@@ -227,16 +241,15 @@ function ImpactBlock({ inc }: { inc: IncidentDetail }) {
       {top.length > 0 && (
         <>
           <h3>
-            影響の大きい加入者
-            <span className="dim">(全 {formatCount(fetched.data?.affected_total)} のうち上位 {top.length})</span>
+            Most affected subscribers <span className="dim num">top {top.length} of {formatCount(view?.affected_total)}</span>
           </h3>
           <table className="rows narrow">
             <thead>
               <tr>
-                <th scope="col">加入者</th>
-                <th scope="col" className="r">取りすぎ</th>
-                <th scope="col" className="r">取り漏れ</th>
-                <th scope="col" className="r">検査結果</th>
+                <th scope="col">Subscriber</th>
+                <th scope="col" className="r">Overcharge</th>
+                <th scope="col" className="r">Leakage</th>
+                <th scope="col" className="r">Findings</th>
               </tr>
             </thead>
             <tbody>
@@ -264,126 +277,71 @@ function ImpactBlock({ inc }: { inc: IncidentDetail }) {
   );
 }
 
-function Alarms({ alarms }: { alarms: Alarm[] }) {
+/** 是正。出ている提案と、新しい提案の入力。 */
+function Actions({
+  inc,
+  canPropose,
+  open,
+  setOpen,
+  sectionRef,
+}: {
+  inc: IncidentDetail;
+  canPropose: boolean;
+  open: boolean;
+  setOpen: (v: boolean) => void;
+  sectionRef: React.RefObject<HTMLElement | null>;
+}) {
+  const [doneId, setDoneId] = useState<string | null>(null);
+  if (!canPropose && inc.adjustments.length === 0) return null;
   return (
-    <section className="block" aria-labelledby="h-alarms">
-      <h2 id="h-alarms">アラーム</h2>
-      {alarms.length === 0 && <Empty>このインシデントに結び付いたアラームはありません。</Empty>}
-      {alarms.length > 0 && (
-        <>
-          <table className="rows">
-            <thead>
-              <tr>
-                <th scope="col">検査</th>
-                <th scope="col">時間帯(UTC)</th>
-                <th scope="col" className="r">件数</th>
-                <th scope="col" className="r">加入者(概数)</th>
-                <th scope="col" className="r">取りすぎ</th>
-                <th scope="col" className="r">取り漏れ</th>
-                <th scope="col">記録の例</th>
-              </tr>
-            </thead>
-            <tbody>
-              {alarms.map((a) => (
-                <tr key={a.alarm_id} className={a.status === 'cleared' ? 'cleared' : undefined}>
-                  <th scope="row">
-                    {controlLabel(a.control)}
-                    <div className="mono dim small">{a.control}</div>
-                  </th>
-                  <td className="num">{formatTime(a.bucket_start)}</td>
-                  <td className="r num">{formatCount(a.count)}</td>
-                  <td className="r num">{formatCount(a.subscribers)}</td>
-                  <td className="r">
-                    <Amount value={a.amount_over} side="over" />
-                  </td>
-                  <td className="r">
-                    <Amount value={a.amount_under} side="under" />
-                  </td>
-                  <td className="mono dim small">{a.sample_refs.slice(0, 3).join(' ') || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
+    <section className="block" aria-labelledby="h-actions" ref={sectionRef}>
+      <h2 id="h-actions">Adjustments</h2>
+      {inc.adjustments.length === 0 && !open && !doneId && <p className="dim">None</p>}
+      {inc.adjustments.length > 0 && (
+        <ul className="linked">
+          {inc.adjustments.map((a) => (
+            <li key={a.adjustment_id}>
+              <a href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>{kindLabel(a.kind)}</a>
+              <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
+              <span className={statusTag(a.status)}>{statusLabel(a.status)}</span>
+              <span className="dim small num">
+                {' '}
+                {a.kind === 'credit' && `${formatCount(a.subscriber_count)} subscribers · ${formatAmount(a.total_amount)} · `}
+                <span className="mono">{a.requested_by}</span> · {formatTime(a.created_at)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {doneId && (
+        <p role="status">
+          <span className="tag">Proposed</span> <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>Open in approvals</a>
+        </p>
+      )}
+      {open && (
+        <ProposeForm
+          inc={inc}
+          onDone={(id) => {
+            setDoneId(id);
+            setOpen(false);
+          }}
+          onCancel={() => setOpen(false)}
+        />
       )}
     </section>
   );
 }
 
-function TariffChanges({ inc }: { inc: IncidentDetail }) {
+function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (id: string) => void; onCancel: () => void }) {
   const api = useApi();
-  const state = useAsync((s) => api.tariffChanges(7, s), []);
-  const first = Date.parse(inc.first_alarm_at);
-  const KIND: Record<string, string> = { document: '文書の改版', config_release: '設定の配布', rollback: '巻き戻し' };
-  const sigTariff = inc.signature.find((p) => p.column === 'tariff_id')?.value;
-
-  return (
-    <section className="block" aria-labelledby="h-tariff">
-      <h2 id="h-tariff">近い時刻の料金変更</h2>
-      <p className="dim small">直近 7 日。最初のアラームとの時間差を添えています。</p>
-      <Async state={state} isEmpty={(d) => d.length === 0} empty="直近 7 日に料金の変更はありません。">
-        {(list) => (
-          <table className="rows">
-            <thead>
-              <tr>
-                <th scope="col">タリフ</th>
-                <th scope="col">種類</th>
-                <th scope="col">版</th>
-                <th scope="col">時刻(UTC)</th>
-                <th scope="col">最初のアラームとの差</th>
-                <th scope="col">出どころ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...list]
-                .sort((a, b) => Math.abs(Date.parse(a.changed_at) - first) - Math.abs(Date.parse(b.changed_at) - first))
-                .map((t) => {
-                  const diffMin = Math.round((first - Date.parse(t.changed_at)) / 60000);
-                  return (
-                    <tr key={t.change_id + t.tariff_id + t.version}>
-                      <th scope="row" className="mono">
-                        {t.tariff_id}
-                        {t.tariff_name && <span className="dim"> {t.tariff_name}</span>}
-                        {sigTariff === t.tariff_id && <span className="tag">このインシデントのタリフ</span>}
-                      </th>
-                      <td className="nw">{KIND[t.kind] ?? t.kind}</td>
-                      <td className="mono">{t.version}</td>
-                      <td className="num">{formatTime(t.changed_at)}</td>
-                      <td className="num">
-                        {Number.isFinite(diffMin) ? (diffMin >= 0 ? `${formatSpan(diffMin)}前` : `${formatSpan(-diffMin)}後`) : '—'}
-                      </td>
-                      <td className="mono dim small">{t.source}</td>
-                    </tr>
-                  );
-                })}
-            </tbody>
-          </table>
-        )}
-      </Async>
-    </section>
-  );
-}
-
-function formatSpan(min: number): string {
-  if (min < 60) return `${min}分`;
-  if (min < 2880) return `${Math.floor(min / 60)}時間${min % 60 ? `${min % 60}分` : ''}`;
-  return `${Math.floor(min / 1440)}日`;
-}
-
-function Propose({ inc }: { inc: IncidentDetail }) {
-  const api = useApi();
-  const { me } = useSession();
-  const [open, setOpen] = useState(false);
+  const sig = Object.fromEntries(inc.signature.map((p) => [p.column, p.value]));
   const [kind, setKind] = useState<AdjustmentKind>('credit');
+  const [mode, setMode] = useState<'fixed' | 'overcharged'>('overcharged');
   const [amount, setAmount] = useState('');
   const [toVersion, setToVersion] = useState('');
   const [usageDate, setUsageDate] = useState('');
   const [reason, setReason] = useState('');
   const [plan, setPlan] = useState('');
-  const [doneId, setDoneId] = useState<string | null>(null);
-  const sig = Object.fromEntries(inc.signature.map((p) => [p.column, p.value]));
-
-  const [mode, setMode] = useState<'fixed' | 'overcharged'>('overcharged');
 
   const submit = useAction(async () => {
     // 根拠は、このインシデントと、最有力の原因に付いた根拠(出典があるもの)を添える。
@@ -402,12 +360,9 @@ function Propose({ inc }: { inc: IncidentDetail }) {
           ? { ...base, kind, scope: 'bulk', tariff_id: sig.tariff_id, to_version: toVersion.trim() }
           : { ...base, kind, scope: 'single', partner_id: sig.partner_id, usage_date: usageDate },
     );
-    setDoneId(a.adjustment_id);
-    setOpen(false);
+    onDone(a.adjustment_id);
   });
 
-  if (!hasRole(me, 'ra_analyst', 'fraud_investigator') && inc.adjustments.length === 0) return null;
-  const canPropose = hasRole(me, 'ra_analyst', 'fraud_investigator');
   const amt = Number(amount);
   const total = kind === 'credit' ? (mode === 'overcharged' ? inc.impact.amount_over : amt > 0 ? amt * inc.impact.subscribers : null) : null;
   const needs = requiredApprovals(kind, kind === 'settlement_hold' ? 'single' : 'bulk');
@@ -418,110 +373,188 @@ function Propose({ inc }: { inc: IncidentDetail }) {
   }
 
   return (
-    <section className="block next" aria-labelledby="h-propose">
-      <h2 id="h-propose">是正</h2>
-      {inc.adjustments.length > 0 && (
-        <ul className="linked">
-          {inc.adjustments.map((a) => (
-            <li key={a.adjustment_id}>
-              <a href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>
-                {kindLabel(a.kind)}({a.scope === 'bulk' ? '一括' : '単発'})
-              </a>
-              <span className={statusTag(a.status)}>{statusLabel(a.status)}</span>
-              <span className="dim small num">
-                {' '}
-                {a.kind === 'credit' && `${formatCount(a.subscriber_count)} 加入者 ・ ${formatAmount(a.total_amount)} ・ `}
-                <span className="mono">{a.requested_by}</span> ・ {formatTime(a.created_at)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {doneId && (
-        <p role="status">
-          提案を出しました。承認されるまで何も実行されません。 <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>承認待ちで見る</a>
-        </p>
-      )}
-      {!canPropose ? null : !open ? (
-        <button type="button" className="btn" onClick={() => setOpen(true)}>
-          是正を提案
-        </button>
-      ) : (
-        <form className="form wide" onSubmit={onSubmit}>
-          <fieldset>
-            <legend>種類</legend>
-            {(['credit', 'tariff_rollback', 'settlement_hold'] as const).map((k) => {
-              // 巻き戻しはタリフ、保留は相手先が、このインシデントの特徴に入っているときだけ選べる。
-              const missing = k === 'tariff_rollback' ? !sig.tariff_id : k === 'settlement_hold' ? !sig.partner_id : false;
-              return (
-                <label key={k} className={`radio${missing ? ' dim' : ''}`}>
-                  <input type="radio" name="kind" checked={kind === k} disabled={missing} onChange={() => setKind(k)} />
-                  {kindLabel(k)}
-                  {k === 'credit' && '(このインシデントで取りすぎた加入者すべて)'}
-                  {missing && (k === 'tariff_rollback' ? '(このインシデントはタリフに絞られていません)' : '(このインシデントは相手先に絞られていません)')}
-                </label>
-              );
-            })}
-          </fieldset>
-          {kind === 'credit' && (
-            <>
-              <fieldset>
-                <legend>金額の決め方</legend>
-                <label className="radio">
-                  <input type="radio" name="mode" checked={mode === 'overcharged'} onChange={() => setMode('overcharged')} />
-                  取りすぎた額をそのまま返す(加入者ごとに記録から計算)
-                </label>
-                <label className="radio">
-                  <input type="radio" name="mode" checked={mode === 'fixed'} onChange={() => setMode('fixed')} />
-                  全員に同じ額
-                </label>
-              </fieldset>
-              {mode === 'fixed' && (
-                <label>
-                  1 加入者あたりの金額(₹)
-                  <input type="number" min="0.01" max="100000" step="0.01" inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} />
-                </label>
-              )}
-              <p className="dim small">
-                対象 {formatCount(inc.impact.subscribers)} 加入者{inc.impact.estimated && '(推定)'}
-                {total !== null && ` ・ 合計の見込み ${formatAmount(total)}`}。対象と金額は、提案の時点でサーバーが記録から数え直します。
-              </p>
-            </>
-          )}
-          {kind === 'tariff_rollback' && (
-            <label>
-              戻す先の版({sig.tariff_id ?? 'タリフ不明'})
-              <input required value={toVersion} onChange={(e) => setToVersion(e.target.value)} maxLength={32} pattern="[A-Za-z0-9_.\-]{1,32}" />
-            </label>
-          )}
-          {kind === 'settlement_hold' && (
-            <label>
-              保留する利用日({sig.partner_id ?? '相手先不明'})
-              <input type="date" required value={usageDate} onChange={(e) => setUsageDate(e.target.value)} />
-            </label>
-          )}
-          <label>
-            理由
-            <textarea required rows={2} minLength={10} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
-          </label>
-          <label>
-            戻し方(問題が起きたときの手順)
-            <textarea required rows={2} minLength={10} maxLength={1000} value={plan} onChange={(e) => setPlan(e.target.value)} />
-          </label>
-          <p className="dim small">
-            承認に要る役割: {needs.map(roleLabel).join(' と ')}。提案した本人は承認できません。この提案は監査記録に残ります。
-          </p>
-          <InlineError error={submit.error} />
-          <div className="actions">
-            <button type="submit" className="btn primary" disabled={submit.busy}>
-              {submit.busy ? '送っています' : '提案を出す'}
+    <form className="form wide" onSubmit={onSubmit}>
+      <div className="segmented" role="radiogroup" aria-label="Type">
+        {(['credit', 'tariff_rollback', 'settlement_hold'] as const).map((k) => {
+          // 巻き戻しはタリフ、保留は相手先が、このインシデントの特徴に入っているときだけ選べる。
+          const missing = k === 'tariff_rollback' ? !sig.tariff_id : k === 'settlement_hold' ? !sig.partner_id : false;
+          return (
+            <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'on' : ''} disabled={missing} onClick={() => setKind(k)}>
+              {kindLabel(k)}
             </button>
-            <button type="button" className="btn quiet" onClick={() => setOpen(false)}>
-              やめる
+          );
+        })}
+      </div>
+      {kind === 'credit' && (
+        <>
+          <div className="segmented" role="radiogroup" aria-label="Amount">
+            <button type="button" role="radio" aria-checked={mode === 'overcharged'} className={mode === 'overcharged' ? 'on' : ''} onClick={() => setMode('overcharged')}>
+              Refund each overcharge
+            </button>
+            <button type="button" role="radio" aria-checked={mode === 'fixed'} className={mode === 'fixed' ? 'on' : ''} onClick={() => setMode('fixed')}>
+              Fixed amount
             </button>
           </div>
-        </form>
+          {mode === 'fixed' && (
+            <label>
+              ₹ per subscriber
+              <input type="number" min="0.01" max="100000" step="0.01" inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} />
+            </label>
+          )}
+          <dl className="figures compact">
+            <div>
+              <dt>Subscribers{inc.impact.estimated && <Est />}</dt>
+              <dd className="num">{formatCount(inc.impact.subscribers)}</dd>
+            </div>
+            <div>
+              <dt>Total</dt>
+              <dd className="num">{total === null ? '—' : formatAmount(total)}</dd>
+            </div>
+          </dl>
+        </>
       )}
-    </section>
+      {kind === 'tariff_rollback' && (
+        <label>
+          Roll back <span className="mono">{sig.tariff_id}</span> to version
+          <input required value={toVersion} onChange={(e) => setToVersion(e.target.value)} maxLength={32} pattern="[A-Za-z0-9_.\-]{1,32}" />
+        </label>
+      )}
+      {kind === 'settlement_hold' && (
+        <label>
+          Hold <span className="mono">{sig.partner_id}</span> for usage date
+          <input type="date" required value={usageDate} onChange={(e) => setUsageDate(e.target.value)} />
+        </label>
+      )}
+      <label>
+        Reason
+        <textarea required rows={2} minLength={10} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <label>
+        Rollback plan
+        <textarea required rows={2} minLength={10} maxLength={1000} value={plan} onChange={(e) => setPlan(e.target.value)} />
+      </label>
+      <p className="small">
+        <span className="dim">Approvers</span> {needs.map(roleLabel).join(' + ')}
+      </p>
+      <InlineError error={submit.error} />
+      <div className="actions">
+        <button type="submit" className="btn primary" disabled={submit.busy}>
+          {submit.busy ? 'Submitting' : 'Submit for approval'}
+        </button>
+        <button type="button" className="btn quiet" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
+}
+
+function Alarms({ alarms }: { alarms: Alarm[] }) {
+  return (
+    <details className="block fold">
+      <summary>
+        <h2>Alarms</h2>
+        <span className="dim num">{formatCount(alarms.length)}</span>
+      </summary>
+      {alarms.length === 0 ? (
+        <Empty>None</Empty>
+      ) : (
+        <table className="rows">
+          <thead>
+            <tr>
+              <th scope="col">Control</th>
+              <th scope="col">Window (UTC)</th>
+              <th scope="col" className="r">Records</th>
+              <th scope="col" className="r">Subscribers</th>
+              <th scope="col" className="r">Overcharge</th>
+              <th scope="col" className="r">Leakage</th>
+              <th scope="col">Sample records</th>
+            </tr>
+          </thead>
+          <tbody>
+            {alarms.map((a) => (
+              <tr key={a.alarm_id} className={a.status === 'cleared' ? 'cleared' : undefined}>
+                <th scope="row">
+                  {controlLabel(a.control)}
+                  {a.status === 'cleared' && <span className="tag">Cleared</span>}
+                </th>
+                <td className="num">{formatTime(a.bucket_start)}</td>
+                <td className="r num">{formatCount(a.count)}</td>
+                <td className="r num">{formatCount(a.subscribers)}</td>
+                <td className="r">
+                  <Amount value={a.amount_over} side="over" />
+                </td>
+                <td className="r">
+                  <Amount value={a.amount_under} side="under" />
+                </td>
+                <td className="mono dim small">{a.sample_refs.slice(0, 3).join(' ') || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </details>
+  );
+}
+
+const CHANGE_KIND: Record<string, string> = { document: 'Document revision', config_release: 'Config release', rollback: 'Rollback' };
+
+function TariffChanges({ inc }: { inc: IncidentDetail }) {
+  const api = useApi();
+  const state = useAsync((s) => api.tariffChanges(7, s), []);
+  const first = Date.parse(inc.first_alarm_at);
+  const sigTariff = inc.signature.find((p) => p.column === 'tariff_id')?.value;
+  const n = state.data?.length;
+
+  return (
+    <details className="block fold">
+      <summary>
+        <h2>Tariff changes · 7 days</h2>
+        {n !== undefined && <span className="dim num">{formatCount(n)}</span>}
+      </summary>
+      <Async state={state} isEmpty={(d) => d.length === 0} empty="None">
+        {(list) => (
+          <table className="rows">
+            <thead>
+              <tr>
+                <th scope="col">Tariff</th>
+                <th scope="col">Change</th>
+                <th scope="col">Version</th>
+                <th scope="col">Time (UTC)</th>
+                <th scope="col">vs first alarm</th>
+                <th scope="col">Source</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...list]
+                .sort((a, b) => Math.abs(Date.parse(a.changed_at) - first) - Math.abs(Date.parse(b.changed_at) - first))
+                .map((t) => {
+                  const diffMin = Math.round((first - Date.parse(t.changed_at)) / 60000);
+                  return (
+                    <tr key={t.change_id + t.tariff_id + t.version}>
+                      <th scope="row" className="mono">
+                        {t.tariff_id}
+                        {t.tariff_name && <span className="dim"> {t.tariff_name}</span>}
+                        {sigTariff === t.tariff_id && <span className="tag">This incident</span>}
+                      </th>
+                      <td className="nw">{CHANGE_KIND[t.kind] ?? t.kind}</td>
+                      <td className="mono">{t.version}</td>
+                      <td className="num">{formatTime(t.changed_at)}</td>
+                      <td className="num">{Number.isFinite(diffMin) ? (diffMin >= 0 ? `${formatSpan(diffMin)} before` : `${formatSpan(-diffMin)} after`) : '—'}</td>
+                      <td className="mono dim small">{t.source}</td>
+                    </tr>
+                  );
+                })}
+            </tbody>
+          </table>
+        )}
+      </Async>
+    </details>
+  );
+}
+
+function formatSpan(min: number): string {
+  if (min < 60) return `${min}m`;
+  if (min < 2880) return `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ''}`;
+  return `${Math.floor(min / 1440)}d`;
 }

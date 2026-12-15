@@ -50,10 +50,10 @@ export interface ApproveGate {
 /** このユーザーがこの提案を承認・却下できるか。最終の判定はサーバーが行う。 */
 export function approveGate(a: Adjustment, me: Me): ApproveGate {
   if (a.status !== 'proposed') return { allowed: false, reason: null };
-  if (a.requested_by === me.user_id) return { allowed: false, reason: '自分で出した提案は承認できません。別の承認者に回ります。' };
-  if (a.approvals.some((x) => x.approver === me.user_id)) return { allowed: false, reason: 'この提案にはすでに判断を出しています。' };
+  if (a.requested_by === me.user_id) return { allowed: false, reason: 'You proposed this' };
+  if (a.approvals.some((x) => x.approver === me.user_id)) return { allowed: false, reason: 'You already decided' };
   if (!a.missing_approvals.some((r) => satisfies(r, me.roles)))
-    return { allowed: false, reason: `残りの承認は ${a.missing_approvals.map(roleLabel).join('・')} が行います。` };
+    return { allowed: false, reason: `Waiting for ${a.missing_approvals.map(roleLabel).join(', ')}` };
   return { allowed: true, reason: null };
 }
 
@@ -87,22 +87,22 @@ export function statusTimeline(status: Adjustment['status']): TimelineStep[] {
 }
 
 export const ROLE_LABELS: Record<string, string> = {
-  ra_analyst: '収益保証アナリスト',
-  care_agent: 'お客様対応',
-  partner_agent: 'パートナー窓口',
-  retail_agent: '販売店窓口',
-  fraud_investigator: '不正調査',
-  approver_ops: '運用の承認者',
-  approver_finance: '財務の承認者',
-  security_admin: 'セキュリティ管理',
+  ra_analyst: 'RA analyst',
+  care_agent: 'Care agent',
+  partner_agent: 'Partner agent',
+  retail_agent: 'Retail agent',
+  fraud_investigator: 'Fraud investigator',
+  approver_ops: 'Ops approver',
+  approver_finance: 'Finance approver',
+  security_admin: 'Security admin',
 };
 export const roleLabel = (r: string): string =>
   r
     .split('|')
     .map((x) => ROLE_LABELS[x] ?? x)
-    .join(' または ');
+    .join(' or ');
 
-export type ViewKey = 'incidents' | 'ranking' | 'bill' | 'search' | 'approvals' | 'copilot' | 'ops';
+export type ViewKey = 'incidents' | 'ranking' | 'bill' | 'search' | 'approvals' | 'copilot' | 'ops' | 'audit';
 
 // サーバーの権限の表(racopilot.auth.policy.PERMISSIONS)に合わせてある。
 const VIEW_ROLES: Record<ViewKey, Role[]> = {
@@ -112,7 +112,8 @@ const VIEW_ROLES: Record<ViewKey, Role[]> = {
   search: ['ra_analyst', 'fraud_investigator', 'care_agent'], // search.read
   approvals: ['ra_analyst', 'care_agent', 'fraud_investigator', 'approver_ops', 'approver_finance'], // adjustment.read
   copilot: ['ra_analyst', 'care_agent', 'fraud_investigator', 'partner_agent', 'retail_agent'], // copilot.*
-  ops: ['ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance', 'security_admin'], // ops.metrics / audit.read
+  ops: ['ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance', 'security_admin'], // ops.metrics
+  audit: ['security_admin'], // audit.read
 };
 
 /** 役割に応じて出す画面。隠すのは案内のためで、守るのはサーバー。 */

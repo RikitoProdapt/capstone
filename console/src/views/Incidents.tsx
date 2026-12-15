@@ -1,4 +1,5 @@
-// インシデントの一覧。影響の大きい順。新しく開いたインシデントの行には、一度だけ光が通る。
+// インシデントの一覧。分析担当が「どれから手を付けるか」を決める画面。
+// 状態で分け(既定は対応中)、影響の大きい順に並べる。新しく開いたインシデントの行には、一度だけ光が通る。
 import { useEffect, useMemo, useState } from 'react';
 import type { Incident } from '../api/types';
 import { href, useApi, useAsync } from '../lib/app';
@@ -9,10 +10,18 @@ import { Amount, Async, CauseMark, Est, PageHead, SigChips } from '../components
 // 既に見たインシデント。画面を行き来しても、同じ行に二度は光を通さない。
 let seen: Set<string> | null = null;
 
+const TABS = [
+  { key: 'active', label: 'Active', match: (i: Incident) => i.status === 'open' || i.status === 'confirmed' },
+  { key: 'mitigated', label: 'Mitigated', match: (i: Incident) => i.status === 'mitigated' },
+  { key: 'closed', label: 'Closed', match: (i: Incident) => i.status === 'closed' || i.status === 'merged' },
+] as const;
+type TabKey = (typeof TABS)[number]['key'];
+
 export function Incidents() {
   const api = useApi();
   const state = useAsync((s) => api.incidents(s), [], 15_000);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
+  const [tab, setTab] = useState<TabKey>('active');
 
   useEffect(() => {
     if (!state.data) return;
@@ -28,23 +37,36 @@ export function Incidents() {
     }
   }, [state.data]);
 
-  const rows = useMemo(() => orderIncidents((state.data ?? []).filter((i) => i.status !== 'closed' && i.status !== 'merged')), [state.data]);
+  const all = state.data ?? [];
+  const current = TABS.find((t) => t.key === tab)!;
+  const rows = useMemo(() => orderIncidents(all.filter(current.match)), [all, current]);
 
   return (
     <>
-      <PageHead title="インシデント" sub="開いているものを、影響の大きい順に並べています。" />
-      <Async state={state} isEmpty={() => rows.length === 0} empty="開いているインシデントはありません。検知は動いています。">
+      <PageHead
+        title="Incidents"
+        right={
+          <div className="segmented" role="tablist" aria-label="Status">
+            {TABS.map((t) => (
+              <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={tab === t.key ? 'on' : ''} onClick={() => setTab(t.key)}>
+                {t.label} <span className="num">{formatCount(all.filter(t.match).length)}</span>
+              </button>
+            ))}
+          </div>
+        }
+      />
+      <Async state={state} isEmpty={() => rows.length === 0} empty={tab === 'active' ? 'No active incidents' : 'None'}>
         {() => (
           <table className="rows board">
             <thead>
               <tr>
-                <th scope="col">インシデント</th>
-                <th scope="col">最有力の原因</th>
-                <th scope="col" className="r">加入者</th>
-                <th scope="col" className="r">取りすぎ</th>
-                <th scope="col" className="r">取り漏れ</th>
-                <th scope="col" className="r">アラーム</th>
-                <th scope="col" className="r">最初のアラームから</th>
+                <th scope="col">Incident</th>
+                <th scope="col">Likely cause</th>
+                <th scope="col" className="r">Subscribers</th>
+                <th scope="col" className="r">Overcharge</th>
+                <th scope="col" className="r">Leakage</th>
+                <th scope="col" className="r">Alarms</th>
+                <th scope="col" className="r">Age</th>
               </tr>
             </thead>
             <tbody>
@@ -68,19 +90,19 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           {i.title}
         </a>
         <div className="row-sub">
-          <SigChips pairs={i.signature} />
+          {fresh && <span className="tag attn">New</span>}
           {i.status !== 'open' && <span className={statusTag(i.status)}>{statusLabel(i.status)}</span>}
-          {fresh && <span className="tag attn">新規</span>}
+          <SigChips pairs={i.signature} />
         </div>
       </th>
       <td>
         {top ? (
           <>
             <CauseMark cause={i.confirmed_cause ?? top.cause} />
-            <span className="num dim"> {i.confirmed_cause ? '確定' : formatScore(top.score)}</span>
+            {!i.confirmed_cause && <span className="num dim"> {formatScore(top.score)}</span>}
           </>
         ) : (
-          <span className="dim">判定中</span>
+          <span className="faint">—</span>
         )}
       </td>
       <td className="r num">
@@ -88,10 +110,10 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         {i.impact.estimated && <Est />}
       </td>
       <td className="r">
-        <Amount value={i.impact.amount_over} side="over" estimated={i.impact.estimated} />
+        <Amount value={i.impact.amount_over} side="over" />
       </td>
       <td className="r">
-        <Amount value={i.impact.amount_under} side="under" estimated={i.impact.estimated} />
+        <Amount value={i.impact.amount_under} side="under" />
       </td>
       <td className="r num">{formatCount(i.alarm_count)}</td>
       <td className="r num">{since(i.first_alarm_at)}</td>

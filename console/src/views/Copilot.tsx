@@ -22,13 +22,13 @@ export function CopilotView({ query }: { query: URLSearchParams }) {
 
   return (
     <div className="copilot-page">
-      <PageHead title="Copilot" sub="案件を選ぶと、その案件の記録だけを根拠に答えます。答えは提案までで、残高や設定は変えません。" />
+      <PageHead title="Copilot" />
       <div className="bind">
         {seesIncidents && (
           <label>
-            インシデント
+            Incident
             <select value={incident ?? ''} onChange={(e) => e.target.value && navigate(`#/copilot?incident=${encodeURIComponent(e.target.value)}`)}>
-              <option value="">選ぶ</option>
+              <option value="">Choose</option>
               {(incidents.data ?? []).map((i) => (
                 <option key={i.incident_id} value={i.incident_id}>
                   {i.incident_id} {i.title}
@@ -39,30 +39,24 @@ export function CopilotView({ query }: { query: URLSearchParams }) {
         )}
         <form onSubmit={bindSub}>
           <label>
-            加入者トークン
+            Subscriber
             <input className="mono" value={token} onChange={(e) => setToken(e.target.value)} placeholder="98XX-CIRCLE07-SUB_…" spellCheck={false} autoComplete="off" />
           </label>
           <button type="submit" className="btn">
-            この加入者で始める
+            Open
           </button>
         </form>
       </div>
       {incident ? (
         <>
-          <p className="dim">
-            案件: インシデント <span className="mono">{incident}</span>
-          </p>
-          <CopilotPanel scopeType="incident" scopeId={incident} suggestions={['原因は何で、影響はどれだけ?', '直近 7 日の料金変更で、この異常に合うものは?']} />
+          <CopilotPanel scopeType="incident" scopeId={incident} suggestions={['What is the root cause and the impact?', 'Which tariff changes in the last 7 days match?']} />
         </>
       ) : sub ? (
         <>
-          <p className="dim">
-            案件: 加入者 <span className="mono">{sub}</span>
-          </p>
-          <CopilotPanel scopeType="subscriber" scopeId={sub} suggestions={['昨日の引き落としを、記録を根拠に説明して', '対応の案は?']} />
+          <CopilotPanel scopeType="subscriber" scopeId={sub} suggestions={["Explain yesterday's deductions from the records", 'What should we do?']} />
         </>
       ) : (
-        <p className="state dim">インシデントか加入者を選んでください。</p>
+        <p className="state dim">Choose an incident or a subscriber</p>
       )}
     </div>
   );

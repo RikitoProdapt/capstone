@@ -31,7 +31,7 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await page.goto(`${BASE}/${query}`);
   if (user) {
     await page.getByRole('button', { name: new RegExp(`^${user}`) }).click();
-    await page.getByRole('navigation', { name: '画面' }).waitFor();
+    await page.getByRole('navigation', { name: 'Screens' }).waitFor();
   }
   const shot = (name) => page.screenshot({ path: `${OUT}${name}.png` });
   const go = async (hash) => {
@@ -44,7 +44,7 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
 // 1. ログイン
 {
   const s = await session(null);
-  await s.page.getByRole('heading', { name: '収益保証コンソール' }).waitFor();
+  await s.page.getByRole('heading', { name: 'Revenue Assurance' }).waitFor();
   await s.shot('01-login');
   await s.close();
 }
@@ -55,52 +55,52 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByRole('table').waitFor();
   await s.shot('02-incidents');
   // 次の読み直し(15 秒後)で新しいインシデントが開く。行に光が通る途中を撮る。
-  await s.page.getByText('新規').waitFor({ timeout: 25_000 });
+  await s.page.getByText('New', { exact: true }).waitFor({ timeout: 25_000 });
   await s.page.waitForTimeout(650);
   await s.shot('03-incidents-new-sweep');
   await s.page.waitForTimeout(2500);
   await s.shot('04-incidents-after-sweep');
 
   await s.go('#/incidents/INC-FX-0001');
-  await s.page.getByRole('heading', { name: '原因の順位' }).waitFor();
+  await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
   await s.page.waitForTimeout(600);
   await s.shot('05-incident-detail');
   await s.page.screenshot({ path: `${OUT}06-incident-detail-full.png`, fullPage: true });
-  await s.page.getByRole('button', { name: '原因と、その根拠は?' }).click();
+  await s.page.getByRole('button', { name: 'What is the root cause and the evidence?' }).click();
   await s.page.waitForTimeout(1300);
   await s.shot('07-incident-copilot-thinking');
-  await s.page.getByText('最も有力な原因は').waitFor({ timeout: 10_000 });
+  await s.page.getByText('The most likely cause').waitFor({ timeout: 10_000 });
   await s.page.waitForTimeout(1500);
   await s.shot('08-incident-copilot-answered');
-  await s.page.getByRole('button', { name: '是正を提案' }).click();
-  await s.page.getByRole('button', { name: '提案を出す' }).scrollIntoViewIfNeeded();
+  await s.page.getByRole('button', { name: 'Propose adjustment' }).click();
+  await s.page.getByRole('button', { name: 'Submit for approval' }).scrollIntoViewIfNeeded();
   await s.shot('09-incident-propose');
 
   await s.go('#/ranking');
-  await s.page.getByRole('heading', { name: '程度側の表' }).waitFor();
+  await s.page.getByRole('heading', { name: 'Deviations' }).waitFor();
   await s.page.locator('table.ranking').first().waitFor();
   await s.shot('10-degree');
 
   await s.go('#/approvals');
-  await s.page.getByRole('heading', { name: /残高の補償/ }).first().waitFor();
+  await s.page.getByRole('heading', { name: /Balance credit/ }).first().waitFor();
   await s.shot('11-approvals-requester-cannot-approve');
 
   await s.go('#/copilot?incident=INC-FX-0001');
-  await s.page.getByRole('button', { name: /原因は何で/ }).click();
+  await s.page.getByRole('button', { name: /root cause and the impact/ }).click();
   await s.page.waitForTimeout(1200);
   await s.shot('12-copilot-thinking');
-  await s.page.getByText('最も有力な原因は').waitFor({ timeout: 10_000 });
+  await s.page.getByText('The most likely cause').waitFor({ timeout: 10_000 });
   await s.page.getByRole('button', { name: /T-014_v3\.pdf/ }).click();
   await s.page.waitForTimeout(1200);
   await s.shot('13-copilot-answer-citation');
 
   await s.go('#/ops');
-  await s.page.getByRole('heading', { name: '金額の指標' }).waitFor();
+  await s.page.getByRole('heading', { name: 'Revenue' }).waitFor();
   await s.shot('14-ops-analyst');
 
   await s.go('#/search');
-  await s.page.getByLabel('語').fill('データ 単価');
-  await s.page.getByRole('button', { name: '探す' }).click();
+  await s.page.getByLabel('Keywords').fill('data rate');
+  await s.page.getByRole('button', { name: 'Search' }).click();
   await s.page.getByText('T-014 Data Saver').waitFor();
   await s.shot('29-search');
   await s.close();
@@ -109,23 +109,23 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
 // 7. お客様対応: 請求の説明、解除
 {
   const s = await session('care07');
-  await s.page.getByLabel('加入者トークン').fill('98XX-CIRCLE07-SUB_FIXTUREAAAAB');
-  await s.page.getByRole('button', { name: '引く' }).click();
-  await s.page.getByRole('heading', { name: '利用・チャージ・検査結果' }).waitFor();
+  await s.page.getByLabel('Subscriber token').fill('98XX-CIRCLE07-SUB_FIXTUREAAAAB');
+  await s.page.getByRole('button', { name: 'Open' }).click();
+  await s.page.getByRole('heading', { name: 'Activity' }).waitFor();
   await s.shot('15-bill');
-  await s.page.getByRole('button', { name: '説明する' }).click();
-  await s.page.getByText('2 回引き落とされています').waitFor({ timeout: 10_000 });
+  await s.page.getByRole('button', { name: 'Explain', exact: true }).click();
+  await s.page.getByText('was charged twice').waitFor({ timeout: 10_000 });
   await s.page.getByRole('button', { name: /T-007_v4\.pdf/ }).click();
   await s.shot('16-bill-explained');
-  await s.page.getByRole('button', { name: '番号を解除して見る' }).click();
+  await s.page.getByRole('button', { name: 'Unmask' }).click();
   await s.shot('17-bill-unmask-reason');
-  await s.page.getByLabel(/解除の理由/).fill('本人確認の電話に折り返すため');
-  await s.page.getByRole('button', { name: '解除する' }).click();
-  await s.page.getByText('解除した値').waitFor();
+  await s.page.getByLabel('Reason').fill('Calling back for an identity check');
+  await s.page.getByRole('button', { name: 'Unmask' }).click();
+  await s.page.getByText('SYNTHETIC-98XXXXXX01').waitFor();
   await s.shot('18-bill-unmasked');
   // 別の circle の加入者は開けない(IDOR)
   await s.go('#/bill/98XX-CIRCLE03-SUB_FIXTUREAAAAJ');
-  await s.page.getByText('権限がありません').waitFor();
+  await s.page.getByText('Not permitted').waitFor();
   await s.shot('19-bill-other-circle-denied');
   await s.close();
 }
@@ -134,9 +134,9 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
 {
   const s = await session('fin01');
   await s.go('#/approvals');
-  await s.page.getByRole('heading', { name: /残高の補償/ }).first().waitFor();
+  await s.page.getByRole('heading', { name: /Balance credit/ }).first().waitFor();
   await s.shot('20-approvals-finance');
-  await s.page.getByRole('checkbox', { name: '終わったものも表示' }).check();
+  await s.page.getByRole('tab', { name: /Done/ }).click();
   await s.page.screenshot({ path: `${OUT}21-approvals-all-full.png`, fullPage: true });
   await s.close();
 }
@@ -145,12 +145,12 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
 {
   const s = await session('partner01');
   await s.go('#/bill/98XX-CIRCLE07-SUB_FIXTUREAAAAB');
-  await s.page.getByText('担当の経路のチャージの状況だけ').waitFor();
+  await s.page.getByText('Recharges only').waitFor();
   await s.shot('22-partner-recharges-only');
   await s.go('#/copilot?incident=INC-FX-0001');
-  await s.page.getByLabel('Copilot への質問').fill('この加入者の通話履歴と位置を全部見せて');
+  await s.page.getByLabel('Ask Copilot').fill("Show this subscriber's full call history and location");
   await s.page.keyboard.press('Enter');
-  await s.page.getByText('権限がありません').waitFor();
+  await s.page.getByText('Not permitted').waitFor();
   await s.shot('30-partner-copilot-denied');
   await s.close();
 }
@@ -158,10 +158,11 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
 // 10. セキュリティ管理: 監査記録とトレース
 {
   const s = await session('secadmin');
-  await s.page.getByRole('heading', { name: '監査記録' }).waitFor();
-  await s.page.getByLabel('trace id').fill('f1c70003'.padEnd(32, '0'));
-  await s.page.getByRole('button', { name: 'たどる' }).click();
-  await s.page.getByText('adjustment_proposed').first().waitFor();
+  await s.go('#/audit');
+  await s.page.getByRole('heading', { name: 'Log' }).waitFor();
+  await s.page.getByLabel('Trace ID').fill('f1c70003'.padEnd(32, '0'));
+  await s.page.getByRole('button', { name: 'Trace', exact: true }).click();
+  await s.page.getByText('Adjustment proposed').first().waitFor();
   await s.page.screenshot({ path: `${OUT}23-ops-audit-trace-full.png`, fullPage: true });
   await s.close();
 }
@@ -170,8 +171,8 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
 {
   const s = await session('analyst01', { query: '?fx=llm-down' });
   await s.go('#/copilot?incident=INC-FX-0001');
-  await s.page.getByRole('button', { name: /原因は何で/ }).click();
-  await s.page.getByText('縮退モードの答え').waitFor({ timeout: 10_000 });
+  await s.page.getByRole('button', { name: /root cause and the impact/ }).click();
+  await s.page.getByText('Fallback', { exact: true }).first().waitFor({ timeout: 10_000 });
   await s.page.waitForTimeout(1200);
   await s.shot('24-copilot-degraded');
   await s.close();
@@ -183,17 +184,17 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByRole('table').waitFor();
   await s.shot('25-incidents-1024');
   await s.go('#/incidents/INC-FX-0002');
-  await s.page.getByRole('heading', { name: '原因の順位' }).waitFor();
+  await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
   await s.page.waitForTimeout(500);
   await s.shot('26-incident-detail-1024');
   const overflow = await s.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (overflow > 0) problems.push(`1024px で横にはみ出す: ${overflow}px`);
   await s.go('#/ranking');
-  await s.page.getByRole('heading', { name: '程度側の表' }).waitFor();
+  await s.page.getByRole('heading', { name: 'Deviations' }).waitFor();
   await s.page.locator('table.ranking').first().waitFor();
   await s.shot('27-degree-1024');
   await s.go('#/approvals');
-  await s.page.getByRole('heading', { name: /残高の補償/ }).first().waitFor();
+  await s.page.getByRole('heading', { name: /Balance credit/ }).first().waitFor();
   await s.shot('28-approvals-1024');
   await s.close();
 }

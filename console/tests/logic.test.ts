@@ -34,13 +34,13 @@ describe('金額と時刻の整形', () => {
     expect(formatSignedAmount(0)).toBe('₹0.00');
   });
   it('経過', () => {
-    expect(formatDuration(42)).toBe('42秒');
-    expect(formatDuration(600)).toBe('10分');
-    expect(formatDuration(3 * 3600 + 12 * 60)).toBe('3時間12分');
-    expect(formatDuration(7200)).toBe('2時間');
-    expect(formatDuration(3 * 86400)).toBe('3日');
+    expect(formatDuration(42)).toBe('42s');
+    expect(formatDuration(600)).toBe('10m');
+    expect(formatDuration(3 * 3600 + 12 * 60)).toBe('3h 12m');
+    expect(formatDuration(7200)).toBe('2h');
+    expect(formatDuration(3 * 86400)).toBe('3d');
     expect(formatDuration(null)).toBe('—');
-    expect(since('2026-12-14T06:00:00Z', new Date('2026-12-14T06:05:30Z'))).toBe('5分');
+    expect(since('2026-12-14T06:00:00Z', new Date('2026-12-14T06:05:30Z'))).toBe('5m');
     expect(since('x')).toBe('—');
   });
   it('時刻は UTC', () => {
@@ -108,7 +108,7 @@ describe('承認', () => {
   it('提案した本人は承認できない(役割があっても)', () => {
     const g = approveGate(adj({ requested_by: 'ops01' }), me('ops01', 'approver_ops'));
     expect(g.allowed).toBe(false);
-    expect(g.reason).toContain('自分で出した提案');
+    expect(g.reason).toBe('You proposed this');
   });
   it('残りの役割を持つ人だけが承認できる', () => {
     const a = adj({ approvals: [ok('ops01', 'approver_ops')], missing_approvals: ['approver_finance'] });
@@ -138,7 +138,7 @@ describe('承認', () => {
   });
   it('役割ごとの画面', () => {
     expect(visibleViews(me('p', 'partner_agent'))).toEqual(['bill', 'copilot']);
-    expect(visibleViews(me('s', 'security_admin'))).toEqual(['ops']);
+    expect(visibleViews(me('s', 'security_admin'))).toEqual(['ops', 'audit']);
     expect(visibleViews(me('a', 'ra_analyst'))).toEqual(['incidents', 'ranking', 'bill', 'search', 'approvals', 'copilot', 'ops']);
     expect(visibleViews(me('f', 'approver_finance'))).toEqual(['incidents', 'approvals', 'ops']);
     expect(visibleViews(me('n'))).toEqual([]);

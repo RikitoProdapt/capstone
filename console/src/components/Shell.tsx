@@ -3,13 +3,14 @@ import { useSession } from '../lib/app';
 import { roleLabel, type ViewKey } from '../lib/logic';
 
 const LABEL: Record<ViewKey, string> = {
-  incidents: 'インシデント',
-  ranking: '程度側の表',
-  bill: '請求の説明',
-  search: '検索',
-  approvals: '承認待ち',
+  incidents: 'Incidents',
+  ranking: 'Deviations',
+  bill: 'Bills',
+  search: 'Search',
+  approvals: 'Approvals',
   copilot: 'Copilot',
-  ops: '運用',
+  ops: 'Operations',
+  audit: 'Audit',
 };
 
 export function Shell({ views, current, children }: { views: ViewKey[]; current: string; children: ReactNode }) {
@@ -20,10 +21,10 @@ export function Shell({ views, current, children }: { views: ViewKey[]; current:
   return (
     <div className="shell">
       <a className="skip" href="#main">
-        本文へ
+        Skip to content
       </a>
-      <nav className="rail" aria-label="画面">
-        <p className="brand">収益保証</p>
+      <nav className="rail" aria-label="Screens">
+        <p className="brand">Revenue Assurance</p>
         <ul>
           {views.map((v) => (
             <li key={v}>
@@ -35,18 +36,18 @@ export function Shell({ views, current, children }: { views: ViewKey[]; current:
         </ul>
         <div className="who">
           <p>{me.display_name}</p>
-          <p className="dim small">{me.roles.map(roleLabel).join('・')}</p>
+          <p className="dim small">{me.roles.map(roleLabel).join(', ')}</p>
           {me.circle && <p className="dim small mono">{me.circle}</p>}
-          {ctx.fixtures && <p className="tag">合成データ</p>}
+          {ctx.fixtures && <p className="tag">Synthetic data</p>}
           <button type="button" className="btn quiet" onClick={logout}>
-            ログアウト
+            Sign out
           </button>
         </div>
       </nav>
       <main id="main" tabIndex={-1}>
         {!reachable && (
           <p className="stale" role="status">
-            サーバーに届いていません。表示は最後に読めた内容です。
+            Offline · showing last loaded data
           </p>
         )}
         {children}
