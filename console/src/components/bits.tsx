@@ -134,6 +134,16 @@ export function citeChipLabel(c: Citation): string {
   return c.ref_id ?? c.label;
 }
 
+/** 引用を本文に出た順に並べ替える(読む順と番号をそろえる)。本文に出ない引用は後ろに。 */
+export function orderCitations(text: string, citations: Citation[]): Citation[] {
+  const order = [...text.matchAll(/\[cite:([^\]\s]+)\]/g)].map((m) => m[1]);
+  const pos = (c: Citation) => {
+    const i = order.indexOf(c.id);
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  return [...citations].sort((a, b) => pos(a) - pos(b));
+}
+
 /** 同じものを指す引用(同じ記録・同じ条項)は1つにまとめる。答えの番号もこの並びに合わせる。 */
 export function uniqueCitations(citations: Citation[]): Citation[] {
   const seen = new Set<string>();
@@ -252,6 +262,7 @@ export function Answer({ reply }: { reply: CopilotReply }) {
   const { me } = useSession();
   // trace の番号は、それで調べる役割(運用と監査)にだけ出す
   const seesTrace = me.roles.some((r) => r === 'ra_analyst' || r === 'security_admin');
+  const cites = reply.blocked ? [] : orderCitations(reply.content, reply.citations);
   return (
     <div className="turn assistant">
       {reply.tool_calls.length > 0 && (
@@ -285,7 +296,7 @@ export function Answer({ reply }: { reply: CopilotReply }) {
         </p>
       )}
       <p className="answer">
-        {splitAnswer(reply.content, reply.blocked ? [] : reply.citations).map((part, i) =>
+        {splitAnswer(reply.content, cites).map((part, i) =>
           typeof part === 'number' ? (
             <sup key={i} className="cite-ref" aria-label={`Source ${part}`}>
               {part}
@@ -302,7 +313,7 @@ export function Answer({ reply }: { reply: CopilotReply }) {
         </p>
       ))}
       <Drafts drafts={reply.proposal_drafts} />
-      {!reply.blocked && <Citations items={reply.citations} />}
+      {!reply.blocked && <Citations items={cites} />}
       {seesTrace && reply.trace_id && <p className="mono trace-id">trace {reply.trace_id}</p>}
     </div>
   );

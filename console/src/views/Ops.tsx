@@ -70,14 +70,6 @@ function Body({ m, adjs }: { m: OpsMetrics; adjs: Adjustment[] | null }) {
             <dd className="num over">{formatAmount(r.revenue_at_risk.overcharged)}</dd>
           </div>
           <div>
-            <dt>Leakage stopped</dt>
-            <dd className="num under">{formatAmount(r.leakage_recovered.undercharge_stopped)}</dd>
-          </div>
-          <div>
-            <dt>Credits reconciled · {formatCount(r.leakage_recovered.credited_subscribers)}</dt>
-            <dd className="num">{formatAmount(r.leakage_recovered.credits_refunded)}</dd>
-          </div>
-          <div>
             <dt>Open incidents</dt>
             <dd className="num">{formatCount(r.incidents_open)}</dd>
           </div>
@@ -86,6 +78,17 @@ function Body({ m, adjs }: { m: OpsMetrics; adjs: Adjustment[] | null }) {
             <dd className="num">
               {formatDuration(r.time_to_detect_seconds.median)} <span className="dim">/ {formatDuration(r.time_to_detect_seconds.p95)}</span>
             </dd>
+          </div>
+        </dl>
+        {/* 済んだ分は2段目に一段小さく(最初に目に入るのは、いま危ない額) */}
+        <dl className="figures secondary">
+          <div>
+            <dt>Leakage stopped</dt>
+            <dd className="num under">{formatAmount(r.leakage_recovered.undercharge_stopped)}</dd>
+          </div>
+          <div>
+            <dt>Credits reconciled · {formatCount(r.leakage_recovered.credited_subscribers)}</dt>
+            <dd className="num">{formatAmount(r.leakage_recovered.credits_refunded)}</dd>
           </div>
         </dl>
       </section>

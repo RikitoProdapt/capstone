@@ -1116,7 +1116,7 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
         <textarea required rows={2} minLength={10} maxLength={1000} value={plan} onChange={(e) => setPlan(e.target.value)} />
       </label>
       <p className="small">
-        <span className="dim">Approvers</span> {needs.map(roleLabel).join(' + ')}
+        <span className="dim">Approved by ·</span> {needs.map(roleLabel).join(' + ')}
       </p>
       <InlineError error={submit.error} />
       <div className="actions">

@@ -212,7 +212,7 @@ export function adjustmentTarget(a: { kind: string; scope: string; params: Recor
   const single = a.scope === 'single' && str('sub_token');
   const fixed = p.amount_mode === 'fixed' && typeof p.amount === 'number' ? formatAmount(p.amount) : '';
   if (single) return `${str('sub_token')} · ${fixed || 'refund the overcharge'}`;
-  return fixed ? `${fixed} each` : 'refund each overcharge';
+  return fixed ? `${fixed} each` : 'Refund each overcharge';
 }
 
 /** 閉じた・統合したインシデントの、終わった時刻(閉じた記録が無ければ最後の更新)。続いている件は null。 */
