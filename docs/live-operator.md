@@ -63,10 +63,13 @@ OCS の初期状態を作って置く → 受ける側の docintake(苦情)と O
 - SFTP は通らない。利用記録と精算は collector が読むディレクトリ `data/runtime/inbox` に直接置く。Kafka は `127.0.0.1:29092`、
   OCS の代役は `127.0.0.1:8090`(compose は `VNET_IP` が無ければ 127.0.0.1 に開く。設定は要らない)。
 
-受ける側は先に起こしておく(`deploy/compose.yaml` の頭の使い方)。リポジトリの直下で:
+リポジトリの直下で:
 
 ```bash
-C="docker compose -f deploy/compose.yaml"
+export DEV_NOFILE=$(ulimit -Hn)
+C="docker compose -f deploy/compose.yaml -f dev/compose.test.yaml"   # VM と同じ構成。違うのは ClickHouse の開けるファイル数だけ
+dev/images.sh                                              # 0. 受ける側のイメージを VM と同じ Dockerfile で作る(初回 約4分)
+mkdir -p data/runtime/inbox data/runtime/rejected && $C up -d --wait               # 受ける側を起こす
 G="uv run --directory simulator python -m opsim.generate --seed 7"
 Q=""                                                       # 量。本番は "--subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000"
 
@@ -87,6 +90,8 @@ simulator/engine/target/release/opsim-engine live --world data/generated/world.j
   本番の量の過去14日(約 210 億件)は手元では流し切れないので、測れたら止める(Ctrl-C。利用ファイルは隠した名前
   `.*.part` で書いてから付け替えるので、半端なファイルは collector に拾われない)。
 - **過去から「いま」まで通すとき**は、流し切れる量で(`Q` は空。山で毎秒 50 件、加入者 7,043 人)。
+- 0 の前に `dev/up.sh` のテスト用の PostgreSQL・ClickHouse が動いていたら止める(同じポートを開ける)。OCS の代役は 5 までは
+  初期状態が無いので起き直しを繰り返すが、5 で起こし直せば動く。
 - 作り直す前は、受ける側を空にする(`rebuild.sh` の 1 と同じ: compose の volume と `data/runtime`)。前の世界の続きが混ざる。
 - 受ける側を通さずに送り手だけ試すとき: `--phase` を付けずに流すと `data/generated` にデータセットとして書く。
   `live` は `--dry-run <ファイル>` で Kafka なし、`--clock-start <エポック秒> --speed <倍率>` で時計を進められる(`simulator/tests/test_live.py`)。
