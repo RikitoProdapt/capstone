@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 開発用のコンテナに、テストと生成に要る部品を先に入れておく(クラウドの環境のセットアップスクリプトが、コンテナを作るときに流す)。
-# Python の部品(services/ と simulator/ の uv sync)、Java の部品と pipeline/ のビルド(Maven)、送り手(simulator/engine)のビルド。
+# Python の部品(services/ と simulator/ の uv sync)、Java の部品と pipeline/ のビルド(Maven)、送り手(simulator/engine)のビルド、
+# deploy/compose.yaml のイメージ(取るものは取り、作るものは VM と同じ Dockerfile で作る。dev/images.sh)。
 # どれも、無くても使うときに取りに行くので、これは最初の待ちを無くすためのもの。何度流しても同じ結果になる。
 # テスト用の PostgreSQL と ClickHouse は、ここでは扱わない(dev/up.sh が VM と同じイメージで起こす)。
 set -euo pipefail
@@ -17,5 +18,9 @@ log "Maven: pipeline の部品を取ってビルドする(テストの実行に�
 
 log "cargo build --release: simulator/engine"
 cargo build --release --quiet --manifest-path "$ROOT/simulator/engine/Cargo.toml"
+
+log "deploy/compose.yaml のイメージ(初回 約5分)"
+bash "$ROOT/dev/dockerd.sh"
+bash "$ROOT/dev/images.sh"
 
 log "done"

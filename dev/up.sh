@@ -11,14 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 log() { printf '[up] %s\n' "$*" >&2; }
 
-if docker info >/dev/null 2>&1; then
-  log "Docker は動いている"
-else
-  log "Docker のデーモンを起こす(記録は /var/log/dockerd.log)"
-  setsid nohup dockerd >/var/log/dockerd.log 2>&1 < /dev/null &
-  for _ in $(seq 60); do docker info >/dev/null 2>&1 && break; sleep 0.5; done
-  docker info >/dev/null 2>&1 || { log "Docker が起きない(/var/log/dockerd.log)"; exit 1; }
-fi
+bash "$ROOT/dev/dockerd.sh"
 
 bash "$ROOT/deploy/secrets.sh" >/dev/null   # compose が読む .secrets/(無いものだけ作る)
 log "PostgreSQL・ClickHouse を起こす(docker compose。初回はイメージを取る)"

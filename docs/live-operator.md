@@ -68,7 +68,7 @@ OCS の初期状態を作って置く → 受ける側の docintake(苦情)と O
 ```bash
 export DEV_NOFILE=$(ulimit -Hn)
 C="docker compose -f deploy/compose.yaml -f dev/compose.test.yaml"   # VM と同じ構成。違うのは ClickHouse の開けるファイル数だけ
-dev/images.sh                                              # 0. 受ける側のイメージを VM と同じ Dockerfile で作る(初回 約4分)
+dev/images.sh                                              # 0. 受ける側のイメージ(コンテナを作るときに dev/setup.sh が済ませる。コードを変えたら作り直す)
 mkdir -p data/runtime/inbox data/runtime/rejected && $C up -d --wait               # 受ける側を起こす
 G="uv run --directory simulator python -m opsim.generate --seed 7"
 Q=""                                                       # 量。本番は "--subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000"

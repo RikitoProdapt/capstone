@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# deploy/compose.yaml のイメージを、開発用のコンテナで作る。Dockerfile は VM と同じものをそのまま使う。
+# deploy/compose.yaml のイメージを、開発用のコンテナでそろえる。取るものは取り、作るものは VM と同じ Dockerfile のまま作る。
+# コンテナを作るときに dev/setup.sh が流すので、ふだんはコードを変えたサービスを作り直すときに使う。
 #   dev/images.sh                      # 全部
 #   dev/images.sh collector intake-jobmanager checks-jobmanager
 #
@@ -56,4 +57,6 @@ if [ -f "$BUNDLE" ]; then
 fi
 
 bash "$ROOT/deploy/secrets.sh" >/dev/null   # compose が読む .secrets/(無いものだけ作る)
-docker compose -f "$ROOT/deploy/compose.yaml" --profile jobs build "$@"
+C=(docker compose -f "$ROOT/deploy/compose.yaml" --profile jobs --profile sender --profile public)
+[ $# -gt 0 ] || "${C[@]}" pull -q --ignore-buildable
+"${C[@]}" build "$@"
