@@ -67,6 +67,7 @@ from typing import Any, Sequence
 from psycopg.types.json import Jsonb
 
 from ..analytics import SLICE_COLUMNS, AnalyticsStore
+from ..search import incidents as incident_docs
 from .causes import rank_causes
 from .impact import BUCKET, EMPTY_IMPACT, incident_impact, scopes_of
 from .pgutil import aware, pg_conn, rows, utc_now
@@ -467,4 +468,6 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
             else:
                 continue
             touched.append(incident_id)
+        # 過去のインシデントとして検索できるように、変わったインシデントの文書を同じトランザクションで書き直す
+        incident_docs.sync(conn, touched)
     return touched

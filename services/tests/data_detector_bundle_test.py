@@ -551,3 +551,41 @@ def test_bundle_lock_does_not_block_audit_writes(pg_dsn):
         writer.commit()
         assert seq > 0
         holder.rollback()
+
+
+def test_incidents_become_searchable_past_incidents(analytics, pg):
+    """課題文: 過去のインシデントを、語と意味で、プラン・地域・日付で絞って探せる。検知がまとめ直すたびに文書を書き直す。"""
+    from racopilot.search import HybridSearch, HashingEmbedder, VectorIndex, open_qdrant
+
+    alarms, findings = tariff_case()
+    (incident_id,) = send(analytics, pg, alarms, findings)
+    search = HybridSearch(pg, VectorIndex(open_qdrant("local:///:memory:"), HashingEmbedder()))
+
+    def found(query, **filters):
+        return [r for r in search.search(query, kinds=["incident"], **filters)["results"]
+                if r["doc_id"] == f"incident:{incident_id}"]
+
+    (hit,) = found("tariff T7 over-charged")
+    assert hit["kind"] == "incident" and hit["plan"] == "T7" and not hit["restricted"]
+    assert "Cause 1: tariff" in hit["body"] and "Impact:" in hit["body"]
+    assert hit["source_ref"] == f"incident {incident_id}"
+    assert found("tariff T7", plan="T7") and not found("tariff T7", plan="T1")       # プランで絞れる
+    assert not found("tariff T7", date_to=WALL.date() - timedelta(days=30))          # 日付で絞れる
+
+    # 原因の確定(分析担当)は、確定した原因として文書に残る
+    with psycopg.connect(pg) as conn:
+        conn.execute("UPDATE incident SET confirmed_cause = 'tariff' WHERE incident_id = %s", (incident_id,))
+        from racopilot.search import incidents as incident_docs
+        incident_docs.sync(conn, [incident_id])
+    assert "Confirmed cause: tariff" in found("tariff T7")[0]["body"]
+
+    # アラームが全部消えても、過去のインシデントとして、消える前の姿(原因と影響)で引ける
+    gone = [{**a, "status": "cleared", "count": 0,
+             "updated_at": (datetime.fromisoformat(a["updated_at"]) + timedelta(minutes=1)).isoformat()} for a in alarms]
+    send(analytics, pg, gone)
+    (hit,) = found("tariff T7 over-charged")
+    assert "(cleared)" in hit["body"] and "Cause 1: tariff" in hit["body"]
+
+    # 平文の識別子は入らない(中身は検知のマスク済みの値だけ)
+    from racopilot.copilot.guard import passes
+    assert passes(hit["title"]) and passes(hit["body"])
