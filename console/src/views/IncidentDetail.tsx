@@ -114,11 +114,16 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                   </>
                 )}
                 {openAdj > 0 && (
-                  <a className="why-not nw" href="#h-actions" onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}>
-                    {formatCount(openAdj)} open adjustment{openAdj > 1 ? 's' : ''} · merge, split and close after
+                  <a className="tag link" href="#h-actions" onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}>
+                    {formatCount(openAdj)} open
                   </a>
                 )}
-                <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} onClick={() => setClosing(true)}>
+                {openAdj > 0 && (inc.status === 'open' || inc.status === 'confirmed') && (
+                  <button type="button" className="btn quiet" disabled>
+                    Merge
+                  </button>
+                )}
+                <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} disabled={openAdj > 0} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
                 <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen || stuck ? '' : ' primary'}`} onClick={openPropose}>
@@ -860,7 +865,7 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
       ? (mode === 'overcharged' || amt > 0) && !overlapping && !(pv !== null && !pv.within_my_limit)
       : kind === 'tariff_rollback'
         ? tariffId.trim() !== '' && toVersion.trim() !== ''
-        : partnerId.trim() !== '' && usageDate !== '' && sameHold.length === 0);
+        : partnerId.trim() !== '' && usageDate !== '' && allAdj.data !== undefined && !allAdj.loading && sameHold.length === 0);
   const needs = requiredApprovals(kind, kind === 'settlement_hold' ? 'single' : 'bulk');
 
   function onSubmit(e: FormEvent) {

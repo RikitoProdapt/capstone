@@ -37,6 +37,8 @@ export function formatSigned(v: number): string {
 export function formatShare(v: number): string {
   if (!Number.isFinite(v)) return '—';
   const p = v * 100;
+  // 0 でない小さな率を 0.0% と出さない(件数と食い違って読める)
+  if (p > 0 && p < 0.1) return '<0.1%';
   return `${Math.abs(p) >= 10 ? p.toFixed(0) : p.toFixed(1)}%`;
 }
 

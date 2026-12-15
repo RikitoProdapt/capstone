@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import type { Adjustment, AdjustmentItem, Incident, Me, TariffChange } from '../api/types';
 import type { AdjustmentAction } from '../api/endpoints';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { adjustmentTarget, formatAmount, formatCount, formatDuration, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { adjustmentTarget, causeLabel, formatAmount, formatCount, formatDuration, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { approveGate, awaitsPeople, canRetry, canReverse, hasRole, reversalGate, roleLabel, satisfies, statusTimeline } from '../lib/logic';
 import { Async, InlineError, PageHead } from '../components/bits';
 import { PagedList } from '../components/PagedList';
@@ -53,6 +53,7 @@ export function Approvals({ focus }: { focus: string | null }) {
   const changes = useAsync((s) => (needsChanges ? api.tariffChanges(30, s) : Promise.resolve([] as TariffChange[])), [needsChanges]);
   const firstAlarmOf = useMemo(() => new Map((incidents.data ?? []).map((i) => [i.incident_id, i.first_alarm_at])), [incidents.data]);
   const impactOf = useMemo(() => new Map((incidents.data ?? []).map((i) => [i.incident_id, i.impact])), [incidents.data]);
+  const incidentOf = useMemo(() => new Map((incidents.data ?? []).map((i) => [i.incident_id, i])), [incidents.data]);
   const list = all.filter((a) => (current === 'pending' ? awaitsPeople(a) : !awaitsPeople(a)));
   // Open は「自分の番」を先に。ほかの人を待っているものは畳む
   // 自分の番の中では、止まった実行(要確認・失敗)を先に
@@ -89,6 +90,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                     key={a.adjustment_id}
                     a={a}
                     impact={a.incident_id ? impactOf.get(a.incident_id) : undefined}
+                    source={a.incident_id ? incidentOf.get(a.incident_id) : undefined}
                     release={rolloutOf(a, changes.data ?? [], firstAlarmOf)}
                     focused={a.adjustment_id === focus}
                     lead={focus ? a.adjustment_id === focus : a.adjustment_id === leadId}
@@ -105,7 +107,7 @@ export function Approvals({ focus }: { focus: string | null }) {
                 <h2 className="group-label">Waiting on others <span className="num">{formatCount(waiting.length)}</span></h2>
                 <ul className="proposals">
                   {waiting.map((a) => (
-                    <Proposal key={a.adjustment_id} a={a} impact={a.incident_id ? impactOf.get(a.incident_id) : undefined} release={rolloutOf(a, changes.data ?? [], firstAlarmOf)} focused={a.adjustment_id === focus} compact onChanged={state.reload} />
+                    <Proposal key={a.adjustment_id} a={a} impact={a.incident_id ? impactOf.get(a.incident_id) : undefined} source={a.incident_id ? incidentOf.get(a.incident_id) : undefined} release={rolloutOf(a, changes.data ?? [], firstAlarmOf)} focused={a.adjustment_id === focus} compact onChanged={state.reload} />
                   ))}
                 </ul>
               </>
@@ -137,17 +139,28 @@ function retryCounts(a: Adjustment): { stuckPermanent: number; retryable: number
 }
 
 /** 画面の主の操作(塗りのボタン)を持てるか。持てるカードの先頭に塗りを渡す。 */
+/** やり直しでは直らない失敗が残っていて、それを記録の担当へ回すのは提案した人。 */
+function handsOffFailures(a: Adjustment, me: Me): boolean {
+  return (a.needs_attention || a.status === 'failed') && retryCounts(a).retryable === 0 && retryCounts(a).stuckPermanent > 0 && a.requested_by === me.user_id;
+}
+
 function hasPrimary(a: Adjustment, me: Me): boolean {
-  return approveGate(a, me).allowed || (canRetry(a, me) && retryCounts(a).retryable > 0) || (a.reversal?.state === 'requested' && reversalGate(a, me).allowed);
+  return (
+    approveGate(a, me).allowed ||
+    (canRetry(a, me) && retryCounts(a).retryable > 0) ||
+    (a.reversal?.state === 'requested' && reversalGate(a, me).allowed) ||
+    handsOffFailures(a, me)
+  );
 }
 
 /** 自分が手を動かす番か(承認・やり直し・取り消しの承認)。並べる順と、畳むかどうかに使う。 */
 function myTurn(a: Adjustment, me: Me): boolean {
-  return approveGate(a, me).allowed || (canRetry(a, me) && retryCounts(a).retryable > 0) || (a.reversal?.state === 'requested' && reversalGate(a, me).allowed);
+  return hasPrimary(a, me);
 }
 
 /** ほかの人を待っている理由(畳んだ行に出す)。 */
 function waitingFor(a: Adjustment, me: Me): string {
+  if (handsOffFailures(a, me)) return 'Send failed items to records';
   if (approveGate(a, me).allowed) return 'Your approval';
   if (a.reversal?.state === 'requested' && reversalGate(a, me).allowed) return 'Your reversal decision';
   if (canRetry(a, me) && retryCounts(a).retryable > 0) return 'Retry is possible';
@@ -164,6 +177,7 @@ function waitingFor(a: Adjustment, me: Me): string {
 function Proposal({
   a,
   impact,
+  source,
   release,
   focused,
   compact = false,
@@ -172,6 +186,7 @@ function Proposal({
 }: {
   a: Adjustment;
   impact?: Incident['impact'];
+  source?: Incident;
   release?: Release;
   focused: boolean;
   compact?: boolean;
@@ -319,6 +334,12 @@ function Proposal({
               <a className="mono" href={href('incidents', a.incident_id)}>
                 {a.incident_id}
               </a>
+              {source &&
+                (source.confirmed_cause ? (
+                  <span className="tag ok">Cause confirmed · {causeLabel(source.confirmed_cause)}</span>
+                ) : source.causes[0] ? (
+                  <span className="tag warn">Cause not confirmed · likely {causeLabel(source.causes[0].cause)}</span>
+                ) : null)}
             </dd>
           </div>
         )}
@@ -384,7 +405,7 @@ function Proposal({
               .join(' · ')}
           </span>
           {!showItems && (
-            <button type="button" className="btn small-btn" onClick={() => setShowItems(true)}>
+            <button type="button" className={`btn small-btn${lead && handsOffFailures(a, me) ? ' primary' : ''}`} onClick={() => setShowItems(true)}>
               Show failed items
             </button>
           )}
