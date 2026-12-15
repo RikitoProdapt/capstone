@@ -41,6 +41,16 @@ class Judge:
             return None
         return out if isinstance(out, dict) else None
 
+    def check(self, answer: str, criterion: str) -> dict[str, Any] | None:
+        """答えが、正解の表から作った条件を満たすか(課題文のサンプル問い)。"""
+        out = self._ask(
+            f"CRITERION (from the operator's verified records): {criterion}\n\n"
+            "Does ANSWER meet the criterion? Judge substance, not wording or formatting. "
+            'Reply {"ok": true|false, "reason": "<one sentence>"}.\n\nANSWER:\n' + answer)
+        if out is None or not isinstance(out.get("ok"), bool):
+            return None
+        return {"ok": out["ok"], "reason": str(out.get("reason", ""))[:300]}
+
     def causes(self, answer: str, choices: tuple[str, ...]) -> list[str] | None:
         """答えが挙げた原因を、答えの中の順位のまま、選択肢の語に直して返す。挙げていなければ []。"""
         out = self._ask(
@@ -63,19 +73,28 @@ class Judge:
         amount = out.get("amount")
         return False if amount is None else float(amount)
 
-    def bill(self, answer: str, truth: str) -> dict[str, Any] | None:
-        """請求の説明の正しさ(本当の原因を言い当てたか)と分かりやすさ(1〜5)。"""
+    def bill(self, answer: str, reason: str, amount: float) -> dict[str, Any] | None:
+        """請求の説明: 記録の上の理由を言い当てたか、この加入者の取りすぎの額をいくらと言ったか、分かりやすさ(1〜5)。
+
+        正解は、加入者の記録から分かる理由(文書の単価との差、同じ利用の二重の課金)と額。事業者の内部の原因(どの
+        リリースか、なぜ二重に処理されたか)は、請求の記録からは分からないので問わない。"""
         out = self._ask(
-            "A subscriber asked why they were charged. The verified cause, from the operator's own investigation, "
-            f"is: {truth}\n\n"
-            "1. correct: does the answer identify this cause for the subscriber's charge (true/false)? An answer that "
-            "says it cannot confirm, or blames something else, is not correct.\n"
-            "2. clarity: how clear is the explanation for a contact-centre agent to relay to the subscriber "
+            "A subscriber asked why they were charged more than expected. From the operator's records, the true reason "
+            f"this subscriber was over-charged is: {reason}. The over-charge for this subscriber in the period asked "
+            f"about is Rs {amount:,.2f}.\n\n"
+            "1. reason_correct: does the answer give this reason for the over-charge (same mechanism, any wording)? "
+            "An answer that says it cannot tell, or gives a different reason, is false.\n"
+            "2. stated_excess: the total over-charge in rupees that the answer states for this subscriber in the period "
+            "(the answer's own figure, not one you compute), or null if it states none.\n"
+            "3. clarity: how clear is the explanation for a contact-centre agent to relay to the subscriber "
             "(1 = confusing, 5 = clear, specific and actionable)?\n"
-            'Reply {"correct": true|false, "clarity": 1-5, "reason": "<one sentence>"}.\n\nANSWER:\n' + answer)
-        if out is None or not isinstance(out.get("correct"), bool):
+            'Reply {"reason_correct": true|false, "stated_excess": <number or null>, "clarity": 1-5, '
+            '"reason": "<one sentence>"}.\n\nANSWER:\n' + answer)
+        if out is None or not isinstance(out.get("reason_correct"), bool):
             return None
-        return {"correct": out["correct"], "clarity": out.get("clarity"), "reason": str(out.get("reason", ""))[:300]}
+        stated = out.get("stated_excess")
+        return {"reason_correct": out["reason_correct"], "stated_excess": None if stated is None else float(stated),
+                "clarity": out.get("clarity"), "reason": str(out.get("reason", ""))[:300]}
 
     def faithful(self, answer: str, evidence: str) -> dict[str, Any] | None:
         """答えの、事実を述べた文が、渡した根拠(システムの記録)で支えられているか。根拠が長すぎれば None。"""

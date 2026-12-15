@@ -202,11 +202,13 @@ class Facts:
         b["services"].add(r.service)
         if r.gt == inc.GT1:
             b["over"] += r.rated - r.expected
+            b.setdefault("over_by", {})[r.sub.msisdn] = b.get("over_by", {}).get(r.sub.msisdn, 0) + r.rated - r.expected
             lst = self.recs1.setdefault(r.sub.idx, [])
             if len(lst) < 3:
                 lst.append(r)
         elif r.gt == inc.GT3:
             b["over"] += r.rated or 0
+            b.setdefault("over_by", {})[r.sub.msisdn] = b.get("over_by", {}).get(r.sub.msisdn, 0) + (r.rated or 0)
         elif r.gt == inc.GT4:
             b["under"] += r.expected
             self.unrated_amount += r.expected
@@ -310,6 +312,8 @@ def ground_truth(world: World, plan: inc.Plan, facts: Facts, releases: list[dict
             "dims": {"service": "roaming", "rating_group": "roam-data", "tariff_id": plan.tariff_id,
                      "circles": sorted(b[inc.GT1]["circles"])},
             "affected_msisdns": sorted(b[inc.GT1]["msisdns"]),
+            # 加入者ごとの取りすぎの額(評価が、請求の説明の額を照らす)
+            "over_by_msisdn": {m: v / 100 for m, v in sorted(b[inc.GT1].get("over_by", {}).items())},
             "labelled_record_count": b[inc.GT1]["count"],
             "expected_over_amount": b[inc.GT1]["over"] / 100, "expected_under_amount": 0.0,
             "expected_controls": {"RATING_MISMATCH": b[inc.GT1]["count"]},
@@ -338,6 +342,8 @@ def ground_truth(world: World, plan: inc.Plan, facts: Facts, releases: list[dict
             "dims": {"ne_hosts": sorted(e.host for e in dup_ne), "services": sorted(b[inc.GT3]["services"]),
                      "circles": sorted(b[inc.GT3]["circles"])},
             "affected_msisdns": sorted(b[inc.GT3]["msisdns"]),
+            # 加入者ごとの取りすぎの額(評価が、請求の説明の額を照らす)
+            "over_by_msisdn": {m: v / 100 for m, v in sorted(b[inc.GT3].get("over_by", {}).items())},
             "labelled_record_count": b[inc.GT3]["count"],
             "expected_over_amount": b[inc.GT3]["over"] / 100, "expected_under_amount": 0.0,
             "expected_controls": {"DUPLICATE_CHARGE": b[inc.GT3]["count"]},

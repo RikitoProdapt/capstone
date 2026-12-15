@@ -36,6 +36,7 @@ class TruthIncident:
     expected_over: float
     expected_under: float
     affected: list[str]                 # 平文の番号(評価の側だけが持つ)
+    over_by: dict[str, float] = field(default_factory=dict)   # 平文の番号 -> その加入者の取りすぎの額(取りすぎの正解だけ)
     raw: dict[str, Any] = field(repr=False, default_factory=dict)
 
     @property
@@ -70,7 +71,7 @@ def load(data_dir: Path, masker: Masker) -> Truth:
             gt_id=i["gt_incident_id"], cause=i["root_cause_class"], summary=i.get("summary", ""),
             window=i.get("window", {}), place=place, expected_over=float(i.get("expected_over_amount") or 0),
             expected_under=float(i.get("expected_under_amount") or 0), affected=list(i.get("affected_msisdns") or []),
-            raw=i))
+            over_by={str(k): float(v) for k, v in (i.get("over_by_msisdn") or {}).items()}, raw=i))
     return Truth(out, gt.get("complaints") or {}, gt.get("window") or {}, sensitive)
 
 
