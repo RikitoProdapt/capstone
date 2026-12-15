@@ -96,7 +96,7 @@ panel("timeseries", "store-loader write time per batch (p95)",
       16, 30, 8, 8, unit="s", decimals=2)
 panel("timeseries", "incident-builder runs (per minute) and duration", [
     ("60 * sum by (outcome) (rate(racopilot_incident_builder_runs_total[1m]))", "runs {{outcome}}"),
-    ("rate(racopilot_incident_builder_seconds_sum[5m]) / rate(racopilot_incident_builder_seconds_count[5m])", "seconds per run"),
+    ("sum(rate(racopilot_incident_builder_seconds_sum[5m])) / sum(rate(racopilot_incident_builder_seconds_count[5m]))", "seconds per run"),
 ], 0, 38, 12, 7, decimals=1)
 panel("timeseries", "Alarms changed in the case-db (per minute)",
       [(f"60 * sum(rate(racopilot_loader_alarms_changed_total{W}))", "alarms")], 12, 38, 12, 7)

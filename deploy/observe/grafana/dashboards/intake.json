@@ -705,7 +705,7 @@
         },
         {
           "refId": "B",
-          "expr": "rate(racopilot_incident_builder_seconds_sum[5m]) / rate(racopilot_incident_builder_seconds_count[5m])",
+          "expr": "sum(rate(racopilot_incident_builder_seconds_sum[5m])) / sum(rate(racopilot_incident_builder_seconds_count[5m]))",
           "legendFormat": "seconds per run",
           "datasource": {
             "type": "prometheus",

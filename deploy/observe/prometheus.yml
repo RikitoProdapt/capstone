@@ -17,10 +17,11 @@ scrape_configs:
     static_configs:
       - { targets: ['intake-jobmanager:9249', 'intake-taskmanager:9249'], labels: { component: parse-and-mask } }
       - { targets: ['checks-jobmanager:9249', 'checks-taskmanager:9249'], labels: { component: revenue-assurance-checks } }
-  - job_name: services
-    static_configs:
-      - { targets: ['collector:9464'], labels: { component: file-collector } }
-      - { targets: ['loader:9464'], labels: { component: store-loader } }
+  - job_name: services   # 名前を DNS で引き、複製(loader は scale: 4)を全部取る
+    dns_sd_configs: [{ names: [collector, loader], type: A, port: 9464, refresh_interval: 30s }]
+    relabel_configs:
+      - { source_labels: [__meta_dns_name], regex: collector, target_label: component, replacement: file-collector }
+      - { source_labels: [__meta_dns_name], regex: loader, target_label: component, replacement: store-loader }
   - job_name: containers
     scrape_interval: 10s
     static_configs: [{ targets: ['cadvisor:8080'] }]
