@@ -1098,6 +1098,12 @@ export const fixtureTransport: Transport = async (url, init) => {
   if (/^\/copilot\/sessions\/[^/]+\/messages$/.test(path)) {
     if (typeof body.message !== 'string' || !body.message) return fail(422, 'validation_error', 'invalid input', [{ path: 'body.message', reason: 'missing' }]);
     await wait(fast ? 0 : 2600);
+    // 相手先・販売店の窓口: 利用の履歴と位置の道具は断られ、チャージのことだけを答える(サーバーの権限と同じ)
+    if (is('partner_agent', 'retail_agent'))
+      return json(200, {
+        ...turn('Usage history and location are not available to your role. I can only check recharges for this subscriber.', [], []),
+        tool_calls: [{ name: 'get_usage_summary', status: 'denied' }, { name: 'get_recharge_history', status: 'ok' }],
+      });
     if (llmDown)
       return json(
         200,

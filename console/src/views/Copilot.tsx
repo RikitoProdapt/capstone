@@ -14,6 +14,7 @@ export function CopilotView({ query }: { query: URLSearchParams }) {
   // 一覧が読めない役割では、インシデントの選択そのものを出さない。
   const incidents = useAsync((s) => (seesIncidents ? api.incidents(s) : Promise.resolve([])), [seesIncidents]);
   const [token, setToken] = useState(sub ?? '');
+  const [target, setTarget] = useState<'incident' | 'subscriber'>(sub ? 'subscriber' : 'incident');
 
   function bindSub(e: FormEvent) {
     e.preventDefault();
@@ -23,8 +24,18 @@ export function CopilotView({ query }: { query: URLSearchParams }) {
   return (
     <div className="copilot-page">
       <PageHead title="Copilot" />
+      {/* 何について聞くかを、まず1つ選ぶ(インシデントか加入者か) */}
       <div className="bind">
         {seesIncidents && (
+          <div className="segmented" role="tablist" aria-label="Ask about">
+            {(['incident', 'subscriber'] as const).map((k) => (
+              <button key={k} type="button" role="tab" aria-selected={target === k} className={target === k ? 'on' : ''} onClick={() => setTarget(k)}>
+                {k === 'incident' ? 'Incident' : 'Subscriber'}
+              </button>
+            ))}
+          </div>
+        )}
+        {seesIncidents && target === 'incident' ? (
           <label>
             Incident
             <select value={incident ?? ''} onChange={(e) => e.target.value && navigate(`#/copilot?incident=${encodeURIComponent(e.target.value)}`)}>
@@ -36,22 +47,23 @@ export function CopilotView({ query }: { query: URLSearchParams }) {
               ))}
             </select>
           </label>
+        ) : (
+          <form onSubmit={bindSub}>
+            <label>
+              Subscriber
+              <input className="mono" value={token} onChange={(e) => setToken(e.target.value)} spellCheck={false} autoComplete="off" />
+            </label>
+            <button type="submit" className="btn">
+              Ask about this subscriber
+            </button>
+          </form>
         )}
-        <form onSubmit={bindSub}>
-          <label>
-            Subscriber
-            <input className="mono" value={token} onChange={(e) => setToken(e.target.value)} spellCheck={false} autoComplete="off" />
-          </label>
-          <button type="submit" className="btn">
-            Open
-          </button>
-        </form>
       </div>
-      {incident ? (
+      {incident && target === 'incident' && seesIncidents ? (
         <>
           <CopilotPanel scopeType="incident" scopeId={incident} suggestions={['What is the root cause and the impact?', 'Which tariff changes in the last 7 days match?']} />
         </>
-      ) : sub ? (
+      ) : sub && (target === 'subscriber' || !seesIncidents) ? (
         <>
           <CopilotPanel scopeType="subscriber" scopeId={sub} suggestions={["Explain yesterday's deductions from the records", 'What should we do?']} />
         </>

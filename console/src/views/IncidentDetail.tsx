@@ -122,7 +122,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                     {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
                   </a>
                 )}
-                <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : openAdj > 0 ? ' quiet' : ' outlined'}`} onClick={() => setClosing(true)}>
+                <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
                 <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen || stuck ? '' : ' primary'}`} onClick={openPropose}>

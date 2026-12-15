@@ -34,6 +34,8 @@ const OUTCOME: Record<string, string> = { allowed: 'Allowed', denied: 'Denied', 
 
 export function AuditView() {
   const api = useApi();
+  // 表の行で選んだ trace を、上の追跡に入れる(A2)
+  const [picked, setPicked] = useState<string | undefined>();
   const chain = useAsync((s) => api.auditVerify(s), []);
   return (
     <>
@@ -48,8 +50,8 @@ export function AuditView() {
           ))
         }
       />
-      <TraceLookup>{(id) => <TraceBody key={`audit-${id}`} id={id} />}</TraceLookup>
-      <Log />
+      <TraceLookup preset={picked}>{(id) => <TraceBody key={`audit-${id}`} id={id} />}</TraceLookup>
+      <Log onPick={setPicked} />
     </>
   );
 }
@@ -69,7 +71,7 @@ function TraceBody({ id }: { id: string }) {
   );
 }
 
-function AuditTable({ rows }: { rows: AuditEvent[] }) {
+function AuditTable({ rows, onPick }: { rows: AuditEvent[]; onPick?: (traceId: string) => void }) {
   return (
     <table className="rows audit">
       <thead>
@@ -101,7 +103,15 @@ function AuditTable({ rows }: { rows: AuditEvent[] }) {
                 .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
                 .join('  ')}
             </td>
-            <td className="mono dim small trace-cell">{a.trace_id ?? '—'}</td>
+            <td className="mono small trace-cell">
+              {a.trace_id && onPick ? (
+                <button type="button" className="btn quiet small-btn mono" title={a.trace_id} onClick={() => onPick(a.trace_id!)}>
+                  {a.trace_id.slice(0, 10)}…
+                </button>
+              ) : (
+                (a.trace_id?.slice(0, 10) ?? '—')
+              )}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -109,7 +119,7 @@ function AuditTable({ rows }: { rows: AuditEvent[] }) {
   );
 }
 
-function Log() {
+function Log({ onPick }: { onPick: (traceId: string) => void }) {
   const api = useApi();
   const [event, setEvent] = useState('');
   const state = useAsync((s) => api.audit({ event: event || undefined, limit: 200 }, s), [event], 15_000);
@@ -130,7 +140,7 @@ function Log() {
         </select>
       </div>
       <Async state={state} isEmpty={(d) => d.length === 0} empty="None">
-        {(rows) => <AuditTable rows={rows} />}
+        {(rows) => <AuditTable rows={rows} onPick={onPick} />}
       </Async>
     </section>
   );

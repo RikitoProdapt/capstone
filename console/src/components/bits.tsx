@@ -240,10 +240,12 @@ export function Answer({ reply }: { reply: CopilotReply }) {
     <div className="turn assistant">
       {reply.tool_calls.length > 0 && (
         <p className="tool-note">
+          Checked{' '}
           {reply.tool_calls.map((tc, j) => (
-            <span key={j} className={`tag${tc.status === 'ok' ? '' : ' warn'}`}>
+            <span key={j} className={tc.status === 'ok' ? undefined : 'warn-text'}>
+              {j > 0 && ' · '}
               {toolLabel(tc.name)}
-              {tc.status !== 'ok' && ` · ${tc.status === 'denied' ? 'denied' : tc.status === 'invalid_input' ? 'invalid input' : 'failed'}`}
+              {tc.status !== 'ok' && ` (${tc.status === 'denied' ? 'denied' : tc.status === 'invalid_input' ? 'invalid input' : 'failed'})`}
             </span>
           ))}
         </p>

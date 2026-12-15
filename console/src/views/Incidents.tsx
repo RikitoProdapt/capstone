@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Incident, IncidentStatus, RemediationState } from '../api/types';
 import { href, useApi, useAsync, useSession } from '../lib/app';
-import { formatCount, since, statusLabel, statusTag } from '../lib/format';
+import { causeLabel, formatCount, since, statusLabel, statusTag } from '../lib/format';
 import { orderIncidents } from '../lib/logic';
 import { markSeen } from '../lib/seen';
 import { Amount, Async, CauseMark, Est, PageHead, SigChips } from '../components/bits';
@@ -100,11 +100,11 @@ export function Incidents() {
             {/* 列の幅を決めておく(タブや絞り込みを変えても、列の位置が動かない) */}
             <colgroup>
               <col className="c-title" />
-              <col className="c-cause" />
-              <col className="c-num" />
+              <col className="c-cause opt-narrow" />
+              <col className="c-num opt-narrow" />
               <col className="c-amount" />
               <col className="c-amount" />
-              <col className="c-state opt" />
+              <col className="c-state" />
               <col className="c-num opt" />
               <col className="c-age" />
               <col className="c-owner" />
@@ -112,11 +112,11 @@ export function Incidents() {
             <thead>
               <tr>
                 <th scope="col">Incident</th>
-                <th scope="col">Likely cause</th>
-                <th scope="col" className="r">Subscribers</th>
+                <th scope="col" className="opt-narrow">Likely cause</th>
+                <th scope="col" className="r opt-narrow">Subscribers</th>
                 <th scope="col" className="r">Overcharge</th>
                 <th scope="col" className="r">Leakage</th>
-                <th scope="col" className="opt">Remediation</th>
+                <th scope="col">Remediation</th>
                 <th scope="col" className="r opt">Alarms</th>
                 <th scope="col" className="r">Age</th>
                 <th scope="col">Owner</th>
@@ -145,8 +145,8 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         </a>
         <div className="row-sub">
           {fresh && <span className="tag attn">New</span>}
-          {/* 狭い幅では、是正の状態の列を外し、件名の下に出す */}
-          {i.remediation && <span className={`tag narrow-only ${REMEDIATION[i.remediation.top].tone}`}>{REMEDIATION[i.remediation.top].text}</span>}
+          {/* 狭い幅では、原因の列を外し、件名の下に出す */}
+          {top && <span className="tag narrow-only">{causeLabel(i.confirmed_cause ?? top.cause)}</span>}
           {i.status !== 'open' && i.status !== 'merged' && <span className={statusTag(i.status)}>{statusLabel(i.status)}</span>}
           {i.status === 'merged' && i.merged_into && (
             <a className="tag link" href={href('incidents', i.merged_into)}>
@@ -156,7 +156,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           <SigChips pairs={i.signature} />
         </div>
       </th>
-      <td>
+      <td className="opt-narrow">
         {top ? (
           <>
             <CauseMark cause={i.confirmed_cause ?? top.cause} />
@@ -166,7 +166,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           <span className="faint">—</span>
         )}
       </td>
-      <td className="r num">
+      <td className="r num opt-narrow">
         {i.impact.subscribers ? formatCount(i.impact.subscribers) : <span className="faint">—</span>}
         {i.impact.estimated && <Est />}
       </td>
@@ -176,7 +176,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
       <td className="r">
         <Amount value={i.impact.amount_under} side="under" />
       </td>
-      <td className="opt">{i.remediation ? <span className={`tag ${REMEDIATION[i.remediation.top].tone}`}>{REMEDIATION[i.remediation.top].text}</span> : <span className="faint">—</span>}</td>
+      <td>{i.remediation ? <span className={`tag ${REMEDIATION[i.remediation.top].tone}`}>{REMEDIATION[i.remediation.top].text}</span> : <span className="faint">—</span>}</td>
       <td className="r num opt">{i.alarm_count ? formatCount(i.alarm_count) : <span className="faint">—</span>}</td>
       <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && ['open', 'confirmed', 'mitigated'].includes(i.status) ? ' aging' : ''}`}>{since(i.first_alarm_at)}</td>
       <td className="mono small">{i.assigned_to ?? <span className="faint">—</span>}</td>
