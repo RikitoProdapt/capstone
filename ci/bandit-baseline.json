@@ -1,21 +1,34 @@
 {
   "errors": [],
-  "generated_at": "2026-12-14T06:23:37Z",
+  "generated_at": "2026-12-15T06:37:46Z",
   "metrics": {
     "_totals": {
-      "CONFIDENCE.HIGH": 13,
-      "CONFIDENCE.LOW": 13,
-      "CONFIDENCE.MEDIUM": 14,
+      "CONFIDENCE.HIGH": 19,
+      "CONFIDENCE.LOW": 29,
+      "CONFIDENCE.MEDIUM": 11,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 16,
-      "SEVERITY.MEDIUM": 24,
+      "SEVERITY.LOW": 20,
+      "SEVERITY.MEDIUM": 39,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 10422,
+      "loc": 10882,
       "nosec": 0,
-      "skipped_tests": 1
+      "skipped_tests": 0
     },
-    "ci\\gates.py": {
+    "ci/copilot_probe.py": {
+      "CONFIDENCE.HIGH": 1,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 1,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 145,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "ci/gates.py": {
       "CONFIDENCE.HIGH": 6,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -24,11 +37,11 @@
       "SEVERITY.LOW": 6,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 170,
+      "loc": 167,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "ci\\secrets_scan.py": {
+    "ci/secrets_scan.py": {
       "CONFIDENCE.HIGH": 3,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -37,11 +50,11 @@
       "SEVERITY.LOW": 3,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 63,
+      "loc": 64,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\__init__.py": {
+    "services/src/racopilot/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -54,7 +67,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\adjust\\__init__.py": {
+    "services/src/racopilot/adjust/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -67,7 +80,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\adjust\\scopes.py": {
+    "services/src/racopilot/adjust/scopes.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -80,33 +93,20 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\adjust\\service.py": {
+    "services/src/racopilot/adjust/service.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 2,
+      "CONFIDENCE.MEDIUM": 3,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
       "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 2,
+      "SEVERITY.MEDIUM": 3,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 310,
+      "loc": 462,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\analytics\\__init__.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 21,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\analytics\\base.py": {
+    "services/src/racopilot/analytics/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -115,11 +115,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 76,
+      "loc": 9,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\analytics\\clickhouse_store.py": {
+    "services/src/racopilot/analytics/base.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -128,24 +128,37 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 48,
+      "loc": 80,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\analytics\\sql_store.py": {
+    "services/src/racopilot/analytics/clickhouse_store.py": {
       "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 12,
+      "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
       "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 12,
+      "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 378,
+      "loc": 85,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\api\\__init__.py": {
+    "services/src/racopilot/analytics/sql_store.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 17,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 17,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 342,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/api/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -158,7 +171,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\api\\__main__.py": {
+    "services/src/racopilot/api/__main__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -171,7 +184,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\api\\app.py": {
+    "services/src/racopilot/api/app.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -180,11 +193,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 181,
+      "loc": 185,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\api\\core.py": {
+    "services/src/racopilot/api/core.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -193,11 +206,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 127,
+      "loc": 173,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\api\\metrics.py": {
+    "services/src/racopilot/api/metrics.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 1,
@@ -210,7 +223,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\api\\ports.py": {
+    "services/src/racopilot/api/ports.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -223,20 +236,20 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\api\\routes.py": {
+    "services/src/racopilot/api/routes.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 5,
+      "CONFIDENCE.MEDIUM": 4,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
       "SEVERITY.LOW": 1,
-      "SEVERITY.MEDIUM": 4,
+      "SEVERITY.MEDIUM": 3,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 439,
+      "loc": 480,
       "nosec": 0,
-      "skipped_tests": 1
+      "skipped_tests": 0
     },
-    "services/src\\racopilot\\api\\schemas.py": {
+    "services/src/racopilot/api/schemas.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 1,
@@ -249,7 +262,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\audit.py": {
+    "services/src/racopilot/audit.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -258,11 +271,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 76,
+      "loc": 94,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\auth\\__init__.py": {
+    "services/src/racopilot/auth/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -275,7 +288,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\auth\\policy.py": {
+    "services/src/racopilot/auth/policy.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -288,98 +301,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\auth\\seed.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 78,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\auth\\service.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 127,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\config.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 73,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\copilot\\__init__.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 1,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\copilot\\degraded.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 105,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\copilot\\engine.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 420,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\copilot\\guard.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 86,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\copilot\\llm.py": {
+    "services/src/racopilot/auth/seed.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -392,7 +314,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\copilot\\tools.py": {
+    "services/src/racopilot/auth/service.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -401,11 +323,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 509,
+      "loc": 129,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\db.py": {
+    "services/src/racopilot/collector/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -414,102 +336,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 67,
+      "loc": 1,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\detector\\__init__.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 27,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\detector\\bundling.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 368,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\detector\\causes.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 236,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\detector\\impact.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 97,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\detector\\pgutil.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 30,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\detector\\ranking.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 679,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\docintake\\__init__.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 4,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\docintake\\__main__.py": {
+    "services/src/racopilot/collector/__main__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -522,7 +353,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\docintake\\complaints.py": {
+    "services/src/racopilot/collector/core.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -531,11 +362,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 106,
+      "loc": 138,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\docintake\\publisher.py": {
+    "services/src/racopilot/config.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -544,24 +375,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 31,
+      "loc": 88,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\docintake\\run.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 1,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 1,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 149,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "services/src\\racopilot\\docintake\\subscribers.py": {
+    "services/src/racopilot/copilot/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -570,11 +388,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 86,
+      "loc": 1,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\docintake\\tariffs.py": {
+    "services/src/racopilot/copilot/degraded.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -583,11 +401,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 182,
+      "loc": 105,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\executor\\__init__.py": {
+    "services/src/racopilot/copilot/engine.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -596,11 +414,115 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 3,
+      "loc": 476,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\executor\\__main__.py": {
+    "services/src/racopilot/copilot/guard.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 136,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/copilot/llm.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 180,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/copilot/tools.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 585,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/db.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 62,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/degree/__init__.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 8,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/degree/cache.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 9,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 9,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 123,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/degree/refresh.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 28,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/degree/tables.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 2,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 2,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 196,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/detector/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -613,7 +535,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\executor\\ocs.py": {
+    "services/src/racopilot/detector/bundling.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -622,11 +544,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 71,
+      "loc": 376,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\executor\\runner.py": {
+    "services/src/racopilot/detector/causes.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -635,11 +557,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 317,
+      "loc": 213,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\loader\\__init__.py": {
+    "services/src/racopilot/detector/impact.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -648,11 +570,37 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 3,
+      "loc": 170,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\loader\\__main__.py": {
+    "services/src/racopilot/detector/pgutil.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 30,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/docintake/__init__.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 4,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/docintake/__main__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -665,7 +613,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\loader\\core.py": {
+    "services/src/racopilot/docintake/complaints.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -674,11 +622,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 227,
+      "loc": 106,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\loader\\kafka_loop.py": {
+    "services/src/racopilot/docintake/publisher.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -687,11 +635,24 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 109,
+      "loc": 31,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\loader\\record.py": {
+    "services/src/racopilot/docintake/run.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 1,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 1,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 149,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/docintake/subscribers.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -700,11 +661,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 69,
+      "loc": 86,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\masking.py": {
+    "services/src/racopilot/docintake/tariffs.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -713,11 +674,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 150,
+      "loc": 182,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\search\\__init__.py": {
+    "services/src/racopilot/evalset/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -730,7 +691,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\search\\embedder.py": {
+    "services/src/racopilot/evalset/__main__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -739,11 +700,24 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 52,
+      "loc": 56,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\search\\index.py": {
+    "services/src/racopilot/evalset/client.py": {
+      "CONFIDENCE.HIGH": 1,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 1,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 69,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/evalset/judge.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -752,24 +726,24 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 111,
+      "loc": 79,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\search\\query.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 1,
-      "CONFIDENCE.MEDIUM": 1,
+    "services/src/racopilot/evalset/run.py": {
+      "CONFIDENCE.HIGH": 1,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 2,
+      "SEVERITY.LOW": 1,
+      "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 107,
+      "loc": 221,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\tracing.py": {
+    "services/src/racopilot/evalset/truth.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -778,11 +752,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 75,
+      "loc": 82,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\vault\\__init__.py": {
+    "services/src/racopilot/executor/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -795,7 +769,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\vault\\__main__.py": {
+    "services/src/racopilot/executor/__main__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -804,11 +778,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 15,
+      "loc": 20,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\vault\\app.py": {
+    "services/src/racopilot/executor/ocs.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -817,11 +791,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 50,
+      "loc": 71,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\vault\\client.py": {
+    "services/src/racopilot/executor/runner.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -830,11 +804,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 54,
+      "loc": 412,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "services/src\\racopilot\\vault\\store.py": {
+    "services/src/racopilot/loader/__init__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -843,11 +817,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 110,
+      "loc": 3,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\__init__.py": {
+    "services/src/racopilot/loader/__main__.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -860,20 +834,202 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\balance.py": {
-      "CONFIDENCE.HIGH": 2,
+    "services/src/racopilot/loader/core.py": {
+      "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 2,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 216,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/loader/kafka_loop.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 120,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/loader/record.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 69,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/masking.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 148,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/search/__init__.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 12,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/search/embedder.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 40,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/search/index.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 109,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/search/query.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 1,
+      "CONFIDENCE.MEDIUM": 1,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 2,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 107,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/tracing.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 73,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/vault/__init__.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 3,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/vault/__main__.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 15,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/vault/app.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 48,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/vault/client.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 54,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "services/src/racopilot/vault/store.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
       "loc": 110,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\common.py": {
+    "simulator/src/opsim/__init__.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 2,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "simulator/src/opsim/common.py": {
       "CONFIDENCE.HIGH": 1,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -886,7 +1042,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\complaints.py": {
+    "simulator/src/opsim/complaints.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -895,37 +1051,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 226,
+      "loc": 225,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\drill.py": {
-      "CONFIDENCE.HIGH": 1,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 1,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 198,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "simulator/src\\opsim\\emit.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 163,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "simulator/src\\opsim\\formats.py": {
+    "simulator/src/opsim/formats.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -938,7 +1068,20 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\generate.py": {
+    "simulator/src/opsim/generate.py": {
+      "CONFIDENCE.HIGH": 6,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 6,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 561,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "simulator/src/opsim/incidents.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -947,11 +1090,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 320,
+      "loc": 78,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\incidents.py": {
+    "simulator/src/opsim/inject.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -960,11 +1103,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 322,
+      "loc": 267,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\logs.py": {
+    "simulator/src/opsim/logs.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -973,11 +1116,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 166,
+      "loc": 53,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\ocs.py": {
+    "simulator/src/opsim/ocs.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -986,11 +1129,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 390,
+      "loc": 394,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\pattern.py": {
+    "simulator/src/opsim/pattern.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -1003,7 +1146,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\tariffdoc.py": {
+    "simulator/src/opsim/tariffdoc.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -1012,24 +1155,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 108,
+      "loc": 107,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "simulator/src\\opsim\\usage.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 198,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "simulator/src\\opsim\\world.py": {
+    "simulator/src/opsim/world.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -1045,10 +1175,30 @@
   },
   "results": [
     {
+      "code": "54                                      data=json.dumps(body).encode() if body is not None else None)\n55         with urllib.request.urlopen(req, timeout=180) as r:\n56             return json.load(r), r.headers.get(\"X-Trace-Id\")\n",
+      "col_offset": 13,
+      "end_col_offset": 53,
+      "filename": "ci/copilot_probe.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 22,
+        "link": "https://cwe.mitre.org/data/definitions/22.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Audit url open for permitted schemes. Allowing use of file:/ or custom schemes is often unexpected.",
+      "line_number": 55,
+      "line_range": [
+        55
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b310-urllib-urlopen",
+      "test_id": "B310",
+      "test_name": "blacklist"
+    },
+    {
       "code": "21 import shutil\n22 import subprocess\n23 import sys\n",
       "col_offset": 0,
       "end_col_offset": 17,
-      "filename": "ci\\gates.py",
+      "filename": "ci/gates.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
         "id": 78,
@@ -1065,10 +1215,10 @@
       "test_name": "blacklist"
     },
     {
-      "code": "115 def git(*args: str) -> str:\n116     return subprocess.run([\"git\", *args], cwd=ROOT, capture_output=True, text=True, check=False).stdout.strip()\n117 \n",
+      "code": "112 def git(*args: str) -> str:\n113     return subprocess.run([\"git\", *args], cwd=ROOT, capture_output=True, text=True, check=False).stdout.strip()\n114 \n",
       "col_offset": 11,
       "end_col_offset": 96,
-      "filename": "ci\\gates.py",
+      "filename": "ci/gates.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
         "id": 78,
@@ -1076,19 +1226,19 @@
       },
       "issue_severity": "LOW",
       "issue_text": "Starting a process with a partial executable path",
-      "line_number": 116,
+      "line_number": 113,
       "line_range": [
-        116
+        113
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b607_start_process_with_partial_path.html",
       "test_id": "B607",
       "test_name": "start_process_with_partial_path"
     },
     {
-      "code": "115 def git(*args: str) -> str:\n116     return subprocess.run([\"git\", *args], cwd=ROOT, capture_output=True, text=True, check=False).stdout.strip()\n117 \n",
+      "code": "112 def git(*args: str) -> str:\n113     return subprocess.run([\"git\", *args], cwd=ROOT, capture_output=True, text=True, check=False).stdout.strip()\n114 \n",
       "col_offset": 11,
       "end_col_offset": 96,
-      "filename": "ci\\gates.py",
+      "filename": "ci/gates.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
         "id": 78,
@@ -1096,19 +1246,19 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 116,
+      "line_number": 113,
       "line_range": [
-        116
+        113
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
       "test_name": "subprocess_without_shell_equals_true"
     },
     {
-      "code": "122     cache.mkdir(exist_ok=True)\n123     out = subprocess.run([\"uv\", \"export\", \"--frozen\", \"--no-dev\", \"--no-emit-project\", \"--no-hashes\", \"--extra\", \"embed\"],\n124                          cwd=ROOT / \"services\", capture_output=True, text=True, check=False)\n125     (cache / \"services.txt\").write_text(out.stdout, encoding=\"utf-8\")\n",
+      "code": "119     cache.mkdir(exist_ok=True)\n120     out = subprocess.run([\"uv\", \"export\", \"--frozen\", \"--no-dev\", \"--no-emit-project\", \"--no-hashes\", \"--extra\", \"embed\"],\n121                          cwd=ROOT / \"services\", capture_output=True, text=True, check=False)\n122     (cache / \"services.txt\").write_text(out.stdout, encoding=\"utf-8\")\n",
       "col_offset": 10,
       "end_col_offset": 92,
-      "filename": "ci\\gates.py",
+      "filename": "ci/gates.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
         "id": 78,
@@ -1116,20 +1266,20 @@
       },
       "issue_severity": "LOW",
       "issue_text": "Starting a process with a partial executable path",
-      "line_number": 123,
+      "line_number": 120,
       "line_range": [
-        123,
-        124
+        120,
+        121
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b607_start_process_with_partial_path.html",
       "test_id": "B607",
       "test_name": "start_process_with_partial_path"
     },
     {
-      "code": "122     cache.mkdir(exist_ok=True)\n123     out = subprocess.run([\"uv\", \"export\", \"--frozen\", \"--no-dev\", \"--no-emit-project\", \"--no-hashes\", \"--extra\", \"embed\"],\n124                          cwd=ROOT / \"services\", capture_output=True, text=True, check=False)\n125     (cache / \"services.txt\").write_text(out.stdout, encoding=\"utf-8\")\n",
+      "code": "119     cache.mkdir(exist_ok=True)\n120     out = subprocess.run([\"uv\", \"export\", \"--frozen\", \"--no-dev\", \"--no-emit-project\", \"--no-hashes\", \"--extra\", \"embed\"],\n121                          cwd=ROOT / \"services\", capture_output=True, text=True, check=False)\n122     (cache / \"services.txt\").write_text(out.stdout, encoding=\"utf-8\")\n",
       "col_offset": 10,
       "end_col_offset": 92,
-      "filename": "ci\\gates.py",
+      "filename": "ci/gates.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
         "id": 78,
@@ -1137,20 +1287,20 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 123,
+      "line_number": 120,
       "line_range": [
-        123,
-        124
+        120,
+        121
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
       "test_name": "subprocess_without_shell_equals_true"
     },
     {
-      "code": "140         try:\n141             code = subprocess.run([exe, *check.cmd[1:]], cwd=ROOT / check.cwd, stdout=fh, stderr=subprocess.STDOUT,\n142                                   env=env, check=False).returncode\n143         except OSError as exc:\n",
+      "code": "137         try:\n138             code = subprocess.run([exe, *check.cmd[1:]], cwd=ROOT / check.cwd, stdout=fh, stderr=subprocess.STDOUT,\n139                                   env=env, check=False).returncode\n140         except OSError as exc:\n",
       "col_offset": 19,
       "end_col_offset": 55,
-      "filename": "ci\\gates.py",
+      "filename": "ci/gates.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
         "id": 78,
@@ -1158,10 +1308,10 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 141,
+      "line_number": 138,
       "line_range": [
-        141,
-        142
+        138,
+        139
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
@@ -1171,7 +1321,7 @@
       "code": "9 import re\n10 import subprocess\n11 import sys\n",
       "col_offset": 0,
       "end_col_offset": 17,
-      "filename": "ci\\secrets_scan.py",
+      "filename": "ci/secrets_scan.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
         "id": 78,
@@ -1188,10 +1338,10 @@
       "test_name": "blacklist"
     },
     {
-      "code": "44     sys.stdout.reconfigure(encoding=\"utf-8\", errors=\"replace\")\n45     files = subprocess.run([\"git\", \"ls-files\"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split(\"\\n\")\n46     allow, hits = allowed(), []\n",
+      "code": "45     sys.stdout.reconfigure(encoding=\"utf-8\", errors=\"replace\")\n46     files = subprocess.run([\"git\", \"ls-files\"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split(\"\\n\")\n47     allow, hits = allowed(), []\n",
       "col_offset": 12,
       "end_col_offset": 101,
-      "filename": "ci\\secrets_scan.py",
+      "filename": "ci/secrets_scan.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
         "id": 78,
@@ -1199,19 +1349,19 @@
       },
       "issue_severity": "LOW",
       "issue_text": "Starting a process with a partial executable path",
-      "line_number": 45,
+      "line_number": 46,
       "line_range": [
-        45
+        46
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b607_start_process_with_partial_path.html",
       "test_id": "B607",
       "test_name": "start_process_with_partial_path"
     },
     {
-      "code": "44     sys.stdout.reconfigure(encoding=\"utf-8\", errors=\"replace\")\n45     files = subprocess.run([\"git\", \"ls-files\"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split(\"\\n\")\n46     allow, hits = allowed(), []\n",
+      "code": "45     sys.stdout.reconfigure(encoding=\"utf-8\", errors=\"replace\")\n46     files = subprocess.run([\"git\", \"ls-files\"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split(\"\\n\")\n47     allow, hits = allowed(), []\n",
       "col_offset": 12,
       "end_col_offset": 101,
-      "filename": "ci\\secrets_scan.py",
+      "filename": "ci/secrets_scan.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
         "id": 78,
@@ -1219,19 +1369,41 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 45,
+      "line_number": 46,
       "line_range": [
-        45
+        46
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
       "test_name": "subprocess_without_shell_equals_true"
     },
     {
-      "code": "210     cols = \"\".join(f\", {k} = %s\" for k in sets)\n211     conn.execute(f\"UPDATE adjustment SET status = %s, updated_at = now(){cols} WHERE adjustment_id = %s\",  # noqa: S608 \u5217\u540d\u306f\u547c\u3073\u51fa\u3057\u5074\u306e\u56fa\u5b9a\u306e\u8a9e\n212                  (to, *sets.values(), row[\"adjustment_id\"]))\n",
+      "code": "128     row = conn.execute(\n129         f\"\"\"SELECT COALESCE(max(i.amount + COALESCE(o.s, 0)), 0) AS m\n130             FROM adjustment_item i LEFT JOIN ({_LIVE_OTHERS} GROUP BY i2.sub_token) o USING (sub_token)\n131             WHERE i.adjustment_id::text = %(self)s\"\"\",   # noqa: S608 \u56fa\u5b9a\u306e\u6587\n132         {\"dead\": list(DEAD_STATUSES), \"incident\": incident_id, \"self\": str(adjustment_id)}).fetchone()\n",
+      "col_offset": 12,
+      "end_col_offset": 46,
+      "filename": "services/src/racopilot/adjust/service.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 129,
+      "line_range": [
+        129,
+        130,
+        131
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "258     cols = \"\".join(f\", {k} = %s\" for k in sets)\n259     conn.execute(f\"UPDATE adjustment SET status = %s, updated_at = now(){cols} WHERE adjustment_id = %s\",  # noqa: S608 \u5217\u540d\u306f\u547c\u3073\u51fa\u3057\u5074\u306e\u56fa\u5b9a\u306e\u8a9e\n260                  (to, *sets.values(), row[\"adjustment_id\"]))\n",
       "col_offset": 19,
       "end_col_offset": 72,
-      "filename": "services/src\\racopilot\\adjust\\service.py",
+      "filename": "services/src/racopilot/adjust/service.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
         "id": 89,
@@ -1239,19 +1411,19 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 211,
+      "line_number": 259,
       "line_range": [
-        211
+        259
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "359     rows = conn.execute(\n360         f\"SELECT * FROM adjustment WHERE {' AND '.join(where)} ORDER BY created_at DESC, adjustment_id\"  # noqa: S608\n361         \" LIMIT %s OFFSET %s\", (*args, limit, offset)).fetchall()\n362     return [_view(conn, r) for r in rows]\n",
+      "code": "535     rows = conn.execute(\n536         f\"SELECT * FROM adjustment WHERE {' AND '.join(where)} ORDER BY created_at DESC, adjustment_id\"  # noqa: S608\n537         \" LIMIT %s OFFSET %s\", (*args, limit, offset)).fetchall()\n538     return [_view(conn, r) for r in rows]\n",
       "col_offset": 10,
       "end_col_offset": 41,
-      "filename": "services/src\\racopilot\\adjust\\service.py",
+      "filename": "services/src/racopilot/adjust/service.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
         "id": 89,
@@ -1259,40 +1431,20 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 360,
+      "line_number": 536,
       "line_range": [
-        360,
-        361
+        536,
+        537
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "169             raise ValueError(\"\u77e5\u3089\u306a\u3044\u8868\")\n170         return int(self._run(f\"SELECT count(*) AS n FROM {self._table(table)}\")[0][\"n\"])\n171 \n",
+      "code": "172             raise ValueError(\"\u77e5\u3089\u306a\u3044\u8868\")\n173         return int(self._run(f\"SELECT count(*) AS n FROM {self._table(table)}\")[0][\"n\"])\n174 \n",
       "col_offset": 31,
       "end_col_offset": 57,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
-      "issue_confidence": "LOW",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 170,
-      "line_range": [
-        170
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "172     def latest_usage_time(self) -> datetime | None:\n173         rows = self._run(f\"SELECT max(start_time) AS t FROM {self._table('usage')}\")\n174         return _out(rows[0][\"t\"]) if rows and rows[0][\"t\"] is not None else None\n",
-      "col_offset": 27,
-      "end_col_offset": 60,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
+      "filename": "services/src/racopilot/analytics/sql_store.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
         "id": 89,
@@ -1309,10 +1461,10 @@
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "176     def earliest_usage_time(self) -> datetime | None:\n177         rows = self._run(f\"SELECT min(start_time) AS t FROM {self._table('usage')}\")\n178         return _out(rows[0][\"t\"]) if rows and rows[0][\"t\"] is not None else None\n",
+      "code": "175     def latest_usage_time(self) -> datetime | None:\n176         rows = self._run(f\"SELECT max(start_time) AS t FROM {self._table('usage')}\")\n177         return _out(rows[0][\"t\"]) if rows and rows[0][\"t\"] is not None else None\n",
       "col_offset": 27,
       "end_col_offset": 60,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
+      "filename": "services/src/racopilot/analytics/sql_store.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
         "id": 89,
@@ -1320,89 +1472,19 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 177,
+      "line_number": 176,
       "line_range": [
-        177
+        176
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "216         value_sql = f\"coalesce({self._column(column)}, '')\" if column else \"''\"\n217         sql = f\"\"\"\n218             SELECT value, k, count(*) AS n, sum(quantity) AS quantity, sum(amount) AS amount,\n219                    sum(lag_s) AS lag_sum, count(DISTINCT sub_token) AS subscribers\n220             FROM (\n221                 SELECT {value_sql} AS value, sub_token, quantity, coalesce(rated_amount, 0) AS amount,\n222                        date_diff('second', start_time, arrived_at) AS lag_s,\n223                        CAST(floor(date_diff('second', start_time, ?) / 86400) AS BIGINT) AS k,\n224                        date_diff('second', start_time, ?) % 86400 AS within\n225                 FROM {self._table('usage')}\n226                 WHERE start_time <= ? AND start_time > ?{path_sql}\n227             ) u\n228             WHERE within < ?\n229             GROUP BY value, k\n230         \"\"\"\n231         out: dict[str, dict[int, Row]] = {}\n",
-      "col_offset": 18,
-      "end_col_offset": 23,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
-      "issue_confidence": "LOW",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 217,
-      "line_range": [
-        217,
-        218,
-        219,
-        220,
-        221,
-        222,
-        223,
-        224,
-        225,
-        226,
-        227,
-        228,
-        229,
-        230
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "248         outer = \"\".join(f\"{c}, \" for c in names)\n249         sql = f\"\"\"\n250             SELECT {outer}k, count(*) AS n, sum(quantity) AS quantity, sum(amount) AS amount, sum(lag_s) AS lag_sum,\n251                    sum(quantity * quantity) AS quantity_sq, sum(amount * amount) AS amount_sq,\n252                    sum(lag_s * lag_s) AS lag_sq,\n253                    sum(CASE WHEN quantity <> 0 THEN 1 ELSE 0 END) AS quantity_nz,\n254                    sum(CASE WHEN amount <> 0 THEN 1 ELSE 0 END) AS amount_nz,\n255                    max(quantity) AS quantity_max, max(amount) AS amount_max\n256             FROM (\n257                 SELECT {inner}CAST(quantity AS DOUBLE) AS quantity, CAST(coalesce(rated_amount, 0) AS DOUBLE) AS amount,\n258                        CAST(date_diff('second', start_time, arrived_at) AS DOUBLE) AS lag_s,\n259                        CAST(floor(date_diff('second', start_time, ?) / 86400) AS BIGINT) AS k,\n260                        date_diff('second', start_time, ?) % 86400 AS within\n261                 FROM {self._table('usage')}\n262                 WHERE start_time <= ? AND start_time > ?\n263             ) u\n264             WHERE within < ?\n265             GROUP BY {outer}k\n266         \"\"\"\n267         return days, self._run(sql, [end, end, end, lower, width])\n",
-      "col_offset": 18,
-      "end_col_offset": 19,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
-      "issue_confidence": "LOW",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 249,
-      "line_range": [
-        249,
-        250,
-        251,
-        252,
-        253,
-        254,
-        255,
-        256,
-        257,
-        258,
-        259,
-        260,
-        261,
-        262,
-        263,
-        264,
-        265,
-        266
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "313         rows = self._run(\n314             f\"SELECT {columns} FROM {self._table(table)} \"\n315             f\"WHERE sub_token = ? AND {time_column} >= ? AND {time_column} < ?{live} ORDER BY {time_column}\",\n316             [sub_token, to_utc_naive(start), to_utc_naive(end)])\n",
+      "code": "197         rows = self._run(\n198             f\"SELECT {columns} FROM {self._table(table)} \"\n199             f\"WHERE sub_token = ? AND {time_column} >= ? AND {time_column} < ?{live} ORDER BY {time_column}\",\n200             [sub_token, to_utc_naive(start), to_utc_naive(end)])\n",
       "col_offset": 14,
       "end_col_offset": 21,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
+      "filename": "services/src/racopilot/analytics/sql_store.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
         "id": 89,
@@ -1410,20 +1492,20 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 314,
+      "line_number": 198,
       "line_range": [
-        314,
-        315
+        198,
+        199
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "337         for table, column in ((\"usage\", \"start_time\"), (\"recharge\", \"ts\")):\n338             rows = self._run(f\"SELECT circle FROM {self._table(table)} WHERE sub_token = ? AND circle IS NOT NULL \"\n339                              f\"ORDER BY {column} DESC LIMIT 1\", [sub_token])\n340             if rows:\n",
+      "code": "221         for table, column in ((\"usage\", \"start_time\"), (\"recharge\", \"ts\")):\n222             rows = self._run(f\"SELECT circle FROM {self._table(table)} WHERE sub_token = ? AND circle IS NOT NULL \"\n223                              f\"ORDER BY {column} DESC LIMIT 1\", [sub_token])\n224             if rows:\n",
       "col_offset": 31,
       "end_col_offset": 50,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
+      "filename": "services/src/racopilot/analytics/sql_store.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
         "id": 89,
@@ -1431,61 +1513,20 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 338,
+      "line_number": 222,
       "line_range": [
-        338,
-        339
+        222,
+        223
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "396         table = self._table(\"finding\")\n397         total = self._run(f\"SELECT {self._IMPACT} FROM {table} WHERE {where}\", params)[0]\n398         if not total[\"findings\"]:\n",
-      "col_offset": 28,
-      "end_col_offset": 35,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
-      "issue_confidence": "LOW",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 397,
-      "line_range": [
-        397
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "399             return empty\n400         by_circle = self._run(f\"SELECT coalesce(circle, '') AS circle, {self._IMPACT} FROM {table} WHERE {where} \"\n401                               f\"GROUP BY coalesce(circle, '') ORDER BY amount_over DESC, circle\", params)\n402 \n",
-      "col_offset": 32,
-      "end_col_offset": 71,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
-      "issue_confidence": "LOW",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 400,
-      "line_range": [
-        400,
-        401
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "414         rows = self._run(\n415             f\"SELECT sub_token, max(circle) AS circle, \"\n416             f\"sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS amount_over, \"\n417             f\"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings \"\n418             f\"FROM {self._table('finding')} WHERE sub_token IS NOT NULL AND ({where}) \"\n419             f\"GROUP BY sub_token ORDER BY amount_over DESC, amount_under DESC, sub_token\", params)\n420         return [{\"sub_token\": r[\"sub_token\"], \"circle\": r[\"circle\"], \"amount_over\": round(_num(r[\"amount_over\"]), 2),\n",
+      "code": "282         rows = self._run(\n283             f\"SELECT ref_id, coalesce(partner_id, '') AS partner_id, coalesce(service, '') AS service, \"\n284             f\"coalesce(rating_group, '') AS rating_group, CAST(event_time AS DATE) AS day, delta, detail \"\n285             f\"FROM {self._table('finding')} WHERE {where} AND {self._LINE} ORDER BY ref_id\", params)\n286         return [{**r, \"day\": str(r[\"day\"])[:10], \"delta\": _num(r[\"delta\"])} for r in rows]\n",
       "col_offset": 14,
       "end_col_offset": 19,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
+      "filename": "services/src/racopilot/analytics/sql_store.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
         "id": 89,
@@ -1493,23 +1534,238 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 415,
+      "line_number": 283,
       "line_range": [
-        415,
-        416,
-        417,
-        418,
-        419
+        283,
+        284,
+        285
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "430         rows = self._run(\n431             f\"SELECT {select}count(*) AS count, sum(quantity) AS quantity, sum(coalesce(rated_amount, 0)) AS amount, \"\n432             f\"count(DISTINCT sub_token) AS subscribers FROM {self._table('usage')} \"\n433             f\"WHERE start_time >= ? AND start_time < ?{path_sql}{group}{order}\",\n434             [to_utc_naive(start), to_utc_naive(end), *path_params])\n",
+      "code": "292         rows = self._run(\n293             f\"SELECT coalesce(partner_id, '') AS partner_id, coalesce(service, '') AS service, \"\n294             f\"coalesce(rating_group, '') AS rating_group, CAST(event_time AS DATE) AS day, \"\n295             f\"sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS amount_over, \"\n296             f\"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings \"\n297             f\"FROM {self._table('finding')} WHERE {where} AND NOT ({self._LINE}) \"\n298             f\"GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4\", params)\n299         return [{**r, \"day\": str(r[\"day\"])[:10], \"amount_over\": round(_num(r[\"amount_over\"]), 2),\n",
+      "col_offset": 14,
+      "end_col_offset": 19,
+      "filename": "services/src/racopilot/analytics/sql_store.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 293,
+      "line_range": [
+        293,
+        294,
+        295,
+        296,
+        297,
+        298
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "310         return self._run(\n311             f\"SELECT control, coalesce(ne_token, '') AS ne_token, coalesce(source_file, '') AS source_file, event_time, detail \"\n312             f\"FROM {self._table('finding')} WHERE {where} AND control IN ({marks}) \"\n313             f\"AND coalesce(partner_id, '') = '' AND coalesce(ne_token, '') <> '' ORDER BY event_time\",\n314             [*params, *self.LOSS_CONTROLS])\n",
+      "col_offset": 14,
+      "end_col_offset": 19,
+      "filename": "services/src/racopilot/analytics/sql_store.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 311,
+      "line_range": [
+        311,
+        312,
+        313
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "321         usage = self._run(\n322             f\"SELECT ne_token, EXTRACT(HOUR FROM start_time) AS hour, count(rated_amount) AS rated_records, \"\n323             f\"sum(coalesce(rated_amount, 0)) AS rated_amount FROM {self._table('usage')} \"\n324             f\"WHERE start_time >= ? AND start_time < ? AND ne_token IN ({marks}) GROUP BY 1, 2\",\n325             [start, end, *tokens])\n",
+      "col_offset": 14,
+      "end_col_offset": 66,
+      "filename": "services/src/racopilot/analytics/sql_store.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 322,
+      "line_range": [
+        322,
+        323,
+        324
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "326         files = self._run(\n327             f\"SELECT ne_token, count(*) AS files, sum(coalesce(declared_count, 0)) AS declared_records \"\n328             f\"FROM {self._table('file_event')} WHERE kind = 'TRAILER' AND arrived_at >= ? AND arrived_at < ? \"\n329             f\"AND ne_token IN ({marks}) GROUP BY ne_token\", [start, end, *tokens])\n330         by_ne = {t: {\"ne_token\": t, \"files\": 0, \"declared_records\": 0, \"by_hour\": {}} for t in tokens}\n",
+      "col_offset": 14,
+      "end_col_offset": 19,
+      "filename": "services/src/racopilot/analytics/sql_store.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 327,
+      "line_range": [
+        327,
+        328,
+        329
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "341             return None\n342         found = f\"(SELECT ref_type, ref_id, source_file FROM {self._table('finding')} WHERE {where}) f\"\n343         # ClickHouse \u306e min() \u306f\u3001\u884c\u304c\u7121\u3044\u3068 NULL \u3067\u306f\u306a\u304f 1970 \u5e74\u3092\u8fd4\u3059\u3002\u7a2e\u985e\u3054\u3068\u306e\u6700\u5c0f\u306f minOrNull \u3067\u53d6\u308b\n",
+      "col_offset": 18,
+      "end_col_offset": 61,
+      "filename": "services/src/racopilot/analytics/sql_store.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 342,
+      "line_range": [
+        342
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "347         sql = \" UNION ALL \".join(\n348             f\"SELECT minOrNull(t.arrived_at) AS first_at FROM {found} JOIN {self._table_as(table, 't')} ON {on} \"\n349             f\"WHERE f.ref_type = '{ref_type}'\" for ref_type, table, on in joins)\n350         rows = self._run(f\"SELECT min(first_at) AS first_at FROM ({sql}) x\", list(params) * len(joins))\n",
+      "col_offset": 14,
+      "end_col_offset": 62,
+      "filename": "services/src/racopilot/analytics/sql_store.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 348,
+      "line_range": [
+        348,
+        349
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "349             f\"WHERE f.ref_type = '{ref_type}'\" for ref_type, table, on in joins)\n350         rows = self._run(f\"SELECT min(first_at) AS first_at FROM ({sql}) x\", list(params) * len(joins))\n351         return rows[0][\"first_at\"] if rows and rows[0][\"first_at\"] is not None else None\n",
+      "col_offset": 27,
+      "end_col_offset": 66,
+      "filename": "services/src/racopilot/analytics/sql_store.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 350,
+      "line_range": [
+        350
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "360         table = self._table(\"finding\")\n361         total = self._run(f\"SELECT {self._IMPACT} FROM {table} WHERE {where}\", params)[0]\n362         if not total[\"findings\"]:\n",
+      "col_offset": 28,
+      "end_col_offset": 35,
+      "filename": "services/src/racopilot/analytics/sql_store.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 361,
+      "line_range": [
+        361
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "363             return empty\n364         by_circle = self._run(f\"SELECT coalesce(circle, '') AS circle, {self._IMPACT} FROM {table} WHERE {where} \"\n365                               f\"GROUP BY 1 ORDER BY amount_over DESC, 1\", params)\n366 \n",
+      "col_offset": 32,
+      "end_col_offset": 71,
+      "filename": "services/src/racopilot/analytics/sql_store.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 364,
+      "line_range": [
+        364,
+        365
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "378         rows = self._run(\n379             f\"SELECT sub_token, max(circle) AS circle, \"\n380             f\"sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS amount_over, \"\n381             f\"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings \"\n382             f\"FROM {self._table('finding')} WHERE sub_token IS NOT NULL AND ({where}) \"\n383             f\"GROUP BY sub_token ORDER BY amount_over DESC, amount_under DESC, sub_token\", params)\n384         return [{\"sub_token\": r[\"sub_token\"], \"circle\": r[\"circle\"], \"amount_over\": round(_num(r[\"amount_over\"]), 2),\n",
+      "col_offset": 14,
+      "end_col_offset": 19,
+      "filename": "services/src/racopilot/analytics/sql_store.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 379,
+      "line_range": [
+        379,
+        380,
+        381,
+        382,
+        383
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "397         rows = self._run(\n398             f\"SELECT {select}count(*) AS count, sum(quantity) AS quantity, sum(coalesce(rated_amount, 0)) AS amount, \"\n399             f\"count(DISTINCT sub_token) AS subscribers FROM {self._table('usage')} \"\n400             f\"WHERE start_time >= ? AND start_time < ?{path_sql}{group}{order}\",\n401             [to_utc_naive(start), to_utc_naive(end), *path_params])\n",
       "col_offset": 14,
       "end_col_offset": 21,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
+      "filename": "services/src/racopilot/analytics/sql_store.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
         "id": 89,
@@ -1517,21 +1773,21 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 431,
+      "line_number": 398,
       "line_range": [
-        431,
-        432,
-        433
+        398,
+        399,
+        400
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "441         columns = \", \".join(name for name, _ in COLUMNS[\"log_event\"])\n442         rows = self._run(f\"SELECT {columns} FROM {self._table('log_event')} WHERE event = ? AND ts >= ? AND ts <= ? \"\n443                          f\"ORDER BY ts\", [event, to_utc_naive(start), to_utc_naive(end)])\n444         return [self._decode(\"log_event\", r) for r in rows]\n",
+      "code": "408         columns = \", \".join(name for name, _ in COLUMNS[\"log_event\"])\n409         rows = self._run(f\"SELECT {columns} FROM {self._table('log_event')} WHERE event = ? AND ts >= ? AND ts <= ? \"\n410                          f\"ORDER BY ts\", [event, to_utc_naive(start), to_utc_naive(end)])\n411         return [self._decode(\"log_event\", r) for r in rows]\n",
       "col_offset": 27,
       "end_col_offset": 34,
-      "filename": "services/src\\racopilot\\analytics\\sql_store.py",
+      "filename": "services/src/racopilot/analytics/sql_store.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
         "id": 89,
@@ -1539,10 +1795,10 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 442,
+      "line_number": 409,
       "line_range": [
-        442,
-        443
+        409,
+        410
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
@@ -1552,7 +1808,7 @@
       "code": "44         r = conn.execute(\n45             f\"\"\"SELECT count(*) AS calls, count(*) FILTER (WHERE outcome LIKE 'error:%%') AS errors,\n46                        COALESCE(sum(input_tokens),0) AS input_tokens, COALESCE(sum(output_tokens),0) AS output_tokens,\n47                        COALESCE(sum(cost_usd),0) AS cost_usd,\n48                        percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50_latency_ms,\n49                        percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_latency_ms\n50                 FROM llm_call WHERE {where}\"\"\").fetchone()       # noqa: S608 \u6761\u4ef6\u306e\u8a9e\u306f\u56fa\u5b9a\n51         return {\"calls\": r[\"calls\"], \"errors\": r[\"errors\"],\n",
       "col_offset": 16,
       "end_col_offset": 36,
-      "filename": "services/src\\racopilot\\api\\metrics.py",
+      "filename": "services/src/racopilot/api/metrics.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
         "id": 89,
@@ -1574,10 +1830,10 @@
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "55             raise ApiError(401, \"invalid_credentials\", \"\u5229\u7528\u8005 ID \u304b\u30d1\u30b9\u30ef\u30fc\u30c9\u304c\u9055\u3046\") from None\n56         return {\"access_token\": token, \"token_type\": \"Bearer\", \"expires_at\": expires,\n57                 \"user\": auth_service.user_view(principal)}\n58 \n",
+      "code": "71             raise ApiError(401, \"invalid_credentials\", \"\u5229\u7528\u8005 ID \u304b\u30d1\u30b9\u30ef\u30fc\u30c9\u304c\u9055\u3046\") from None\n72         return {\"access_token\": token, \"token_type\": \"Bearer\", \"expires_at\": expires,\n73                 \"user\": auth_service.user_view(principal)}\n74 \n",
       "col_offset": 39,
       "end_col_offset": 51,
-      "filename": "services/src\\racopilot\\api\\routes.py",
+      "filename": "services/src/racopilot/api/routes.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
         "id": 259,
@@ -1585,20 +1841,20 @@
       },
       "issue_severity": "LOW",
       "issue_text": "Possible hardcoded password: 'Bearer'",
-      "line_number": 56,
+      "line_number": 72,
       "line_range": [
-        56,
-        57
+        72,
+        73
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html",
       "test_id": "B105",
       "test_name": "hardcoded_password_string"
     },
     {
-      "code": "89             rows = conn.execute(\n90                 f\"\"\"SELECT incident_id, status, merged_into, signature, title, opened_at, first_alarm_at, updated_at,\n91                            alarm_count, causes, impact, confirmed_cause FROM incident WHERE {where}\n92                     ORDER BY first_alarm_at DESC, incident_id LIMIT %s OFFSET %s\"\"\",   # noqa: S608 \u6761\u4ef6\u306e\u8a9e\u306f\u56fa\u5b9a\n93                 (*args, limit, offset)).fetchall()\n",
+      "code": "112             rows = conn.execute(\n113                 f\"\"\"SELECT incident_id, status, merged_into, signature, title, opened_at, first_alarm_at, updated_at,\n114                            alarm_count, causes, impact, confirmed_cause FROM incident WHERE {where}\n115                     ORDER BY {_IMPACT_MEASURED} DESC, {_IMPACT_ESTIMATED} DESC, first_alarm_at DESC, incident_id\n116                     LIMIT %s OFFSET %s\"\"\",   # noqa: S608 \u6761\u4ef6\u3068\u4e26\u3073\u306e\u8a9e\u306f\u56fa\u5b9a\n117                 (*args, limit, offset)).fetchall()\n",
       "col_offset": 20,
       "end_col_offset": 92,
-      "filename": "services/src\\racopilot\\api\\routes.py",
+      "filename": "services/src/racopilot/api/routes.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
         "id": 89,
@@ -1606,21 +1862,22 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 90,
+      "line_number": 113,
       "line_range": [
-        90,
-        91,
-        92
+        113,
+        114,
+        115,
+        116
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "93                 (*args, limit, offset)).fetchall()\n94             total = conn.execute(f\"SELECT count(*) AS n FROM incident WHERE {where}\", args).fetchone()[\"n\"]  # noqa: S608\n95         return {\"items\": [_incident_summary(x) for x in rows], \"total\": total, \"limit\": limit, \"offset\": offset}\n",
+      "code": "117                 (*args, limit, offset)).fetchall()\n118             total = conn.execute(f\"SELECT count(*) AS n FROM incident WHERE {where}\", args).fetchone()[\"n\"]  # noqa: S608\n119         return {\"items\": [_incident_summary(x) for x in rows], \"total\": total, \"limit\": limit, \"offset\": offset}\n",
       "col_offset": 35,
       "end_col_offset": 76,
-      "filename": "services/src\\racopilot\\api\\routes.py",
+      "filename": "services/src/racopilot/api/routes.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
         "id": 89,
@@ -1628,41 +1885,19 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 94,
+      "line_number": 118,
       "line_range": [
-        94
+        118
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "164             rows = conn.execute(\n165                 f\"\"\"SELECT measure, column_name, value, window_end, now, usual_median, usual_min, usual_max, diff,\n166                            share, out_of_range, computed_at FROM ranking_entry WHERE {' AND '.join(where)}\n167                     ORDER BY abs(share) DESC, abs(diff) DESC, measure, column_name, value LIMIT %s\"\"\",  # noqa: S608\n168                 (*args, limit)).fetchall()\n",
-      "col_offset": 20,
-      "end_col_offset": 85,
-      "filename": "services/src\\racopilot\\api\\routes.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 165,
-      "line_range": [
-        165,
-        166,
-        167
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "440             rows = conn.execute(\n441                 f\"\"\"SELECT seq, at, actor, actor_roles, event, outcome, object_type, object_id, detail, trace_id,\n442                            row_hash FROM audit_log WHERE {' AND '.join(where)} ORDER BY seq DESC LIMIT %s\"\"\",  # noqa: S608\n443                 (*args, limit)).fetchall()\n",
+      "code": "475             rows = conn.execute(\n476                 f\"\"\"SELECT seq, at, actor, actor_roles, event, outcome, object_type, object_id, detail, trace_id,\n477                            row_hash FROM audit_log WHERE {' AND '.join(where)} ORDER BY seq DESC LIMIT %s\"\"\",  # noqa: S608\n478                 (*args, limit)).fetchall()\n",
       "col_offset": 20,
       "end_col_offset": 57,
-      "filename": "services/src\\racopilot\\api\\routes.py",
+      "filename": "services/src/racopilot/api/routes.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
         "id": 89,
@@ -1670,10 +1905,10 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 441,
+      "line_number": 476,
       "line_range": [
-        441,
-        442
+        476,
+        477
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
@@ -1683,7 +1918,7 @@
       "code": "13 ID_PATTERN = r\"^[A-Za-z0-9_.:-]{1,64}$\"\n14 TOKEN_PATTERN = r\"^[A-Za-z0-9_.\\-]{4,80}$\"\n15 USER_PATTERN = r\"^[A-Za-z0-9_.-]{1,64}$\"\n",
       "col_offset": 16,
       "end_col_offset": 42,
-      "filename": "services/src\\racopilot\\api\\schemas.py",
+      "filename": "services/src/racopilot/api/schemas.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
         "id": 259,
@@ -1700,10 +1935,254 @@
       "test_name": "hardcoded_password_string"
     },
     {
+      "code": "97         listed = \", \".join(_dt(b) for b in part)\n98         client.command(f\"\"\"\n99             INSERT INTO usage_bucket (bucket, arrived_bucket, col, val, records, quantity, lag_seconds, subscribers,\n100                                       version, is_deleted)\n101             SELECT {_bucket('start_time')} AS b, {_bucket('arrived_at')} AS ab, kv.1, kv.2, count(), sum(quantity),\n102                    sum(greatest(dateDiff('millisecond', start_time, arrived_at), 0)) / 1000.0,\n103                    uniqHLL12StateIf(ifNull(sub_token, ''), kv.1 IN ({\", \".join(f\"'{a}'\" for a in COUNTED)})), {version}, 0\n104             FROM (SELECT start_time, arrived_at, quantity, sub_token, {\", \".join(AXES)} FROM usage FINAL WHERE {within})\n105             ARRAY JOIN [{pairs}] AS kv\n106             GROUP BY b, ab, kv.1, kv.2\"\"\")\n107         client.command(f\"\"\"\n",
+      "col_offset": 27,
+      "end_col_offset": 19,
+      "filename": "services/src/racopilot/degree/cache.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 98,
+      "line_range": [
+        98,
+        99,
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "106             GROUP BY b, ab, kv.1, kv.2\"\"\")\n107         client.command(f\"\"\"\n108             INSERT INTO usage_bucket (bucket, arrived_bucket, col, val, records, quantity, lag_seconds, subscribers,\n109                                       version, is_deleted)\n110             SELECT bucket, arrived_bucket, col, val, 0, 0, 0, arrayReduce('uniqHLL12State', emptyArrayString()), {version}, 1\n111             FROM usage_bucket FINAL WHERE bucket IN ({listed}) AND version < {version}\"\"\")\n112     return len(todo)\n",
+      "col_offset": 27,
+      "end_col_offset": 113,
+      "filename": "services/src/racopilot/degree/cache.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 107,
+      "line_range": [
+        107,
+        108,
+        109,
+        110,
+        111
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "117     \u547c\u3093\u3060\u5074\u306f\u3001\u8868\u3092\u4f5c\u308a\u76f4\u3057(`ensure_schema`)\u3001\u6b21\u306e\u898b\u56de\u308a\u3067\u5168\u90e8\u306e\u533a\u5207\u308a\u3092\u751f\u306e\u8a18\u9332\u304b\u3089\u6570\u3048\u76f4\u3059\u3002\"\"\"\n118     rows = client.query(f\"SELECT type FROM system.columns WHERE database = currentDatabase() \"\n119                         f\"AND table = '{_MARK}' AND name = 'subscribers'\").result_rows\n120     if not rows or rows[0][0] == SUBSCRIBERS:\n",
+      "col_offset": 26,
+      "end_col_offset": 39,
+      "filename": "services/src/racopilot/degree/cache.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 118,
+      "line_range": [
+        118,
+        119
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "123     client.command(f\"DROP TABLE {_MARK} SYNC\")\n124     client.command(f\"DELETE FROM degree_mark WHERE name = '{_MARK}'\")\n125     return True\n",
+      "col_offset": 21,
+      "end_col_offset": 59,
+      "filename": "services/src/racopilot/degree/cache.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 124,
+      "line_range": [
+        124
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "130     started = _server_now(client)\n131     rows = client.query(f\"SELECT at FROM degree_mark FINAL WHERE name = '{_MARK}'\").result_rows\n132     since = _utc(rows[0][0]) - OVERLAP if rows else None\n",
+      "col_offset": 26,
+      "end_col_offset": 73,
+      "filename": "services/src/racopilot/degree/cache.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 131,
+      "line_range": [
+        131
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "133     where = f\"WHERE loaded_at >= {_lit(since)}\" if since else \"\"\n134     buckets = [_utc(r[0]) for r in client.query(f\"SELECT DISTINCT {_bucket('start_time')} FROM usage {where}\").result_rows]\n135     count = rebuild(client, buckets, version=int(started.timestamp() * 1000))\n",
+      "col_offset": 50,
+      "end_col_offset": 66,
+      "filename": "services/src/racopilot/degree/cache.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 134,
+      "line_range": [
+        134
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "141     \"\"\"\u5168\u90e8\u306e\u533a\u5207\u308a\u3092\u4f5c\u308a\u76f4\u3059(\u533a\u5207\u308a\u306e\u5e45\u3084\u6570\u3048\u65b9\u3092\u5909\u3048\u305f\u3068\u304d\u3001\u30ad\u30e3\u30c3\u30b7\u30e5\u304c\u7591\u308f\u3057\u3044\u3068\u304d)\u3002\"\"\"\n142     buckets = [_utc(r[0]) for r in client.query(f\"SELECT DISTINCT {_bucket('start_time')} FROM usage\").result_rows]\n143     return rebuild(client, buckets)\n",
+      "col_offset": 50,
+      "end_col_offset": 66,
+      "filename": "services/src/racopilot/degree/cache.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 142,
+      "line_range": [
+        142
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "150     pairs = \"('all', ''), \" + \", \".join(f\"('{a}', ifNull({a}, ''))\" for a in AXES)\n151     direct = f\"\"\"\n152         SELECT kv.1 AS col, kv.2 AS val, count() AS records, round(sum(quantity), 3) AS quantity,\n153                if(col IN ({\", \".join(f\"'{a}'\" for a in COUNTED)}), uniqExact(ifNull(sub_token, '')), 0) AS subs\n154         FROM (SELECT * FROM usage FINAL WHERE start_time >= {_lit(start)} AND start_time < {_lit(end)})\n155         ARRAY JOIN [{pairs}] AS kv GROUP BY col, val\"\"\"\n156     cached = f\"\"\"\n",
+      "col_offset": 17,
+      "end_col_offset": 26,
+      "filename": "services/src/racopilot/degree/cache.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 151,
+      "line_range": [
+        151,
+        152,
+        153,
+        154,
+        155
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "155         ARRAY JOIN [{pairs}] AS kv GROUP BY col, val\"\"\"\n156     cached = f\"\"\"\n157         SELECT col, val, sum(records) AS records, round(sum(quantity), 3) AS quantity, uniqHLL12Merge(subscribers) AS subs\n158         FROM usage_bucket FINAL WHERE bucket >= {_lit(start)} AND bucket < {_lit(end)} GROUP BY col, val\"\"\"\n159     d = {(r[0], r[1]): r[2:] for r in client.query(direct).result_rows}\n",
+      "col_offset": 17,
+      "end_col_offset": 48,
+      "filename": "services/src/racopilot/degree/cache.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 156,
+      "line_range": [
+        156,
+        157,
+        158
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "106 def _earliest(client: Any, w: Watch) -> datetime | None:\n107     row = client.query(f\"SELECT min({w.time}) FROM {w.table} FINAL WHERE {w.where}\").result_rows\n108     value = row[0][0] if row else None\n",
+      "col_offset": 25,
+      "end_col_offset": 36,
+      "filename": "services/src/racopilot/degree/tables.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 107,
+      "line_range": [
+        107
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "138     col_val = \"col, val\" if w.cached else \"kv.1 AS col, kv.2 AS val\"\n139     sql = f\"\"\"\n140         SELECT k, {col_val}, {measures}\n141         FROM (SELECT *, {k_expr} AS k FROM {w.table} FINAL\n142               WHERE {w.where}{axis_where} AND ({' OR '.join(ranges)})){source}\n143         WHERE k >= 0 AND {w.arrival} <= {_lit(as_of)} - toIntervalMillisecond(k * {period_ms})\n144         GROUP BY k, col, val\"\"\"\n145     result = client.query(sql)\n",
+      "col_offset": 14,
+      "end_col_offset": 18,
+      "filename": "services/src/racopilot/degree/tables.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 139,
+      "line_range": [
+        139,
+        140,
+        141,
+        142,
+        143,
+        144
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
       "code": "81             {**r, \"kind\": \"tariff_clause\", \"plan\": doc.tariff_id, \"circle\": circle,\n82              \"doc_date\": doc.effective_from.date(), \"sub_token\": None} for r in rows])\n83     return len(doc.clauses)\n84 \n",
       "col_offset": 52,
       "end_col_offset": 63,
-      "filename": "services/src\\racopilot\\docintake\\run.py",
+      "filename": "services/src/racopilot/docintake/run.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
         "id": 259,
@@ -1721,10 +2200,50 @@
       "test_name": "hardcoded_password_string"
     },
     {
+      "code": "20         try:\n21             with urllib.request.urlopen(req, timeout=timeout) as r:\n22                 return r.status, json.loads(r.read() or b\"null\")\n",
+      "col_offset": 17,
+      "end_col_offset": 61,
+      "filename": "services/src/racopilot/evalset/client.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 22,
+        "link": "https://cwe.mitre.org/data/definitions/22.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Audit url open for permitted schemes. Allowing use of file:/ or custom schemes is often unexpected.",
+      "line_number": 21,
+      "line_range": [
+        21
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b310-urllib-urlopen",
+      "test_id": "B310",
+      "test_name": "blacklist"
+    },
+    {
+      "code": "123     # --- \u8acb\u6c42\u306e\u8aac\u660e ---\n124     rng = random.Random(opt.seed)\n125     for t in truth.incidents:\n",
+      "col_offset": 10,
+      "end_col_offset": 33,
+      "filename": "services/src/racopilot/evalset/run.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 330,
+        "link": "https://cwe.mitre.org/data/definitions/330.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "Standard pseudo-random generators are not suitable for security/cryptographic purposes.",
+      "line_number": 124,
+      "line_range": [
+        124
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b311-random",
+      "test_id": "B311",
+      "test_name": "blacklist"
+    },
+    {
       "code": "58     args[\"limit\"] = limit\n59     sql = (f\"SELECT {_COLUMNS}, ts_rank(tsv, q) AS score FROM document, (SELECT {tsquery} AS q) q \"\n60            f\"WHERE tsv @@ q AND {where} ORDER BY score DESC, doc_id LIMIT %(limit)s\")\n61     return conn.execute(sql, args).fetchall()\n",
       "col_offset": 13,
       "end_col_offset": 20,
-      "filename": "services/src\\racopilot\\search\\query.py",
+      "filename": "services/src/racopilot/search/query.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
         "id": 89,
@@ -1745,7 +2264,7 @@
       "code": "69     args[\"ids\"] = doc_ids\n70     rows = conn.execute(f\"SELECT {_COLUMNS} FROM document WHERE doc_id = ANY(%(ids)s) AND {where}\", args).fetchall()\n71     return {r[\"doc_id\"]: r for r in rows}\n",
       "col_offset": 26,
       "end_col_offset": 33,
-      "filename": "services/src\\racopilot\\search\\query.py",
+      "filename": "services/src/racopilot/search/query.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
         "id": 89,
@@ -1762,50 +2281,10 @@
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "51     for sub in world.subscribers:\n52         rng = random.Random(f\"{seed_rng.random()}\")\n53         bal = opening[sub.idx]\n",
-      "col_offset": 14,
-      "end_col_offset": 51,
-      "filename": "simulator/src\\opsim\\balance.py",
-      "issue_confidence": "HIGH",
-      "issue_cwe": {
-        "id": 330,
-        "link": "https://cwe.mitre.org/data/definitions/330.html"
-      },
-      "issue_severity": "LOW",
-      "issue_text": "Standard pseudo-random generators are not suitable for security/cryptographic purposes.",
-      "line_number": 52,
-      "line_range": [
-        52
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b311-random",
-      "test_id": "B311",
-      "test_name": "blacklist"
-    },
-    {
-      "code": "113             habits.setdefault(idx, []).append((t, amount, channel))\n114         return simulate(world, charges, habits, opening, random.Random(f\"{world.seed}/balance\"))\n115 \n",
-      "col_offset": 57,
-      "end_col_offset": 95,
-      "filename": "simulator/src\\opsim\\balance.py",
-      "issue_confidence": "HIGH",
-      "issue_cwe": {
-        "id": 330,
-        "link": "https://cwe.mitre.org/data/definitions/330.html"
-      },
-      "issue_severity": "LOW",
-      "issue_text": "Standard pseudo-random generators are not suitable for security/cryptographic purposes.",
-      "line_number": 114,
-      "line_range": [
-        114
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b311-random",
-      "test_id": "B311",
-      "test_name": "blacklist"
-    },
-    {
       "code": "50     \"\"\"\u7528\u9014\u3054\u3068\u306b\u72ec\u7acb\u3057\u305f\u4e71\u6570\u3002\u6587\u5b57\u5217\u306e\u7a2e\u306f\u5b9f\u884c\u3054\u3068\u306b\u5909\u308f\u3089\u306a\u3044\u3002\"\"\"\n51     return random.Random(f\"{seed}/{name}\")\n52 \n",
       "col_offset": 11,
       "end_col_offset": 42,
-      "filename": "simulator/src\\opsim\\common.py",
+      "filename": "simulator/src/opsim/common.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
         "id": 330,
@@ -1822,24 +2301,128 @@
       "test_name": "blacklist"
     },
     {
-      "code": "68 ) -> dict:\n69     rng = random.Random(seed)\n70     gt = json.loads((data_dir / \"ground_truth.json\").read_text(encoding=\"utf-8\"))\n",
-      "col_offset": 10,
-      "end_col_offset": 29,
-      "filename": "simulator/src\\opsim\\drill.py",
+      "code": "22 import shutil\n23 import subprocess\n24 from email.utils import formatdate\n",
+      "col_offset": 0,
+      "end_col_offset": 17,
+      "filename": "simulator/src/opsim/generate.py",
       "issue_confidence": "HIGH",
       "issue_cwe": {
-        "id": 330,
-        "link": "https://cwe.mitre.org/data/definitions/330.html"
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
       },
       "issue_severity": "LOW",
-      "issue_text": "Standard pseudo-random generators are not suitable for security/cryptographic purposes.",
-      "line_number": 69,
+      "issue_text": "Consider possible security implications associated with the subprocess module.",
+      "line_number": 23,
       "line_range": [
-        69
+        23
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b311-random",
-      "test_id": "B311",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_imports.html#b404-import-subprocess",
+      "test_id": "B404",
       "test_name": "blacklist"
+    },
+    {
+      "code": "53         try:\n54             r = subprocess.run([\"cargo\", \"build\", \"--release\", \"--quiet\", \"--manifest-path\", str(manifest)],\n55                                capture_output=True, text=True, check=False)\n56         except FileNotFoundError:\n",
+      "col_offset": 16,
+      "end_col_offset": 75,
+      "filename": "simulator/src/opsim/generate.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "Starting a process with a partial executable path",
+      "line_number": 54,
+      "line_range": [
+        54,
+        55
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b607_start_process_with_partial_path.html",
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path"
+    },
+    {
+      "code": "53         try:\n54             r = subprocess.run([\"cargo\", \"build\", \"--release\", \"--quiet\", \"--manifest-path\", str(manifest)],\n55                                capture_output=True, text=True, check=False)\n56         except FileNotFoundError:\n",
+      "col_offset": 16,
+      "end_col_offset": 75,
+      "filename": "simulator/src/opsim/generate.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "subprocess call - check for execution of untrusted input.",
+      "line_number": 54,
+      "line_range": [
+        54,
+        55
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true"
+    },
+    {
+      "code": "119         return {}\n120     r = subprocess.run([str(engine_path()), \"people\", \"--world\", str(world_file)], input=\"\\n\".join(map(str, idxs)) + \"\\n\",\n121                        capture_output=True, text=True, check=True)\n122     out = {}\n",
+      "col_offset": 8,
+      "end_col_offset": 66,
+      "filename": "simulator/src/opsim/generate.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "subprocess call - check for execution of untrusted input.",
+      "line_number": 120,
+      "line_range": [
+        120,
+        121
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true"
+    },
+    {
+      "code": "412     ), ensure_ascii=False))\n413     subprocess.run([str(engine_path()), \"reference\", \"--world\", str(out / \"world.json\"), \"--landing\", str(landing)],\n414                    check=True, capture_output=True)\n415     _write(\n",
+      "col_offset": 4,
+      "end_col_offset": 51,
+      "filename": "simulator/src/opsim/generate.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "subprocess call - check for execution of untrusted input.",
+      "line_number": 413,
+      "line_range": [
+        413,
+        414
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true"
+    },
+    {
+      "code": "438             cmd += [f\"--{k}\", str(v)]\n439     r = subprocess.run(cmd, capture_output=True, text=True, check=False)\n440     if r.returncode != 0:\n",
+      "col_offset": 8,
+      "end_col_offset": 72,
+      "filename": "simulator/src/opsim/generate.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 78,
+        "link": "https://cwe.mitre.org/data/definitions/78.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "subprocess call - check for execution of untrusted input.",
+      "line_number": 439,
+      "line_range": [
+        439
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true"
     }
   ]
 }

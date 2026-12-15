@@ -1,0 +1,64 @@
+# リリースの関門。develop → main の PR で、3つの関門(ci/gates.py)を全部回す。全部通った PR だけを main に取り込む
+# (無料のプランで枝の保護が使えないので、取り込みは決まりとして守る。CLAUDE.md)。main に入ったものが staging(VM)に載る
+# (deploy-staging.yml)。develop への push では回さない(テストは開発の中で手元で回す)。
+#
+# 要る秘密: OPENAI_API_KEY(copilot と、AI 品質の採点役)。
+name: PR の関門
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: pr-gates-${{ github.event.pull_request.number }}
+  cancel-in-progress: true   # 同じ PR に新しい push が来たら、古い実行は止める
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17", cache: maven, cache-dependency-path: pipeline/**/pom.xml }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: console/package-lock.json }
+      - uses: astral-sh/setup-uv@v6
+      # 試験用の DB と画面の依存は ci/gates.py が用意する(手元で回すときと同じ)
+      - name: "関門 1: functional"
+        run: python3 ci/gates.py --only functional --label functional
+      - name: "関門 2: security"
+        if: ${{ !cancelled() }}
+        run: python3 ci/gates.py --only security --label security
+      - name: 試験用の DB を片付ける(ランナーのメモリを次の環境に回す)
+        if: ${{ !cancelled() }}
+        run: docker compose -p racopilot-test -f deploy/compose.yaml down -v
+
+      - name: 試験用の環境を起こし、縮小版のデータセットを流す
+        if: ${{ !cancelled() }}
+        env: { OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}" }
+        run: ci/pr_stack.sh
+      - name: "関門 3: AI 品質"
+        if: ${{ !cancelled() }}
+        env: { OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}" }
+        run: python3 ci/gates.py --only ai_quality --label ai_quality
+
+      - name: 環境の記録(落ちたとき)
+        if: ${{ failure() }}
+        run: |
+          mkdir -p .work/ci/stack
+          docker compose -f deploy/compose.yaml ps -a > .work/ci/stack/ps.txt 2>&1 || true
+          docker compose -f deploy/compose.yaml logs --no-color --tail 300 > .work/ci/stack/logs.txt 2>&1 || true
+      - name: 記録を残す
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gates-${{ github.event.pull_request.head.sha }}
+          path: |
+            .work/ci/
+            .work/eval/
+          if-no-files-found: warn
+          include-hidden-files: true   # .work/ は隠しディレクトリ

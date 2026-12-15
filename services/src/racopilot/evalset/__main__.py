@@ -19,7 +19,7 @@ def main() -> int:
     ap.add_argument("--mask-key", type=Path, default=ROOT / ".secrets" / "mask.key",
                     help="正解の平文の番号・装置を、システムと同じトークンにするための鍵")
     ap.add_argument("--judge-model", default="gpt-6.1-sol")
-    ap.add_argument("--out", type=Path, default=None, help="結果を書く場所(既定 evidence/eval/<時刻>)")
+    ap.add_argument("--out", type=Path, default=None, help="結果を書く場所(既定 .work/eval/<時刻>。git には入れない)")
     ap.add_argument("--subscribers-per-incident", type=int, default=3)
     ap.add_argument("--gate", action="store_true", help="しきい値に届かなければ 1 で終わる")
     a = ap.parse_args()
@@ -50,7 +50,7 @@ def main() -> int:
         print(f"評価できない: API に聞けない({exc})", file=sys.stderr)
         return 2
 
-    out = a.out or ROOT / "evidence" / "eval" / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    out = a.out or ROOT / ".work" / "eval" / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out.mkdir(parents=True, exist_ok=True)
     (out / "rows.json").write_text(json.dumps(rep.rows, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     (out / "summary.json").write_text(json.dumps({"metrics": rep.metrics, "gate": rep.gate, "passed": rep.passed,
