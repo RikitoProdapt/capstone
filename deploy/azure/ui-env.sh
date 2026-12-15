@@ -9,8 +9,10 @@
 #   deploy/azure/ui-env.sh snapshot <名前>      # 手元の一式(このコンテナの Docker)の DB を、固定のデータとして書き出して置く
 #   deploy/azure/ui-env.sh start | stop         # VM を起こす / 止める(割り当てを外す。止めている間は VM の費用が掛からない)
 #
-# - VM は GitHub の deploy key を持たない。コードは、このコミットの git archive をストレージに置き、短い期限の読むだけの
-#   SAS の URL で VM に取らせる(deploy.sh の CODE_URL)。固定のデータも同じ置き場(STORE の コンテナ ui-fixture)から取る。
+# - VM は GitHub の deploy key を持たない。コードは、このコミットの git archive をストレージ(STORE のコンテナ ui-fixture)に置き、
+#   VM が自分の ID(マネージド ID)で取る(deploy.sh の CODE_URL)。固定のデータも同じ置き場から取る。
+#   STORE は共有キー(SAS)を断る設定なので、読み書きは Entra の権限で行う: このセッションのサービスプリンシパルはこのコンテナに
+#   書ける(Storage Blob Data Contributor)、VM の ID は読むだけ(Storage Blob Data Reader)。どちらも create が付ける。
 # - VM ごとの決まり(公開する名前、起こす部品、古い記録を消さない)は VM の ~/capstone.env にあり、vm-deploy.sh が読む。
 set -euo pipefail
 
@@ -35,37 +37,28 @@ VOLUMES="pg vault_pg clickhouse keeper qdrant"
 P="/resourceGroups/$RG/providers"
 VM="$P/Microsoft.Compute/virtualMachines/$VM_NAME"
 
-blob_sas() {   # 書くための、このアカウントの SAS(1 時間。このセッションの中だけで使う)
-  local exp; exp=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
-  "$ARM" POST "$P/Microsoft.Storage/storageAccounts/$STORE/ListAccountSas?api-version=2023-05-01" \
-    "{\"signedServices\":\"b\",\"signedResourceTypes\":\"sco\",\"signedPermission\":\"rwlc\",\"signedProtocol\":\"https\",\"signedExpiry\":\"$exp\"}" |
-    python3 -c 'import json,sys; print(json.load(sys.stdin)["accountSasToken"])'
-}
-read_sas() {   # VM に渡す、コンテナ ui-fixture だけを読む SAS(2 時間)
-  local exp; exp=$(date -u -d '+2 hour' +%Y-%m-%dT%H:%M:%SZ)
-  "$ARM" POST "$P/Microsoft.Storage/storageAccounts/$STORE/ListServiceSas?api-version=2023-05-01" \
-    "{\"canonicalizedResource\":\"/blob/$STORE/$CONTAINER\",\"signedResource\":\"c\",\"signedPermission\":\"r\",\"signedProtocol\":\"https\",\"signedExpiry\":\"$exp\"}" |
-    python3 -c 'import json,sys; print(json.load(sys.stdin)["serviceSasToken"])'
-}
 B="https://$STORE.blob.core.windows.net/$CONTAINER"
-put_blob() {   # <ファイル> <置き場の名前> <SAS>
-  curl -sS --fail-with-body -X PUT "$B/$2?$3" -H 'x-ms-version: 2023-11-03' -H 'x-ms-blob-type: BlockBlob' \
-    -T "$1" -o /dev/null
+STOK=""
+stok() { [ -n "$STOK" ] || STOK=$("$ARM" token https://storage.azure.com/.default); echo "$STOK"; }
+blob() {   # <METHOD> <置き場の中の名前と問い合わせ> [curl の引数 …]
+  local m=$1 path=$2; shift 2
+  curl -sS --fail-with-body -X "$m" "$B/$path" -H "Authorization: Bearer $(stok)" -H 'x-ms-version: 2023-11-03' "$@"
 }
-put_big() {   # 大きいファイルは 64MB ずつ(1回の PUT の上限を超えるため)
-  local f=$1 name=$2 sas=$3 tmp ids=() i=0
+put_big() {   # <ファイル> <置き場の名前>。64MB ずつ(1回の PUT の上限を超えるため)
+  local f=$1 name=$2 tmp ids=() i=0 id
   tmp=$(mktemp -d)
   split -b 64M -d -a 4 "$f" "$tmp/part."
   for part in "$tmp"/part.*; do
-    local id; id=$(printf 'b%06d' "$i" | base64)
-    curl -sS --fail-with-body -X PUT "$B/$name?comp=block&blockid=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$id")&$sas" \
-      -H 'x-ms-version: 2023-11-03' -T "$part" -o /dev/null
+    id=$(printf 'b%06d' "$i" | base64)
+    blob PUT "$name?comp=block&blockid=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$id")" -T "$part" -o /dev/null
     ids+=("$id"); i=$((i + 1))
   done
   rm -rf "$tmp"
   { echo '<?xml version="1.0" encoding="utf-8"?><BlockList>'; printf '<Latest>%s</Latest>' "${ids[@]}"; echo '</BlockList>'; } |
-    curl -sS --fail-with-body -X PUT "$B/$name?comp=blocklist&$sas" -H 'x-ms-version: 2023-11-03' --data-binary @- -o /dev/null
+    blob PUT "$name?comp=blocklist" --data-binary @- -o /dev/null
 }
+# VM の上で、VM の ID で置き場のファイルを取る(<URL> <出す先>)。run.sh に渡すスクリプトの頭に付ける
+VM_GET='mi_get() { local t; t=$(curl -sSf -H Metadata:true "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://storage.azure.com/" | python3 -c "import json,sys; print(json.load(sys.stdin)[\"access_token\"])"); curl -sSf -H "Authorization: Bearer $t" -H "x-ms-version: 2023-11-03" -o "$2" "$1"; }'
 on_vm() { AZ_VM=$VM_NAME "$HERE/run.sh" "$@"; }
 
 wait_ok() {   # <パス>: provisioningState が Succeeded になるまで待つ
@@ -76,6 +69,16 @@ wait_ok() {   # <パス>: provisioningState が Succeeded になるまで待つ
     sleep 5
   done
   echo "$1: 終わらない" >&2; return 1
+}
+
+grant() {   # <範囲> <役割の ID> <主体の ID>。既にあれば何もしない(何度流してもよい)
+  local sub name err
+  sub=$("$ARM" GET "/resourceGroups/$RG" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"].split("/")[2])')
+  name=$(python3 -c 'import uuid,sys; print(uuid.uuid5(uuid.NAMESPACE_URL, sys.argv[1]))' "$1|$2|$3")
+  if ! err=$("$ARM" PUT "$1/providers/Microsoft.Authorization/roleAssignments/$name?api-version=2022-04-01" \
+    "{\"properties\":{\"roleDefinitionId\":\"/subscriptions/$sub/providers/Microsoft.Authorization/roleDefinitions/$2\",\"principalId\":\"$3\",\"principalType\":\"ServicePrincipal\"}}" 2>&1 >/dev/null); then
+    grep -q RoleAssignmentExists <<< "$err" || { echo "$err" >&2; return 1; }
+  fi
 }
 
 create() {
@@ -98,6 +101,7 @@ create() {
   local pub; pub=$(openssl genpkey -algorithm ed25519 | openssl pkey -pubout -outform DER | tail -c 32 |
     python3 -c 'import base64,struct,sys; k=sys.stdin.buffer.read(); s=lambda b: struct.pack(">I",len(b))+b
 print("ssh-ed25519", base64.b64encode(s(b"ssh-ed25519")+s(k)).decode())')
+  if ! "$ARM" GET "$VM?api-version=2024-07-01" >/dev/null 2>&1; then   # 作った後は作り直さない(鍵などは後から変えられない)
   "$ARM" PUT "$VM?api-version=2024-07-01" "$(cat <<JSON
 {"location":"$LOC","identity":{"type":"SystemAssigned"},
  "properties":{"hardwareProfile":{"vmSize":"$SIZE"},
@@ -109,12 +113,16 @@ print("ssh-ed25519", base64.b64encode(s(b"ssh-ed25519")+s(k)).decode())')
   "networkProfile":{"networkInterfaces":[{"id":"$id$nic","properties":{"deleteOption":"Delete"}}]}}}
 JSON
 )" >/dev/null
+  fi
   wait_ok "$VM?api-version=2024-07-01"
-  # Copilot が使う OpenAI の鍵を、この VM の ID に読ませる(その秘密1つだけ。本番の VM と同じ読み方。README.md の Key Vault)
-  local principal kv="$P/Microsoft.KeyVault/vaults/example-kv/secrets/openai-api-key"
+  # 権限。どれもその物1つだけに付ける
+  local principal me cont="$P/Microsoft.Storage/storageAccounts/$STORE/blobServices/default/containers/$CONTAINER"
   principal=$("$ARM" GET "$VM?api-version=2024-07-01" | python3 -c 'import json,sys; print(json.load(sys.stdin)["identity"]["principalId"])')
-  "$ARM" PUT "$kv/providers/Microsoft.Authorization/roleAssignments/$(python3 -c 'import uuid,sys; print(uuid.uuid5(uuid.NAMESPACE_URL, sys.argv[1]))' "$principal$kv")?api-version=2022-04-01" \
-    "{\"properties\":{\"roleDefinitionId\":\"$id/providers/Microsoft.Authorization/roleDefinitions/4633458b-17de-408a-b874-0445c86b69e6\",\"principalId\":\"$principal\",\"principalType\":\"ServicePrincipal\"}}" >/dev/null || true
+  me=$("$ARM" token | python3 -c 'import base64,json,sys; p=sys.stdin.read().split(".")[1]; print(json.loads(base64.urlsafe_b64decode(p+"=="))["oid"])')
+  "$ARM" PUT "$cont?api-version=2023-05-01" '{"properties":{"publicAccess":"None"}}' >/dev/null
+  grant "$P/Microsoft.KeyVault/vaults/example-kv/secrets/openai-api-key" 4633458b-17de-408a-b874-0445c86b69e6 "$principal"  # Copilot の OpenAI の鍵(本番の VM と同じ読み方。README.md の Key Vault)
+  grant "$cont" 2a2b9908-6ea1-4ae2-8e65-a410df84e7d1 "$principal"   # VM: 置き場を読む
+  grant "$cont" ba92f5b4-2d11-453d-a403-e96b0029c9fe "$me"          # このセッションのサービスプリンシパル: 置き場に書く
   # Docker と、この VM の決まり(vm-deploy.sh が読む)
   on_vm <<SH
 set -euo pipefail
@@ -139,9 +147,9 @@ deploy() {
   if ! git -C "$ROOT" branch -r --contains "$sha" | grep -q .; then echo "$sha は push されていない。push してから載せる。" >&2; exit 1; fi
   local f; f=$(mktemp)
   git -C "$ROOT" archive --format=tar.gz "$sha" > "$f"
-  put_big "$f" "code/$sha.tar.gz" "$(blob_sas)"
+  put_big "$f" "code/$sha.tar.gz"
   rm -f "$f"
-  (cd "$ROOT" && AZ_VM=$VM_NAME CODE_URL="$B/code/$sha.tar.gz?$(read_sas)" "$HERE/deploy.sh" "$sha")
+  (cd "$ROOT" && AZ_VM=$VM_NAME CODE_URL="$B/code/$sha.tar.gz" "$HERE/deploy.sh" "$sha")
 }
 
 snapshot() {   # 手元の一式は止まっていること(書きかけの DB を固めない)
@@ -158,27 +166,25 @@ snapshot() {   # 手元の一式は止まっていること(書きかけの DB �
   cp "$ROOT/data/generated/ocs_seed.json" "$out/fx/generated/"   # OCS の代役の初期状態(残高・料金の版)
   [ -f "$ROOT/data/fixture-manifest.md" ] && cp "$ROOT/data/fixture-manifest.md" "$out/fx/MANIFEST.md"
   tar -C "$out/fx" -cf "$out/fixture.tar" .
-  local sas; sas=$(blob_sas)
-  curl -sS --fail-with-body -X PUT "https://$STORE.blob.core.windows.net/$CONTAINER?restype=container&$sas" -H 'x-ms-version: 2023-11-03' -o /dev/null 2>/dev/null || true
-  put_big "$out/fixture.tar" "fixture/$name.tar" "$sas"
-  echo "$name" > "$out/CURRENT"; put_blob "$out/CURRENT" fixture/CURRENT "$sas"
+  put_big "$out/fixture.tar" "fixture/$name.tar"
+  echo "$name" > "$out/CURRENT"; blob PUT fixture/CURRENT -H 'x-ms-blob-type: BlockBlob' -T "$out/CURRENT" -o /dev/null
   echo "置いた: $CONTAINER/fixture/$name.tar($(du -h "$out/fixture.tar" | cut -f1))。CURRENT を $name にした。"
   rm -rf "$out"
 }
 
 reset() {
-  local sas name; sas=$(read_sas)
-  name=${1:-$(curl -sSf "$B/fixture/CURRENT?$sas")}
+  local name; name=${1:-$(blob GET fixture/CURRENT)}
   echo "戻す: $name"
   # 1. VM: 部品を止め、固定のデータの volume・鍵・OCS の初期状態に入れ替える(ロックは vm-deploy.sh と同じ)
   on_vm <<SH
 set -euo pipefail
+$VM_GET
 exec 9> /home/vmuser/.deploy.lock
 flock -w 1800 9
 cd /home/vmuser/capstone-v2
 C="docker compose -f deploy/compose.yaml"
 T=\$(mktemp -d); trap 'rm -rf "\$T"' EXIT
-curl -sSf -o "\$T/fixture.tar" "$B/fixture/$name.tar?$sas"
+mi_get "$B/fixture/$name.tar" "\$T/fixture.tar"
 tar -C "\$T" -xf "\$T/fixture.tar"
 \$C --profile public --profile jobs down --remove-orphans
 for v in $VOLUMES ocs; do docker volume rm -f "racopilot_\$v" >/dev/null; done

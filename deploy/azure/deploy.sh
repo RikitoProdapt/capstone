@@ -10,7 +10,7 @@
 #   流すのは、デプロイするコミットの中の vm-deploy.sh。
 # 宛先は AZ_RG(既定 example-rg)と AZ_VM(既定 example-vm)で変えられる(run.sh)。
 # - CODE_URL があれば、VM は GitHub でなくその URL(このコミットの git archive の tar.gz)からコードを取る。deploy key の無い
-#   VM(画面の確かめ用の example-ui-vm)向けで、ui-env.sh deploy が置いて渡す。
+#   VM(画面の確かめ用の example-ui-vm)向けで、ui-env.sh deploy が置いて渡す。VM は自分の ID(マネージド ID)で読む。
 set -euo pipefail
 
 REF=${1:-HEAD}
