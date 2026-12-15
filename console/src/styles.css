@@ -1835,15 +1835,6 @@ tr.match > * {
   }
 }
 
-/* Copilot が見たもの: 札の並び */
-.tool-note {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.tool-note .tag {
-  margin-left: 0;
-}
 
 /* タリフ文書: 条項を順に。引用から開いた条項は主役の色の面 */
 .clauses {
@@ -2126,7 +2117,7 @@ table.board col.c-num {
   width: 84px;
 }
 table.board col.c-amount {
-  width: 128px;
+  width: 124px;
 }
 table.board col.c-state {
   width: 140px;
@@ -2135,7 +2126,7 @@ table.board col.c-age {
   width: 84px;
 }
 table.board col.c-owner {
-  width: 72px;
+  width: 120px;
 }
 @media (max-width: 1200px) {
   table.board col.opt {
@@ -2208,4 +2199,29 @@ table.board td:last-child {
 }
 .state.failed .trace-id {
   color: inherit;
+}
+
+/* Copilot が調べたもの: 札にせず1行の文字(札の形は引用だけ) */
+.tool-note {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+/* 狭い幅: 件名の列を広く保ち、原因と人数の列を外す(原因は件名の下の札、人数は詳細で) */
+@media (max-width: 1200px) {
+  table.board .opt-narrow {
+    display: none;
+  }
+  table.board col.c-title {
+    width: 260px;
+  }
+}
+/* 選ぶ欄と日付の欄も、ほかの入力欄と同じ型(角 12、高さ 40、暗い地の上のアイコン) */
+select,
+input[type='date'],
+input[type='datetime-local'] {
+  height: 40px;
+  border-radius: var(--r-m);
+  background-color: var(--md-surface-container-highest);
+  color: var(--text);
+  color-scheme: dark;
 }

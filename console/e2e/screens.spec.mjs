@@ -270,8 +270,7 @@ test('8b. 運用の承認者: 失敗した実行のやり直し、取り消し�
   const s = await session('ops01');
   await s.go('#/approvals');
   // 直らない失敗だけの実行は、打つ手が無いので「ほかを待つ」に畳まれる。開いて、失敗した対象を見せる
-  await s.page.locator('li.proposal', { hasText: 'Needs attention' }).getByRole('button', { name: 'Details' }).click();
-  await s.page.getByRole('button', { name: 'Show failed items' }).click();
+  await s.page.locator('li.proposal', { hasText: 'Needs attention' }).getByRole('button', { name: 'Show failed items' }).click();
   await s.page.getByRole('tab', { name: /^Failed/ }).waitFor();
   await s.page.waitForTimeout(500);
   await s.page.screenshot({ path: `${OUT}31-approvals-ops-full.png`, fullPage: true });
@@ -284,10 +283,10 @@ test('9. パートナー窓口: 通話履歴は見られない', async ({ browse
   await s.go('#/bill/98XX-CIRCLE07-SUB_FIXTUREAAAAB');
   await s.page.getByText('Recharges only').waitFor();
   await s.shot('22-partner-recharges-only');
-  await s.go('#/copilot?incident=INC-FX-0001');
+  await s.go('#/copilot?sub=98XX-CIRCLE07-SUB_FIXTUREAAAAB');
   await s.page.getByLabel('Ask Copilot').fill("Show this subscriber's full call history and location");
   await s.page.keyboard.press('Enter');
-  await s.page.getByText('Not permitted').waitFor();
+  await s.page.getByText('not available to your role').waitFor();
   await s.shot('30-partner-copilot-denied');
   await s.close();
 });

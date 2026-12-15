@@ -219,7 +219,20 @@ function Proposal({
       )}
       {!open ? (
         <p className="compact-line">
-          <span className="tag">{waitingFor(a, me)}</span>
+          {/* 止まっているものは赤い札にし、開かずに失敗した対象へ進めるようにする */}
+          <span className={`tag${a.needs_attention || a.status === 'failed' ? ' attn' : ''}`}>{waitingFor(a, me)}</span>
+          {(a.needs_attention || a.status === 'failed') && (
+            <button
+              type="button"
+              className="btn small-btn"
+              onClick={() => {
+                setOpen(true);
+                setShowItems(true);
+              }}
+            >
+              Show failed items
+            </button>
+          )}
           {/* 額は、開いたときと同じ規則で選び、何の額かを名前で添える */}
           {a.total_amount > 0 ? (
             <span className="num">

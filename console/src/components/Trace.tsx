@@ -1,12 +1,19 @@
 // トレース。1つの trace id の区間を、始まりの順に滝の形で並べる(console/WORKFLOWS.md の O2「どこで遅れているか」)。
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useApi, useAsync } from '../lib/app';
 import { formatCount, formatTime } from '../lib/format';
 import { Async } from './bits';
 
-export function TraceLookup({ children }: { children?: (traceId: string) => React.ReactNode }) {
+export function TraceLookup({ children, preset }: { children?: (traceId: string) => React.ReactNode; preset?: string }) {
   const [input, setInput] = useState('');
   const [traceId, setTraceId] = useState('');
+  // 表の行から選ばれた trace は、打ち直さずにそのまま追う
+  useEffect(() => {
+    if (preset) {
+      setInput(preset);
+      setTraceId(preset.toLowerCase());
+    }
+  }, [preset]);
   function submit(e: FormEvent) {
     e.preventDefault();
     setTraceId(input.trim().toLowerCase());
