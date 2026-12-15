@@ -94,7 +94,7 @@ flowchart LR
     P4["P4 止まった実行をやり直すか<br/>○ できる"]:::ok
     P5["P5 実行を取り消すべきか<br/>○ できる"]:::ok
     P6["P6 取り消しを認めるか<br/>○ できる"]:::ok
-    P7["P7 止めた精算を解くか<br/>— API も無い"]:::none
+    P7["P7 止めた精算を解くか<br/>× 画面が無い"]:::ui
   end
   subgraph S5["Search(検索)"]
     S1["S1 過去の似た件と同じ原因・同じ対処でよいか<br/>△ 一部だけ"]:::part
@@ -220,7 +220,7 @@ flowchart LR
 | P4 | 止まった実行をやり直すか | 承認者 | 失敗の内容、要確認の印 | やり直す | ○ `POST /adjustments/{id}/retry`(`logic.ts` の `canRetry`) |
 | P5 | 実行を取り消すべきか | 分析担当・承認者 | 照合の結果、新しい根拠 | 取り消しを依頼する | ○ 照合済みと、一部だけ実行できた補償に、分析担当・不正調査・承認者が依頼できる(`logic.ts` の `canReverse`。サーバーの `request_reversal` と同じ) |
 | P6 | 取り消し(保留の解除を含む)を認めるか | 依頼者とは別の承認者 | 取り消しの理由、取り消す額、戻し方 | 承認する / 却下する | ○ `/reverse/approve`・`/reverse/reject`(`logic.ts` の `reversalGate`、`Approvals.tsx` の `ReversalBlock`) |
-| P7 | 止めた精算を解くか | 分析担当・承認者 | 相手先が出し直した精算、照合の差の解消 | 解除を依頼する(P6 へ) | — 精算の保留は取り消せない(OCS の代役に解く口が無い。`docs/api.md` 6 章、`docs/to-confirm.md`)。画面も保留を取り消しの対象から外す(`logic.ts` の `canReverse`) |
+| P7 | 止めた精算を解くか | 分析担当・承認者 | 相手先が出し直した精算、照合の差の解消 | 解除を依頼する(P6 へ) | × 精算の保留は、取り消しの流れ(`/reverse` → 別の承認者の `/reverse/approve`)で解ける(executor が OCS の代役の `POST /settlement-holds/{id}/release` を呼ぶ。`docs/api.md` 6 章)が、画面は保留を取り消しの対象から外したまま(`logic.ts` の `canReverse`)。事業者の精算の仕組みに同じ解除があるかは `docs/to-confirm.md` |
 
 ### Search(検索)
 
@@ -273,5 +273,5 @@ flowchart LR
 | インシデントをまとめる(画面)・分ける(画面と API) | D9 | 画面(まとめるは API `POST /incidents/{id}/merge`)。分けるは API も |
 | 程度側の表から先へ進む | V1 | 画面(程度側の作り直しの後) |
 | タリフ文書の全文 | B2、T1 | 画面(API は `GET /tariffs/{id}/document`) |
-| 精算の保留を解く | P7 | 画面と API(OCS の代役に解く口) |
+| 精算の保留を解く | P7 | 画面(API は取り消しの流れ。`canReverse` から保留を外さない) |
 | 不正調査のメモで絞る | S1 | 画面(API は `GET /search?kind=fraud_note`) |

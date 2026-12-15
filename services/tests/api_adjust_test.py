@@ -358,11 +358,13 @@ def test_api_adjust_tariff_rollback_and_settlement_hold(env):
     assert env.get("ops1", f"/adjustments/{hid}").json()["status"] == "reconciled"
     holds = env.ocs.get("/settlement-holds").json()
     assert [(h["partner_id"], h["usage_date"], h["status"]) for h in holds] == [("PRT01", "2026-12-11", "held")]
-    # OCS の代役には保留を解く口が無い。取り消しは失敗として記録され、状態は reconciled のまま
+    # 保留の参照が失われていると解けない。取り消しは失敗として記録され、状態は reconciled のまま(解くのは次の試験)
+    env.sql("UPDATE adjustment SET params = params - '_hold_ref' WHERE adjustment_id = %s", (hid,))
     env.post("ops1", f"/adjustments/{hid}/reverse", {"reason": "the hold is no longer needed"})
     assert env.post("ops2", f"/adjustments/{hid}/reverse/approve").status_code == 200
     assert env.get("ops1", f"/adjustments/{hid}").json()["status"] == "reconciled"
     assert env.audit("adjustment_reversed", "error")
+    assert [h["status"] for h in env.ocs.get("/settlement-holds").json()] == ["held"]
 
 
 def test_api_adjust_unknown_subscriber_in_vault_is_reported_not_hidden(make_env):
@@ -641,3 +643,23 @@ def test_api_adjust_bulk_excludes_subscribers_already_paid_in_full_and_keeps_dec
     assert bulk2["params"]["netted"]["against"] == [big] and bulk2["subscriber_count"] == 12
     credits = env.get("care07", f"/subscribers/{S7A}/bill").json()["credits"]
     assert {c["adjustment_id"]: c["separate"] for c in credits if c["scope"] == "single"} == {big: False, sep: True}
+
+
+def test_api_adjust_settlement_hold_can_be_released_through_the_reversal_flow(env):
+    """止めた精算を解く(WORKFLOWS.md の P7): 取り消しの依頼と、別の承認者の承認で、executor が OCS に解かせる。"""
+    hold = {"kind": "settlement_hold", "scope": "single", "incident_id": INCIDENT, "partner_id": "AREX1",
+            "usage_date": "2026-12-11", "reason": "settlement file short against usage", "rollback_plan":
+            "release the hold once the partner re-sends", "evidence": [{"type": "incident", "ref": INCIDENT}]}
+    aid = env.post("analyst1", "/adjustments", hold).json()["adjustment_id"]
+    assert env.post("ops1", f"/adjustments/{aid}/approve").status_code == 200
+    done = env.get("ops1", f"/adjustments/{aid}").json()
+    assert done["status"] == "reconciled"
+    ref = done["reconciliation"]["hold_ref"]
+    assert [h["status"] for h in env.ocs.get("/settlement-holds").json() if h["hold_id"] == ref] == ["held"]
+    assert env.post("analyst1", f"/adjustments/{aid}/reverse", {"reason": "partner re-sent the settlement file"}).status_code == 202
+    assert env.post("analyst1", f"/adjustments/{aid}/reverse/approve").status_code == 403          # 依頼した本人は承認できない
+    assert env.post("ops2", f"/adjustments/{aid}/reverse/approve").status_code == 200          # 精算の保留は運用の承認者
+    final = env.get("ops1", f"/adjustments/{aid}").json()
+    assert final["status"] == "reversed" and final["reversal"]["state"] == "done"
+    assert [h["status"] for h in env.ocs.get("/settlement-holds").json() if h["hold_id"] == ref] == ["released"]
+    assert env.audit("adjustment_reversed", "allowed")[-1]["object_id"] == aid

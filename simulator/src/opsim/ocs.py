@@ -403,17 +403,34 @@ def create_app(db_path: Path | None = None, seed_path: Path | None = None) -> Fa
             row = c.execute(
                 "SELECT * FROM settlement_hold WHERE partner_id=? AND usage_date=?", (body.partner_id, body.usage_date)
             ).fetchone()
-            created = row is None
-            if created:
+            created = row is None or row["status"] != "held"
+            if row is None:
                 c.execute(
                     "INSERT INTO settlement_hold VALUES (?,?,?,?,?)",
                     ("HOLD-" + uuid.uuid4().hex[:12], body.partner_id, body.usage_date, "held", _now()),
                 )
+            elif created:       # 解いた後に、また止める
+                c.execute("UPDATE settlement_hold SET status='held', created_at=? WHERE hold_id=?", (_now(), row["hold_id"]))
+            if created:
                 row = c.execute(
                     "SELECT * FROM settlement_hold WHERE partner_id=? AND usage_date=?", (body.partner_id, body.usage_date)
                 ).fetchone()
             c.execute("COMMIT")
         return JSONResponse(dict(row), status_code=201 if created else 200)
+
+    @app.post("/settlement-holds/{hold_id}/release")
+    def release(hold_id: str):
+        """保留を解く。解いた保留をもう一度解いても同じ結果(冪等)。"""
+        with store.lock, store.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT * FROM settlement_hold WHERE hold_id=?", (hold_id,)).fetchone()
+            if row is None:
+                c.execute("ROLLBACK")
+                return JSONResponse({"error": "unknown hold"}, status_code=404)
+            c.execute("UPDATE settlement_hold SET status='released' WHERE hold_id=?", (hold_id,))
+            row = c.execute("SELECT * FROM settlement_hold WHERE hold_id=?", (hold_id,)).fetchone()
+            c.execute("COMMIT")
+        return dict(row)
 
     @app.get("/settlement-holds")
     def holds():

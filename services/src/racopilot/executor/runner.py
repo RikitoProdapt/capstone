@@ -461,7 +461,14 @@ class Executor:
             else:
                 self._ocs.rollback_tariff(params["tariff_id"], str(previous))
         elif kind == "settlement_hold":
-            failed = 1       # OCS の代役(契約 4.3)に、保留を解く口が無い
+            # 止めた精算を解く(相手先が出し直した、照合の差が解けた)。保留の参照が無ければ解けない
+            if not params.get("_hold_ref"):
+                failed = 1
+            else:
+                try:
+                    self._ocs.release_settlement_hold(params["_hold_ref"])
+                except OcsError:
+                    failed = 1
         with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
             adj = self._load(conn, adjustment_id)
             reversal = params.get("_reversal") or {}

@@ -119,6 +119,17 @@ def test_settlement_hold_is_idempotent(ocs, small):
     assert ocs.post("/settlement-holds", json={"partner_id": pid, "usage_date": "12/11"}).status_code == 422
 
 
+def test_settlement_hold_can_be_released_and_held_again(ocs, small):
+    pid = small.incident(4)["dims"]["partner_id"]
+    hold = ocs.post("/settlement-holds", json={"partner_id": pid, "usage_date": "2026-12-11"}).json()
+    r = ocs.post(f"/settlement-holds/{hold['hold_id']}/release")
+    assert r.status_code == 200 and r.json()["status"] == "released"
+    assert ocs.post(f"/settlement-holds/{hold['hold_id']}/release").json()["status"] == "released"     # 冪等
+    assert ocs.post("/settlement-holds/HOLD-nope/release").status_code == 404
+    again = ocs.post("/settlement-holds", json={"partner_id": pid, "usage_date": "2026-12-11"})
+    assert again.status_code == 201 and again.json()["status"] == "held" and again.json()["hold_id"] == hold["hold_id"]
+
+
 def test_fault_injection(ocs, small):
     m = small.subscribers[5]["msisdn"]
     before = ocs.get(f"/balances/{m}").json()["balance"]

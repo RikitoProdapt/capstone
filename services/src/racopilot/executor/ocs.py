@@ -81,6 +81,10 @@ class OcsClient:
         return self._call("POST", "/settlement-holds", "settlement_hold",
                           {"partner_id": partner_id, "usage_date": usage_date})
 
+    def release_settlement_hold(self, hold_ref: str) -> dict[str, Any]:
+        """保留を解く(何度呼んでも同じ結果)。"""
+        return self._call("POST", f"/settlement-holds/{hold_ref}/release", "release_settlement_hold")
+
 
 def credit_id_of(body: dict[str, Any]) -> str | None:
     """応答から補償の ID を取り出す。"""

@@ -623,7 +623,10 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
    200: 是正の形(`reversal: null`)。是正は元の状態のまま残る。
 
 OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、監査記録に `adjustment_reversed` / `error` が残る。直してから、
-依頼と承認をやり直す。精算の保留(`settlement_hold`)は、OCS に保留を解く口が無いので取り消せない(この形で失敗する)。
+依頼と承認をやり直す。
+精算の保留(`settlement_hold`)の取り消しは、止めた精算を解くこと(相手先が出し直した、照合の差が解けた)。依頼と承認は補償と同じで、
+executor が OCS に保留を解かせる(`POST /settlement-holds/{hold_ref}/release`)。終わると是正は `reversed`、インシデントが
+`mitigated` なら `open` か `confirmed` に戻る。保留の参照(`reconciliation.hold_ref`)が無い、OCS が断った → 上の形で失敗する。
 
 ### `POST /adjustments/{id}/retry`(`approver_ops` `approver_finance`)
 本文 `{"comment": "vault entry restored"}`。202: 是正の形。

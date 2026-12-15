@@ -171,7 +171,8 @@ h(domain, value) = BASE32( HMAC_SHA256(key, domain + 0x1F + value) ) の先頭12
 - `POST /credits` `{idempotency_key, msisdn, amount, reason}` → 同じキーは同じ結果を返す
 - `POST /credits/{id}/reverse`
 - `GET /tariff-config/{tariff_id}` / `POST /tariff-config/{tariff_id}/rollback` `{to_version}`
-- `POST /settlement-holds` `{partner_id, usage_date}`
+- `POST /settlement-holds` `{partner_id, usage_date}` → `{hold_id, partner_id, usage_date, status: "held", created_at}`。同じ相手先と日は同じ保留(解いた後なら、また止める)
+- `POST /settlement-holds/{hold_id}/release` → 保留を解く(`status: "released"`。何度呼んでも同じ結果。無い保留は 404)
 - `POST /faults` 障害の注入(試験用)
 
 ## 5. マスク済みの記録(Kafka `ra.*`、値は JSON)
