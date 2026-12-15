@@ -104,10 +104,7 @@ export function SigChips({ pairs }: { pairs: DimPair[] }) {
 
 export function CauseMark({ cause }: { cause: string }) {
   return (
-    <span className="cause">
-      <span className={`cause-dot c-${cause}`} aria-hidden="true" />
-      {causeLabel(cause)}
-    </span>
+    <span className="cause">{causeLabel(cause)}</span>
   );
 }
 

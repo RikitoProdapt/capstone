@@ -119,7 +119,7 @@ function Body({ m }: { m: OpsMetrics }) {
                   <tr key={c.component}>
                     <th scope="row">{COMPONENT[c.component] ?? c.component}</th>
                     <td>
-                      <span className={`tag ${h.tone === 'note' ? 'warn' : h.tone}`}>{h.label}</span>
+                      <span className={`tag${h.tone === 'note' ? '' : ` ${h.tone}`}`}>{h.label}</span>
                     </td>
                     <td className="r num">{formatDuration(c.lag_seconds)}</td>
                     <td className="r num">{formatDuration(c.idle_seconds)}</td>

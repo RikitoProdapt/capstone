@@ -232,10 +232,9 @@ function Proposal({
             </>
           )}
           {a.failure && (
-            <span className="small mono bad">
-              {Object.entries(a.failure)
-                .map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
-                .join(' · ')}
+            <span className="tag attn">
+              OCS refused {String(a.failure.operation ?? 'the request').replace(/_/g, ' ')}
+              {a.failure.http_status !== undefined && ` · HTTP ${String(a.failure.http_status)}`}
             </span>
           )}
         </div>
@@ -425,6 +424,8 @@ function ActionBar({
       <div className="decide">
         <label htmlFor={inputId}>
           {comment.label}
+          {/* 何を書けば押せるかを、欄の見出しに出す(押せないボタンの理由) */}
+          {comment.min > 0 ? <span className="req"> · {comment.min}+ characters</span> : actions.some((x) => x.needsComment) && <span className="req"> · needed to {actions.find((x) => x.needsComment)!.text.toLowerCase()}</span>}
           <input id={inputId} value={text} minLength={comment.min || undefined} maxLength={500} onChange={(e) => setText(e.target.value)} />
         </label>
         {actions.map((x) => (
@@ -484,7 +485,7 @@ function Items({ a }: { a: Adjustment }) {
             <td className="r num">{formatAmount(it.amount)}</td>
             <td className="r num">{it.batch_no}</td>
             <td>
-              <span className={it.state === 'failed' || it.state === 'held' ? 'tag attn' : it.state === 'done' ? 'tag ok' : 'tag'}>{ITEM_STATE[it.state]}</span>
+              <span className={it.state === 'failed' ? 'tag attn' : it.state === 'held' ? 'tag warn' : it.state === 'done' ? 'tag ok' : 'tag'}>{ITEM_STATE[it.state]}</span>
               {it.held_reason && <span className="dim small"> {HELD_REASON[it.held_reason] ?? it.held_reason}</span>}
             </td>
           </tr>

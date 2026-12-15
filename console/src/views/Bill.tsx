@@ -167,10 +167,11 @@ function BillBody({ token }: { token: string }) {
                     <dd className="num">{formatAmount(b.totals.recharged_amount)}</dd>
                   </div>
                   <div>
-                    <dt>Overcharge</dt>
+                    {/* 主役の数字は、まだ返していない取りすぎ。払い済みは済みの札で添える */}
+                    <dt>{refunded(b) > 0 ? 'Overcharge outstanding' : 'Overcharge'}</dt>
                     <dd className="num">
-                      {b.totals.overcharged ? <span className="over">{formatAmount(b.totals.overcharged)}</span> : <span className="faint">—</span>}
-                      {b.totals.overcharged > 0 && refunded(b) >= b.totals.overcharged && <span className="tag ok">Refunded</span>}
+                      {owed(b) > 0 ? <span className="over">{formatAmount(owed(b))}</span> : <span className="faint">—</span>}
+                      {refunded(b) > 0 && <span className="tag ok">Refunded {formatAmount(Math.min(refunded(b), b.totals.overcharged))}</span>}
                     </dd>
                   </div>
                   <div>
@@ -458,6 +459,11 @@ const PAY_STATE: Record<BillCredit['state'], { text: string; tone: string }> = {
 /** 補償で払い終えた額(一括も単発も)。 */
 function refunded(bill: Bill): number {
   return (bill.credits ?? []).filter((c) => c.live && c.state === 'done').reduce((t, c) => t + c.amount, 0);
+}
+
+/** まだ返していない取りすぎ。 */
+function owed(bill: Bill): number {
+  return Math.max(0, (bill.totals?.overcharged ?? 0) - refunded(bill));
 }
 
 /** 一括の補償で、取りすぎの分を返す(返した)もの。単発で返すと二重になる。 */

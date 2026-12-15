@@ -143,10 +143,9 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByText('was charged twice').waitFor({ timeout: 10_000 });
   await s.page.getByRole('button', { name: /T-007_v4\.pdf/ }).click();
   await s.shot('16-bill-explained');
-  await s.page.getByRole('button', { name: 'Review and propose' }).click();
-  await s.page.getByRole('button', { name: 'Submit for approval' }).scrollIntoViewIfNeeded();
-  await s.shot('33-bill-draft-review');
-  await s.page.getByRole('button', { name: 'Cancel' }).last().click();
+  // この加入者は一括の補償で払い済みなので、下書きから提案に進む入口は出ない
+  await s.page.getByText('Already covered by a bulk credit').first().scrollIntoViewIfNeeded();
+  await s.shot('33-bill-draft-covered');
   await s.page.getByRole('button', { name: 'Unmask' }).click();
   await s.shot('17-bill-unmask-reason');
   await s.page.getByLabel('Reason').fill('Calling back for an identity check');

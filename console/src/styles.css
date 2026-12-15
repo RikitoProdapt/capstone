@@ -1741,9 +1741,9 @@ tr.dead > * {
   margin-left: 0;
 }
 
-/* 運用: 前に落ちたが今は動いている(面は塗らない) */
+/* 運用: 前に落ちたが今は動いている(注意ではない。無彩色で、最後のエラーの時刻を添える) */
 .tile.t-note .tile-state {
-  color: var(--md-warning);
+  color: var(--text);
 }
 
 /* 読めなかった・拒否された: 地に置かず、エラーの面に入れる */
@@ -1882,4 +1882,9 @@ tr.match > * {
 
 .nw {
   white-space: nowrap;
+}
+
+/* 欄の見出しに添える、押すのに要るもの */
+.req {
+  color: var(--md-warning);
 }

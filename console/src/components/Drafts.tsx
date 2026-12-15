@@ -15,9 +15,8 @@ function target(d: ProposalDraft): string {
 }
 
 /** 提案の入力に直す。値の無い項目は送らない(サーバーは知らない項目を断る)。 */
-function toProposal(d: ProposalDraft, reason: string, plan: string, separate: boolean): AdjustmentProposal {
+function toProposal(d: ProposalDraft, reason: string, plan: string): AdjustmentProposal {
   const p: AdjustmentProposal = { kind: d.kind, scope: d.scope, reason, rollback_plan: plan, evidence: d.evidence };
-  if (separate) p.separate = true;
   if (d.sub_token) p.sub_token = d.sub_token;
   if (d.incident_id) p.incident_id = d.incident_id;
   if (d.kind === 'credit') p.amount_mode = d.amount_mode;
@@ -49,11 +48,10 @@ function Draft({ d }: { d: ProposalDraft }) {
   const [reason, setReason] = useState(d.reason);
   const [plan, setPlan] = useState(d.rollback_plan);
   const [doneId, setDoneId] = useState<string | null>(null);
-  const [separate, setSeparate] = useState(false);
   const all = useContext(CoveringCredits);
   const covering = d.kind === 'credit' && d.scope === 'single' ? all : [];
   const submit = useAction(async () => {
-    const a = await api.propose(toProposal(d, reason.trim(), plan.trim(), separate));
+    const a = await api.propose(toProposal(d, reason.trim(), plan.trim()));
     setDoneId(a.adjustment_id);
     setOpen(false);
   });
@@ -70,11 +68,14 @@ function Draft({ d }: { d: ProposalDraft }) {
         </p>
       ) : !open ? (
         <p className="actions">
-          {covering.length > 0 && <span className="tag warn">Already covered by a bulk credit</span>}
-          {/* 覆われているときは、次の一手ではない */}
-          <button type="button" className={`btn${covering.length ? ' quiet' : ' primary'}`} onClick={() => setOpen(true)}>
-            Review and propose
-          </button>
+          {/* 一括の補償が覆っているときは、下書きから提案に進ませない(別件なら請求の画面の Propose credit から) */}
+          {covering.length > 0 ? (
+            <span className="tag warn">Already covered by a bulk credit</span>
+          ) : (
+            <button type="button" className="btn primary" onClick={() => setOpen(true)}>
+              Review and propose
+            </button>
+          )}
         </p>
       ) : (
         <form
@@ -93,7 +94,6 @@ function Draft({ d }: { d: ProposalDraft }) {
               ))}
             </ul>
           )}
-          {covering.length > 0 && <CoveredNotice covering={covering} separate={separate} setSeparate={setSeparate} />}
           <label>
             Reason
             <textarea required rows={2} minLength={10} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -104,7 +104,7 @@ function Draft({ d }: { d: ProposalDraft }) {
           </label>
           <InlineError error={submit.error} />
           <div className="actions">
-            <button type="submit" className="btn primary" disabled={submit.busy || (covering.length > 0 && !separate)}>
+            <button type="submit" className="btn primary" disabled={submit.busy}>
               Submit for approval
             </button>
             <button type="button" className="btn quiet" onClick={() => setOpen(false)}>
