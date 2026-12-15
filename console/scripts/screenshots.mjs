@@ -65,6 +65,11 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
   await s.page.waitForTimeout(600);
   await s.shot('05-incident-detail');
+  await s.page.getByRole('button', { name: /^All .* subscribers$/ }).click();
+  await s.page.getByText('500 of 82,140').waitFor();
+  await s.page.getByRole('button', { name: /^All .* subscribers$|Hide all subscribers/ }).scrollIntoViewIfNeeded();
+  await s.shot('34-incident-affected-all');
+  await s.page.getByRole('button', { name: 'Hide all subscribers' }).click();
   await s.page.screenshot({ path: `${OUT}06-incident-detail-full.png`, fullPage: true });
   await s.page.getByRole('button', { name: 'What is the root cause and the evidence?' }).click();
   await s.page.waitForTimeout(1300);
@@ -158,7 +163,7 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.go('#/approvals');
   await s.page.getByRole('button', { name: 'Retry failed items' }).waitFor();
   await s.page.getByRole('button', { name: 'View list' }).first().click();
-  await s.page.getByText('First 1,000 of 82,140').waitFor();
+  await s.page.getByText('500 of 82,140').waitFor();
   await s.page.screenshot({ path: `${OUT}31-approvals-ops-full.png`, fullPage: true });
   await s.close();
 }

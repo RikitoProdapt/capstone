@@ -776,6 +776,34 @@ export const fixtureTransport: Transport = async (url, init) => {
     adjustments.unshift(a);
     return json(201, adjView(a));
   }
+  // 全件をたどる一覧(合成)。並びはトークンの順で、after の次から limit 件
+  const pageOf = <T extends { sub_token: string }>(all: T[]) => {
+    const after = u.searchParams.get('after');
+    const limit = Number(u.searchParams.get('limit') ?? 500);
+    const start = after ? all.findIndex((x) => x.sub_token > after) : 0;
+    const items = start < 0 ? [] : all.slice(start, start + limit);
+    return { items, next_after: start >= 0 && start + limit < all.length ? items[items.length - 1]!.sub_token : null };
+  };
+  if ((m = /^\/incidents\/([^/]+)\/affected$/.exec(path))) {
+    const inc = incidents.find((i) => i.incident_id === m![1]);
+    if (!inc) return notFound();
+    const im = inc.impact as { subscribers: number; amount_over: number; amount_under: number };
+    const n = Math.min(im.subscribers, 20000);
+    const all = Array.from({ length: n }, (_, i) => ({
+      sub_token: `98XX-CIRCLE${String((i % 9) + 1).padStart(2, '0')}-SUB_FIXTURE${String(i).padStart(5, '0').replace(/\d/g, (d) => 'ABCDEFGHIJ'.charAt(Number(d)))}Q`,
+      circle: `CIRCLE${String((i % 9) + 1).padStart(2, '0')}`,
+      amount_over: im.subscribers ? Math.round((im.amount_over / im.subscribers) * 100) / 100 : 0,
+      amount_under: im.subscribers ? Math.round((im.amount_under / im.subscribers) * 100) / 100 : 0,
+      findings: 1 + (i % 3),
+    })).sort((x, y) => x.sub_token.localeCompare(y.sub_token));
+    return json(200, { incident_id: inc.incident_id, status: inc.status, total: im.subscribers, ...pageOf(all) });
+  }
+  if ((m = /^\/adjustments\/([^/]+)\/items$/.exec(path))) {
+    const a = adjustments.find((x) => x.adjustment_id === m![1]);
+    if (!a) return notFound();
+    const all = adjItems(a, 20000).sort((x, y) => x.sub_token.localeCompare(y.sub_token));
+    return json(200, { adjustment_id: a.adjustment_id, subscriber_count: a.subscriber_count, item_states: adjView(a).item_states, ...pageOf(all) });
+  }
   if ((m = /^\/ops\/traces\/([0-9a-f]{32})$/.exec(path))) {
     if (!is('ra_analyst', 'security_admin')) return forbidden();
     const t0 = Date.now() - 60_000;

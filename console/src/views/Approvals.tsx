@@ -7,6 +7,7 @@ import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { formatAmount, formatCount, formatTime, kindLabel, statusLabel, statusTag } from '../lib/format';
 import { approveGate, awaitsPeople, canRetry, canReverse, reversalGate, roleLabel, satisfies, statusTimeline } from '../lib/logic';
 import { Async, InlineError, PageHead } from '../components/bits';
+import { PagedList } from '../components/PagedList';
 
 const RECON: Record<string, string> = {
   items_done: 'done',
@@ -17,8 +18,6 @@ const RECON: Record<string, string> = {
   previous_version: 'previous version',
 };
 const ITEM_STATE = { pending: 'Pending', done: 'Done', failed: 'Failed', reversed: 'Reversed' } as const;
-/** 対象の加入者の一覧で、一度に読む件数。 */
-const ITEMS_PAGE = 1000;
 
 export function Approvals({ focus }: { focus: string | null }) {
   const api = useApi();
@@ -132,7 +131,7 @@ function Proposal({ a, focused, onChanged }: { a: Adjustment; focused: boolean; 
           </div>
         )}
       </dl>
-      {showItems && <Items id={a.adjustment_id} total={a.subscriber_count} />}
+      {showItems && <Items id={a.adjustment_id} />}
       <div className="cols">
         <div>
           <h3>Reason</h3>
@@ -363,51 +362,31 @@ function ActionBar({
   );
 }
 
-/** 対象の加入者の一覧(承認の前に確かめる)。 */
-function Items({ id, total }: { id: string; total: number }) {
+/** 対象の加入者の一覧(承認の前に確かめる)。全件をたどれ、CSV に書き出せる。 */
+function Items({ id }: { id: string }) {
   const api = useApi();
-  const state = useAsync((s) => api.adjustment(id, ITEMS_PAGE, s), [id]);
   return (
     <div className="sub-block">
-      <Async state={state} isEmpty={(d) => !d.items?.length} empty="No subscribers">
-        {(d) => (
-          <>
-            {total > (d.items?.length ?? 0) && (
-              <p className="small dim num">
-                First {formatCount(d.items?.length)} of {formatCount(total)}
-              </p>
-            )}
-            <div className="scroll-box">
-              <table className="rows">
-                <thead>
-                  <tr>
-                    <th scope="col">Subscriber</th>
-                    <th scope="col" className="r">Amount</th>
-                    <th scope="col" className="r">Batch</th>
-                    <th scope="col">State</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(d.items ?? []).map((it: AdjustmentItem) => (
-                    <tr key={it.sub_token}>
-                      <th scope="row">
-                        <a className="mono" href={href('bill', it.sub_token)}>
-                          {it.sub_token}
-                        </a>
-                      </th>
-                      <td className="r num">{formatAmount(it.amount)}</td>
-                      <td className="r num">{it.batch_no}</td>
-                      <td>
-                        <span className={it.state === 'failed' ? 'tag attn' : it.state === 'done' ? 'tag ok' : 'tag'}>{ITEM_STATE[it.state]}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
+      <PagedList
+        load={(after, limit, s) => api.adjustmentItems(id, after, limit, s)}
+        columns={[{ label: 'Subscriber' }, { label: 'Amount', right: true }, { label: 'Batch', right: true }, { label: 'State' }]}
+        row={(it: AdjustmentItem) => (
+          <tr key={it.sub_token}>
+            <th scope="row">
+              <a className="mono" href={href('bill', it.sub_token)}>
+                {it.sub_token}
+              </a>
+            </th>
+            <td className="r num">{formatAmount(it.amount)}</td>
+            <td className="r num">{it.batch_no}</td>
+            <td>
+              <span className={it.state === 'failed' ? 'tag attn' : it.state === 'done' ? 'tag ok' : 'tag'}>{ITEM_STATE[it.state]}</span>
+            </td>
+          </tr>
         )}
-      </Async>
+        csv={{ header: ['sub_token', 'amount', 'batch_no', 'state'], line: (it) => [it.sub_token, it.amount, it.batch_no, it.state] }}
+        filename={`adjustment-${id}-items.csv`}
+      />
     </div>
   );
 }

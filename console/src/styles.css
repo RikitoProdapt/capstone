@@ -1619,3 +1619,16 @@ tr.picked td {
   line-height: 20px;
   text-align: center;
 }
+
+/* 全件をたどる一覧 */
+.paged {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.paged-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}

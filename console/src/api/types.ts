@@ -316,6 +316,21 @@ export interface TraceView {
   llm_calls: { call_id: string; at: string; purpose: string; model: string; input_tokens: number; output_tokens: number; latency_ms: number | null; outcome: string }[];
 }
 
+/** 全件をたどる一覧の1ページ(GET /incidents/{id}/affected、GET /adjustments/{id}/items)。 */
+export interface Page<T> {
+  total: number;
+  items: T[];
+  next_after: string | null;
+}
+
+export interface AffectedSubscriber {
+  sub_token: string;
+  circle: string | null;
+  amount_over: number;
+  amount_under: number;
+  findings: number;
+}
+
 export interface ProposalNote {
   adjustment_id: string | null;
   kind: string;

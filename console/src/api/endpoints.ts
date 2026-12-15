@@ -34,6 +34,9 @@ import type {
   Reversal,
   ProposalDraft,
   TraceView,
+  Page,
+  AffectedSubscriber,
+  AdjustmentItem,
 } from './types';
 import { requiredApprovals } from '../lib/logic';
 
@@ -621,6 +624,36 @@ export function makeApi(c: ApiClient) {
     },
     async propose(p: AdjustmentProposal): Promise<Adjustment> {
       return normalizeAdjustment(await c.request('/adjustments', { method: 'POST', body: p }));
+    },
+    /** 影響を受けた加入者の全員を、トークンの順にページ送りでたどる。 */
+    async incidentAffected(id: string, after: string | null, limit: number, signal?: AbortSignal): Promise<Page<AffectedSubscriber>> {
+      const o = obj(await c.request(`/incidents/${enc(id)}/affected`, { query: { after: after ?? undefined, limit }, signal }));
+      return {
+        total: num(o.total),
+        next_after: strOrNull(o.next_after),
+        items: arr(o.items).map((x) => {
+          const io = obj(x);
+          return { sub_token: str(io.sub_token), circle: strOrNull(io.circle), amount_over: num(io.amount_over), amount_under: num(io.amount_under), findings: num(io.findings) };
+        }),
+      };
+    },
+    /** 是正の対象の全員を、ページ送りでたどる。 */
+    async adjustmentItems(id: string, after: string | null, limit: number, signal?: AbortSignal): Promise<Page<AdjustmentItem>> {
+      const o = obj(await c.request(`/adjustments/${enc(id)}/items`, { query: { after: after ?? undefined, limit }, signal }));
+      return {
+        total: num(o.subscriber_count),
+        next_after: strOrNull(o.next_after),
+        items: arr(o.items).map((x) => {
+          const io = obj(x);
+          const state = str(io.state, 'pending');
+          return {
+            sub_token: str(io.sub_token),
+            amount: num(io.amount),
+            batch_no: num(io.batch_no),
+            state: (['pending', 'done', 'failed', 'reversed'].includes(state) ? state : 'pending') as AdjustmentItem['state'],
+          };
+        }),
+      };
     },
     /** 1件と、対象の加入者(items 件まで)。 */
     async adjustment(id: string, items: number, signal?: AbortSignal): Promise<Adjustment> {

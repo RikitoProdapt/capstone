@@ -8,6 +8,7 @@ import { canUnmask, hasRole, requiredApprovals, roleLabel } from '../lib/logic';
 import { Unmask } from './Bill';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips } from '../components/bits';
 import { CopilotPanel } from '../components/CopilotPanel';
+import { PagedList } from '../components/PagedList';
 
 export function IncidentDetailView({ id }: { id: string }) {
   const api = useApi();
@@ -74,7 +75,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         />
         <Summary inc={inc} im={im} />
         <Causes inc={inc} onChanged={reload} canConfirm={canAct} />
-        <Breakdown im={im} view={impact.data} />
+        <Breakdown inc={inc} im={im} view={impact.data} />
         <Actions inc={inc} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
         {inc.restricted_notes !== undefined && (
           <section className="block" aria-labelledby="h-notes">
@@ -204,7 +205,9 @@ function EvidenceMeta({ e }: { e: Evidence }) {
 }
 
 /** 影響の内訳。サークルごとと、影響の大きい加入者。 */
-function Breakdown({ im, view }: { im: IncidentDetail['impact']; view: ImpactView | undefined }) {
+function Breakdown({ inc, im, view }: { inc: IncidentDetail; im: IncidentDetail['impact']; view: ImpactView | undefined }) {
+  const api = useApi();
+  const [all, setAll] = useState(false);
   const top = view?.top_subscribers ?? [];
   const max = im.by_circle.reduce((m, c) => Math.max(m, c.amount_over + c.amount_under), 0) || 1;
   if (im.by_circle.length === 0 && top.length === 0) return null;
@@ -282,6 +285,38 @@ function Breakdown({ im, view }: { im: IncidentDetail['impact']; view: ImpactVie
             </tbody>
           </table>
         </>
+      )}
+      {(view?.affected_total ?? 0) > 0 && (
+        <p>
+          <button type="button" className="btn" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? 'Hide all subscribers' : `All ${formatCount(view?.affected_total)} subscribers`}
+          </button>
+        </p>
+      )}
+      {all && (
+        <PagedList
+          load={(after, limit, s) => api.incidentAffected(inc.incident_id, after, limit, s)}
+          columns={[{ label: 'Subscriber' }, { label: 'Circle' }, { label: 'Overcharge', right: true }, { label: 'Leakage', right: true }, { label: 'Findings', right: true }]}
+          row={(t) => (
+            <tr key={t.sub_token}>
+              <th scope="row">
+                <a className="mono" href={href('bill', t.sub_token)}>
+                  {t.sub_token}
+                </a>
+              </th>
+              <td className="mono">{t.circle ?? '—'}</td>
+              <td className="r">
+                <Amount value={t.amount_over} side="over" />
+              </td>
+              <td className="r">
+                <Amount value={t.amount_under} side="under" />
+              </td>
+              <td className="r num">{formatCount(t.findings)}</td>
+            </tr>
+          )}
+          csv={{ header: ['sub_token', 'circle', 'amount_over', 'amount_under', 'findings'], line: (t) => [t.sub_token, t.circle ?? '', t.amount_over, t.amount_under, t.findings] }}
+          filename={`${inc.incident_id}-affected.csv`}
+        />
       )}
     </section>
   );
