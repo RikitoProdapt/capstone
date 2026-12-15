@@ -55,6 +55,106 @@
 | 運用の監視 | 運用の画面 | O1 → O2、O3 → L1、O4、O5 |
 | 監査 | 監査の画面 | A1 → A2、A3 |
 
+### フロー図
+
+画面ごとに判断をまとめ、矢印で上の流れをつなぐ。色は状態(緑 ○、黄 △、青 ×、赤 —)。台帳を直したら、この図も直す。
+
+```mermaid
+flowchart LR
+  CRM(["CRM ticket"]):::ext
+  NEW(["New incident"]):::ext
+  subgraph Incidentsインシデントの一覧["Incidents(インシデントの一覧)"]
+    L1["L1  △"]:::part
+  end
+  subgraph Incident["Incident"]
+    D1["D1  △"]:::part
+    D2["D2  —"]:::none
+    D3["D3  △"]:::part
+    D6["D6  △"]:::part
+    D7["D7  △"]:::part
+    D8["D8  ×"]:::ui
+    D4["D4  —"]:::none
+    D5["D5  —"]:::none
+    D9["D9  —"]:::none
+  end
+  subgraph Deviations程度側の表["Deviations(程度側の表)"]
+    V1["V1  △"]:::part
+  end
+  subgraph Bills加入者の請求["Bills(加入者の請求)"]
+    B1["B1  ○"]:::ok
+    B2["B2  △"]:::part
+    B3["B3  △"]:::part
+    B5["B5  △"]:::part
+    B4["B4  ○"]:::ok
+  end
+  subgraph Approvals承認["Approvals(承認)"]
+    P1["P1  ○"]:::ok
+    P2["P2  △"]:::part
+    P3["P3  ○"]:::ok
+    P4["P4  ○"]:::ok
+    P5["P5  ○"]:::ok
+    P6["P6  ○"]:::ok
+    P7["P7  —"]:::none
+  end
+  subgraph Search検索["Search(検索)"]
+    S1["S1  △"]:::part
+  end
+  subgraph Tariffs料金変更["Tariffs(料金変更)"]
+    T1["T1  △"]:::part
+  end
+  subgraph Operations運用["Operations(運用)"]
+    O1["O1  △"]:::part
+    O2["O2  ×"]:::ui
+    O3["O3  ○"]:::ok
+    O4["O4  —"]:::none
+    O5["O5  ○"]:::ok
+  end
+  subgraph Audit監査["Audit(監査)"]
+    A1["A1  ○"]:::ok
+    A2["A2  ○"]:::ok
+    A3["A3  ○"]:::ok
+  end
+  CRM --> B1
+  B1 --> B2
+  B2 --> B3
+  B3 --> B5
+  B5 --> P1
+  P1 --> P2
+  P2 --> P3
+  NEW --> L1
+  L1 --> D5
+  D5 --> D1
+  D1 --> D3
+  D3 --> P1
+  L1 --> D9
+  D9 --> D1
+  D3 --> D6
+  D6 --> P1
+  P3 --> P4
+  P3 --> P5
+  P5 --> P6
+  P6 --> P3
+  T1 --> D1
+  D3 --> D7
+  D7 --> P1
+  V1 --> D2
+  D2 --> D1
+  D1 --> D8
+  D8 --> D4
+  P3 --> P7
+  P7 --> P6
+  P3 --> D4
+  O1 --> O2
+  O3 --> L1
+  A1 --> A2
+  S1 --> D1
+  classDef ok fill:#135224,color:#b1f2b5,stroke:#96d69a
+  classDef part fill:#5c4300,color:#ffdfa0,stroke:#edc061
+  classDef ui fill:#203da1,color:#c5ceff,stroke:#85adff
+  classDef none fill:#93000a,color:#ffdad6,stroke:#ffb4ab
+  classDef ext fill:#353535,color:#e2e2e2
+```
+
 ## 2. 画面ごとの判断
 
 ### Incidents(インシデントの一覧)
