@@ -210,6 +210,11 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
          * null は、まだ作っていない(前の版の状態)。
          */
         public long[] pendingArrived;
+        /**
+         * いま立てている判定待ちのタイマーの時刻(いちばん早い待ちの届いた時刻)。無ければ Long.MIN_VALUE。
+         * タイマーは加入者ごとに1つだけ立てる(チャージごとに立てると、溜まりを読むときに待ちの数だけ積もる)。
+         */
+        public long timerMs = Long.MIN_VALUE;
         /** 最後のチャージより後の時刻の課金の合計(どのチャージの区間にも入っていない分)。null は、まだ数えていない。 */
         public BigDecimal tailSum;
         /** tailSum に入っている課金の、最も後の時刻。 */
@@ -676,8 +681,24 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         }
         // 残高のつながり(このチャージと、直前が変わる次のチャージ)は、このチャージより前に届いた記録を
         // 全パーティションで読み終えてから判定する(onTimer)。
-        ctx.timerService().registerEventTimeTimer(arrived);
+        scheduleTimer(m, ctx.timerService());
         prune(m, ctx.currentWatermark());
+    }
+
+    /** 判定待ちのタイマーを、いちばん早い待ちの届いた時刻に1つだけ立てる。 */
+    private static void scheduleTimer(SubMeta m, org.apache.flink.streaming.api.TimerService timers) {
+        long earliest = Long.MAX_VALUE;
+        for (long a : m.pendingArrived) {
+            earliest = Math.min(earliest, a);
+        }
+        if (earliest == Long.MAX_VALUE || m.timerMs != Long.MIN_VALUE && m.timerMs <= earliest) {
+            return; // 待ちが無いか、もっと早いタイマーが既に立っている
+        }
+        if (m.timerMs != Long.MIN_VALUE) {
+            timers.deleteEventTimeTimer(m.timerMs);
+        }
+        timers.registerEventTimeTimer(earliest);
+        m.timerMs = earliest;
     }
 
     private Finding rechargeFinding(String control, String rechargeId, long tsMs, String circle, String channel, long now) {
@@ -750,11 +771,21 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     public void onTimer(long timestamp, OnTimerContext ctx, Collector<FindingUpdate> out) throws Exception {
         currentKey = ctx.getCurrentKey();
         SubMeta m = meta.value();
-        if (m == null || m.pendingKeys == null || m.pendingKeys.length == 0) {
+        if (m == null) {
+            return;
+        }
+        if (m.pendingKeys == null || m.pendingKeys.length == 0) {
+            if (m.timerMs != Long.MIN_VALUE && m.timerMs <= timestamp) {
+                m.timerMs = Long.MIN_VALUE;
+                meta.update(m);
+            }
             return;
         }
         long now = clock.nowMs();
         fillPendingArrived(m);
+        if (m.timerMs <= timestamp) {
+            m.timerMs = Long.MIN_VALUE; // いま鳴ったもの(前の版で立てた、チャージごとのタイマーのこともある)
+        }
         // 届いた時刻が来たものだけを読む。まだのものは状態を読まずに飛ばす。
         long[] due = new long[m.pendingKeys.length];
         int n = 0;
@@ -782,6 +813,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 evaluateBalance(m, next.key, next.point, now, out);
             }
         }
+        scheduleTimer(m, ctx.timerService());
         meta.update(m);
     }
 

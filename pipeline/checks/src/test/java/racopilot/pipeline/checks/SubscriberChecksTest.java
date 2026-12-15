@@ -418,6 +418,22 @@ class SubscriberChecksTest {
     }
 
     @Test
+    void pendingRechargesShareOneTimerPerSubscriber() throws Exception {
+        progress(0);
+        // 利用の読み取りが遅れていて、進み具合が止まっている間にチャージが3件届く(溜まりを読むとき)
+        in(recharge("RC1", "2026-12-01T09:00:00Z", "100.00", "0.00", "100.00"), 1000);
+        in(recharge("RC2", "2026-12-02T09:00:00Z", "50.00", "100.00", "150.00"), 2000);
+        in(recharge("RC3", "2026-12-03T09:00:00Z", "50.00", "140.00", "190.00"), 3000);
+        assertEquals(1, h.numEventTimeTimers(), "判定待ちのタイマーは、いちばん早い待ちの1つだけ");
+        progress(2500);
+        assertEquals(List.of(), fresh(), "RC2 はつながっている");
+        assertEquals(1, h.numEventTimeTimers(), "残りの待ち(RC3)の分を立て直す");
+        progress(3500);
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()), "RC3 は 10.00 合わない");
+        assertEquals(0, h.numEventTimeTimers());
+    }
+
+    @Test
     void findingStaysOpenWhenTheMissingUsageNeverArrivesWithinRetention() throws Exception {
         tariff(Fixtures.t100());
         progress(0);
