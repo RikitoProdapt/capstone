@@ -537,3 +537,17 @@ def test_first_arrival_is_the_earliest_record_behind_the_findings(analytics, pg)
     assert inc["first_arrival_at"] == H10 + timedelta(minutes=2)                 # 最も早く届いた記録
     assert timedelta(0) < inc["opened_at"] - inc["first_arrival_at"] < timedelta(minutes=10)  # 検知までの時間
 
+
+
+def test_bundle_lock_does_not_block_audit_writes(pg_dsn):
+    """まとめ直しがロックを持っている間も、監査記録(ログインや承認が書く)は待たずに書ける。"""
+    from racopilot import audit
+    from racopilot.detector.bundling import BUNDLE_LOCK_KEY
+
+    with psycopg.connect(pg_dsn) as holder, psycopg.connect(pg_dsn, row_factory=dict_row) as writer:
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (BUNDLE_LOCK_KEY,))   # まとめ直しの途中
+        writer.execute("SET lock_timeout = '2s'")
+        seq = audit.write(writer, actor="u1", event="login", outcome="allowed")
+        writer.commit()
+        assert seq > 0
+        holder.rollback()

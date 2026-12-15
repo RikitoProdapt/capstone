@@ -347,11 +347,17 @@ def _cleared_title(signature: Sequence[dict[str, Any]]) -> str:
     return f"{place}: 開いているアラームなし(解消)"
 
 
+# まとめ直しを同時に2つ動かさないための勧告ロック。監査記録の鎖のロック(audit._LOCK_KEY)とは別の番号にする。
+# まとめ直しは ClickHouse に問い合わせながら1〜2分ロックを持つので、同じ番号だと、その間ログインや承認などの
+# 監査記録を書く処理が全部待たされる。
+BUNDLE_LOCK_KEY = 727003
+
+
 def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None = None) -> list[str]:
     """アラームをインシデントにまとめ直し、原因の順位と影響を書く。触ったインシデントの ID を返す。"""
     now = now or utc_now()
     with pg_conn(pg) as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(727002)")       # 同時に2つ動かさない
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (BUNDLE_LOCK_KEY,))   # 同時に2つ動かさない
         live = {r["incident_id"]: r for r in rows(
             conn, "SELECT * FROM incident WHERE status = ANY(%s) FOR UPDATE", (list(LIVE),))}
         fixed = {r["incident_id"] for r in rows(conn, "SELECT incident_id FROM incident WHERE status <> ALL(%s)",
