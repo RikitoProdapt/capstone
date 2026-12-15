@@ -163,6 +163,17 @@ export const STATUS_LABEL: Record<string, string> = {
 };
 export const statusLabel = (s: string): string => STATUS_LABEL[s] ?? s;
 
+/** 状態の札の色の意味(DESIGN.md の「色は汎用の意味だけ」)。済んだものは ok、人の手が要るものは attn、ほかは無彩色。 */
+const STATUS_TONE: Record<string, 'ok' | 'attn'> = {
+  reconciled: 'ok',
+  confirmed: 'ok',
+  mitigated: 'ok',
+  closed: 'ok',
+  failed: 'attn',
+  needs_attention: 'attn',
+};
+export const statusTag = (s: string): string => `tag${STATUS_TONE[s] ? ` ${STATUS_TONE[s]}` : ''}`;
+
 export const KIND_LABEL: Record<string, string> = {
   credit: '残高の補償',
   tariff_rollback: '料金設定の巻き戻し',

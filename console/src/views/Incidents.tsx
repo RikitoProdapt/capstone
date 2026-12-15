@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Incident } from '../api/types';
 import { href, useApi, useAsync } from '../lib/app';
-import { formatCount, formatScore, since, statusLabel } from '../lib/format';
+import { formatCount, formatScore, since, statusLabel, statusTag } from '../lib/format';
 import { orderIncidents } from '../lib/logic';
 import { Amount, Async, CauseMark, Est, PageHead, SigChips } from '../components/bits';
 
@@ -69,8 +69,8 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         </a>
         <div className="row-sub">
           <SigChips pairs={i.signature} />
-          {i.status !== 'open' && <span className="tag">{statusLabel(i.status)}</span>}
-          {fresh && <span className="tag">新規</span>}
+          {i.status !== 'open' && <span className={statusTag(i.status)}>{statusLabel(i.status)}</span>}
+          {fresh && <span className="tag attn">新規</span>}
         </div>
       </th>
       <td>

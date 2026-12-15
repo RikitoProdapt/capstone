@@ -115,7 +115,7 @@ function BillBody({ token }: { token: string }) {
               {canUnmask(me) && <Unmask token={b.sub_token} />}
             </section>
             {b.totals && (
-              <section className="block" aria-labelledby="h-totals">
+              <section className="block lead" aria-labelledby="h-totals">
                 <h2 id="h-totals">期間の合計</h2>
                 <dl className="figures">
                   <div>

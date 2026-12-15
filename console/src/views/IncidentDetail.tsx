@@ -11,6 +11,7 @@ import {
   kindLabel,
   since,
   statusLabel,
+  statusTag,
 } from '../lib/format';
 import { hasRole, requiredApprovals, roleLabel } from '../lib/logic';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips } from '../components/bits';
@@ -100,7 +101,7 @@ function Causes({ inc, onChanged }: { inc: IncidentDetail; onChanged: () => void
                     <span style={{ width: `${(c.score / max) * 100}%` }} />
                   </span>
                   <span className="num">{formatScore(c.score)}</span>
-                  {confirmed && <span className="tag">確定({inc.confirmed_by ?? '—'})</span>}
+                  {confirmed && <span className="tag ok">確定({inc.confirmed_by ?? '—'})</span>}
                   {canConfirm && !inc.confirmed_cause && (
                     <button type="button" className="btn quiet" disabled={confirm.busy} onClick={() => void confirm.run(c.cause)}>
                       この原因で確定
@@ -148,7 +149,7 @@ function ImpactBlock({ inc }: { inc: IncidentDetail }) {
   const max = im.by_circle.reduce((m, c) => Math.max(m, c.amount_over + c.amount_under), 0) || 1;
 
   return (
-    <section className="block" aria-labelledby="h-impact">
+    <section className="block lead" aria-labelledby="h-impact">
       <h2 id="h-impact">
         影響
         {im.estimated && <Est />}
@@ -417,7 +418,7 @@ function Propose({ inc }: { inc: IncidentDetail }) {
   }
 
   return (
-    <section className="block" aria-labelledby="h-propose">
+    <section className="block next" aria-labelledby="h-propose">
       <h2 id="h-propose">是正</h2>
       {inc.adjustments.length > 0 && (
         <ul className="linked">
@@ -426,7 +427,7 @@ function Propose({ inc }: { inc: IncidentDetail }) {
               <a href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>
                 {kindLabel(a.kind)}({a.scope === 'bulk' ? '一括' : '単発'})
               </a>
-              <span className="tag">{statusLabel(a.status)}</span>
+              <span className={statusTag(a.status)}>{statusLabel(a.status)}</span>
               <span className="dim small num">
                 {' '}
                 {a.kind === 'credit' && `${formatCount(a.subscriber_count)} 加入者 ・ ${formatAmount(a.total_amount)} ・ `}

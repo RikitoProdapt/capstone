@@ -33,7 +33,7 @@ function Metrics() {
         const llm = m.llm.last_24h;
         return (
           <>
-            <section className="block" aria-labelledby="h-rev">
+            <section className="block lead" aria-labelledby="h-rev">
               <h2 id="h-rev">金額の指標</h2>
               <dl className="figures">
                 <div>
@@ -99,8 +99,8 @@ function Metrics() {
                           <td className="r num">{formatDuration(c.lag_seconds)}</td>
                           <td className="r num">{formatDuration(c.idle_seconds)}</td>
                           <td className="r num">{formatCount(c.records)}</td>
-                          <td className="r num">{formatCount(c.errors)}</td>
-                          <td className="r num">{formatShare(c.error_rate)}</td>
+                          <td className={`r num${c.errors > 0 ? ' bad' : ''}`}>{formatCount(c.errors)}</td>
+                          <td className={`r num${(c.error_rate ?? 0) > 0 ? ' bad' : ''}`}>{formatShare(c.error_rate)}</td>
                           <td className="r num">{formatTime(c.last_event_time)}</td>
                         </tr>
                       ))}
@@ -119,7 +119,7 @@ function Metrics() {
                   </div>
                   <div>
                     <dt>エラー率(5xx)</dt>
-                    <dd className="num">{formatShare(m.api.error_rate)}</dd>
+                    <dd className={`num${(m.api.error_rate ?? 0) > 0 ? ' bad' : ''}`}>{formatShare(m.api.error_rate)}</dd>
                   </div>
                   <div>
                     <dt>拒否(401・403)</dt>
@@ -147,7 +147,7 @@ function Metrics() {
                   </div>
                   <div>
                     <dt>エラー率</dt>
-                    <dd className="num">{formatShare(llm.error_rate)}</dd>
+                    <dd className={`num${(llm.error_rate ?? 0) > 0 ? ' bad' : ''}`}>{formatShare(llm.error_rate)}</dd>
                   </div>
                   <div>
                     <dt>入力 / 出力トークン</dt>
@@ -267,7 +267,7 @@ function AuditTable({ rows }: { rows: AuditEvent[] }) {
             <td className="num">{formatTime(a.at)}</td>
             <td className="mono">{a.actor}</td>
             <td className="mono">{a.event}</td>
-            <td>{a.outcome === 'allowed' ? <span className="dim">{OUTCOME[a.outcome]}</span> : <strong>{OUTCOME[a.outcome] ?? a.outcome}</strong>}</td>
+            <td>{a.outcome === 'allowed' ? <span className="dim">{OUTCOME[a.outcome]}</span> : <strong className="bad">{OUTCOME[a.outcome] ?? a.outcome}</strong>}</td>
             <td className="mono dim small">
               {a.object_type}
               {a.object_id && ` ${a.object_id}`}
