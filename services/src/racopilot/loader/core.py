@@ -236,13 +236,15 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
             new = len(result.alarm_ids) if topic == TOPIC_ALARM else result.inserted.get(TOPIC_TABLE[topic], 0)
             event_time, arrived_at = times.get(topic, [None, None])
             cur.execute(
-                "INSERT INTO pipeline_progress (component, last_event_time, last_arrived_at, records, errors, updated_at) "
-                "VALUES (%s, %s, %s, %s, %s, now()) ON CONFLICT (component) DO UPDATE SET "
+                "INSERT INTO pipeline_progress (component, last_event_time, last_arrived_at, records, errors, updated_at, "
+                "last_error_at) VALUES (%(c)s, %(e)s, %(a)s, %(n)s, %(x)s, now(), CASE WHEN %(x)s > 0 THEN now() END) "
+                "ON CONFLICT (component) DO UPDATE SET "
                 "last_event_time = GREATEST(pipeline_progress.last_event_time, EXCLUDED.last_event_time), "
                 "last_arrived_at = GREATEST(pipeline_progress.last_arrived_at, EXCLUDED.last_arrived_at), "
                 "records = pipeline_progress.records + EXCLUDED.records, "
-                "errors = pipeline_progress.errors + EXCLUDED.errors, updated_at = now()",
-                (f"loader:{topic}", event_time, arrived_at, new, result.errors.get(topic, 0)))
+                "errors = pipeline_progress.errors + EXCLUDED.errors, updated_at = now(), "
+                "last_error_at = COALESCE(EXCLUDED.last_error_at, pipeline_progress.last_error_at)",
+                {"c": f"loader:{topic}", "e": event_time, "a": arrived_at, "n": new, "x": result.errors.get(topic, 0)})
     for topic, count in result.errors.items():
         log.warning("loader: %d unreadable records skipped on %s", count, topic)
     return result

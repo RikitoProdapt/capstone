@@ -578,7 +578,8 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
 ```json
 {"generated_at": "…",
  "pipeline": [{"component": "loader", "last_event_time": "…", "last_arrived_at": "…", "records": 1000, "errors": 2,
-               "updated_at": "…", "lag_seconds": 90.0, "idle_seconds": 12.5, "error_rate": 0.002}],
+               "updated_at": "…", "lag_seconds": 90.0, "idle_seconds": 12.5, "error_rate": 0.002,
+               "last_error_at": "…", "failing": false}],
  "api": {"window_minutes": 60, "requests": 120, "errors_5xx": 0, "denied": 4, "error_rate": 0.0,
          "p50_ms": 18.2, "p95_ms": 240.0},
  "llm": {"last_24h": {"calls": 10, "errors": 1, "error_rate": 0.1, "input_tokens": 52000, "output_tokens": 4100,
@@ -596,6 +597,11 @@ OCS での取り消しに失敗すると、依頼は消え(`reversal: null`)、�
  "security_24h": {"access_denied:denied": 4, "login": 12, "unmask": 1, "leakage_blocked:denied": 0}}
 ```
 - `lag_seconds`: 出来事の時刻から、届くまで。`idle_seconds`: そのコンポーネントが最後に進んでから、いままで。
+- `pipeline` の `component`: 取り込みは `loader:<topic>`(`records` は入れた記録、`errors` は読めずに飛ばした記録)、
+  検知は `detector`(`records` は成功した「まとめる」の回数、`errors` は例外で落ちた回数)。`records` `errors` は数え始めからの累計。
+- `last_error_at`: 最後にエラーを数えた時刻(無ければ `null`)。`failing`: 最後の更新でエラーを数えた
+  (`last_error_at >= updated_at`)。検知なら、最後の「まとめる」が落ちたまま、まだ一度も成功していない。
+  累計の `errors` は直った後も残るので、いま落ちているかは `failing` で見る。
 - `revenue_at_risk` `incidents_open`: 開いている(`open` `confirmed`)インシデントだけ。`cleared` と `merged` は入らない。
   `revenue_at_risk` は、その取り漏れと取りすぎの合計。
 - `leakage_recovered`: 手当ての済んだ(`mitigated` `closed`)インシデントの取り漏れと、突き合わせまで済んだ補償の額。

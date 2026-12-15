@@ -71,13 +71,15 @@ class Detection:
         """「まとめる」を呼ぶ。失敗で取り込みを止めない(次にアラームが変わった時にもう一度動く)。"""
         started = time.perf_counter()
         self.alarms, self.ingest_seconds = False, 0.0
-        try:
-            if self.on_alarms is not None:
+        if self.on_alarms is not None:
+            try:
                 self.on_alarms(self.store, self.pg_dsn)
-        except Exception as exc:  # noqa: BLE001
-            self.failures += 1
-            log.error("bundling failed: %s at %s", type(exc).__name__, _where(exc))
-            _count_failure(self.pg_dsn)
+            except Exception as exc:  # noqa: BLE001
+                self.failures += 1
+                log.error("bundling failed: %s at %s", type(exc).__name__, _where(exc))
+                _count_run(self.pg_dsn, ok=False)
+            else:
+                _count_run(self.pg_dsn, ok=True)
         self.last_seconds = time.perf_counter() - started
         self.runs += 1
 
@@ -90,17 +92,25 @@ def _where(exc: BaseException) -> str:
     return f"{where} (code {code})" if code is not None else where
 
 
-def _count_failure(pg_dsn: str) -> None:
-    """失敗を運用の画面の detector の行のエラーに数える。数えるのに失敗しても取り込みは止めない。"""
+def _count_run(pg_dsn: str, *, ok: bool) -> None:
+    """「まとめる」の1回を、運用の指標の detector の行に数える(成功は records、失敗は errors と last_error_at)。
+
+    成功も数えるのは、落ちた後に直ったかどうか(`updated_at` と `last_error_at` のどちらが新しいか)と、
+    失敗の割合(errors / (records + errors))を出すため。数えるのに失敗しても取り込みは止めない。
+    """
     try:
         import psycopg
 
         with psycopg.connect(pg_dsn) as conn:
             conn.execute(
-                "INSERT INTO pipeline_progress (component, records, errors, updated_at) VALUES ('detector', 0, 1, now()) "
-                "ON CONFLICT (component) DO UPDATE SET errors = pipeline_progress.errors + 1, updated_at = now()")
+                "INSERT INTO pipeline_progress (component, records, errors, updated_at, last_error_at) "
+                "VALUES ('detector', %(ok)s, %(bad)s, now(), CASE WHEN %(bad)s > 0 THEN now() END) "
+                "ON CONFLICT (component) DO UPDATE SET records = pipeline_progress.records + EXCLUDED.records, "
+                "errors = pipeline_progress.errors + EXCLUDED.errors, updated_at = now(), "
+                "last_error_at = COALESCE(EXCLUDED.last_error_at, pipeline_progress.last_error_at)",
+                {"ok": int(ok), "bad": int(not ok)})
     except Exception as exc:  # noqa: BLE001
-        log.error("could not count the failure: %s", type(exc).__name__)
+        log.error("could not count the detector run: %s", type(exc).__name__)
 
 
 def after_batch(result: BatchResult, store: AnalyticsStore, pg_dsn: str, on_alarms: Hook | None) -> None:

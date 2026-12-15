@@ -302,6 +302,8 @@ CREATE TABLE IF NOT EXISTS pipeline_progress (
     errors        bigint NOT NULL DEFAULT 0,
     updated_at    timestamptz NOT NULL DEFAULT now()
 );
+-- 最後にエラーを数えた時刻。updated_at と同じなら、最後の更新(検知なら最後の1回)がエラーだった
+ALTER TABLE pipeline_progress ADD COLUMN IF NOT EXISTS last_error_at timestamptz;
 
 -- 加入者の台帳(マスク済み)。racopilot.docintake が landing/subscribers.csv から書く。
 -- 氏名・住所・口座番号は保管庫(vault.sql)だけにある。身分証の番号はどこにも置かない。

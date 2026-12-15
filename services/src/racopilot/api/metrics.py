@@ -30,7 +30,10 @@ def collect(conn) -> dict[str, Any]:
             "updated_at": r["updated_at"],
             "lag_seconds": lag,                                             # 出来事の時刻から、届くまで
             "idle_seconds": (now - r["updated_at"]).total_seconds(),        # 最後に進んでから、いままで
-            "error_rate": (r["errors"] / total) if total else 0.0})
+            "error_rate": (r["errors"] / total) if total else 0.0,
+            "last_error_at": r["last_error_at"],
+            # 最後の更新でエラーを数えた(検知なら、最後の「まとめる」が落ちたまま、まだ成功していない)
+            "failing": r["last_error_at"] is not None and r["last_error_at"] >= r["updated_at"]})
 
     api = conn.execute(
         """SELECT count(*) AS requests,

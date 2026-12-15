@@ -154,3 +154,36 @@ def test_bundling_is_called_once_for_a_backlog(analytics, pg_dsn):
     assert detection.due(caught_up=False) is False and detection.due(caught_up=True) is True
     detection.run()
     assert calls == ["alarms"] and detection.runs == 1 and detection.due(caught_up=True) is False
+
+
+def test_detector_runs_and_failures_show_in_the_ops_metrics(analytics, pg_dsn):
+    """検知が落ちたら運用の指標に出て、次に成功したら「落ちたまま」ではなくなる(docs/plan.md 24.7)。"""
+    from racopilot.api import metrics
+
+    def detector_row():
+        with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
+            return next(c for c in metrics.collect(conn)["pipeline"] if c["component"] == "detector")
+
+    def boom(store, pg):
+        raise RuntimeError("detector broke")
+
+    calls = []
+    detection = Detection(analytics, pg_dsn, lambda s, p: calls.append(1))
+    detection.run()
+    row = detector_row()
+    assert (row["records"], row["errors"], row["failing"], row["last_error_at"]) == (1, 0, False, None)
+
+    Detection(analytics, pg_dsn, boom).run()
+    row = detector_row()
+    assert (row["records"], row["errors"], row["failing"], row["error_rate"]) == (1, 1, True, 0.5)
+    assert row["last_error_at"] is not None
+
+    detection.run()                                                     # 直った: エラーの数は残るが、落ちたままではない
+    row = detector_row()
+    assert (row["records"], row["errors"], row["failing"]) == (2, 1, False)
+
+    # 取り込みの行: 読めない記録を数えた時刻も残る
+    apply_batch([Message("ra.usage", b"not json")], analytics, pg_dsn)
+    with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
+        loader = next(c for c in metrics.collect(conn)["pipeline"] if c["component"] == "loader:ra.usage")
+    assert loader["errors"] == 1 and loader["failing"] is True
