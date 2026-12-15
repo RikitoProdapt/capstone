@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.apache.flink.api.common.functions.OpenContext;
+import org.apache.flink.api.common.state.ListState;
+import org.apache.flink.api.common.state.ListStateDescriptor;
 import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.state.MapStateDescriptor;
 import org.apache.flink.api.common.state.StateTtlConfig;
@@ -35,12 +37,13 @@ import racopilot.pipeline.common.Hashing;
  * (下の「残高のつながり」)。
  *
  * <p><b>持つ状態</b>(ADR 0011)。記録ごとに「何のために、いつまで要るか」で持つ長さを分け、要らなくなったものは捨てる。
- * 再送の確かめ・重複課金の指紋・残高の台帳の細目は、窓(subscriberWindowHours。届いた時刻で測る)の間だけ持つ。
+ * 再送の確かめ・重複課金の fingerprint・残高のledger entryは、窓(subscriberWindowHours。届いた時刻で測る)の間だけ持つ。
  * 正常と判定した利用の中身は持たない。料金の finding を出した利用だけ、解消・訂正のために持つ(解消したら捨てる)。
  * 窓より遅れて届いた記録は、流れの中の検査には反映されない。
  *
  * <ul>
- * <li>再送の除去: 窓の中で同じ record_id / recharge_id は捨てる(アラームにしない)。ID は要約値(8バイト)で持つ。
+ * <li>再送の除去: 窓の中で同じ record_id / recharge_id は捨てる(アラームにしない)。利用は重複課金の fingerprintの項目
+ * (元と複製の ID)で見分ける。チャージの ID はhash(8バイト)で持つ。
  * <li>DUPLICATE_CHARGE: 同じサービス・開始時刻・量で別の record_id が既にある。
  * <li>UNRATED_USAGE / RATING_MISMATCH / INVALID_ZERO_RATING: 料金表(ブロードキャスト状態)と照合。
  * <li>RECHARGE_ARITHMETIC / BALANCE_CONTINUITY: チャージの計算と、前回のチャージからの残高のつながり。
@@ -87,7 +90,9 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     static final long SLOTS = 1000L;
 
     /**
-     * 重複課金の指紋の元の記録。どちらが元かを決めるのに要るものだけを持つ(利用の中身は持たない)。
+     * 重複課金の fingerprintの元の記録と、同じfingerprintで届いた複製の ID。再送の確かめにも使う: 再送は ID もfingerprintも同じなので、
+     * この項目の ID(元か複製)と同じなら再送(利用の ID を別に持たない)。
+     * どちらが元かを決めるのに要るものだけを持つ(利用の中身は持たない)。
      * 複製は同じ出来事の記録なので、サービス・料金・場所などの軸は、後から届いた相手の記録と同じものを使う。
      */
     public static class FpEntry {
@@ -100,10 +105,24 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public Long lineNo;
         /** null は未課金。 */
         public BigDecimal ratedAmount;
-        /** 届いた時刻。窓で捨てるのに使う。 */
+        /** 同じfingerprintで届いた複製の ID のhash(複製はまれなので、ふつうは空)。 */
+        public long[] copyIds = new long[0];
+        /** このfingerprintの記録(元か複製)が最後に届いた時刻。窓で捨てるのに使う。 */
         public long arrivedMs;
 
         public FpEntry() {}
+
+        boolean has(long idKey) {
+            if (hash64(recordId) == idKey) {
+                return true;
+            }
+            for (long c : copyIds) {
+                if (c == idKey) {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         static FpEntry of(Usage u) {
             FpEntry e = new FpEntry();
@@ -175,7 +194,31 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public RechargePoint() {}
     }
 
-    /** 台帳の中の、同じ開始時刻の課金の合計。 */
+    /**
+     * 台帳の課金1件。加入者ごとの並び(ListState)に追記する(読まずに足せる。課金ごとに RocksDB の項目を作らない)。
+     * 同じ開始時刻の課金が複数あれば、そのまま複数の行になる(使う側は時刻の範囲で足し合わせる)。
+     */
+    public static class LedgerRow {
+        public long startMs;
+        public BigDecimal amount;
+        /** 届いた時刻。 */
+        public long arrivedMs;
+        /** このジョブが処理した時刻(実時間)。TTL の判定に使う。 */
+        public long seenMs;
+
+        public LedgerRow() {}
+
+        static LedgerRow of(long startMs, BigDecimal amount, long arrivedMs, long seenMs) {
+            LedgerRow r = new LedgerRow();
+            r.startMs = startMs;
+            r.amount = amount;
+            r.arrivedMs = arrivedMs;
+            r.seenMs = seenMs;
+            return r;
+        }
+    }
+
+    /** 前の版の台帳(同じ開始時刻の課金の合計を、開始時刻ごとの項目に持っていた)。チェックポイントから戻したときの移し替えにだけ使う。 */
     public static class LedgerEntry {
         public BigDecimal sum = BigDecimal.ZERO;
         /** 最後に足した記録が届いた時刻。 */
@@ -215,6 +258,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
          * タイマーは加入者ごとに1つだけ立てる(チャージごとに立てると、溜まりを読むときに待ちの数だけ積もる)。
          */
         public long timerMs = Long.MIN_VALUE;
+        /** 台帳を並び(LedgerRow)で持っている。false は前の版の状態で、初めて触ったときに移し替える。 */
+        public boolean ledgerRows;
         /** 最後のチャージより後の時刻の課金の合計(どのチャージの区間にも入っていない分)。null は、まだ数えていない。 */
         public BigDecimal tailSum;
         /** tailSum に入っている課金の、最も後の時刻。 */
@@ -227,16 +272,16 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     private final long stateTtlMs;
     private final Clock clock;
 
-    /** 窓の中で見た recharge_id の要約値 → 届いた時刻。 */
+    /** 窓の中で見た recharge_id のhash → 届いた時刻。 */
     private transient MapState<Long, Long> seenRecharges;
-    /** 窓の中で見た record_id の要約値 → 届いた時刻。 */
-    private transient MapState<Long, Long> seenUsages;
     /** 料金の finding を出している利用(record_id →)。解消したら捨てる。 */
     private transient MapState<String, UsageEntry> flagged;
-    /** 重複課金の指紋の要約値 → 元の記録。窓の間だけ。 */
+    /** 重複課金の fingerprintのhash → 元の記録。窓の間だけ。 */
     private transient MapState<Long, FpEntry> fingerprints;
     private transient MapState<Long, RechargePoint> recharges;
-    private transient MapState<Long, LedgerEntry> ledger;
+    private transient ListState<LedgerRow> ledger;
+    /** 前の版の台帳。移し替えにだけ使う。 */
+    private transient MapState<Long, LedgerEntry> oldLedger;
     private transient ValueState<SubMeta> meta;
     private transient MapStateDescriptor<String, UsageEntry> flaggedDescriptor;
     private transient Counter resent;
@@ -256,35 +301,36 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     public void open(OpenContext openContext) {
         // 実時間の TTL は片付けのためだけ。判定に使う期限(stateTtlMs)より1日長くし、判定より先に切れないようにする。
         StateTtlConfig ttl = StateTtlConfig.newBuilder(Duration.ofMillis(stateTtlMs + 86_400_000L)).build();
-        // 1件ごとに持つもの(再送の確かめ、重複の指紋)は、窓で要らなくなる。窓で捨てる作業(prune)は、その加入者に次の記録が
+        // 1件ごとに持つもの(チャージの再送の確かめ、重複の fingerprint。利用の再送の確かめはfingerprint の項目で行う)は、窓で要らなくなる。窓で捨てる作業(prune)は、その加入者に次の記録が
         // 届いたときにしか動かないので、それだけだと記録の来ない加入者の分が上の TTL(30 日)まで残る。項目ごとの実時間の TTL を
         // 窓の2倍にして、加入者に記録が来なくても RocksDB の整理(compaction)で捨てる。2倍は、届いた時刻(窓の基準)と実時間の
         // ずれの余裕。溜まりを読むときは届いた時刻が実時間より速く進むので、TTL のほうが遅く切れる(早く捨てて見落とすことはない)。
         StateTtlConfig windowTtl = StateTtlConfig.newBuilder(Duration.ofMillis(2 * windowMs)).build();
         // 名前は前の版(中身を持っていた状態)と分ける。前の版のチェックポイントから戻しても、古い形の状態は読まない。
         MapStateDescriptor<Long, Long> seenD = new MapStateDescriptor<>("seen-recharge-ids", Types.LONG, Types.LONG);
-        MapStateDescriptor<Long, Long> seenUD = new MapStateDescriptor<>("seen-usage-ids", Types.LONG, Types.LONG);
         flaggedDescriptor = new MapStateDescriptor<>("flagged-usages", Types.STRING, TypeInformation.of(UsageEntry.class));
         MapStateDescriptor<Long, FpEntry> fpD =
                 new MapStateDescriptor<>("fingerprint-entries", Types.LONG, TypeInformation.of(FpEntry.class));
         MapStateDescriptor<Long, RechargePoint> rcD =
                 new MapStateDescriptor<>("recharges", Types.LONG, TypeInformation.of(RechargePoint.class));
-        MapStateDescriptor<Long, LedgerEntry> ledgerD =
+        ListStateDescriptor<LedgerRow> ledgerD =
+                new ListStateDescriptor<>("usage-ledger-rows", TypeInformation.of(LedgerRow.class));
+        MapStateDescriptor<Long, LedgerEntry> oldLedgerD =
                 new MapStateDescriptor<>("usage-ledger", Types.LONG, TypeInformation.of(LedgerEntry.class));
         ValueStateDescriptor<SubMeta> metaD = new ValueStateDescriptor<>("meta", SubMeta.class);
         seenD.enableTimeToLive(windowTtl);
-        seenUD.enableTimeToLive(windowTtl);
         flaggedDescriptor.enableTimeToLive(ttl);
         fpD.enableTimeToLive(windowTtl);
         rcD.enableTimeToLive(ttl);
         ledgerD.enableTimeToLive(ttl);
+        oldLedgerD.enableTimeToLive(ttl);
         metaD.enableTimeToLive(ttl);
         seenRecharges = getRuntimeContext().getMapState(seenD);
-        seenUsages = getRuntimeContext().getMapState(seenUD);
         flagged = getRuntimeContext().getMapState(flaggedDescriptor);
         fingerprints = getRuntimeContext().getMapState(fpD);
         recharges = getRuntimeContext().getMapState(rcD);
-        ledger = getRuntimeContext().getMapState(ledgerD);
+        ledger = getRuntimeContext().getListState(ledgerD);
+        oldLedger = getRuntimeContext().getMapState(oldLedgerD);
         meta = getRuntimeContext().getState(metaD);
         resent = getRuntimeContext().getMetricGroup().counter("resentDropped");
         unverifiable = getRuntimeContext().getMetricGroup().counter("balanceUnverifiable");
@@ -303,15 +349,18 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             // 台帳の項目が TTL に達した(長く記録の無かった加入者)。課金やチャージの一部だけが消えた台帳で
             // 判定すると誤った finding になるので、全部捨ててから始める。
             seenRecharges.clear();
-            seenUsages.clear();
             flagged.clear();
             fingerprints.clear();
             recharges.clear();
             ledger.clear();
+            oldLedger.clear();
             m = newMeta();
             meta.update(m);
             stateExpired.inc();
-        } else if (m.rechargeKeys == null) {
+        } else if (!m.ledgerRows) {
+            migrateLedger(m);
+        }
+        if (m.rechargeKeys == null) {
             // 前の版の状態。チャージのキーの一覧と区間の合計を、一度だけ作る。前の版はその場で判定していたので、
             // 既にあるチャージは判定済みとする。
             rebuildBetween(m);
@@ -343,16 +392,15 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     private void onUsage(Usage u, SubMeta m, long arrived, long now, ReadOnlyContext ctx, Collector<FindingUpdate> out)
             throws Exception {
         long idKey = hash64(u.recordId);
-        if (seenUsages.contains(idKey)) {
-            resent.inc();
+        long fp = hash64(fingerprint(u));
+        FpEntry first = fingerprints.get(fp);
+        if (first != null && first.has(idKey)) {
+            resent.inc(); // 再送(同じ ID、同じfingerprint)
             return;
         }
         u.arrivedMs = arrived;
-        seenUsages.put(idKey, arrived);
 
         // 重複課金
-        long fp = hash64(fingerprint(u));
-        FpEntry first = fingerprints.get(fp);
         if (first == null) {
             fingerprints.put(fp, FpEntry.of(u));
         } else {
@@ -360,11 +408,18 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             Usage original = first.asUsage(u);
             original.subToken = currentKey;
             Usage copy = u;
+            FpEntry kept = first;
             if (producedBefore(u, original)) {
                 copy = original;
                 original = u;
-                fingerprints.put(fp, FpEntry.of(u));
+                kept = FpEntry.of(u);
+                kept.copyIds = first.copyIds;
             }
+            long[] ids = Arrays.copyOf(kept.copyIds, kept.copyIds.length + 1);
+            ids[ids.length - 1] = hash64(copy.recordId);
+            kept.copyIds = ids;
+            kept.arrivedMs = Math.max(first.arrivedMs, arrived);
+            fingerprints.put(fp, kept);
             Finding f = Findings.forUsage(Findings.DUPLICATE_CHARGE, copy, now);
             f.expected = BigDecimal.ZERO.setScale(2);
             f.actual = Findings.money(copy.ratedAmount);
@@ -383,15 +438,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 // 窓より遅れて届いた課金で、入る区間はもう畳んである。判定には使えない。
                 lateUsage.inc();
             } else {
-                LedgerEntry le = ledger.get(u.startMs);
-                if (le == null) {
-                    le = new LedgerEntry();
-                }
-                le.sum = le.sum.add(u.ratedAmount);
-                le.arrivedMs = Math.max(le.arrivedMs, arrived);
-                le.seenMs = now;
+                ledger.add(LedgerRow.of(u.startMs, u.ratedAmount, arrived, now));
                 m.oldestSeenMs = Math.min(m.oldestSeenMs, now);
-                ledger.put(u.startMs, le);
                 Found next = ceilingPoint(m, u.startMs * SLOTS);
                 if (next != null) {
                     next.point.between = next.point.between.add(u.ratedAmount);
@@ -440,7 +488,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         meta.update(m);
     }
 
-    /** ID や指紋の要約値(SHA-256 の先頭8バイト)。1人の加入者の窓の中で重なる確率は無視できる。 */
+    /** ID やfingerprintのhash(SHA-256 の先頭8バイト)。1人の加入者の窓の中で重なる確率は無視できる。 */
     static long hash64(String s) {
         byte[] d = Hashing.sha256(s);
         long v = 0;
@@ -474,7 +522,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         return c;
     }
 
-    /** 重複課金の指紋: サービス、開始時刻、量。 */
+    /** 重複課金の fingerprint: サービス、開始時刻、量。 */
     private static String fingerprint(Usage u) {
         return u.service + "|" + u.startMs + "|" + u.quantity.stripTrailingZeros().toPlainString();
     }
@@ -646,12 +694,12 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 long toMs = next == null ? Long.MAX_VALUE : Math.floorDiv(next.key, SLOTS);
                 BigDecimal after = BigDecimal.ZERO;
                 long afterMaxMs = Long.MIN_VALUE;
-                for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
-                    if (e.getKey() > fromMs && e.getKey() <= r.tsMs) {
-                        interval = interval.add(e.getValue().sum);
-                    } else if (e.getKey() > r.tsMs && e.getKey() <= toMs) {
-                        after = after.add(e.getValue().sum);
-                        afterMaxMs = Math.max(afterMaxMs, e.getKey());
+                for (LedgerRow e : rows()) {
+                    if (e.startMs > fromMs && e.startMs <= r.tsMs) {
+                        interval = interval.add(e.amount);
+                    } else if (e.startMs > r.tsMs && e.startMs <= toMs) {
+                        after = after.add(e.amount);
+                        afterMaxMs = Math.max(afterMaxMs, e.startMs);
                     }
                 }
                 if (next != null) {
@@ -919,6 +967,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         m.pendingKeys = new long[0];
         m.pendingArrived = new long[0];
         m.tailSum = BigDecimal.ZERO;
+        m.ledgerRows = true;
         return m;
     }
 
@@ -966,6 +1015,33 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         return r;
     }
 
+    /** 台帳の課金の行(TTL で切れたものは含まない)。 */
+    private List<LedgerRow> rows() throws Exception {
+        List<LedgerRow> out = new ArrayList<>();
+        Iterable<LedgerRow> got = ledger.get();
+        if (got != null) {
+            for (LedgerRow r : got) {
+                out.add(r);
+            }
+        }
+        return out;
+    }
+
+    /** 前の版の台帳(開始時刻ごとの項目)を、並びに移し替える。中身(開始時刻ごとの合計)は同じ。 */
+    private void migrateLedger(SubMeta m) throws Exception {
+        List<LedgerRow> moved = new ArrayList<>();
+        for (Map.Entry<Long, LedgerEntry> e : oldLedger.entries()) {
+            LedgerEntry v = e.getValue();
+            moved.add(LedgerRow.of(e.getKey(), v.sum, v.arrivedMs, v.seenMs));
+        }
+        if (!moved.isEmpty()) {
+            ledger.addAll(moved);
+            oldLedger.clear();
+        }
+        m.ledgerRows = true;
+        meta.update(m);
+    }
+
     /**
      * チャージのキーの一覧を作り直し、各チャージの区間の合計(between)と、最後のチャージより後の課金の合計を
      * 台帳から数え直す。前の版の状態を読んだときと、台帳を畳んだあとに使う。
@@ -980,15 +1056,15 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         Arrays.fill(sums, BigDecimal.ZERO);
         BigDecimal tail = BigDecimal.ZERO;
         long tailMax = Long.MIN_VALUE;
-        for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
+        for (LedgerRow e : rows()) {
             // 課金の時刻 t が入るのは、t 以上で最も早いチャージの区間(同じ時刻の先頭)
-            int i = Arrays.binarySearch(sorted, e.getKey() * SLOTS);
+            int i = Arrays.binarySearch(sorted, e.startMs * SLOTS);
             i = i >= 0 ? i : -i - 1;
             if (i < sorted.length) {
-                sums[i] = sums[i].add(e.getValue().sum);
+                sums[i] = sums[i].add(e.amount);
             } else {
-                tail = tail.add(e.getValue().sum);
-                tailMax = Math.max(tailMax, e.getKey());
+                tail = tail.add(e.amount);
+                tailMax = Math.max(tailMax, e.startMs);
             }
         }
         for (int i = 0; i < sorted.length; i++) {
@@ -1039,10 +1115,9 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         long old = watermark - windowMs;
         long oldest = Long.MAX_VALUE;
 
-        // 再送の確かめと重複の指紋は、窓より前に届いたものを捨てる。finding を出している利用(flagged)は窓では捨てない
+        // 再送の確かめと重複の fingerprintは、窓より前に届いたものを捨てる。finding を出している利用(flagged)は窓では捨てない
         // (解消・訂正に要る。解消したら捨てる。記録の来なくなった加入者は実時間の TTL)。
         removeOlder(seenRecharges, old);
-        removeOlder(seenUsages, old);
         List<Long> oldFps = new ArrayList<>();
         for (Map.Entry<Long, FpEntry> e : fingerprints.entries()) {
             if (e.getValue().arrivedMs < old) {
@@ -1066,10 +1141,11 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 horizon = Math.min(horizon, ts - 1);
             }
         }
-        for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
-            maxMs = Math.max(maxMs, e.getKey());
-            if (e.getValue().arrivedMs >= old) {
-                horizon = Math.min(horizon, e.getKey() - 1);
+        List<LedgerRow> rows = rows();
+        for (LedgerRow e : rows) {
+            maxMs = Math.max(maxMs, e.startMs);
+            if (e.arrivedMs >= old) {
+                horizon = Math.min(horizon, e.startMs - 1);
             }
         }
         if (horizon == Long.MAX_VALUE) {
@@ -1090,17 +1166,19 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                     recharges.remove(k);
                 }
             }
-            List<Long> oldLedger = new ArrayList<>();
-            for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
-                if (e.getKey() <= horizon) {
-                    oldLedger.add(e.getKey());
-                    if (basePoint != null && e.getKey() > Math.floorDiv(base, SLOTS)) {
-                        basePoint.carry = basePoint.carry.add(e.getValue().sum);
+            List<LedgerRow> keep = new ArrayList<>();
+            for (LedgerRow e : rows) {
+                if (e.startMs <= horizon) {
+                    if (basePoint != null && e.startMs > Math.floorDiv(base, SLOTS)) {
+                        basePoint.carry = basePoint.carry.add(e.amount);
                     }
+                } else {
+                    keep.add(e);
                 }
             }
-            for (Long k : oldLedger) {
-                ledger.remove(k);
+            if (keep.size() != rows.size()) {
+                ledger.update(keep);
+                rows = keep;
             }
             if (basePoint != null) {
                 recharges.put(base, basePoint);
@@ -1121,7 +1199,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 oldest = Math.min(oldest, e.getValue().seenMs);
             }
         }
-        for (LedgerEntry e : ledger.values()) {
+        for (LedgerRow e : rows) {
             oldest = Math.min(oldest, e.seenMs);
         }
         m.oldestSeenMs = oldest;

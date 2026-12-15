@@ -17,7 +17,7 @@ public class ChecksSettings extends JobSettings {
      */
     public long retentionHours = 168;
     /**
-     * 加入者ごとの検査が、再送の確かめ・重複課金の指紋・残高の台帳の細目を持つ長さ(届いた時刻で測る)。
+     * 加入者ごとの検査が、再送の確かめ・重複課金の fingerprint・残高のledger entryを持つ長さ(届いた時刻で測る)。
      * これより遅れて届いた記録は、流れの中の検査には反映されない(ADR 0011)。仮の値で、本番の値は事業者の遅延と再送の実態で決める。
      * 状態の大きさはこの長さ × 毎秒の件数で決まる。
      */
