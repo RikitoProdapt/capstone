@@ -3,6 +3,7 @@ package racopilot.pipeline.checks;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -29,7 +30,8 @@ import racopilot.pipeline.checks.Rating.Verdict;
 import racopilot.pipeline.common.Clock;
 
 /**
- * 加入者ごとの検査。利用記録かチャージが届いたときに、その場で判定する。タイマーは使わない。
+ * 加入者ごとの検査。利用記録かチャージが届いたときに、その場で判定する。残高のつながりだけは、入力の進み具合を待つ
+ * (下の「残高のつながり」)。
  *
  * <ul>
  * <li>再送の除去: 同じ record_id / recharge_id は捨てる(アラームにしない)。
@@ -44,12 +46,17 @@ import racopilot.pipeline.common.Clock;
  *
  * <p><b>残高のつながり</b>。チャージ R の直前のチャージを P として
  * 「P.balance_after − (P.ts, R.ts] の課金の合計 = R.balance_before」を確かめる。
+ * R の判定は、R より前に届いた記録(Kafka の時刻が R 以下)を全パーティションで読み終えてから行う
+ * (ウォーターマークが R の届いた時刻に達したときのイベント時刻のタイマー)。まとめ読みでチャージのトピックだけが
+ * 先に読まれても、まだ読まれていない利用を「無い」と見て鳴らさない。
  * 利用がチャージより後から届いた場合は、その利用が入る区間の判定をやり直し、訂正か解消を出す。
+ * 各チャージは直前のチャージからの区間の課金の合計(between)を持ち、利用はその合計に足すだけにする。
+ * 前後のチャージは SubMeta のキーの一覧から探す(MapState を全部読まない)。
  * 同じ時刻(ミリ秒)のチャージが複数あるときは、届いた順ではなく中身(balance_before の小さい順)で並べる。
  *
  * <p><b>状態を残す長さ</b>(保持期間)は、記録が書いている時刻ではなく「届いた時刻」で測る。
  * 届いた時刻は Kafka が記録に付けた時刻、基準は Flink のウォーターマーク(ra.usage と ra.recharge の
- * 全パーティションの届いた時刻のうち最も遅れているもの)で、記録が届いたときに読むだけ(タイマーは使わない)。
+ * 全パーティションの届いた時刻のうち最も遅れているもの)で、記録が届いたときに読むだけ(掃除にタイマーは使わない)。
  * 止まっていたあとに何日分もまとめて読むときも、トピックごとに読む速さが違っても、
  * 突き合わせる相手がまだ読まれていないうちに状態を消すことがない。
  *
@@ -93,6 +100,16 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public String channel;
         /** このチャージより後で、既に畳んだ課金の合計((ts, 畳んだ時刻] の分)。 */
         public BigDecimal carry = BigDecimal.ZERO;
+        /**
+         * 直前のチャージ(無ければ台帳の始め)からこのチャージまでの区間 (前の ts, ts] にある、台帳に残っている課金の合計。
+         * 同じ時刻のチャージの2件目以降は区間が空なので 0。台帳と同時に書き換える。null は、まだ数えていない(前の版の状態)。
+         */
+        public BigDecimal between;
+        /**
+         * 残高のつながりを判定してよい(このチャージより前に届いた記録を、全パーティションで読み終えた)。
+         * それまでは区間の合計を足すだけで、判定しない。
+         */
+        public boolean released;
         /** いま出している BALANCE_CONTINUITY の差額。出していなければ null。 */
         public BigDecimal reportedDelta;
         /** 保持期間より遅れて届いた。前後の課金を分けられないので、つながりの判定はしない。 */
@@ -127,6 +144,17 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
          * Kafka の時刻ではない: 古い記録をまとめて読み直すときに、読んだばかりの状態を捨てないため。
          */
         public long oldestSeenMs = Long.MAX_VALUE;
+        /**
+         * 残高の台帳にあるチャージのキー(recharges のキー)を小さい順に並べたもの。前後のチャージを探すのに使う
+         * (MapState を全部読まずに済ませるため)。null は、まだ作っていない(前の版の状態)。
+         */
+        public long[] rechargeKeys;
+        /** まだ判定を待っているチャージのキー(小さい順)。 */
+        public long[] pendingKeys;
+        /** 最後のチャージより後の時刻の課金の合計(どのチャージの区間にも入っていない分)。null は、まだ数えていない。 */
+        public BigDecimal tailSum;
+        /** tailSum に入っている課金の、最も後の時刻。 */
+        public long tailMaxMs = Long.MIN_VALUE;
 
         public SubMeta() {}
     }
@@ -193,7 +221,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         long now = clock.nowMs();
         SubMeta m = meta.value();
         if (m == null) {
-            m = new SubMeta();
+            m = newMeta();
         } else if (m.oldestSeenMs != Long.MAX_VALUE && now - m.oldestSeenMs >= stateTtlMs) {
             // 台帳の項目が TTL に達した(長く記録の無かった加入者)。課金やチャージの一部だけが消えた台帳で
             // 判定すると誤った finding になるので、全部捨ててから始める。
@@ -202,9 +230,20 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             fingerprints.clear();
             recharges.clear();
             ledger.clear();
-            m = new SubMeta();
+            m = newMeta();
             meta.update(m);
             stateExpired.inc();
+        } else if (m.rechargeKeys == null) {
+            // 前の版の状態。チャージのキーの一覧と区間の合計を、一度だけ作る。前の版はその場で判定していたので、
+            // 既にあるチャージは判定済みとする。
+            rebuildBetween(m);
+            for (long k : m.rechargeKeys) {
+                RechargePoint p = recharges.get(k);
+                p.released = true;
+                recharges.put(k, p);
+            }
+            m.pendingKeys = new long[0];
+            meta.update(m);
         }
         Long ts = ctx.timestamp();
         // この記録が届いた時刻。Kafka が付けた時刻。付いていない入力(テストの並び)では今の時刻。
@@ -227,7 +266,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         u.arrivedMs = arrived;
 
         // 重複課金
-        String fp = u.service + "|" + u.startMs + "|" + u.quantity.stripTrailingZeros().toPlainString();
+        String fp = fingerprint(u);
         String firstId = fingerprints.get(fp);
         UsageEntry firstEntry = firstId == null ? null : usages.get(firstId);
         if (firstEntry == null) {
@@ -255,7 +294,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
 
         // 残高の台帳
         if (u.ratedAmount != null && u.ratedAmount.signum() != 0) {
-            if (u.startMs <= m.frozenUntilMs && lowerRecharge(u.startMs * SLOTS) == null) {
+            if (u.startMs <= m.frozenUntilMs && lowerRecharge(m, u.startMs * SLOTS) == null) {
                 // 保持期間より遅れて届いた課金で、入る区間はもう畳んである。判定には使えない。
                 lateUsage.inc();
             } else {
@@ -268,9 +307,16 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 le.seenMs = now;
                 m.oldestSeenMs = Math.min(m.oldestSeenMs, now);
                 ledger.put(u.startMs, le);
-                Long next = ceilingRecharge(u.startMs * SLOTS);
+                Long next = ceilingRecharge(m, u.startMs * SLOTS);
                 if (next != null) {
-                    evaluateBalance(next, now, out);
+                    RechargePoint np = recharges.get(next);
+                    np.between = np.between.add(u.ratedAmount);
+                    recharges.put(next, np);
+                    // 判定を待っているチャージなら、待ちが明けたときにまとめて判定する
+                    evaluateBalance(m, next, now, out);
+                } else {
+                    m.tailSum = m.tailSum.add(u.ratedAmount);
+                    m.tailMaxMs = Math.max(m.tailMaxMs, u.startMs);
                 }
             }
         }
@@ -281,6 +327,11 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         transition(entry, Rating.judge(u, ctx.getBroadcastState(TARIFFS).get(u.tariffId)), now, out);
         usages.put(u.recordId, entry);
         prune(m, ctx.currentWatermark());
+    }
+
+    /** 重複課金の指紋: サービス、開始時刻、量。 */
+    private static String fingerprint(Usage u) {
+        return u.service + "|" + u.startMs + "|" + u.quantity.stripTrailingZeros().toPlainString();
     }
 
     /**
@@ -418,9 +469,50 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         // チャージは残高を増やすので、先のものほど balance_before が小さい。同じなら recharge_id の順。
         long first = r.tsMs * SLOTS;
         List<RechargePoint> sameTime = new ArrayList<>();
-        for (long k = first; recharges.contains(k); k++) {
-            sameTime.add(recharges.get(k));
+        for (long k = first; Arrays.binarySearch(m.rechargeKeys, k) >= 0; k++) {
+            RechargePoint q = recharges.get(k);
             recharges.remove(k);
+            m.rechargeKeys = without(m.rechargeKeys, k);
+            if (q != null) {
+                sameTime.add(q);
+            }
+        }
+        // 区間 (前の ts, ts] の合計は、同じ時刻の先頭が持つ。同じ時刻のものが無ければ、台帳から数えて、
+        // 後ろのチャージの区間を (ts, 後ろの ts] に縮める。
+        BigDecimal interval = BigDecimal.ZERO;
+        for (RechargePoint q : sameTime) {
+            interval = interval.add(q.between);
+        }
+        if (sameTime.isEmpty()) {
+            Long prevKey = lowerRecharge(m, first);
+            Long nextKey = ceilingRecharge(m, first);
+            if (nextKey == null && r.tsMs >= m.tailMaxMs) {
+                // 最も新しいチャージで、後ろの課金はどれもこの時刻以前(ふつうの届き方)。後ろの課金の合計がそのまま区間になる。
+                interval = interval.add(m.tailSum);
+                m.tailSum = BigDecimal.ZERO;
+                m.tailMaxMs = Long.MIN_VALUE;
+            } else {
+                long fromMs = prevKey == null ? Long.MIN_VALUE : Math.floorDiv(prevKey, SLOTS);
+                long toMs = nextKey == null ? Long.MAX_VALUE : Math.floorDiv(nextKey, SLOTS);
+                BigDecimal after = BigDecimal.ZERO;
+                long afterMaxMs = Long.MIN_VALUE;
+                for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
+                    if (e.getKey() > fromMs && e.getKey() <= r.tsMs) {
+                        interval = interval.add(e.getValue().sum);
+                    } else if (e.getKey() > r.tsMs && e.getKey() <= toMs) {
+                        after = after.add(e.getValue().sum);
+                        afterMaxMs = Math.max(afterMaxMs, e.getKey());
+                    }
+                }
+                if (nextKey != null) {
+                    RechargePoint np = recharges.get(nextKey);
+                    np.between = after;
+                    recharges.put(nextKey, np);
+                } else {
+                    m.tailSum = after;
+                    m.tailMaxMs = afterMaxMs;
+                }
+            }
         }
         sameTime.add(p);
         sameTime.sort((a, b) -> {
@@ -428,17 +520,21 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             c = c != 0 ? c : a.after.compareTo(b.after);
             return c != 0 ? c : a.rechargeId.compareTo(b.rechargeId);
         });
-        for (int i = 0; i < sameTime.size(); i++) {
-            recharges.put(first + i, sameTime.get(i));
+        for (long k = first; k < first + SLOTS; k++) {
+            m.pendingKeys = without(m.pendingKeys, k);
         }
         for (int i = 0; i < sameTime.size(); i++) {
-            evaluateBalance(first + i, now, out);
+            RechargePoint q = sameTime.get(i);
+            q.between = i == 0 ? interval : BigDecimal.ZERO;
+            recharges.put(first + i, q);
+            m.rechargeKeys = with(m.rechargeKeys, first + i);
+            if (!q.released) {
+                m.pendingKeys = with(m.pendingKeys, first + i);
+            }
         }
-        Long next = ceilingRecharge(first + sameTime.size());
-        if (next != null) {
-            // 直前のチャージが変わったので、次のチャージも判定し直す
-            evaluateBalance(next, now, out);
-        }
+        // 残高のつながり(このチャージと、直前が変わる次のチャージ)は、このチャージより前に届いた記録を
+        // 全パーティションで読み終えてから判定する(onTimer)。
+        ctx.timerService().registerEventTimeTimer(arrived);
         prune(m, ctx.currentWatermark());
     }
 
@@ -454,11 +550,11 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     }
 
     /** key のチャージについて、残高のつながりを判定する。結果が前と変わったときだけ出す。 */
-    private void evaluateBalance(long key, long now, Collector<FindingUpdate> out) throws Exception {
+    private void evaluateBalance(SubMeta m, long key, long now, Collector<FindingUpdate> out) throws Exception {
         RechargePoint s = recharges.get(key);
-        Long prevKey = lowerRecharge(key);
+        Long prevKey = lowerRecharge(m, key);
         RechargePoint p = prevKey == null ? null : recharges.get(prevKey);
-        if (p == null) {
+        if (s == null || !s.released || p == null) {
             // 比べる相手がない(最初のチャージか、相手はもう畳んだ)。出してある finding はそのままにする。
             return;
         }
@@ -468,14 +564,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         if (s.tooLate || p.tooLate) {
             unverifiable.inc();
         } else {
-            usageSum = p.carry;
-            long fromMs = Math.floorDiv(prevKey, SLOTS);
-            long toMs = Math.floorDiv(key, SLOTS);
-            for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
-                if (e.getKey() > fromMs && e.getKey() <= toMs) {
-                    usageSum = usageSum.add(e.getValue().sum);
-                }
-            }
+            usageSum = p.carry.add(s.between);
             expected = p.after.subtract(usageSum);
             BigDecimal d = expected.subtract(s.before);
             target = d.signum() == 0 ? null : Findings.money(d);
@@ -507,26 +596,136 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         recharges.put(key, s);
     }
 
-    /** key 以上で最も早いチャージ。 */
-    private Long ceilingRecharge(long key) throws Exception {
-        Long best = null;
-        for (Long k : recharges.keys()) {
-            if (k >= key && (best == null || k < best)) {
-                best = k;
+    /**
+     * 入力の進み具合(ウォーターマーク)が timestamp に達した: それより前に届いた記録は、全パーティションで読み終えた。
+     * その時刻までに届いたチャージの判定を始め、直前が変わった次のチャージも判定し直す。
+     */
+    @Override
+    public void onTimer(long timestamp, OnTimerContext ctx, Collector<FindingUpdate> out) throws Exception {
+        currentKey = ctx.getCurrentKey();
+        SubMeta m = meta.value();
+        if (m == null || m.pendingKeys == null || m.pendingKeys.length == 0) {
+            return;
+        }
+        long now = clock.nowMs();
+        for (long k : m.pendingKeys.clone()) {
+            RechargePoint p = recharges.get(k);
+            if (p == null) {
+                m.pendingKeys = without(m.pendingKeys, k);
+                continue;
+            }
+            if (p.arrivedMs > timestamp) {
+                continue;
+            }
+            p.released = true;
+            recharges.put(k, p);
+            m.pendingKeys = without(m.pendingKeys, k);
+            evaluateBalance(m, k, now, out);
+            Long next = ceilingRecharge(m, k + 1);
+            if (next != null) {
+                evaluateBalance(m, next, now, out);
             }
         }
-        return best;
+        meta.update(m);
     }
 
-    /** key より前で最も遅いチャージ。 */
-    private Long lowerRecharge(long key) throws Exception {
-        Long best = null;
+    /** key 以上で最も早いチャージ。TTL で消えていたキーは一覧から外して、次を探す。 */
+    private Long ceilingRecharge(SubMeta m, long key) throws Exception {
+        while (true) {
+            int i = Arrays.binarySearch(m.rechargeKeys, key);
+            i = i >= 0 ? i : -i - 1;
+            if (i >= m.rechargeKeys.length) {
+                return null;
+            }
+            long k = m.rechargeKeys[i];
+            if (recharges.contains(k)) {
+                return k;
+            }
+            m.rechargeKeys = without(m.rechargeKeys, k);
+        }
+    }
+
+    /** key より前で最も遅いチャージ。TTL で消えていたキーは一覧から外して、次を探す。 */
+    private Long lowerRecharge(SubMeta m, long key) throws Exception {
+        while (true) {
+            int i = Arrays.binarySearch(m.rechargeKeys, key);
+            i = (i >= 0 ? i : -i - 1) - 1;
+            if (i < 0) {
+                return null;
+            }
+            long k = m.rechargeKeys[i];
+            if (recharges.contains(k)) {
+                return k;
+            }
+            m.rechargeKeys = without(m.rechargeKeys, k);
+        }
+    }
+
+    private static SubMeta newMeta() {
+        SubMeta m = new SubMeta();
+        m.rechargeKeys = new long[0];
+        m.pendingKeys = new long[0];
+        m.tailSum = BigDecimal.ZERO;
+        return m;
+    }
+
+    private static long[] with(long[] keys, long k) {
+        int i = Arrays.binarySearch(keys, k);
+        if (i >= 0) {
+            return keys;
+        }
+        i = -i - 1;
+        long[] r = new long[keys.length + 1];
+        System.arraycopy(keys, 0, r, 0, i);
+        r[i] = k;
+        System.arraycopy(keys, i, r, i + 1, keys.length - i);
+        return r;
+    }
+
+    private static long[] without(long[] keys, long k) {
+        int i = Arrays.binarySearch(keys, k);
+        if (i < 0) {
+            return keys;
+        }
+        long[] r = new long[keys.length - 1];
+        System.arraycopy(keys, 0, r, 0, i);
+        System.arraycopy(keys, i + 1, r, i, keys.length - i - 1);
+        return r;
+    }
+
+    /**
+     * チャージのキーの一覧を作り直し、各チャージの区間の合計(between)と、最後のチャージより後の課金の合計を
+     * 台帳から数え直す。前の版の状態を読んだときと、台帳を畳んだあとに使う。
+     */
+    private void rebuildBetween(SubMeta m) throws Exception {
+        List<Long> keys = new ArrayList<>();
         for (Long k : recharges.keys()) {
-            if (k < key && (best == null || k > best)) {
-                best = k;
+            keys.add(k);
+        }
+        long[] sorted = keys.stream().mapToLong(Long::longValue).sorted().toArray();
+        BigDecimal[] sums = new BigDecimal[sorted.length];
+        Arrays.fill(sums, BigDecimal.ZERO);
+        BigDecimal tail = BigDecimal.ZERO;
+        long tailMax = Long.MIN_VALUE;
+        for (Map.Entry<Long, LedgerEntry> e : ledger.entries()) {
+            // 課金の時刻 t が入るのは、t 以上で最も早いチャージの区間(同じ時刻の先頭)
+            int i = Arrays.binarySearch(sorted, e.getKey() * SLOTS);
+            i = i >= 0 ? i : -i - 1;
+            if (i < sorted.length) {
+                sums[i] = sums[i].add(e.getValue().sum);
+            } else {
+                tail = tail.add(e.getValue().sum);
+                tailMax = Math.max(tailMax, e.getKey());
             }
         }
-        return best;
+        for (int i = 0; i < sorted.length; i++) {
+            RechargePoint p = recharges.get(sorted[i]);
+            p.between = sums[i];
+            recharges.put(sorted[i], p);
+        }
+        m.rechargeKeys = sorted;
+        m.tailSum = tail;
+        m.tailMaxMs = tailMax;
     }
 
     // --- 掃除 ---
@@ -565,26 +764,22 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             seenRecharges.remove(k);
         }
 
-        List<String> oldUsages = new ArrayList<>();
+        List<Usage> oldUsages = new ArrayList<>();
         for (UsageEntry e : usages.values()) {
             if (e.usage.arrivedMs < old) {
-                oldUsages.add(e.usage.recordId);
+                oldUsages.add(e.usage);
                 if (Rating.UNRATED_USAGE.equals(e.control) && e.delta == null) {
                     pendingExpired.inc();
                 }
             }
         }
-        for (String k : oldUsages) {
-            usages.remove(k);
-        }
-        List<String> oldFps = new ArrayList<>();
-        for (Map.Entry<String, String> e : fingerprints.entries()) {
-            if (!usages.contains(e.getValue())) {
-                oldFps.add(e.getKey());
+        for (Usage u : oldUsages) {
+            usages.remove(u.recordId);
+            // 重複課金の指紋は、その記録を指しているものだけを一緒に消す(指紋が指すのは、いつも usages にある記録)
+            String fp = fingerprint(u);
+            if (u.recordId.equals(fingerprints.get(fp))) {
+                fingerprints.remove(fp);
             }
-        }
-        for (String k : oldFps) {
-            fingerprints.remove(k);
         }
 
         // 残高の台帳。畳んでよいのは、記録の時刻の順で見て「古いものだけが並んでいる」先頭の部分。
@@ -640,6 +835,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 recharges.put(base, basePoint);
             }
             m.frozenUntilMs = horizon;
+            rebuildBetween(m);
         }
         // 台帳に残った項目のうち、最も前に処理したもの。基準のチャージ(畳んだ範囲で最も新しいもの)は長く残すので数えない
         // (基準だけが TTL で消えても、比べる相手が無くなるだけで、誤った finding にはならない)。
