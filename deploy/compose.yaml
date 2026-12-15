@@ -24,6 +24,12 @@ x-services: &services
   build: { context: .., dockerfile: deploy/docker/services.Dockerfile }
   restart: unless-stopped
 
+# PostgreSQL の形を当てる(Flyway。版は store/postgres/migrations、決まりは store/postgres/README.md)。
+# 1回流して終わる。DB を使う部品は、これが成功してから起きる(depends_on: service_completed_successfully)。
+x-migrate: &migrate
+  build: { context: .., dockerfile: deploy/docker/migrate.Dockerfile }
+  restart: "no"
+
 x-flink: &flink
   restart: unless-stopped
   environment: &flink-env
@@ -192,8 +198,19 @@ services:
     networks: [masked, clear]   # clear からは、文書の取り込みと是正の実行だけが書く
     secrets: [pg_password]
     environment: { POSTGRES_DB: ra, POSTGRES_USER: ra, POSTGRES_PASSWORD_FILE: /run/secrets/pg_password }
-    volumes: [pg:/var/lib/postgresql/data, ../store/postgres/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro]
+    volumes: [pg:/var/lib/postgresql/data]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U ra -d ra"], interval: 5s, timeout: 5s, retries: 20 }
+
+  migrate:   # 業務のストアの形を、まだ当たっていない版まで当てる
+    <<: *migrate
+    networks: [masked]
+    depends_on: { postgres: { condition: service_healthy } }
+    secrets: [pg_password]
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/ra
+      FLYWAY_USER: ra
+      FLYWAY_PASSWORD_FILE: /run/secrets/pg_password
+      FLYWAY_LOCATIONS: filesystem:/flyway/migrations/ra
 
   vault-postgres:
     image: postgres:17
@@ -201,8 +218,19 @@ services:
     networks: [clear]
     secrets: [vault_pg_password]
     environment: { POSTGRES_DB: vault, POSTGRES_USER: vault, POSTGRES_PASSWORD_FILE: /run/secrets/vault_pg_password }
-    volumes: [vault_pg:/var/lib/postgresql/data, ../store/postgres/vault.sql:/docker-entrypoint-initdb.d/10-vault.sql:ro]
+    volumes: [vault_pg:/var/lib/postgresql/data]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U vault -d vault"], interval: 5s, timeout: 5s, retries: 20 }
+
+  vault-migrate:   # 保管庫の形を、まだ当たっていない版まで当てる
+    <<: *migrate
+    networks: [clear]
+    depends_on: { vault-postgres: { condition: service_healthy } }
+    secrets: [vault_pg_password]
+    environment:
+      FLYWAY_URL: jdbc:postgresql://vault-postgres:5432/vault
+      FLYWAY_USER: vault
+      FLYWAY_PASSWORD_FILE: /run/secrets/vault_pg_password
+      FLYWAY_LOCATIONS: filesystem:/flyway/migrations/vault
 
   clickhouse-keeper:
     image: clickhouse/clickhouse-keeper:26.9.55
@@ -231,7 +259,7 @@ services:
   vault:
     <<: *services
     networks: [clear, masked]   # masked からは API だけが呼ぶ(サービス用のトークンが要る)
-    depends_on: { vault-postgres: { condition: service_healthy } }
+    depends_on: { vault-migrate: { condition: service_completed_successfully } }
     command: python -m racopilot.vault
     secrets: [vault_key, vault_pg_password, vault_service_token]
     environment:
@@ -247,8 +275,8 @@ services:
     restart: "no"
     networks: [clear]
     depends_on:
-      postgres: { condition: service_healthy }
-      vault-postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+      vault-migrate: { condition: service_completed_successfully }
       kafka-topics: { condition: service_completed_successfully }
     command: python -m racopilot.docintake
     secrets: [mask_key, vault_key, pg_password, vault_pg_password]
@@ -294,7 +322,9 @@ services:
   executor:   # 承認された是正だけを実行する。平文の電話番号を保管庫から引いて、課金システムを呼ぶ
     <<: *services
     networks: [clear]
-    depends_on: { postgres: { condition: service_healthy }, vault-postgres: { condition: service_healthy } }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      vault-migrate: { condition: service_completed_successfully }
     command: python -m racopilot.executor
     secrets: [vault_key, pg_password, vault_pg_password]
     environment:
@@ -310,7 +340,7 @@ services:
     <<: *services
     networks: [masked]
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       clickhouse: { condition: service_healthy }
       kafka-topics: { condition: service_completed_successfully }
     command: python -m racopilot.loader
@@ -337,7 +367,7 @@ services:
     <<: *services
     networks: [masked]
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       clickhouse: { condition: service_healthy }
     command: python -m racopilot.api
     secrets: [jwt_key, pg_password, vault_service_token]
@@ -386,7 +416,7 @@ services:
     profiles: [jobs]
     restart: "no"
     networks: [masked]
-    depends_on: { postgres: { condition: service_healthy } }
+    depends_on: { migrate: { condition: service_completed_successfully } }
     command: python -m racopilot.auth.seed
     user: "0"
     secrets: [pg_password]

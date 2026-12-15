@@ -16,14 +16,14 @@
 | | `raw-queue` | 隠す前の記録の列(Kafka の `op.*`) | `kafka` |
 | | `parse-and-mask` | 読み解く・番号を隠す・形を確かめる(Flink) | `intake-jobmanager`、`intake-taskmanager` |
 | | `tariff-complaint-ingest` | タリフ PDF から料金表を作り、苦情を隠して取り込む | `docintake` |
-| | `pii-vault` | 隠した番号と元の番号の対応 | `vault`、`vault-postgres` |
+| | `pii-vault` | 隠した番号と元の番号の対応 | `vault`、`vault-postgres`(形は `vault-migrate` が当てる) |
 | | `remediation-executor` | 承認された是正(残高の調整、料金設定の巻き戻し、精算の保留)を課金システムに実行する | `executor` |
 | Masked zone(隠した後) | `masked-queue` | 隠した後の記録の列(Kafka の `ra.*`) | `kafka` |
 | | `revenue-assurance-checks` | 二重課金・料金の誤り・残高・連番の抜け・件数の差・精算などを検査する(Flink) | `checks-jobmanager`、`checks-taskmanager` |
 | | `store-loader` | 記録と検査の結果を `analytics-store` と `case-db` に入れ、入れ終わるたびに `incident-builder` を呼ぶ | `loader` |
 | | `incident-builder` | アラームをインシデントにまとめ、原因の順位と影響を出す | (`loader` の中) |
 | | `analytics-store` | 記録と検査の結果(ClickHouse) | `clickhouse`、`clickhouse-keeper` |
-| | `case-db` | インシデント・承認・監査・台帳・苦情(PostgreSQL) | `postgres` |
+| | `case-db` | インシデント・承認・監査・台帳・苦情(PostgreSQL) | `postgres`(形は `migrate` が当てる。`store/postgres/README.md`) |
 | | `document-search` | タリフや苦情の文書を探す(Qdrant) | `qdrant` |
 | | `baseline-deviation-aggregator` | ふだんとの差を集計する(程度側) | `degree-refresh` |
 | | `analyst-api` | 画面の裏の API | `api` |

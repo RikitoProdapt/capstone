@@ -60,3 +60,51 @@ az ad app credential reset --id "$APP" --append --display-name cloud-env --years
   入れ替えた後は `deploy.sh HEAD api` で `api` を作り直すと読み直す。
 - サービスプリンシパル `example-vm-deployer` は 2026-12-14 からサブスクリプションの所有者(本人の判断)。
   Key Vault のサービスの登録と、上の権限の割り当てに使った。
+
+## PostgreSQL の形(Flyway)への移し方(1回だけ)
+
+2026-12-15 に、PostgreSQL の形の当て方を、`schema.sql` を毎回流すやり方から Flyway の版(`store/postgres/README.md`)に変えた。
+VM の既存の DB(業務のストア `ra` と保管庫 `vault`)は、データを消さずに Flyway に移す。
+
+- Flyway は、表があって履歴の表(`flyway_schema_history`)が無い DB には `migrate` を断る。断ると DB を使う部品が起きないので、
+  **Flyway の版を含むコミットを初めて載せる前に**、いまの形がどの版に当たるかを履歴の表に書く(baseline)。
+- 常に流す `migrate` には `baselineOnMigrate` を付けない(履歴の無い DB を黙って「当たっている」と見なすと、形の違う DB でも気づかない)。
+- 2026-12-15 に VM の DB(載っていたのは 1ae616b)を pg_dump で取り、ra V1・vault V1 を当てた空の DB と比べて、同じ形だと確かめた。
+  そのあと 1e6d536 以降を前のやり方で載せていれば、ra は V2 の形になっている。下の手順は、それを列の有無で見分ける。
+
+手順(手元のセッションから。どれもデータを消さない):
+
+```bash
+# 1. baseline。VM の上で、いまの(古い)リポジトリのまま流す。新しい compose はまだ無いので、Flyway の公式のイメージを直接使う
+deploy/azure/run.sh <<'SH'
+set -euo pipefail
+cd /home/vmuser/capstone-v2
+C="docker compose -f deploy/compose.yaml"
+P=$($C config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+fw() {   # ネットワーク ホスト DB(=利用者) 秘密のファイル フライウェイの引数…
+  docker run --rm --network "${P}_$1" -v "$PWD/.secrets/$4:/pw:ro" --entrypoint sh flyway/flyway:13.13.0-alpine \
+    -c 'FLYWAY_PASSWORD=$(cat /pw) exec flyway "$@"' flyway "-url=jdbc:postgresql://$2:5432/$3" "-user=$3" "${@:5}"
+}
+HAS_V2=$($C exec -T postgres psql -U ra -d ra -Atc \
+  "select count(*) from information_schema.columns where table_name='subscriber_profile' and column_name='holder_since'")
+RA=$([ "$HAS_V2" = 1 ] && echo 2 || echo 1)
+echo "ra は V$RA の形、vault は V1 の形"
+fw masked postgres ra pg.password baseline -baselineVersion=$RA "-baselineDescription=schema.sql まで"
+fw clear vault-postgres vault vault-pg.password baseline -baselineVersion=1 "-baselineDescription=vault.sql まで"
+SH
+
+# 2. Flyway の版を含むコミットを載せる。migrate が baseline より後の版(ra V2 など)を当ててから、部品が起きる
+deploy/azure/deploy.sh <コミット>
+
+# 3. 確かめる
+deploy/azure/run.sh <<'SH'
+cd /home/vmuser/capstone-v2 && C="docker compose -f deploy/compose.yaml"
+$C run --rm migrate info | grep -E '^\|'; $C run --rm vault-migrate info | grep -E '^\|'
+SH
+```
+
+- 2 では、postgres と vault-postgres のコンテナが1回作り直される(initdb のファイルを付けなくなったため)。データ(volume)はそのまま。
+  作り直しの数秒は DB に届かない。
+- 手順 1 を2回流しても、Flyway が「もう baseline してある」と断るだけで、何も変わらない(2026-12-15 に手元で、1ae616b の作業ツリーで作った DB に 1〜3 を流して確かめた)。
+- baseline の版を間違えると(実際より大きい版にすると)、その間の版が当たらないまま「当たった」と記録される。手順 1 の出力の版を確かめる。
+  間違えたときは、履歴の表 `flyway_schema_history` を消して(表だけ。データの表には触れない)1 からやり直す。

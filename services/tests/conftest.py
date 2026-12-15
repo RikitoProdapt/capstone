@@ -3,8 +3,9 @@
 - PostgreSQL の場所は `TEST_POSTGRES_URL`(データベースを作れる利用者で、例 `postgresql://ra:…@localhost:5432/postgres`)。
   無ければ、使うテストは飛ばす。
 
-- `pg_dsn`: schema.sql を流した、テストごとに新しいデータベースの DSN。
-- `vault_dsn`: vault.sql を流した、別のデータベースの DSN。
+- `pg_dsn`: 業務のストアの版(store/postgres/migrations/ra)を全部当てた、テストごとに新しいデータベースの DSN。
+- `vault_dsn`: 保管庫の版(store/postgres/migrations/vault)を全部当てた、別のデータベースの DSN。
+  版は compose の migrate(Flyway)が当てるのと同じファイルを、同じ順に流す(db.apply_migrations)。
 - `analytics`: 表を作った、テストごとに新しいデータベースの ClickHouse の AnalyticsStore。
   ClickHouse の場所は `TEST_CLICKHOUSE_URL`(例 `clickhouse://default@localhost:8123`)。無ければ、使うテストは飛ばす。
 """
@@ -27,9 +28,9 @@ def pg_server():
     if not admin:
         pytest.skip("TEST_POSTGRES_URL が無い(PostgreSQL の動く機械で回す)")
     templates = {"ra": f"tpl_ra_{os.getpid()}", "vault": f"tpl_vault_{os.getpid()}"}
-    for key, path in (("ra", db.SCHEMA_SQL), ("vault", db.VAULT_SQL)):
+    for key, path in (("ra", db.RA_MIGRATIONS), ("vault", db.VAULT_MIGRATIONS)):
         db.create_database(admin, templates[key])
-        db.apply_schema(db.dsn_for_database(admin, templates[key]), path)
+        db.apply_migrations(db.dsn_for_database(admin, templates[key]), path)
     try:
         yield admin, templates
     finally:
