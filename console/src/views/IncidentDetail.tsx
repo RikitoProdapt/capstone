@@ -89,14 +89,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} />
         <Breakdown inc={inc} im={im} view={impact.data} />
         <Actions inc={inc} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
-        {inc.restricted_notes !== undefined && (
-          <section className="block" aria-labelledby="h-notes">
-            <h2 id="h-notes">
-              Fraud notes <span className="tag">Restricted</span>
-            </h2>
-            <p className="answer">{inc.restricted_notes || <span className="dim">None</span>}</p>
-          </section>
-        )}
+        {inc.restricted_notes !== undefined && <FraudNotes inc={inc} canWrite={hasRole(me, 'fraud_investigator') && !done} onChanged={reload} />}
         <Alarms alarms={inc.alarms} />
         <TariffChanges inc={inc} />
       </div>
@@ -110,6 +103,45 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         />
       </aside>
     </div>
+  );
+}
+
+/** D2: 不正か、正当な利用か。判断をメモに追記して残す(不正調査だけが読み書きする)。 */
+function FraudNotes({ inc, canWrite, onChanged }: { inc: IncidentDetail; canWrite: boolean; onChanged: () => void }) {
+  const api = useApi();
+  const [text, setText] = useState('');
+  const add = useAction(async () => {
+    await api.addFraudNote(inc.incident_id, text.trim());
+    setText('');
+    onChanged();
+  });
+  return (
+    <section className="block" aria-labelledby="h-notes">
+      <h2 id="h-notes">
+        Fraud notes <span className="tag">Restricted</span>
+      </h2>
+      <p className="answer">{inc.restricted_notes || <span className="dim">None</span>}</p>
+      {canWrite && (
+        <form
+          className="form wide"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void add.run();
+          }}
+        >
+          <label>
+            Add a note
+            <textarea required rows={2} minLength={10} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} />
+          </label>
+          <InlineError error={add.error} />
+          <div className="actions">
+            <button type="submit" className="btn" disabled={add.busy || text.trim().length < 10}>
+              Add note
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }
 

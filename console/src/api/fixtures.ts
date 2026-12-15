@@ -705,6 +705,14 @@ export const fixtureTransport: Transport = async (url, init) => {
       computed_at: new Date().toISOString(),
     });
   }
+  if ((m = /^\/incidents\/([^/]+)\/restricted-notes$/.exec(path)) && method === 'POST') {
+    if (!is('fraud_investigator')) return forbidden();
+    const inc = incidents.find((i) => i.incident_id === decodeURIComponent(m![1]!));
+    if (!inc) return notFound();
+    const prev = String(inc.restricted_notes ?? '');
+    inc.restricted_notes = `${prev ? `${prev}\n\n` : ''}[${new Date().toISOString().slice(0, 16)}Z ${me.user_id}] ${String(body.text ?? '')}`;
+    return json(200, { incident_id: inc.incident_id, restricted_notes: inc.restricted_notes });
+  }
   if ((m = /^\/incidents\/([^/]+)\/confirm\/withdraw$/.exec(path))) {
     if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
     const inc = incidents.find((i) => i.incident_id === decodeURIComponent(m![1]!));

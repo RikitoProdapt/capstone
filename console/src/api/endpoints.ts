@@ -559,6 +559,11 @@ export function makeApi(c: ApiClient) {
     async confirmCause(id: string, cause: string): Promise<void> {
       await c.request(`/incidents/${enc(id)}/confirm`, { method: 'PUT', body: { cause } });
     },
+    /** 不正調査のメモに1件足す(不正調査だけ)。返るのはメモの全文。 */
+    async addFraudNote(id: string, text: string): Promise<string> {
+      const o = obj(await c.request(`/incidents/${enc(id)}/restricted-notes`, { method: 'POST', body: { text } }));
+      return str(o.restricted_notes);
+    },
     /** 確定の取り消し(別の原因がまだ決まらないとき)。reason は 10〜500 字。 */
     async withdrawCause(id: string, reason: string): Promise<void> {
       await c.request(`/incidents/${enc(id)}/confirm/withdraw`, { method: 'POST', body: { reason } });
