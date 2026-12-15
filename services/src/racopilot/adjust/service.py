@@ -582,7 +582,8 @@ def retry(conn, principal: Principal, adjustment_id: str, comment: str = "") -> 
     _check_limit(conn, principal, "approve", row["kind"], row["scope"],
                  _max_item_amount(conn, adjustment_id, row["incident_id"]), Decimal(row["total_amount"]), adjustment_id)
     # 保留(held)も戻す。送る前に台帳でもう一度確かめるので、台帳が直っていれば送られ、そのままならまた保留になる
-    conn.execute("UPDATE adjustment_item SET state='pending', held_reason=NULL"
+    conn.execute("UPDATE adjustment_item SET state='pending', held_reason=NULL, failure_reason=NULL,"
+                 " failure_http_status=NULL"
                  " WHERE adjustment_id=%s AND state IN ('failed','held')",
                  (adjustment_id,))
     for key in ("_attention", "_attempts"):
@@ -598,6 +599,28 @@ def retry(conn, principal: Principal, adjustment_id: str, comment: str = "") -> 
 
 
 # --- 読み出し ---
+
+_ITEM_COLUMNS = "sub_token, amount, batch_no, state, held_reason, netted, failure_reason, failure_http_status"
+
+
+def _item_view(r: dict[str, Any]) -> dict[str, Any]:
+    """対象1件。`failure` は失敗した対象の理由({reason, http_status})、それ以外は null。"""
+    return {"sub_token": r["sub_token"], "amount": float(r["amount"]), "batch_no": r["batch_no"], "state": r["state"],
+            "held_reason": r["held_reason"], "netted": float(r["netted"]),
+            "failure": ({"reason": r["failure_reason"] or "unknown", "http_status": r["failure_http_status"]}
+                        if r["state"] == "failed" else None)}
+
+
+def _item_issues(conn, adjustment_id: str) -> dict[str, dict[str, int]]:
+    """失敗と保留の、理由ごとの件数。{"failed": {理由: 件数}, "held": {理由: 件数}}"""
+    out: dict[str, dict[str, int]] = {"failed": {}, "held": {}}
+    for r in conn.execute(
+            """SELECT state, COALESCE(CASE WHEN state = 'failed' THEN failure_reason ELSE held_reason END, 'unknown') AS why,
+                      count(*) AS n FROM adjustment_item WHERE adjustment_id = %s AND state IN ('failed','held')
+               GROUP BY 1, 2 ORDER BY 1, 3 DESC, 2""", (adjustment_id,)):
+        out[r["state"]][r["why"]] = r["n"]
+    return out
+
 
 def _view(conn, row: dict[str, Any], with_items: int = 0) -> dict[str, Any]:
     aid = str(row["adjustment_id"])
@@ -634,18 +657,16 @@ def _view(conn, row: dict[str, Any], with_items: int = 0) -> dict[str, Any]:
                               else ([] if have else ["approver_ops|approver_finance"]))
         if row["status"] == "proposed" else [],
         "item_states": {s: states.get(s, 0) for s in ("pending", "done", "failed", "held", "reversed")},
+        "item_issues": _item_issues(conn, aid) if states.get("failed") or states.get("held") else {"failed": {}, "held": {}},
         "reversal_requested": bool(reversal),
         "reversal": reversal_view,
         "needs_attention": bool(raw.get("_attention")),      # 実行が止まり、人の確認(やり直しか取り消し)を待っている
         "failure": raw.get("_failure"),                      # status=failed のときの理由(操作と HTTP の状態だけ)
     }
     if with_items:
-        out["items"] = [
-            {"sub_token": r["sub_token"], "amount": float(r["amount"]), "batch_no": r["batch_no"],
-             "state": r["state"], "held_reason": r["held_reason"], "netted": float(r["netted"])}
-            for r in conn.execute(
-                "SELECT sub_token, amount, batch_no, state, held_reason, netted FROM adjustment_item WHERE adjustment_id=%s"
-                " ORDER BY batch_no, sub_token LIMIT %s", (aid, with_items))]
+        out["items"] = [_item_view(r) for r in conn.execute(
+            f"SELECT {_ITEM_COLUMNS} FROM adjustment_item WHERE adjustment_id=%s"  # noqa: S608 固定の列
+            " ORDER BY batch_no, sub_token LIMIT %s", (aid, with_items))]
     return out
 
 
@@ -688,12 +709,11 @@ def items_for(conn, principal: Principal, adjustment_id: str, after: str | None,
     if state:
         where.append("state = %s"); args.append(state)                        # noqa: E702
     rows = conn.execute(
-        f"SELECT sub_token, amount, batch_no, state, held_reason, netted FROM adjustment_item WHERE {' AND '.join(where)}"  # noqa: S608
+        f"SELECT {_ITEM_COLUMNS} FROM adjustment_item WHERE {' AND '.join(where)}"  # noqa: S608 固定の列と条件
         " ORDER BY sub_token LIMIT %s", (*args, limit)).fetchall()
-    items = [{"sub_token": r["sub_token"], "amount": float(r["amount"]), "batch_no": r["batch_no"],
-              "state": r["state"], "held_reason": r["held_reason"], "netted": float(r["netted"])} for r in rows]
+    items = [_item_view(r) for r in rows]
     return {"adjustment_id": head["adjustment_id"], "subscriber_count": head["subscriber_count"],
-            "item_states": head["item_states"], "items": items,
+            "item_states": head["item_states"], "item_issues": head["item_issues"], "items": items,
             "next_after": items[-1]["sub_token"] if len(items) == limit else None}
 
 

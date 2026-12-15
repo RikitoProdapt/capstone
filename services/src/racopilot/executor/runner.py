@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from racopilot import audit, tracing
 from racopilot.adjust import service as adjust
 from racopilot.search import incidents as incident_docs
-from racopilot.executor.ocs import OcsError, OcsUnavailable, credit_id_of, version_of
+from racopilot.executor.ocs import OcsError, OcsUnavailable, credit_id_of, ocs_failure_reason, version_of
 
 log = logging.getLogger("racopilot.executor")
 ACTOR = "system:executor"
@@ -285,27 +285,31 @@ class Executor:
                 with self._span("adjustment.batch", adjustment_id=adjustment_id,
                                 batch_no=batch[0]["batch_no"], items=len(batch)) as span:
                     clear = self._resolve([r["sub_token"] for r in batch])
-                    results: list[tuple[str, str | None, str]] = []
+                    # (状態, OCS の参照, 加入者, 失敗の理由, OCS の HTTP の状態)
+                    results: list[tuple[str, str | None, str, str | None, int | None]] = []
                     for item in batch:
-                        msisdn = clear.get(item["sub_token"])
+                        tok = item["sub_token"]
+                        msisdn = clear.get(tok)
                         if not msisdn:
-                            results.append(("failed", None, item["sub_token"]))
+                            results.append(("failed", None, tok, "not_in_vault", None))
                             continue
                         try:
-                            body = self._ocs.credit(credit_key(adjustment_id, item["sub_token"]), msisdn,
+                            body = self._ocs.credit(credit_key(adjustment_id, tok), msisdn,
                                                     float(item["amount"]), f"adjustment {adjustment_id}")
                             ref = credit_id_of(body)
-                            results.append(("done" if ref else "failed", ref, item["sub_token"]))
-                        except OcsError:
-                            results.append(("failed", None, item["sub_token"]))
+                            results.append(("done", ref, tok, None, None) if ref
+                                           else ("failed", None, tok, "no_credit_ref", None))
+                        except OcsError as exc:
+                            results.append(("failed", None, tok, ocs_failure_reason(exc.status), exc.status))
                     del clear
                     # 1バッチ分をまとめて確定する。ここより前で落ちたら、このバッチは同じキーで送り直される
                     with conn.cursor() as cur:
                         cur.executemany(
-                            "UPDATE adjustment_item SET state=%s, ocs_ref=%s WHERE adjustment_id=%s AND sub_token=%s",
-                            [(s, ref, adjustment_id, tok) for s, ref, tok in results])
-                    span["done"] = sum(1 for s, _, _ in results if s == "done")
-                    span["failed"] = sum(1 for s, _, _ in results if s == "failed")
+                            "UPDATE adjustment_item SET state=%s, ocs_ref=%s, failure_reason=%s, failure_http_status=%s"
+                            " WHERE adjustment_id=%s AND sub_token=%s",
+                            [(s, ref, why, code, adjustment_id, tok) for s, ref, tok, why, code in results])
+                    span["done"] = sum(1 for r in results if r[0] == "done")
+                    span["failed"] = sum(1 for r in results if r[0] == "failed")
                     # バッチの確定と同じトランザクションで、監査記録に残す(どこまで実行したかが、いつでも分かる)
                     audit.write(conn, actor=ACTOR, event="adjustment_batch_executed", outcome="allowed",
                                 object_type="adjustment", object_id=adjustment_id,

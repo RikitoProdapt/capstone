@@ -524,6 +524,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
  "approvals": [{"approver": "ops1", "role": "approver_ops", "decision": "approved", "comment": "", "decided_at": "…"}],
  "required_approvals": ["approver_ops", "approver_finance"], "missing_approvals": ["approver_ops", "approver_finance"],
  "item_states": {"pending": 13, "done": 0, "failed": 0, "held": 0, "reversed": 0},
+ "item_issues": {"failed": {}, "held": {}},
  "reversal_requested": false, "reversal": null, "needs_attention": false, "failure": null}
 ```
 - `reversal`: 取り消しの依頼があるとき
@@ -539,6 +540,12 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
   - `holder_changed`: 今の持ち主の開通日が、最初に取りすぎた記録の日以降(取りすぎたのは前の持ち主かもしれない)。一括の補償だけ
   - `not_in_ledger`: 台帳に無い
   保留が1件でもあれば `needs_attention` になる。台帳を直してから `/retry` すると、もう一度確かめて送る。
+- `item_issues`: 失敗(`failed`)と保留(`held`)の対象の、理由ごとの件数。例 `{"failed": {"ocs_not_found": 14, "not_in_vault": 1},
+  "held": {"deactivated": 2}}`。一覧の頭に「なぜ失敗したか」を出し、やり直すか取り消すかを決めるのに使う。
+  対象ごとの理由は、対象の行の `failure`(`{"reason", "http_status"}`、失敗した対象だけ。ほかは `null`)と `held_reason`。
+  失敗の理由: `not_in_vault`(保管庫で番号に戻せない)、`ocs_not_found`(OCS がその番号を知らない。404)、`ocs_conflict`(409)、
+  `ocs_rejected`(422)、`ocs_refused`(そのほかの 4xx)、`no_credit_ref`(OCS が補償の ID を返さなかった)、`unknown`(この記録を
+  始める前に失敗したもの)。OCS の応答の本文は残さない(番号が書き返されうる)。`/retry` で `pending` に戻すと理由は消える。
 - `failure`: `status: "failed"` のとき `{"operation": "rollback_tariff", "http_status": 404}`。
 - `params.overlaps_with`: 同じインシデント・同じ加入者に、生きているほかの補償があるとき、その是正の ID(単発だけ)。
 - 一括の補償の対象は、インシデントのアラームが指す検査結果から、分析用のストアで決める(加入者の一覧は受け取らない)。
@@ -589,7 +596,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ### `GET /adjustments/{adjustment_id}?items=100`(契約への追加)
 是正の形に、`items`(0〜1000 件)が加わる。
 ```json
-{"items": [{"sub_token": "…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null, "netted": 0.0}]}
+{"items": [{"sub_token": "…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null, "netted": 0.0, "failure": null}]}
 ```
 
 `items` は最初の 1000 人まで。全員は次の `/items` でたどる。
@@ -601,7 +608,8 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 ```json
 {"adjustment_id": "…", "subscriber_count": 13,
  "item_states": {"pending": 0, "done": 12, "failed": 1, "held": 0, "reversed": 0},
- "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null, "netted": 0.0}],
+ "item_issues": {"failed": {"ocs_not_found": 1}, "held": {}},
+ "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null, "netted": 0.0, "failure": null}],
  "next_after": null}
 ```
 対象は提案のときに決まり、増えも減りもしない(`state` だけが動く)。

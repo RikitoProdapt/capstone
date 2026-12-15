@@ -663,3 +663,38 @@ def test_api_adjust_settlement_hold_can_be_released_through_the_reversal_flow(en
     assert final["status"] == "reversed" and final["reversal"]["state"] == "done"
     assert [h["status"] for h in env.ocs.get("/settlement-holds").json() if h["hold_id"] == ref] == ["released"]
     assert env.audit("adjustment_reversed", "allowed")[-1]["object_id"] == aid
+
+
+def test_api_adjust_each_failed_item_says_why_and_the_reasons_are_counted(make_env):
+    """対象ごとの失敗の理由(WORKFLOWS.md の P4): 承認者は、理由を見てやり直すか取り消すかを決める。"""
+    e = make_env(auto_execute=False)
+    aid = e.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    e.post("ops1", f"/adjustments/{aid}/approve")
+    e.post("fin1", f"/adjustments/{aid}/approve")
+    real = e.vault.msisdns
+    gone = BULK_TOKENS[0]
+
+    def resolve(tokens):
+        out = {t: m for t, m in real(tokens).items() if t != gone}       # 1人は保管庫に無い
+        if S7A in out:
+            out[S7A] = "9999999999"                                        # 1人は OCS が知らない番号
+        return out
+
+    assert Executor(e.pg_dsn, resolve, OcsClient(http=e.ocs, backoff=0.0)).run(aid) == "executed"
+    head = e.get("ops1", f"/adjustments/{aid}").json()
+    assert head["item_states"]["failed"] == 2
+    assert head["item_issues"] == {"failed": {"not_in_vault": 1, "ocs_not_found": 1}, "held": {}}
+    failed = e.get("ops1", f"/adjustments/{aid}/items", state="failed").json()
+    assert failed["item_issues"] == head["item_issues"]
+    assert {i["sub_token"]: i["failure"] for i in failed["items"]} == {
+        gone: {"reason": "not_in_vault", "http_status": None}, S7A: {"reason": "ocs_not_found", "http_status": 404}}
+    done = e.get("ops1", f"/adjustments/{aid}/items", state="done").json()["items"]
+    assert len(done) == 11 and all(i["failure"] is None for i in done)
+    assert all(i["failure"] is None for i in e.get("ops1", f"/adjustments/{aid}", items=100).json()["items"]
+               if i["state"] == "done")
+    # やり直すと理由は消え、うまくいけば failed も無くなる
+    assert e.post("ops1", f"/adjustments/{aid}/retry", {"comment": "vault and OCS fixed"}).status_code == 202
+    e.executor.resume_all()
+    after = e.get("ops1", f"/adjustments/{aid}").json()
+    assert after["item_states"]["failed"] == 0 and after["item_issues"] == {"failed": {}, "held": {}}
+    assert "9999999999" not in e.everything_stored()

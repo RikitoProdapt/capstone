@@ -40,4 +40,5 @@
 | ra V3 | 単発と一括の補償の重なり: `adjustment_item.netted`(一括が差し引いた、既に払う単発の補償の額) |
 | ra V4 | 人がまとめたインシデント: `incident_merge`(検知が、まとめ先のアラームを含むグループを1つにつなぐ) |
 | ra V5 | 人が分けたインシデント: `incident_split`(検知が、条件に合うアラームを別のグループにする) |
+| ra V6 | 対象ごとの失敗の理由: `adjustment_item.failure_reason` `failure_http_status` |
 | vault V1 | 初めの形(`token_map`、`subscriber_kyc`) |
