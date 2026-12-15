@@ -2,3 +2,8 @@ node_modules
 dist
 *.tsbuildinfo
 .env.local
+
+# 画面の写し(npm run shots)の結果
+playwright-report/
+test-results/
+screenshots/audit.jsonl

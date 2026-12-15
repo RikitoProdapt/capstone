@@ -2,7 +2,8 @@
 // 前提: `npm run dev:fixtures` が 5173 で動いていること。ブラウザは CHROME_PATH があればそれ(クラウドでは
 // /opt/pw-browsers/chromium)、無ければ Edge、Chrome の順に探す。
 import { chromium } from 'playwright-core';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.CONSOLE_URL ?? 'http://localhost:5173';
@@ -21,6 +22,49 @@ for (const opts of process.env.CHROME_PATH ? [{ executablePath: process.env.CHRO
 if (!browser) throw new Error('ブラウザを起動できません(CHROME_PATH、Edge、Chrome)');
 
 const problems = [];
+const scenes = [];
+const audits = [];
+const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+
+/** 写した画面を機械で点検する: 塗りのボタンは1つ、面からはみ出さない、押せる大きさ 24px、文字のコントラスト(axe)。 */
+async function audit(page, name) {
+  const issues = await page.evaluate(() => {
+    const out = [];
+    const visible = (el) => {
+      const r = el.getBoundingClientRect();
+      const st = getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+    };
+    const primaries = [...document.querySelectorAll('.btn.primary:not(:disabled)')].filter(visible);
+    if (primaries.length > 1) out.push(`塗りのボタンが ${primaries.length} つ: ${primaries.map((b) => b.textContent.trim()).join(' / ')}`);
+    // 面(.block など)の中身が、面の右端からはみ出す(横に巻く入れ物の中は除く)
+    for (const box of document.querySelectorAll('.block, .page-head, .proposal, .split-side')) {
+      if (!visible(box)) continue;
+      const right = box.getBoundingClientRect().right + 1;
+      for (const el of box.querySelectorAll('*')) {
+        if (!visible(el) || el.closest('.board-scroll, .scroll-box') || getComputedStyle(box).overflowX === 'auto') continue;
+        if (el.getBoundingClientRect().right > right) {
+          out.push(`はみ出し: ${el.tagName.toLowerCase()}.${[...el.classList].join('.')} 「${(el.textContent || '').trim().slice(0, 30)}」`);
+          break;
+        }
+      }
+    }
+    if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) out.push('ページが横にはみ出す');
+    // 押せる大きさ(文中のリンクは除く。WCAG 2.5.8 の例外)
+    for (const el of document.querySelectorAll('button, .btn, a.tag, input[type=checkbox], select')) {
+      if (!visible(el) || el.closest('[aria-hidden=true]')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height < 24 || r.width < 24) out.push(`押せる場所が小さい(${Math.round(r.width)}×${Math.round(r.height)}): ${(el.textContent || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 30)}`);
+    }
+    return [...new Set(out)];
+  });
+  await page.addScriptTag({ content: AXE });
+  const axe = await page.evaluate(async () => {
+    const r = await window.axe.run(document, { runOnly: ['color-contrast'] });
+    return r.violations.flatMap((v) => v.nodes.map((n) => `コントラスト不足: ${n.target.join(' ')} (${(n.any[0]?.data?.contrastRatio ?? '?')}:1)`));
+  });
+  audits.push({ shot: name, issues: [...issues, ...axe.slice(0, 5)] });
+}
 async function session(user, { width = 1440, height = 900, query = '', reducedMotion = 'no-preference' } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion });
   const page = await ctx.newPage();
@@ -33,7 +77,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
     await page.getByRole('button', { name: new RegExp(`^${user}`) }).click();
     await page.getByRole('navigation', { name: 'Screens' }).waitFor();
   }
-  const shot = (name) => page.screenshot({ path: `${OUT}${name}.png` });
+  const shot = async (name) => {
+    await page.screenshot({ path: `${OUT}${name}.png` });
+    if (process.env.SHOT_AUDIT !== '0') await audit(page, name);
+  };
   const go = async (hash) => {
     await page.evaluate((h) => (location.hash = h), hash);
     await page.waitForTimeout(700);
@@ -42,15 +89,15 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
 }
 
 // 1. ログイン
-{
+scenes.push(async () => {
   const s = await session(null);
   await s.page.getByRole('heading', { name: 'Revenue Assurance' }).waitFor();
   await s.shot('01-login');
   await s.close();
-}
+});
 
 // 2-6. アナリスト
-{
+scenes.push(async () => {
   const s = await session('analyst01');
   await s.page.getByRole('table').waitFor();
   await s.shot('02-incidents');
@@ -124,10 +171,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByText('T-014 Data Saver').waitFor();
   await s.shot('29-search');
   await s.close();
-}
+});
 
 // 7. お客様対応: 請求の説明、解除
-{
+scenes.push(async () => {
   const s = await session('care07');
   await s.page.getByLabel('Subscriber token').fill('98XX-CIRCLE07-SUB_FIXTUREAAAAB');
   await s.page.getByRole('button', { name: 'Open' }).click();
@@ -157,10 +204,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByText('Not permitted').waitFor();
   await s.shot('19-bill-other-circle-denied');
   await s.close();
-}
+});
 
 // 8. 財務の承認者
-{
+scenes.push(async () => {
   const s = await session('fin01');
   await s.go('#/approvals');
   await s.page.getByRole('heading', { name: /Balance credit/ }).first().waitFor();
@@ -168,10 +215,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByRole('tab', { name: /Done/ }).click();
   await s.page.screenshot({ path: `${OUT}21-approvals-all-full.png`, fullPage: true });
   await s.close();
-}
+});
 
 // 8d. 分析担当: 確定した原因を取り消す
-{
+scenes.push(async () => {
   const s = await session('analyst01');
   await s.go('#/incidents/INC-FX-0003');
   await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
@@ -181,10 +228,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByRole('button', { name: 'Withdraw confirmation' }).click();
   await s.page.getByRole('button', { name: 'Confirm' }).first().waitFor();
   await s.close();
-}
+});
 
 // 8e. 分析担当: 担当を決め、一覧で自分の分に絞る
-{
+scenes.push(async () => {
   const s = await session('analyst01');
   await s.go('#/incidents/INC-FX-0001');
   await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
@@ -195,10 +242,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.waitForTimeout(400);
   await s.shot('38-incidents-mine');
   await s.close();
-}
+});
 
 // 8c. 分析担当: 是正の無いインシデントを閉じる(誤検知として)
-{
+scenes.push(async () => {
   const s = await session('analyst01');
   await s.go('#/incidents/INC-FX-0002');
   await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
@@ -208,10 +255,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByText('Closed · no action').waitFor();
   await s.shot('35-incident-closed');
   await s.close();
-}
+});
 
 // 8b. 運用の承認者: 失敗した実行のやり直し、取り消しの承認、対象の一覧
-{
+scenes.push(async () => {
   const s = await session('ops01');
   await s.go('#/approvals');
   // 直らない失敗だけの実行は、打つ手が無いので「ほかを待つ」に畳まれる。開いて、失敗した対象を見せる
@@ -221,10 +268,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.waitForTimeout(500);
   await s.page.screenshot({ path: `${OUT}31-approvals-ops-full.png`, fullPage: true });
   await s.close();
-}
+});
 
 // 9. パートナー窓口: 通話履歴は見られない
-{
+scenes.push(async () => {
   const s = await session('partner01');
   await s.go('#/bill/98XX-CIRCLE07-SUB_FIXTUREAAAAB');
   await s.page.getByText('Recharges only').waitFor();
@@ -235,10 +282,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByText('Not permitted').waitFor();
   await s.shot('30-partner-copilot-denied');
   await s.close();
-}
+});
 
 // 10. セキュリティ管理: 監査記録とトレース
-{
+scenes.push(async () => {
   const s = await session('secadmin');
   await s.go('#/audit');
   await s.page.getByRole('heading', { name: 'Log' }).waitFor();
@@ -247,10 +294,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByText('Adjustment proposed').first().waitFor();
   await s.page.screenshot({ path: `${OUT}23-ops-audit-trace-full.png`, fullPage: true });
   await s.close();
-}
+});
 
 // 11. 言語モデルが落ちているとき
-{
+scenes.push(async () => {
   const s = await session('analyst01', { query: '?fx=llm-down' });
   await s.go('#/copilot?incident=INC-FX-0001');
   await s.page.getByRole('button', { name: /root cause and the impact/ }).click();
@@ -258,10 +305,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.waitForTimeout(1200);
   await s.shot('24-copilot-degraded');
   await s.close();
-}
+});
 
 // 12. 幅 1024px、動きを減らす設定
-{
+scenes.push(async () => {
   const s = await session('analyst01', { width: 1024, height: 768, reducedMotion: 'reduce' });
   await s.page.getByRole('table').waitFor();
   await s.shot('25-incidents-1024');
@@ -279,9 +326,25 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByRole('heading', { name: /Balance credit/ }).first().waitFor();
   await s.shot('28-approvals-1024');
   await s.close();
-}
+});
 
+// 場面は互いに独立(合成データはページごと)なので、並べて流す
+const CONCURRENCY = Number(process.env.SHOT_CONCURRENCY ?? 4);
+const queue = [...scenes];
+await Promise.all(
+  Array.from({ length: CONCURRENCY }, async () => {
+    while (queue.length) await queue.shift()();
+  }),
+);
 await browser.close();
+
+// 機械で見つけられる崩れ(レビューの前に潰す)。失敗にはしないが、件数を出して audit.json に残す
+writeFileSync(`${OUT}audit.json`, JSON.stringify(audits, null, 2));
+const flagged = audits.filter((a) => a.issues.length);
+if (flagged.length) {
+  console.log(`点検で見つかったもの: ${flagged.reduce((n, a) => n + a.issues.length, 0)} 件(screenshots/audit.json)`);
+  for (const a of flagged) for (const i of a.issues) console.log(`  ${a.shot}: ${i}`);
+} else console.log('点検: 塗りのボタン、はみ出し、押せる大きさ、コントラストに問題なし');
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);
