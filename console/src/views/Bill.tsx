@@ -137,6 +137,7 @@ function BillBody({ token }: { token: string }) {
               <div className="head-actions">
                 {!b.recharges_only && (
                   <span className="period">
+                    <span className="dim small">Period (UTC)</span>
                     <label className="sr-only" htmlFor="bill-from">
                       From
                     </label>

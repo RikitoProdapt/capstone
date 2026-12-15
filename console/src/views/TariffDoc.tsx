@@ -20,7 +20,7 @@ export function TariffDocView({ id, query }: { id: string; query: URLSearchParam
   return (
     <>
       <p className="crumb">
-        <a href={href('tariffs')}>Tariff changes</a> / <span className="mono">{id}</span>
+        <a href={href('tariffs')}>Tariffs</a> / <span className="mono">{id}</span>
       </p>
       <Async state={state}>
         {(d) => (

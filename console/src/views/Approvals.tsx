@@ -218,10 +218,17 @@ function Proposal({
       {!open ? (
         <p className="compact-line">
           <span className="tag">{waitingFor(a, me)}</span>
-          {scale && (
+          {/* 額は、開いたときと同じ規則で選び、何の額かを名前で添える */}
+          {a.total_amount > 0 ? (
             <span className="num">
-              {formatAmount(scale.amount)} <span className="dim small">· {formatCount(scale.subs)} subscribers</span>
+              <span className="dim small">{a.kind === 'credit' ? 'Total credit' : 'Amount'}</span> {formatAmount(a.total_amount)}
             </span>
+          ) : (
+            scale && (
+              <span className="num">
+                <span className="dim small">Incident impact</span> {formatAmount(scale.amount)}
+              </span>
+            )
           )}
           <span className="dim small num">
             {a.requested_by} · waiting {since(a.created_at)}
@@ -345,6 +352,7 @@ function Proposal({
               Show failed items
             </button>
           )}
+          <span>Export them for the subscriber records team. Retry returns once a record is fixed.</span>
         </div>
       )}
       {showItems && <Items a={a} />}

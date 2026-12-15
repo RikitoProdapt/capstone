@@ -243,11 +243,13 @@ main {
   width: 100%;
   min-width: 0;
 }
+/* 見出し: 題の横に操作。入りきらなければ、操作は題の下の行に右寄せで回る(面からはみ出さない) */
 .page-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: end;
-  gap: 24px;
+  gap: 16px 24px;
   margin-bottom: 12px;
   background: var(--md-surface-container-low);
   border-radius: var(--r-xl);
@@ -2019,4 +2021,28 @@ form.unmask .unmask-label {
 }
 form.unmask input {
   flex: 1 1 260px;
+}
+
+/* リンクの札: ただの札と見分ける(主役の色の文字と下線)。押せる高さは 24px 以上 */
+.tag.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--accent);
+  text-decoration: underline;
+}
+/* 特徴の札は折り返さない。長い値は省略して、札が割れないように */
+.chip {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.page-head > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.page-head-right {
+  margin-left: auto;
 }

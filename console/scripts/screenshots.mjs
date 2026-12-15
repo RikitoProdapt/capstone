@@ -106,7 +106,7 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.shot('36-ops-complaints');
 
   await s.go('#/tariffs');
-  await s.page.getByRole('heading', { name: 'Tariff changes' }).waitFor();
+  await s.page.getByRole('heading', { name: 'Tariffs', exact: true }).waitFor();
   await s.page.getByRole('tab', { name: '30 days' }).click();
   await s.page.waitForTimeout(600);
   await s.shot('32-tariffs');

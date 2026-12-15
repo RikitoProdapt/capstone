@@ -1,7 +1,7 @@
 // インシデントの詳細。分析担当が「原因はこれか・影響はいくらか・何をするか」を決める画面。
 // 並び: 見出し(主な操作) → 要約(最有力の原因と影響額) → 原因の順位と根拠 → 影響の内訳 → 是正 → 根拠の表(畳む)。
 import { useRef, useState, type FormEvent } from 'react';
-import type { AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
+import type { Adjustment, AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { adjustmentTarget, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
@@ -49,7 +49,10 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   const formOpen = proposing || closing || withdrawing || merging || splitting;
   // まとめられるのは、対応中で、終わっていない是正が無いもの(D9)
   const mergeable = (inc.status === 'open' || inc.status === 'confirmed') && !inc.adjustments.some((a) => ['proposed', 'approved', 'executed'].includes(a.status));
-  const causeFirst = !formOpen && !closeFirst && !inc.confirmed_cause && inc.causes.length > 0;
+  const fulls = useAsync((s) => (inc.adjustments.length ? api.adjustments(s, inc.incident_id) : Promise.resolve([])), [inc.incident_id, inc.updated_at]);
+  // 止まった是正(要確認・失敗)があれば、それがこの件でいちばん重い状態。見出しに出し、承認の画面への移動を主にする
+  const stuck = (fulls.data ?? []).find((a) => a.needs_attention || a.status === 'failed');
+  const causeFirst = !stuck && !formOpen && !closeFirst && !inc.confirmed_cause && inc.causes.length > 0;
   const proposedAlready = inc.adjustments.some((a) => a.status === 'proposed' || a.status === 'approved');
 
   function openPropose() {
@@ -65,6 +68,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
           sub={
             <>
               <span className={statusTag(inc.status)}>{statusLabel(inc.status)}</span>
+              {stuck && <span className="tag attn">{stuck.needs_attention ? 'Needs attention' : 'Failed'}</span>}
               {inc.merged_into && (
                 <a className="mono" href={href('incidents', inc.merged_into)}>
                   → {inc.merged_into}
@@ -85,6 +89,11 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
             canAct &&
             !done && (
               <div className="head-actions">
+                {stuck && !formOpen && (
+                  <a className="btn primary" href={`#/approvals?id=${encodeURIComponent(stuck.adjustment_id)}`}>
+                    Review stuck credit
+                  </a>
+                )}
                 {mergeable && (
                   <>
                     <button type="button" className="btn quiet" onClick={() => setMerging(true)}>
@@ -100,7 +109,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                 <button type="button" className={`btn${closeFirst && !formOpen ? ' primary' : ' outlined'}`} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
-                <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen ? '' : ' primary'}`} onClick={openPropose}>
+                <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen || stuck ? '' : ' primary'}`} onClick={openPropose}>
                   Propose adjustment
                 </button>
               </div>
@@ -114,7 +123,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         <Summary inc={inc} im={im} />
         <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} leadConfirm={causeFirst} withdrawing={withdrawing} setWithdrawing={setWithdrawing} />
         <Breakdown inc={inc} im={im} view={impact.data} />
-        <Actions inc={inc} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
+        <Actions inc={inc} fulls={fulls.data ?? []} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
         {inc.restricted_notes !== undefined && <FraudNotes inc={inc} canWrite={hasRole(me, 'fraud_investigator') && !done} onChanged={reload} />}
         <Alarms alarms={inc.alarms} />
         <TariffChanges inc={inc} />
@@ -669,12 +678,14 @@ function Breakdown({ inc, im, view }: { inc: IncidentDetail; im: IncidentDetail[
 /** 是正。出ている提案と、新しい提案の入力。 */
 function Actions({
   inc,
+  fulls,
   canPropose,
   open,
   setOpen,
   sectionRef,
 }: {
   inc: IncidentDetail;
+  fulls: Adjustment[];
   canPropose: boolean;
   open: boolean;
   setOpen: (v: boolean) => void;
@@ -682,8 +693,6 @@ function Actions({
 }) {
   const [doneId, setDoneId] = useState<string | null>(null);
   if (!canPropose && inc.adjustments.length === 0) return null;
-  const api = useApi();
-  const fulls = useAsync((s) => (inc.adjustments.length ? api.adjustments(s, inc.incident_id) : Promise.resolve([])), [inc.incident_id, inc.updated_at]);
   return (
     <section className="block" aria-labelledby="h-actions" ref={sectionRef}>
       <h2 id="h-actions">Adjustments</h2>
@@ -692,7 +701,7 @@ function Actions({
         <ul className="linked">
           {inc.adjustments.map((a) => {
             // 中身(定額か、巻き戻し先の版)と進み具合は、是正そのものから(承認の画面と同じ言い方)
-            const full = fulls.data?.find((x) => x.adjustment_id === a.adjustment_id);
+            const full = fulls.find((x) => x.adjustment_id === a.adjustment_id);
             return (
               <li key={a.adjustment_id} className="adj-row">
                 <a href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>{kindLabel(a.kind)}</a>
