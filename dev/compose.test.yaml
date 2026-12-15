@@ -1,0 +1,10 @@
+# テスト用の上書き。deploy/compose.yaml の postgres と clickhouse(と clickhouse-keeper)を、VM と同じイメージ・設定のまま起こし、
+# このコンテナの 127.0.0.1 にだけポートを開ける。使うのは dev/up.sh。
+# VM と違うのは clickhouse の nofile だけ: クラウドのコンテナは開けるファイル数の上限が低く(20000)、root でも上げられないので、
+# VM の 262144 では起こせない。dev/up.sh がこのコンテナの上限(ulimit -Hn)を DEV_NOFILE で渡す。
+services:
+  postgres:
+    ports: ["127.0.0.1:15432:5432"]
+  clickhouse:
+    ports: ["127.0.0.1:18123:8123"]
+    ulimits: { nofile: { soft: "${DEV_NOFILE}", hard: "${DEV_NOFILE}" } }
