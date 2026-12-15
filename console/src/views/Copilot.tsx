@@ -54,7 +54,7 @@ export function CopilotView({ query }: { query: URLSearchParams }) {
               <input className="mono" value={token} onChange={(e) => setToken(e.target.value)} spellCheck={false} autoComplete="off" />
             </label>
             <button type="submit" className="btn">
-              Ask about this subscriber
+              Open
             </button>
           </form>
         )}

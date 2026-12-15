@@ -2,7 +2,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { ApiError, messageFor } from '../api/client';
 import type { Citation, CopilotReply, DimPair } from '../api/types';
-import { causeLabel, columnLabel, formatAmount, kindLabel } from '../lib/format';
+import { adjustmentTargetParts, causeLabel, columnLabel, formatAmount, kindLabel } from '../lib/format';
 import { useSession, type AsyncState } from '../lib/app';
 import { Drafts } from './Drafts';
 import { tariffDocHref } from '../lib/links';
@@ -310,5 +310,17 @@ export function PageHead({ title, sub, right }: { title: ReactNode; sub?: ReactN
       </div>
       {right && <div className="page-head-right">{right}</div>}
     </header>
+  );
+}
+
+/** 是正の対象。加入者のトークンはほかの画面と同じ等幅で。 */
+export function Target({ a }: { a: { kind: string; scope: string; params: Record<string, unknown> } }) {
+  const { token, text } = adjustmentTargetParts(a);
+  return token ? (
+    <>
+      <span className="mono">{token}</span> · {text}
+    </>
+  ) : (
+    <>{text}</>
   );
 }

@@ -3,10 +3,10 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { Adjustment, AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { adjustmentTarget, causeLabel, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { causeLabel, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
 import { Unmask } from './Bill';
-import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips } from '../components/bits';
+import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips, Target } from '../components/bits';
 import { CopilotPanel } from '../components/CopilotPanel';
 import { PagedList } from '../components/PagedList';
 
@@ -71,9 +71,12 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
             <>
               <span className={statusTag(inc.status)}>{statusLabel(inc.status)}</span>
               {stuck && (
-                <a className="tag attn link-attn" href={`#/approvals?id=${encodeURIComponent(stuck.adjustment_id)}`}>
-                  {stuck.needs_attention ? 'Needs attention' : 'Failed'} · {formatCount(stuck.item_states.failed)} failed
-                </a>
+                <>
+                  <span className="tag attn">{stuck.needs_attention ? 'Needs attention' : 'Failed'}</span>
+                  <a className="small" href={`#/approvals?id=${encodeURIComponent(stuck.adjustment_id)}`}>
+                    {formatCount(stuck.item_states.failed)} failed items
+                  </a>
+                </>
               )}
               {inc.merged_into && (
                 <a className="mono" href={href('incidents', inc.merged_into)}>
@@ -123,7 +126,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                     {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
                   </a>
                 )}
-                {openAdj > 0 && <span className="why-not">Close after they finish</span>}
+                {openAdj > 0 && <span className="why-not">{stuck ? 'Fix or reverse the stuck credit first' : 'Close after they finish'}</span>}
                 <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} disabled={openAdj > 0} aria-describedby={openAdj > 0 ? 'open-adj' : undefined} title={openAdj > 0 ? 'Close after the open adjustments finish' : undefined} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
@@ -771,7 +774,7 @@ function Actions({
                   <a href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>{kindLabel(a.kind)}</a>
                   <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
                 </span>
-                <span>{full ? adjustmentTarget(full) : ''}</span>
+                <span>{full ? <Target a={full} /> : ''}</span>
                 <span className="num dim r">{a.kind === 'credit' ? `${formatCount(a.subscriber_count)} subs` : ''}</span>
                 <span className="num r">{a.kind === 'credit' ? formatAmount(a.total_amount) : ''}</span>
                 {full?.needs_attention ? (

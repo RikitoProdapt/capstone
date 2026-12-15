@@ -197,6 +197,13 @@ export const KIND_LABEL: Record<string, string> = {
 export const kindLabel = (k: string): string => KIND_LABEL[k] ?? k;
 
 /** 是正が何をするかを一文で。内部の値(amount_mode=fixed など)は出さない。承認の画面とインシデントの詳細で同じ言い方。 */
+/** 是正の対象を、加入者のトークン(等幅で出す)と残りの文に分けて。 */
+export function adjustmentTargetParts(a: { kind: string; scope: string; params: Record<string, unknown> }): { token?: string; text: string } {
+  const t = adjustmentTarget(a);
+  const tok = a.scope === 'single' && typeof a.params.sub_token === 'string' ? a.params.sub_token : '';
+  return tok && t.startsWith(`${tok} · `) ? { token: tok, text: t.slice(tok.length + 3) } : { text: t };
+}
+
 export function adjustmentTarget(a: { kind: string; scope: string; params: Record<string, unknown> }): string {
   const p = a.params;
   const str = (k: string) => (typeof p[k] === 'string' || typeof p[k] === 'number' ? String(p[k]) : '');

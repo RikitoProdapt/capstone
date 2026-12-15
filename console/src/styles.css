@@ -1830,7 +1830,8 @@ tr.match > * {
 /* 狭い幅では、判断に要らない列を外す(表が面からはみ出さないように) */
 @media (max-width: 1200px) {
   table.board .opt,
-  table.ranking .opt {
+  table.ranking .opt,
+  .opt-basis {
     display: none;
   }
 }
@@ -1875,13 +1876,15 @@ tr.match > * {
 .btn.outlined:hover:not(:disabled) {
   background: var(--raise);
 }
-/* 押せないボタンは M3 の決まり(面は文字色の 12%、文字は 38%)。押せるものと見分けられる */
+/* 押せないボタンは塗らずに破線の縁、文字は 38%。白黒の配色では色調のボタンも灰色の塗りなので、塗りで見分けない */
 .btn:disabled,
 .btn.primary:disabled,
 .btn.outlined:disabled {
-  background: color-mix(in srgb, var(--md-on-surface) 12%, transparent);
+  background: transparent;
   color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
   box-shadow: none;
+  outline: 1px dashed color-mix(in srgb, var(--md-on-surface) 30%, transparent);
+  outline-offset: -1px;
 }
 .btn.quiet:disabled {
   background: transparent;
@@ -2048,13 +2051,6 @@ label.check {
 }
 .scroll-box {
   margin-bottom: 16px;
-}
-/* 止まった是正の札(リンク): 赤い札のまま、押せることを下線で */
-a.tag.link-attn {
-  text-decoration: underline;
-  min-height: 24px;
-  display: inline-flex;
-  align-items: center;
 }
 /* 検索の欄は、見出しと欄の高さをそろえる(日付の欄だけ高さが違った) */
 .search-form {

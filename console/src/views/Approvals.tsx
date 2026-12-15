@@ -4,9 +4,9 @@ import { useMemo, useState } from 'react';
 import type { Adjustment, AdjustmentItem, Incident, Me, TariffChange, TariffDocument } from '../api/types';
 import type { AdjustmentAction } from '../api/endpoints';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { adjustmentTarget, causeLabel, formatAmount, formatCount, formatDuration, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { causeLabel, formatAmount, formatCount, formatDuration, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { approveGate, awaitsPeople, canRetry, canReverse, hasRole, reversalGate, roleLabel, satisfies, statusTimeline } from '../lib/logic';
-import { Async, InlineError, PageHead } from '../components/bits';
+import { Async, InlineError, PageHead, Target } from '../components/bits';
 import { PagedList, exportCsv } from '../components/PagedList';
 
 const RECON: Record<string, string> = {
@@ -296,7 +296,9 @@ function Proposal({
           )}
         </ol>
       </div>
-      <p className="target">{adjustmentTarget(a)}</p>
+      <p className="target">
+        <Target a={a} />
+      </p>
       {release && (
         <p className="small num">
           <span className="tag">

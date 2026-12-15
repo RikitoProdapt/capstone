@@ -91,6 +91,7 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
     await page.getByRole('navigation', { name: 'Screens' }).waitFor();
   }
   const shot = async (name) => {
+    await page.mouse.move(0, 0);
     await page.screenshot({ path: `${OUT}${name}.png` });
     if (process.env.SHOT_AUDIT !== '0') await audit(page, name);
   };

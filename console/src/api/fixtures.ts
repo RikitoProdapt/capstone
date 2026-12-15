@@ -555,7 +555,7 @@ const metrics = () => ({
 });
 
 const citations = [
-  { id: 'doc:T-007_v4:3.1', type: 'tariff_clause', label: 'Data pack 2GB costs ₹199, charged once per purchase.', source_ref: 'T-007_v4.pdf p.2 §3.1', doc_id: 'T-007_v4:3.1' },
+  { id: 'doc:T-007_v4:3.1', type: 'tariff_clause', label: 'Data pack 2GB costs ₹199, charged once per purchase.', source_ref: 'T-007_v4.pdf p.3 §4', doc_id: 'tariff:T-007:v4:c4' },
   { id: 'usage:FXREC-000184', type: 'usage', label: 'Usage record FXREC-000184', sub_token: sub(1) },
   { id: 'usage:FXREC-000185', type: 'usage', label: 'Usage record FXREC-000185', sub_token: sub(1) },
   { id: 'finding:FXFND-0031', type: 'finding', label: 'Finding DUPLICATE_CHARGE', ref_id: 'FXREC-000185', sub_token: sub(1) },
@@ -1119,7 +1119,7 @@ export const fixtureTransport: Transport = async (url, init) => {
       turn(
         'The most likely cause is the tariff config (score 0.86). T-014 config v37 was released 6 minutes before the first alarm [cite:tariff-change:41], and every rating mismatch since then falls in the T-014 default rating group. The tariff says ₹0.10/MB but ₹0.25/MB was charged [cite:doc:T-014_v3:3.1]. 82,140 subscribers are affected, ₹4,107,000.00 overcharged.',
         [
-          { id: 'doc:T-014_v3:3.1', type: 'tariff_clause', label: 'Data rate ₹0.10/MB.', source_ref: 'T-014_v3.pdf p.2 §3.1', doc_id: 'T-014_v3:3.1' },
+          { id: 'doc:T-014_v3:3.1', type: 'tariff_clause', label: 'Data rate ₹0.10/MB.', source_ref: 'T-014_v3.pdf p.2 §3.1', doc_id: 'tariff:T-014:v3:c3' },
           { id: 'incident:INC-FX-0001', type: 'incident', label: 'T-014 data charged above tariff' },
           { id: 'tariff-change:41', type: 'tariff_change', label: 'T-014 config_release v37', source_ref: 'NE_FIXTUREACHGB' },
         ],
@@ -1131,7 +1131,7 @@ export const fixtureTransport: Transport = async (url, init) => {
   if (path === '/search') {
     if (!is('ra_analyst', 'fraud_investigator', 'care_agent')) return forbidden();
     const all = [
-      { doc_id: 'T-014_v3:3.1', kind: 'tariff_clause', title: 'T-014 Data Saver 2GB — 3.1 Data rate', snippet: 'Data rate ₹0.10/MB. No zero-rated group.', plan: 'T-014', circle: null, doc_date: '2026-12-08', source_ref: 'T-014_v3.pdf p.2 §3.1', score: 0.91 },
+      { doc_id: 'tariff:T-014:v3:c3', kind: 'tariff_clause', title: 'T-014 Data Saver 2GB — 3.1 Data rate', snippet: 'Data rate ₹0.10/MB. No zero-rated group.', plan: 'T-014', circle: null, doc_date: '2026-12-08', source_ref: 'T-014_v3.pdf p.2 §3.1', score: 0.91 },
       { doc_id: 'incident:INC-FX-0003', kind: 'incident', title: '₹199 pack charged twice', snippet: 'Records identical except record_id. Cause: mediation.', plan: 'T-007', circle: 'CIRCLE07', doc_date: '2026-12-13', source_ref: 'INC-FX-0003', score: 0.74 },
       { doc_id: 'complaint:FXCMP-0412', kind: 'complaint', title: 'Data charges too high', snippet: 'Data balance draining fast since this morning. 98XX-CIRCLE07-SUB_FIXTUREAAAAB', plan: 'T-014', circle: 'CIRCLE07', doc_date: '2026-12-14', source_ref: 'FXCMP-0412', score: 0.62 },
     ];

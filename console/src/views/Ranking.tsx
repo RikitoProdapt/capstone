@@ -116,7 +116,12 @@ function TableBlock({
       <h2 id={id}>
         {watchLabel(t.watch)} · {measureLabel(t.measure)} · {columnLabel(t.axis)}
         <span className="tag num">
-          {t.values} values · {bases.map((b) => `${basisLabel(b).toLowerCase()} ×${periods[b] ?? 0}`).join(' · ')}
+          {t.values} values
+          {bases.map((b) => (
+            <span key={b} className={b === rankBy ? undefined : 'opt-basis'}>
+              {` · ${basisLabel(b).toLowerCase()} ×${periods[b] ?? 0}`}
+            </span>
+          ))}
         </span>
       </h2>
       <table className="rows ranking">
