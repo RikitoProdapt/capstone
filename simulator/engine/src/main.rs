@@ -305,6 +305,7 @@ fn history(a: &HashMap<String, String>) {
         "usage_files": stats.get("usage_files").copied().unwrap_or(0),
         "usage_files_csv": stats.get("usage_files_csv").copied().unwrap_or(0),
         "usage_files_fw": stats.get("usage_files_fw").copied().unwrap_or(0),
+        "usage_files_resent": stats.get("usage_files_resent").copied().unwrap_or(0),
         "recharges": n_rch, "log_lines": n_log, "settlement_files": stl_files, "settlement_lines": stl_lines,
         "records_made": records, "skipped": skipped, "subscribers": pop.n, "replicas": pop.r, "shards": shards,
         "clock_skew_s": element_replicas(&world, pop.r).iter().filter(|e| clock_skew(e) != 0)

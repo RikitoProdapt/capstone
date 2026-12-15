@@ -134,7 +134,12 @@ impl Inbox for SftpInbox {
         }
         let st = ssh2::FileStat { size: None, uid: None, gid: None, perm: None, atime: Some(when as u64), mtime: Some(when as u64) };
         self.sftp.setstat(Path::new(&tmp), st).expect("時刻を付けられない");
-        self.sftp.rename(Path::new(&tmp), Path::new(&format!("{d}/{name}")), None).expect("付け替えられない");
+        let fin = format!("{d}/{name}");
+        if self.sftp.rename(Path::new(&tmp), Path::new(&fin), None).is_err() {
+            // 同じ名前のファイルがまだ受け口に残っている(再送)。SFTP の付け替えは上書きしないので、前のものを消して置き直す
+            let _ = self.sftp.unlink(Path::new(&fin));
+            self.sftp.rename(Path::new(&tmp), Path::new(&fin), None).expect("付け替えられない");
+        }
     }
     fn backlog(&mut self) -> usize {
         let mut n = 0;
