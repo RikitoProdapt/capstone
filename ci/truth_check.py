@@ -2,8 +2,8 @@
 
     python3 ci/truth_check.py      # リポジトリの直下で。compose の環境(COMPOSE_PROJECT_NAME、COMPOSE_FILE に従う)に聞く
 
-- 検査ごとに、開いている finding(open と revised)の件数が、正解の表の件数(各インシデントの expected_controls の合計)と
-  一致すること。正解の表に無い検査は 0 件であること。
+- 検査ごとに、開いている finding(open と revised)の件数が、正解の表の件数(各インシデントの expected_controls の合計。
+  PARSE_REJECT は生成器が混ぜた壊れた行の数 manifest.json の usage_bad_lines)と一致すること。正解の表に無い検査は 0 件であること。
 - 「データが直った」の段2(受け口 → collector → Kafka → Flink → loader を通しても、検査を直接流したときと同じ件数になる)を
   確かめる。インシデントと正解の結び付きは、評価(racopilot.evalset)が見る。
 
@@ -30,6 +30,12 @@ def main() -> int:
     expected: Counter[str] = Counter()
     for incident in json.loads(truth_file.read_text(encoding="utf-8"))["incidents"]:
         expected.update({c: int(n) for c, n in incident["expected_controls"].items()})
+    # インシデントではないが、生成器がわざと混ぜた壊れた行(manifest の usage_bad_lines)は、取り込みが退けて PARSE_REJECT になる
+    manifest = truth_file.parent / "manifest.json"
+    if manifest.exists():
+        bad = int(json.loads(manifest.read_text(encoding="utf-8")).get("counts", {}).get("usage_bad_lines", 0))
+        if bad:
+            expected["PARSE_REJECT"] += bad
 
     out = subprocess.run(["docker", "compose", "exec", "-T", "clickhouse", "clickhouse-client", "-q", QUERY],
                          cwd=ROOT, capture_output=True, text=True, check=False)

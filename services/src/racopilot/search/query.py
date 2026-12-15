@@ -83,9 +83,7 @@ class HybridSearch:
 
     def _semantic(self, conn: psycopg.Connection, query: str, filters: Filters, limit: int) -> list[str]:
         assert self._index is not None
-        pending = conn.execute("SELECT 1 FROM document WHERE indexed_at IS NULL LIMIT 1").fetchone()
-        if pending or self._index.ensure_collection():
-            reindex(self._dsn, self._index)
+        reindex(self._dsn, self._index)   # 未投入の文書と、索引が失った文書を入れる(何も無ければすぐ終わる)
         return [doc_id for doc_id, _ in self._index.query(query, filters, limit)]
 
     def search(self, query: str, *, kinds: list[str] | None = None, plan: str | None = None,

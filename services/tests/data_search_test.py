@@ -147,3 +147,24 @@ def test_reindex_only_pending_and_rebuilds_lost_collection(docs, index):
 def test_keyword_only_when_no_index(docs):
     out = HybridSearch(docs, None).search("roaming charges", limit=5)
     assert out["mode"] == "keyword" and ids(out)[0] in ("complaint:C3", "tariff:PP499:v1:c1")
+
+
+def test_search_rebuilds_an_index_that_lost_its_data(docs):
+    """Qdrant がデータごと失われて戻った(空の入れ物)。次の検索で全部を入れ直し、意味の検索がまた当たる。
+    入れ物を作る呼び出しが先に走っても(作ったかどうかの合図に頼らない)、一部だけ失っても入れ直す。"""
+    client = open_qdrant("local:///:memory:")
+    search = HybridSearch(docs, VectorIndex(client, HashingEmbedder()))
+    assert search.search("charged twice for data session")["mode"] == "hybrid"
+    full = VectorIndex(client, HashingEmbedder()).count()
+    assert full == len(DOCS)
+
+    client.delete_collection("ra_documents")                  # データごと失った
+    VectorIndex(client, HashingEmbedder()).ensure_collection()  # 別の呼び出しが先に空の入れ物を作った
+    out = search.search("charged twice for data session")
+    assert out["mode"] == "hybrid" and "semantic" in out["results"][0]["matched"]
+    assert VectorIndex(client, HashingEmbedder()).count() == full
+
+    from qdrant_client import models                           # 一部だけ失った
+    client.delete("ra_documents", points_selector=models.PointIdsList(points=[VectorIndex.point_id("complaint:C1")]))
+    search.search("charged twice for data session")
+    assert VectorIndex(client, HashingEmbedder()).count() == full
