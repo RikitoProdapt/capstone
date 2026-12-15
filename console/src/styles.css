@@ -1763,8 +1763,8 @@ tr.dead > * {
 
 /* 読めなかった・拒否された: 地に置かず、エラーの面に入れる */
 .state.failed {
-  padding: 20px 24px;
-  border-radius: var(--r-xl);
+  padding: 14px 18px;
+  border-radius: var(--r-m);
   background: var(--md-error-container);
   color: var(--md-on-error-container);
 }
@@ -1954,15 +1954,6 @@ table.ranking .bar-col .bar.neg.out span {
 }
 
 /* インシデントの詳細の是正の行 */
-.adj-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-}
-.adj-row .tag {
-  margin-left: 0;
-}
 /* 承認の履歴の日時は折り返さない */
 .approvals .dim.small,
 .approvals .num {
@@ -2155,9 +2146,12 @@ table.board col.c-owner {
 /* 是正の行は決まった並び: 種類・札 / 中身 / 規模 / 状態 / 提案者 */
 .adj-row {
   display: grid;
-  grid-template-columns: 190px minmax(0, 1fr) auto auto;
+  grid-template-columns: 190px minmax(0, 1fr) auto auto auto;
   align-items: baseline;
-  gap: 4px 12px;
+  gap: 4px 14px;
+}
+.adj-row > span:nth-child(2) {
+  white-space: normal;
 }
 .adj-row > span:first-child {
   white-space: nowrap;
@@ -2175,4 +2169,14 @@ table.board col.c-owner {
   display: inline-block;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+/* 入力欄の外枠と、フォーカスの輪が二重にならないように */
+.ask:focus-within textarea:focus {
+  outline: none;
+}
+
+.state.failed a {
+  color: inherit;
+  text-decoration: underline;
 }

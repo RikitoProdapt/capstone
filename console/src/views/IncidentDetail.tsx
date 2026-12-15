@@ -100,6 +100,11 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                     Review stuck credit
                   </a>
                 )}
+                {!mergeable && (inc.status === 'open' || inc.status === 'confirmed') && (
+                  <button type="button" className="btn quiet" disabled title={`Finish ${openAdj} open adjustment${openAdj > 1 ? 's' : ''} first`}>
+                    Merge · Split
+                  </button>
+                )}
                 {mergeable && (
                   <>
                     <button type="button" className="btn quiet" onClick={() => setMerging(true)}>
@@ -141,7 +146,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
           compact
           scopeType="incident"
           scopeId={inc.incident_id}
-          suggestions={['What is the root cause and the evidence?', 'Who is affected and how much?', 'Which tariff changes in the last 7 days match?']}
+          suggestions={suggestionsFor(inc)}
         />
       </aside>
     </div>
@@ -742,14 +747,15 @@ function Actions({
                   <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
                 </span>
                 <span>
-                  <span className="unit">{full ? adjustmentTarget(full) : ''}</span>
+                  {full ? adjustmentTarget(full) : ''}
                   {a.kind === 'credit' && (
-                    <span className="num dim unit">
+                    <span className="dim">
                       {' '}
-                      · {formatCount(a.subscriber_count)} subscriber{a.subscriber_count === 1 ? '' : 's'} · {formatAmount(a.total_amount)}
+                      · {formatCount(a.subscriber_count)} subscriber{a.subscriber_count === 1 ? '' : 's'}
                     </span>
                   )}
                 </span>
+                <span className="num">{a.kind === 'credit' ? formatAmount(a.total_amount) : ''}</span>
                 {full?.needs_attention ? (
                   <span className="tag attn">Needs attention</span>
                 ) : (
@@ -1129,4 +1135,17 @@ function formatSpan(min: number): string {
   if (min < 60) return `${min}m`;
   if (min < 2880) return `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ''}`;
   return `${Math.floor(min / 1440)}d`;
+}
+
+/** Copilot の問いの候補。最有力の原因に合う問いを3つ目に。閉じた件には出さない。 */
+function suggestionsFor(inc: IncidentDetail): string[] {
+  if (inc.status === 'closed' || inc.status === 'merged') return [];
+  const cause = inc.confirmed_cause ?? inc.causes[0]?.cause;
+  const third: Record<string, string> = {
+    tariff: 'Which tariff changes in the last 7 days match?',
+    mediation: 'Which network element or files are missing?',
+    partner: 'How do the partner counts differ from ours?',
+    fraud: 'Which subscribers or cells drive the usage?',
+  };
+  return ['What is the root cause and the evidence?', 'Who is affected and how much?', ...(cause && third[cause] ? [third[cause]] : [])];
 }

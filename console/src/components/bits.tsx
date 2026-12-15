@@ -16,7 +16,7 @@ export function Loading({ label = 'Loading' }: { label?: string }) {
   );
 }
 
-export function ErrorState({ error, onRetry, hint }: { error: unknown; onRetry?: () => void; hint?: string }) {
+export function ErrorState({ error, onRetry, hint }: { error: unknown; onRetry?: () => void; hint?: ReactNode }) {
   const forbidden = error instanceof ApiError && error.kind === 'forbidden';
   return (
     <div className={`state failed${forbidden ? ' denied' : ''}`} role="alert">
@@ -46,8 +46,8 @@ export function Async<T>({
 }: {
   state: AsyncState<T>;
   empty?: ReactNode;
-  /** 拒否されたときに添える事実(例: 担当外の circle)。 */
-  errorHint?: string;
+  /** 拒否されたときに添える事実と次の一手(例: 担当外の circle と、回す先)。 */
+  errorHint?: ReactNode;
   isEmpty?: (d: T) => boolean;
   children: (d: T) => ReactNode;
 }) {

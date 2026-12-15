@@ -57,7 +57,7 @@ export function TariffDocView({ id, query }: { id: string; query: URLSearchParam
                 )
               }
             />
-            <section className="block lead" aria-labelledby="h-rates">
+            <section className={`block${section ? '' : ' lead'}`} aria-labelledby="h-rates">
               <h2 id="h-rates">Rates{d.pack_price !== null && <span className="tag">Pack {formatAmount(d.pack_price)}</span>}</h2>
               <table className="rows">
                 <thead>

@@ -23,7 +23,11 @@ export function CopilotPanel({
   const api = useApi();
   const { me } = useSession();
   // 拒否されたときに添える事実(相手先・販売店の窓口は、チャージの状況だけを聞ける)
-  const deniedHint = hasRole(me, 'partner_agent', 'retail_agent') ? 'Your role can ask about recharges only. Usage history and location are not available.' : undefined;
+  const deniedHint = hasRole(me, 'partner_agent', 'retail_agent') ? (
+    <>
+      Usage history and location are not available to your role. Recharge status is in <a href="#/bill">Bills</a>.
+    </>
+  ) : undefined;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState('');
   const [thinking, setThinking] = useState(false);
@@ -121,7 +125,7 @@ export function CopilotPanel({
           </p>
         )}
       </div>
-      <form onSubmit={onSubmit} className={`ask${thinking ? ' thinking' : ''}${receding ? ' receding' : ''}`}>
+      <form onSubmit={onSubmit} className={`ask${thinking && !llmDown ? ' thinking' : ''}${receding && !llmDown ? ' receding' : ''}`}>
         <div className="ask-inner">
         <label className="sr-only" htmlFor={`ask-${scopeId}`}>
           Ask Copilot
@@ -130,7 +134,7 @@ export function CopilotPanel({
           id={`ask-${scopeId}`}
           rows={compact ? 1 : 2}
           value={text}
-          placeholder="Ask about this case"
+          placeholder={scopeType === 'incident' ? 'Ask about this incident' : 'Ask about this bill'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

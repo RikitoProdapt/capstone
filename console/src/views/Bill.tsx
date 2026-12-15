@@ -110,7 +110,9 @@ function BillBody({ token }: { token: string }) {
   const flagged = useMemo(() => new Set((state.data?.findings ?? []).map((f) => f.ref_id)), [state.data]);
   const [crediting, setCrediting] = useState(false);
   // 担当外の circle は、サーバーが拒否して監査に残す。画面は、なぜかを添える
-  const otherCircle = me.circle && !token.includes(me.circle) ? `Outside your circle (${me.circle})` : undefined;
+  const tokenCircle = /CIRCLE\d{2}/.exec(token)?.[0];
+  const otherCircle =
+    me.circle && !token.includes(me.circle) ? `Outside your circle (${me.circle}). Transfer the caller to the ${tokenCircle ?? 'right'} desk.` : undefined;
 
   return (
     <Async state={state} errorHint={otherCircle}>
@@ -386,7 +388,7 @@ function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
   const { me } = useSession();
   const limit = myLimit(me, 'propose', 'credit', 'single');
   const cap = limit ? (limit.per === null ? limit.total : limit.total === null ? limit.per : Math.min(limit.per, limit.total)) : null;
-  const [amount, setAmount] = useState(bill.totals?.overcharged ? String(bill.totals.overcharged) : '');
+  const [amount, setAmount] = useState(coveringBulk(bill).length === 0 && owed(bill) > 0 ? String(owed(bill)) : '');
   const [reason, setReason] = useState('');
   const [separate, setSeparate] = useState(false);
   const covering = coveringBulk(bill);
