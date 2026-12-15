@@ -33,15 +33,16 @@ export function CopilotPanel({
   const [thinking, setThinking] = useState(false);
   // AI が動いている間だけ、画面の下端にも energy を出す(Shell の .energy-edge が body のクラスを見る)。
   // 言語モデルにつながっていない(縮退)ときは出さない(AI が役に立っている時だけ光らせる)
-  useEffect(() => {
-    document.body.classList.toggle('ai-working', thinking && !llmDownRef.current);
-    return () => document.body.classList.remove('ai-working');
-  }, [thinking]);
   const [receding, setReceding] = useState(false);
   const sessionId = useRef<string | null>(null);
   const [llmDown, setLlmDown] = useState(false);
   const llmDownRef = useRef(false);
   llmDownRef.current = llmDown;
+  useEffect(() => {
+    document.body.classList.toggle('ai-working', thinking && !llmDown);
+    return () => document.body.classList.remove('ai-working');
+  }, [thinking, llmDown]);
+
   const logRef = useRef<HTMLDivElement>(null);
   const scopeRef = useRef('');
   scopeRef.current = `${scopeType}:${scopeId}`;

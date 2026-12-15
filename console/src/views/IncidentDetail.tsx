@@ -100,11 +100,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                     Review stuck credit
                   </a>
                 )}
-                {!mergeable && (inc.status === 'open' || inc.status === 'confirmed') && (
-                  <span className="why-not" id="merge-why">
-                    Merge and split after the open adjustments finish
-                  </span>
-                )}
+
                 {mergeable && (
                   <>
                     <button type="button" className="btn quiet" onClick={() => setMerging(true)}>
@@ -118,8 +114,8 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                   </>
                 )}
                 {openAdj > 0 && (
-                  <a className="tag link" href="#h-actions" onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}>
-                    {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
+                  <a className="why-not nw" href="#h-actions" onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}>
+                    {formatCount(openAdj)} open adjustment{openAdj > 1 ? 's' : ''} · merge, split and close after
                   </a>
                 )}
                 <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} onClick={() => setClosing(true)}>
@@ -1007,6 +1003,17 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
             Usage date
             <input type="date" required value={usageDate} onChange={(e) => setUsageDate(e.target.value)} />
           </label>
+          {inc.impact.amount_under > 0 && (
+            <dl className="figures compact">
+              <div>
+                <dt>Incident leakage</dt>
+                <dd className="num">
+                  <span className="under">{formatAmount(inc.impact.amount_under)}</span>{' '}
+                  <span className="dim small">· {formatCount(inc.impact.subscribers)} subscribers</span>
+                </dd>
+              </div>
+            </dl>
+          )}
           {sameHold.length > 0 && (
             <p className="notice warn" role="note">
               <strong>

@@ -2245,3 +2245,16 @@ input[type='datetime-local'] {
     display: block;
   }
 }
+
+/* 強調の行も、右端の数字に内側の余白 */
+tr.match > td:last-child {
+  padding-right: 12px;
+}
+/* 数字の並びの中の ID(利用者、インシデント)は本文の大きさ。リンクの線はほかと同じ */
+.figures dd.mono,
+.figures dd .mono {
+  font-size: 15px;
+}
+.figures dd a {
+  text-decoration-thickness: 1px;
+}

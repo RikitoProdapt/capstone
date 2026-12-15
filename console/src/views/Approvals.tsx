@@ -224,7 +224,11 @@ function Proposal({
       {!open ? (
         <p className="compact-line">
           {/* 止まっているものは赤い札にし、開かずに失敗した対象へ進めるようにする */}
-          <span className={`tag${a.needs_attention || a.status === 'failed' ? ' attn' : myTurn(a, me) ? ' active' : ''}`}>{waitingFor(a, me)}</span>
+          {awaitsPeople(a) ? (
+            <span className={`tag${a.needs_attention || a.status === 'failed' ? ' attn' : myTurn(a, me) ? ' active' : ''}`}>{waitingFor(a, me)}</span>
+          ) : (
+            <span className={statusTag(a.status)}>{statusLabel(a.status)}</span>
+          )}
           {(a.needs_attention || a.status === 'failed') && (
             <button
               type="button"
@@ -250,7 +254,7 @@ function Proposal({
             )
           )}
           <span className="dim small num">
-            {a.requested_by} · waiting {since(a.created_at)}
+            {a.requested_by} · {awaitsPeople(a) ? `waiting ${since(a.created_at)}` : formatTime(a.updated_at ?? a.created_at)}
           </span>
           <button type="button" className="btn quiet small-btn" onClick={() => setOpen(true)}>
             Details
@@ -282,7 +286,7 @@ function Proposal({
               <div>
                 <dt>Incident overcharge</dt>
                 <dd className="num">
-                  {formatAmount(impact.amount_over)} <span className="dim small">· {formatCount(impact.subscribers)} subscribers</span>
+                  <span className="over">{formatAmount(impact.amount_over)}</span> <span className="dim small">· {formatCount(impact.subscribers)} subscribers</span>
                 </dd>
               </div>
             )}
@@ -292,7 +296,10 @@ function Proposal({
             <div>
               <dt>Incident impact</dt>
               <dd className="num">
-                {formatAmount(scale.amount)} <span className="dim small">· {formatCount(scale.subs)} subscribers</span>
+                {impact && impact.amount_over > 0 && <span className="over">{formatAmount(impact.amount_over)}</span>}
+                {impact && impact.amount_over > 0 && impact.amount_under > 0 && ' + '}
+                {impact && impact.amount_under > 0 && <span className="under">{formatAmount(impact.amount_under)}</span>}{' '}
+                <span className="dim small">· {formatCount(scale.subs)} subscribers</span>
               </dd>
             </div>
           )

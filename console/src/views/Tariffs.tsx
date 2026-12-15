@@ -86,7 +86,7 @@ export function TariffsView({ query }: { query: URLSearchParams }) {
                       </th>
                       <td className="nw">{CHANGE_KIND[t.kind] ?? t.kind}</td>
                       <td className="mono">
-                        {t.version}
+                        {/^v/.test(t.version) ? t.version : `v${t.version}`}
                         {match && <span className="tag active">Closest to alarms</span>}
                       </td>
                       <td className="num">{formatTime(t.changed_at)}</td>
