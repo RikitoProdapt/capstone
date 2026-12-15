@@ -1,10 +1,11 @@
 // copilot の会話。インシデントか加入者の案件に結び付く。
 // energy を出すのは「考えている間の入力欄の縁」だけ。答えが出たら引く。
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ApiError, messageFor } from '../api/client';
+import { ApiError } from '../api/client';
 import type { CopilotReply } from '../api/types';
-import { useApi } from '../lib/app';
-import { Answer, Degraded } from './bits';
+import { useApi, useSession } from '../lib/app';
+import { hasRole } from '../lib/logic';
+import { Answer, Degraded, ErrorState } from './bits';
 
 type Turn = { role: 'user'; content: string } | { role: 'assistant'; reply: CopilotReply } | { role: 'error'; error: unknown };
 
@@ -20,6 +21,9 @@ export function CopilotPanel({
   compact?: boolean;
 }) {
   const api = useApi();
+  const { me } = useSession();
+  // 拒否されたときに添える事実(相手先・販売店の窓口は、チャージの状況だけを聞ける)
+  const deniedHint = hasRole(me, 'partner_agent', 'retail_agent') ? 'Your role can ask about recharges only. Usage history and location are not available.' : undefined;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState('');
   const [thinking, setThinking] = useState(false);
@@ -103,9 +107,10 @@ export function CopilotPanel({
               {t.content}
             </p>
           ) : t.role === 'error' ? (
-            <p key={i} className="turn inline-error" role="alert">
-              {messageFor(t.error)}
-            </p>
+            // 拒否と失敗は、ほかの画面と同じエラーのまとまり(理由と trace)で
+            <div key={i} className="turn">
+              <ErrorState error={t.error} hint={deniedHint} />
+            </div>
           ) : (
             <Answer key={i} reply={t.reply} />
           ),

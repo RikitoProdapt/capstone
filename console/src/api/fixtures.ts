@@ -875,7 +875,8 @@ export const fixtureTransport: Transport = async (url, init) => {
 
   if (path === '/adjustments' && method === 'GET') {
     if (!is('ra_analyst', 'care_agent', 'fraud_investigator', 'approver_ops', 'approver_finance')) return forbidden();
-    return json(200, { items: adjustments.filter((a) => !is('care_agent') || a.requested_by === me.user_id).map(adjView), limit: 200, offset: 0 });
+    const inc = u.searchParams.get('incident_id');
+    return json(200, { items: adjustments.filter((a) => (!is('care_agent') || a.requested_by === me.user_id) && (!inc || a.incident_id === inc)).map(adjView), limit: 200, offset: 0 });
   }
   if (path === '/adjustments' && method === 'POST') {
     const scope = body.scope === 'bulk' ? 'bulk' : 'single';

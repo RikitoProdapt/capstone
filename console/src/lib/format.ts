@@ -11,13 +11,6 @@ export function formatAmount(v: number | null | undefined): string {
   return `${sign}₹${amountFmt.format(Math.abs(v))}`;
 }
 
-const wholeFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-/** 金額を 1 ルピー単位に丸める。要約の大きな数字に使う(正確な値は表に出す)。 */
-export function formatAmountWhole(v: number | null | undefined): string {
-  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
-  return `${v < 0 ? '−' : ''}₹${wholeFmt.format(Math.round(Math.abs(v)))}`;
-}
-
 /** 符号つきの金額。差を示すときに使う。 */
 export function formatSignedAmount(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
@@ -178,6 +171,7 @@ export const statusLabel = (s: string): string => STATUS_LABEL[s] ?? s;
 const STATUS_TONE: Record<string, 'ok' | 'attn' | 'active'> = {
   proposed: 'active',
   approved: 'active',
+  executed: 'active', // 照合が済むまでは進行中
   reconciled: 'ok',
   confirmed: 'ok',
   mitigated: 'ok',
@@ -194,3 +188,13 @@ export const KIND_LABEL: Record<string, string> = {
   settlement_hold: 'Settlement hold',
 };
 export const kindLabel = (k: string): string => KIND_LABEL[k] ?? k;
+
+/** 是正が何をするかを一文で。内部の値(amount_mode=fixed など)は出さない。承認の画面とインシデントの詳細で同じ言い方。 */
+export function adjustmentTarget(a: { kind: string; scope: string; params: Record<string, unknown> }): string {
+  const p = a.params;
+  const str = (k: string) => (typeof p[k] === 'string' || typeof p[k] === 'number' ? String(p[k]) : '');
+  if (a.kind === 'tariff_rollback') return `${str('tariff_id')} → ${str('to_version')}`;
+  if (a.kind === 'settlement_hold') return `${str('partner_id')} · usage ${str('usage_date')}`;
+  const each = p.amount_mode === 'fixed' && typeof p.amount === 'number' ? `${formatAmount(p.amount)} each` : 'refund each overcharge';
+  return a.scope === 'single' && str('sub_token') ? `${str('sub_token')} · ${each}` : each;
+}
