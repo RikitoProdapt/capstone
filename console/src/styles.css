@@ -1913,3 +1913,27 @@ tr.match > * {
 .bar-col .bar.neg.out span {
   background: var(--md-warning);
 }
+
+/* 狭い幅でも表は面からはみ出さない(横に巻く) */
+.board-scroll {
+  overflow-x: auto;
+  border-radius: var(--r-xl);
+}
+.block:has(> table.rows) {
+  overflow-x: auto;
+}
+/* 請求の見出し: 左(番号と本人確認)が広がっても、右の期間と操作は動かない */
+.sub-head > div:first-child {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+.sub-head .head-actions {
+  flex: 0 0 auto;
+}
+.id-row form.unmask {
+  flex-basis: 100%;
+}
+/* 中で巻く一覧は、下が薄くなって続きがあると分かる */
+.scroll-box {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}

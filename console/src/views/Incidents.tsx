@@ -24,8 +24,8 @@ const REMEDIATION: Record<RemediationState, { text: string; tone: string }> = {
   needs_attention: { text: 'Needs attention', tone: 'attn' },
   failed: { text: 'Failed', tone: 'attn' },
   reversal_pending: { text: 'Reversal pending', tone: 'warn' },
-  proposed: { text: 'Awaiting approval', tone: 'active' },
-  running: { text: 'Running', tone: 'active' },
+  proposed: { text: 'Proposed', tone: 'active' },
+  running: { text: 'Executing', tone: 'active' },
   done: { text: 'Reconciled', tone: 'ok' },
 };
 
@@ -95,6 +95,7 @@ export function Incidents() {
       />
       <Async state={state} isEmpty={() => rows.length === 0} empty={tab === 'active' ? 'No active incidents' : 'None'}>
         {() => (
+          <div className="board-scroll">
           <table className="rows board">
             <thead>
               <tr>
@@ -115,6 +116,7 @@ export function Incidents() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Async>
     </>

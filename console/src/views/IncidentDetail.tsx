@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { adjustmentTarget, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
 import { Unmask } from './Bill';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips } from '../components/bits';
@@ -667,24 +667,34 @@ function Actions({
 }) {
   const [doneId, setDoneId] = useState<string | null>(null);
   if (!canPropose && inc.adjustments.length === 0) return null;
+  const api = useApi();
+  const fulls = useAsync((s) => (inc.adjustments.length ? api.adjustments(s, inc.incident_id) : Promise.resolve([])), [inc.incident_id, inc.updated_at]);
   return (
     <section className="block" aria-labelledby="h-actions" ref={sectionRef}>
       <h2 id="h-actions">Adjustments</h2>
       {inc.adjustments.length === 0 && !open && !doneId && <p className="dim">None</p>}
       {inc.adjustments.length > 0 && (
         <ul className="linked">
-          {inc.adjustments.map((a) => (
-            <li key={a.adjustment_id}>
-              <a href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>{kindLabel(a.kind)}</a>
-              <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
-              <span className={statusTag(a.status)}>{statusLabel(a.status)}</span>
-              <span className="dim small num">
-                {' '}
-                {a.kind === 'credit' && `${formatCount(a.subscriber_count)} subscribers · ${formatAmount(a.total_amount)} · `}
-                <span className="mono">{a.requested_by}</span> · {formatTime(a.created_at)}
-              </span>
-            </li>
-          ))}
+          {inc.adjustments.map((a) => {
+            // 中身(定額か、巻き戻し先の版)と進み具合は、是正そのものから(承認の画面と同じ言い方)
+            const full = fulls.data?.find((x) => x.adjustment_id === a.adjustment_id);
+            return (
+              <li key={a.adjustment_id} className="adj-row">
+                <a href={`#/approvals?id=${encodeURIComponent(a.adjustment_id)}`}>{kindLabel(a.kind)}</a>
+                <span className="tag">{a.scope === 'bulk' ? 'Bulk' : 'Single'}</span>
+                {full && <span className="mono">{adjustmentTarget(full)}</span>}
+                <span className="num">{a.kind === 'credit' && `${formatCount(a.subscriber_count)} subscribers · ${formatAmount(a.total_amount)}`}</span>
+                {full?.needs_attention ? (
+                  <span className="tag attn">Needs attention</span>
+                ) : (
+                  <span className={statusTag(a.status)}>{statusLabel(a.status)}</span>
+                )}
+                <span className="dim small num">
+                  <span className="mono">{a.requested_by}</span> · {formatTime(a.created_at)}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
       {doneId && (

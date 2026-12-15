@@ -752,8 +752,8 @@ export function makeApi(c: ApiClient) {
       return { kind: strOrNull(o.kind), clear: str(o.value) };
     },
 
-    async adjustments(signal?: AbortSignal): Promise<Adjustment[]> {
-      const r = obj(await c.request('/adjustments', { query: { limit: 200 }, signal }));
+    async adjustments(signal?: AbortSignal, incidentId?: string): Promise<Adjustment[]> {
+      const r = obj(await c.request('/adjustments', { query: { limit: 200, incident_id: incidentId }, signal }));
       return arr(r.items).map(normalizeAdjustment);
     },
     async propose(p: AdjustmentProposal): Promise<Adjustment> {

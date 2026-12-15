@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import type { Adjustment, AdjustmentItem, Incident, Me } from '../api/types';
 import type { AdjustmentAction } from '../api/endpoints';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { formatAmount, formatCount, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { adjustmentTarget, formatAmount, formatCount, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { approveGate, awaitsPeople, canRetry, canReverse, hasRole, reversalGate, roleLabel, satisfies, statusTimeline } from '../lib/logic';
 import { Async, InlineError, PageHead } from '../components/bits';
 import { PagedList } from '../components/PagedList';
@@ -18,6 +18,8 @@ const RECON: Record<string, string> = {
   actual_version: 'live version',
   previous_version: 'previous version',
 };
+// やり直しても直らない失敗(記録を直すか、取り消す)
+const PERMANENT = new Set(['ocs_not_found', 'not_in_vault', 'no_credit_ref', 'ocs_rejected']);
 // 対象が失敗した理由(item の failure.reason)
 const FAIL_REASON: Record<string, string> = {
   not_in_vault: 'number not in vault',
@@ -107,16 +109,6 @@ export function Approvals({ focus }: { focus: string | null }) {
   );
 }
 
-/** 何をするかを一文で。内部の値(amount_mode=fixed など)は出さない。 */
-function target(a: Adjustment): string {
-  const p = a.params as Record<string, unknown>;
-  const str = (k: string) => (typeof p[k] === 'string' || typeof p[k] === 'number' ? String(p[k]) : '');
-  if (a.kind === 'tariff_rollback') return `${str('tariff_id')} → ${str('to_version')}`;
-  if (a.kind === 'settlement_hold') return `${str('partner_id')} · usage ${str('usage_date')}`;
-  const each = p.amount_mode === 'fixed' && typeof p.amount === 'number' ? `${formatAmount(p.amount)} each` : 'refund each overcharge';
-  return a.scope === 'single' && str('sub_token') ? `${str('sub_token')} · ${each}` : each;
-}
-
 /** 自分が手を動かす番か(承認・やり直し・取り消しの承認)。並べる順と、畳むかどうかに使う。 */
 function myTurn(a: Adjustment, me: Me): boolean {
   return approveGate(a, me).allowed || canRetry(a, me) || (a.reversal?.state === 'requested' && reversalGate(a, me).allowed);
@@ -151,6 +143,7 @@ function Proposal({
   const { me } = useSession();
   const [open, setOpen] = useState(!compact || focused);
   const [showItems, setShowItems] = useState(false);
+  const [reversing, setReversing] = useState(false);
   const headId = `adj-${a.adjustment_id}`;
   const items = a.item_states;
   const scale =
@@ -159,6 +152,10 @@ function Proposal({
       : impact
         ? { label: 'Incident impact', amount: impact.amount_over + impact.amount_under, subs: impact.subscribers }
         : null;
+  // 失敗の理由のうち、やり直しても同じ結果になるもの
+  const permanent = Object.entries(a.item_issues.failed).filter(([r]) => PERMANENT.has(r)).reduce((n, [, c]) => n + c, 0);
+  const stuckPermanent = Object.keys(a.item_issues.failed).length ? permanent : 0;
+  const retryable = Math.max(0, a.item_states.failed + a.item_states.held - stuckPermanent);
   const hasItems = items.done > 0 || items.failed > 0 || items.pending > 0 || items.held > 0 || items.reversed > 0;
 
   return (
@@ -179,7 +176,7 @@ function Proposal({
           ))}
         </ol>
       </div>
-      <p className="target mono">{target(a)}</p>
+      <p className="target mono">{adjustmentTarget(a)}</p>
       {!open ? (
         <p className="compact-line">
           <span className="tag">{waitingFor(a, me)}</span>
@@ -284,14 +281,15 @@ function Proposal({
           )}
         </div>
       )}
-      {/* 止まった実行は、やり直しを対象の一覧の前に置く(P4) */}
+      {/* 止まった実行は、やり直しを対象の一覧の前に置く(P4)。直る見込みの無い失敗だけなら、主の操作にしない */}
       {canRetry(a, me) && (
         <ActionBar
           id={a.adjustment_id}
           label="Retry"
-          title="Retry failed and held items"
+          title={retryable > 0 ? `Retry ${formatCount(retryable)} item${retryable > 1 ? 's' : ''}` : 'Retry will not fix these'}
           comment={{ label: 'Comment', min: 0 }}
-          actions={[{ action: 'retry', text: 'Retry failed and held items', primary: lead }]}
+          actions={[{ action: 'retry', text: retryable > 0 ? `Retry ${formatCount(retryable)}` : 'Retry anyway', primary: lead && retryable > 0 }]}
+          note={stuckPermanent > 0 ? `${formatCount(stuckPermanent)} need a fix first (number or subscriber missing). Reverse them or fix the record.` : undefined}
           onChanged={onChanged}
         />
       )}
@@ -346,7 +344,14 @@ function Proposal({
       </div>
       {a.status === 'proposed' && <Decide a={a} headId={headId} lead={lead} onChanged={onChanged} />}
       {a.reversal && <ReversalBlock a={a} lead={lead} onChanged={onChanged} />}
-      {canReverse(a, me) && (
+      {canReverse(a, me) && !reversing && (
+        <p className="decide">
+          <button type="button" className="btn quiet" onClick={() => setReversing(true)}>
+            {a.kind === 'settlement_hold' ? 'Request release…' : 'Request reversal…'}
+          </button>
+        </p>
+      )}
+      {canReverse(a, me) && reversing && (
         <ActionBar
           id={a.adjustment_id}
           label={a.kind === 'settlement_hold' ? 'Release' : 'Reverse'}
