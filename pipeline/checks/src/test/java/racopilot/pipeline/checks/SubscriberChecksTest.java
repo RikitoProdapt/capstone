@@ -226,6 +226,18 @@ class SubscriberChecksTest {
         assertEquals(List.of(), fresh(), "窓より遅れて届いた複製は、流れの中では重複課金にしない");
     }
 
+    @Test
+    void perRecordStateExpiresEvenWhenTheSubscriberStaysQuiet() throws Exception {
+        tariff(Fixtures.t100());
+        long hour = 3_600_000L;
+        h.setStateTtlProcessingTime(0);
+        in(ev(voice("Q1", "2026-12-11T10:00:00Z", "125", "1.50")), 0);
+        // 進み具合は止めたまま(窓で捨てる作業は動かない)。実時間だけが窓の2倍(12時間)を過ぎる
+        h.setStateTtlProcessingTime(13 * hour);
+        in(ev(voice("Q2", "2026-12-11T10:00:00Z", "125", "1.50")), 0);
+        assertEquals(List.of(), fresh(), "指紋は実時間の TTL で捨てられていて、重複課金にしない");
+    }
+
     // --- チャージ ---
 
     @Test
