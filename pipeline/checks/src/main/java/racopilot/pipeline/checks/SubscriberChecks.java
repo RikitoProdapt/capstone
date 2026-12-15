@@ -266,6 +266,12 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public long timerMs = Long.MIN_VALUE;
         /** 台帳を並び(LedgerRow)で持っている。false は前の版の状態で、初めて触ったときに移し替える。 */
         public boolean ledgerRows;
+        /**
+         * ledger の行のうち、最も前に届いた時刻と、最も前に処理した時刻。掃除で、ledger を読まずに「畳めるものが無い」と
+         * 分かるために持つ。行が無ければ Long.MAX_VALUE。Long.MIN_VALUE は、まだ数えていない(読んで数える)。
+         */
+        public long ledgerOldestArrived = Long.MIN_VALUE;
+        public long ledgerOldestSeen = Long.MIN_VALUE;
         /** 最後のチャージより後の時刻の課金の合計(どのチャージの区間にも入っていない分)。null は、まだ数えていない。 */
         public BigDecimal tailSum;
         /** tailSum に入っている課金の、最も後の時刻。 */
@@ -450,6 +456,10 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 lateUsage.inc();
             } else {
                 ledger.add(LedgerRow.of(u.startMs, u.ratedAmount, arrived, now));
+                if (m.ledgerOldestArrived != Long.MIN_VALUE) {
+                    m.ledgerOldestArrived = Math.min(m.ledgerOldestArrived, arrived);
+                    m.ledgerOldestSeen = Math.min(m.ledgerOldestSeen, now);
+                }
                 m.oldestSeenMs = Math.min(m.oldestSeenMs, now);
                 Found next = ceilingPoint(m, u.startMs * SLOTS);
                 if (next != null) {
@@ -1020,6 +1030,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         m.pendingArrived = new long[0];
         m.tailSum = BigDecimal.ZERO;
         m.ledgerRows = true;
+        m.ledgerOldestArrived = Long.MAX_VALUE;
+        m.ledgerOldestSeen = Long.MAX_VALUE;
         return m;
     }
 
@@ -1067,6 +1079,26 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         return r;
     }
 
+    /**
+     * チャージのうち、最も前に処理した時刻。基準のチャージ(畳んだ範囲で最も新しいもの)は長く残すので数えない
+     * (基準だけが TTL で消えても、比べる相手が無くなるだけで、誤った finding にはならない)。
+     */
+    private static long oldestRechargeSeen(SubMeta m) {
+        long keepKey = Long.MIN_VALUE;
+        for (long k : m.rechargeKeys) {
+            if (Math.floorDiv(k, SLOTS) <= m.frozenUntilMs) {
+                keepKey = Math.max(keepKey, k);
+            }
+        }
+        long oldest = Long.MAX_VALUE;
+        for (int i = 0; i < m.rechargeKeys.length; i++) {
+            if (m.rechargeKeys[i] != keepKey) {
+                oldest = Math.min(oldest, m.rechargeSeen[i]);
+            }
+        }
+        return oldest;
+    }
+
     /** 台帳の課金の行(TTL で切れたものは含まない)。 */
     private List<LedgerRow> rows() throws Exception {
         List<LedgerRow> out = new ArrayList<>();
@@ -1091,6 +1123,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             oldLedger.clear();
         }
         m.ledgerRows = true;
+        m.ledgerOldestArrived = Long.MIN_VALUE; // 次の掃除で数える
         meta.update(m);
     }
 
@@ -1163,9 +1196,21 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         // 残高の ledger。畳んでよいのは、記録の時刻の順で見て「古いものだけが並んでいる」先頭の部分。
         // 最近届いた記録(チャージでも課金でも)より後の時刻のものは、まだ判定が変わりうるので残す。
         // チャージは管理情報の一覧(キーと届いた時刻)から決め、1件ずつは読まない。ledger は並びを1回読む。
+        long[] keys = m.rechargeKeys;
+        boolean oldRecharge = false;
+        for (long a : m.rechargeArrived) {
+            oldRecharge |= a < old;
+        }
+        if (!oldRecharge && m.ledgerOldestArrived != Long.MIN_VALUE && m.ledgerOldestArrived >= old) {
+            // window より前に届いたものが無い: 畳めるものは無い(畳むのは、window より前に届いた行とチャージだけ)。
+            // ledger を読まずに、TTL の判定に使う時刻だけを更新する。
+            m.oldestSeenMs = Math.min(oldestRechargeSeen(m), m.ledgerOldestSeen);
+            m.lastPruneMs = watermark;
+            meta.update(m);
+            return;
+        }
         long horizon = Long.MAX_VALUE;
         long maxMs = Long.MIN_VALUE;
-        long[] keys = m.rechargeKeys;
         for (int i = 0; i < keys.length; i++) {
             long ts = Math.floorDiv(keys[i], SLOTS);
             maxMs = Math.max(maxMs, ts);
@@ -1212,6 +1257,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                     keep.add(e);
                 }
             }
+            boolean folded = keep.size() != rows.size() || m.rechargeKeys.length != keys.length;
             if (keep.size() != rows.size()) {
                 ledger.update(keep);
                 rows = keep;
@@ -1220,24 +1266,22 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 recharges.put(base, basePoint);
             }
             m.frozenUntilMs = horizon;
-            rebuildBetween(m, m.rechargeKeys, rows);
+            if (folded) {
+                rebuildBetween(m, m.rechargeKeys, rows);
+            }
         }
         // ledger とチャージのうち、最も前に処理したもの。基準のチャージ(畳んだ範囲で最も新しいもの)は長く残すので数えない
         // (基準だけが TTL で消えても、比べる相手が無くなるだけで、誤った finding にはならない)。
-        long keepKey = Long.MIN_VALUE;
-        for (long k : m.rechargeKeys) {
-            if (Math.floorDiv(k, SLOTS) <= m.frozenUntilMs) {
-                keepKey = Math.max(keepKey, k);
-            }
-        }
-        for (int i = 0; i < m.rechargeKeys.length; i++) {
-            if (m.rechargeKeys[i] != keepKey) {
-                oldest = Math.min(oldest, m.rechargeSeen[i]);
-            }
-        }
+        oldest = oldestRechargeSeen(m);
+        long rowsArrived = Long.MAX_VALUE;
+        long rowsSeen = Long.MAX_VALUE;
         for (LedgerRow e : rows) {
-            oldest = Math.min(oldest, e.seenMs);
+            rowsArrived = Math.min(rowsArrived, e.arrivedMs);
+            rowsSeen = Math.min(rowsSeen, e.seenMs);
         }
+        m.ledgerOldestArrived = rowsArrived;
+        m.ledgerOldestSeen = rowsSeen;
+        oldest = Math.min(oldest, rowsSeen);
         m.oldestSeenMs = oldest;
         m.lastPruneMs = watermark;
         meta.update(m);
