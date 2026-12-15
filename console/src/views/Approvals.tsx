@@ -140,12 +140,13 @@ function hasPrimary(a: Adjustment, me: Me): boolean {
 
 /** 自分が手を動かす番か(承認・やり直し・取り消しの承認)。並べる順と、畳むかどうかに使う。 */
 function myTurn(a: Adjustment, me: Me): boolean {
-  return approveGate(a, me).allowed || canRetry(a, me) || (a.reversal?.state === 'requested' && reversalGate(a, me).allowed);
+  return approveGate(a, me).allowed || (canRetry(a, me) && retryCounts(a).retryable > 0) || (a.reversal?.state === 'requested' && reversalGate(a, me).allowed);
 }
 
 /** ほかの人を待っている理由(畳んだ行に出す)。 */
 function waitingFor(a: Adjustment, me: Me): string {
   if (a.reversal?.state === 'requested') return `Reversal waits for ${a.reversal.required_approvals.map(roleLabel).join(', ')}`;
+  if ((a.needs_attention || a.status === 'failed') && retryCounts(a).retryable === 0) return 'Failed items need their records fixed';
   if (a.needs_attention || a.status === 'failed') return 'Waiting for an approver to retry';
   const gate = approveGate(a, me);
   if (gate.reason) return gate.reason;
@@ -204,7 +205,7 @@ function Proposal({
           ))}
         </ol>
       </div>
-      <p className="target mono">{adjustmentTarget(a)}</p>
+      <p className="target">{adjustmentTarget(a)}</p>
       {release && (
         <p className="small num">
           <span className="tag">
@@ -330,10 +331,15 @@ function Proposal({
           onChanged={onChanged}
         />
       )}
-      {canRetry(a, me) && stuckPermanent > 0 && (
-        <div className="notice warn" role="note">
+      {stuckPermanent > 0 && (
+        <div className="notice attn" role="note">
           <strong>{formatCount(stuckPermanent)} cannot be fixed by retrying</strong>
-          <span>The subscriber or number is missing. Fix the record, then retry.</span>
+          <span>
+            {Object.entries(a.item_issues.failed)
+              .filter(([r]) => PERMANENT.has(r))
+              .map(([r, n]) => `${FAIL_REASON[r] ?? r} ${formatCount(n)}`)
+              .join(' · ')}
+          </span>
           {!showItems && (
             <button type="button" className="btn small-btn" onClick={() => setShowItems(true)}>
               Show failed items
@@ -351,7 +357,7 @@ function Proposal({
               {a.evidence.map((e, i) => (
                 <li key={i}>
                   {e.text}
-                  {e.ref_id && <span className="mono dim small"> {e.ref_id}</span>}
+                  {e.ref_id && e.ref_id !== e.text && <span className="mono dim small"> {e.ref_id}</span>}
                 </li>
               ))}
             </ul>

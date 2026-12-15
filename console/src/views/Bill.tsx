@@ -362,11 +362,12 @@ export function Unmask({ token, label = 'Unmask' }: { token: string; label?: str
         void unmask.run();
       }}
     >
-      <label className="sr-only" htmlFor="unmask-reason">
-        Reason
+      {/* 見える見出しに、押すのに要るものを出す(打ち始めても消えない)。条件を満たすまで押せない */}
+      <label htmlFor="unmask-reason" className="unmask-label">
+        Reason <span className="req">· 10+ characters · audited</span>
       </label>
-      <input id="unmask-reason" required minLength={10} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason · 10+ characters (audited)" autoFocus />
-      <button type="submit" className="btn" disabled={unmask.busy}>
+      <input id="unmask-reason" required minLength={10} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
+      <button type="submit" className="btn" disabled={unmask.busy || reason.trim().length < 10}>
         Unmask
       </button>
       <button type="button" className="btn quiet" onClick={() => setOpen(false)}>

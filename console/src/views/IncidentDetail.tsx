@@ -817,6 +817,10 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
               <dt>Subscribers to credit</dt>
               <dd className="num">
                 {pv ? formatCount(pv.subscriber_count) : '—'}
+                {/* 影響の人数との差は、理由ごとに(取り漏れだけの人、単発で払い済みの人) */}
+                {pv && inc.impact.subscribers > pv.overcharged_subscribers && (
+                  <span className="tag">{formatCount(inc.impact.subscribers - pv.overcharged_subscribers)} leakage only</span>
+                )}
                 {pv?.netted && pv.netted.subscribers > 0 && <span className="tag">{formatCount(pv.netted.subscribers)} already paid</span>}
               </dd>
             </div>

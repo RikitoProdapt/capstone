@@ -214,7 +214,8 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
 {
   const s = await session('ops01');
   await s.go('#/approvals');
-  // 直らない失敗だけの実行は、やり直しの代わりに失敗した対象を見せる
+  // 直らない失敗だけの実行は、打つ手が無いので「ほかを待つ」に畳まれる。開いて、失敗した対象を見せる
+  await s.page.locator('li.proposal', { hasText: 'Needs attention' }).getByRole('button', { name: 'Details' }).click();
   await s.page.getByRole('button', { name: 'Show failed items' }).click();
   await s.page.getByRole('tab', { name: /^Failed/ }).waitFor();
   await s.page.waitForTimeout(500);
