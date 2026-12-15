@@ -59,8 +59,16 @@ public final class Model {
     public static class SubEvent {
         public Usage usage;
         public Recharge recharge;
+        /** 料金表の新しい版のために流し直した利用(ra.rerate)。料金の判定だけをし直す。 */
+        public boolean rerate;
 
         public SubEvent() {}
+
+        public static SubEvent rerateOf(Usage u) {
+            SubEvent e = of(u);
+            e.rerate = true;
+            return e;
+        }
 
         public static SubEvent of(Usage u) {
             SubEvent e = new SubEvent();

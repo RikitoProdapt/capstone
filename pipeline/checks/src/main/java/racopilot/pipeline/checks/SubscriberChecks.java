@@ -28,21 +28,28 @@ import racopilot.pipeline.checks.Model.TariffVersion;
 import racopilot.pipeline.checks.Model.Usage;
 import racopilot.pipeline.checks.Rating.Verdict;
 import racopilot.pipeline.common.Clock;
+import racopilot.pipeline.common.Hashing;
 
 /**
  * 加入者ごとの検査。利用記録かチャージが届いたときに、その場で判定する。残高のつながりだけは、入力の進み具合を待つ
  * (下の「残高のつながり」)。
  *
+ * <p><b>持つ状態</b>(ADR 0011)。記録ごとに「何のために、いつまで要るか」で持つ長さを分け、要らなくなったものは捨てる。
+ * 再送の確かめ・重複課金の指紋・残高の台帳の細目は、窓(subscriberWindowHours。届いた時刻で測る)の間だけ持つ。
+ * 正常と判定した利用の中身は持たない。料金の finding を出した利用だけ、解消・訂正のために持つ(解消したら捨てる)。
+ * 窓より遅れて届いた記録は、流れの中の検査には反映されない。
+ *
  * <ul>
- * <li>再送の除去: 同じ record_id / recharge_id は捨てる(アラームにしない)。
+ * <li>再送の除去: 窓の中で同じ record_id / recharge_id は捨てる(アラームにしない)。ID は要約値(8バイト)で持つ。
  * <li>DUPLICATE_CHARGE: 同じサービス・開始時刻・量で別の record_id が既にある。
  * <li>UNRATED_USAGE / RATING_MISMATCH / INVALID_ZERO_RATING: 料金表(ブロードキャスト状態)と照合。
  * <li>RECHARGE_ARITHMETIC / BALANCE_CONTINUITY: チャージの計算と、前回のチャージからの残高のつながり。
  * </ul>
  *
- * <p><b>料金表との順序</b>。利用は届いたときの料金表で判定し、記録と判定の結果を保持期間のあいだ状態に持つ。
- * あとから料金表の版が届いたら、その版の有効期間に入る利用を判定し直し、結果が変わったものだけ
- * 同じ finding_id で訂正・解消・出し直しをする。料金表と利用のどちらが先に届いても、最後の結果は同じになる。
+ * <p><b>料金表との順序</b>。利用は届いたときの料金表で判定する。あとから料金表の版が届いたら、
+ * (1) finding を出している利用(状態にある)は、ここで判定し直す。(2) 正常と判定して捨てた利用は、流し直しの係が ClickHouse から
+ * 引いて ra.rerate に流し直し、ここで判定し直す。どちらも、結果が変わったものだけ同じ finding_id で訂正・解消・出し直しをする。
+ * 料金表と利用のどちらが先に届いても、最後の結果は同じになる。
  *
  * <p><b>残高のつながり</b>。チャージ R の直前のチャージを P として
  * 「P.balance_after − (P.ts, R.ts] の課金の合計 = R.balance_before」を確かめる。
@@ -54,17 +61,17 @@ import racopilot.pipeline.common.Clock;
  * 前後のチャージは SubMeta のキーの一覧から探す(MapState を全部読まない)。
  * 同じ時刻(ミリ秒)のチャージが複数あるときは、届いた順ではなく中身(balance_before の小さい順)で並べる。
  *
- * <p><b>状態を残す長さ</b>(保持期間)は、記録が書いている時刻ではなく「届いた時刻」で測る。
+ * <p><b>状態を残す長さ</b>(窓)は、記録が書いている時刻ではなく「届いた時刻」で測る。
  * 届いた時刻は Kafka が記録に付けた時刻、基準は Flink のウォーターマーク(ra.usage と ra.recharge の
  * 全パーティションの届いた時刻のうち最も遅れているもの)で、記録が届いたときに読むだけ(掃除にタイマーは使わない)。
  * 止まっていたあとに何日分もまとめて読むときも、トピックごとに読む速さが違っても、
  * 突き合わせる相手がまだ読まれていないうちに状態を消すことがない。
  *
- * <p>記録が来なくなった加入者の状態は、実時間の TTL(stateTtlDays、保持期間の2倍以上)で消える。
+ * <p>記録が来なくなった加入者の状態は、実時間の TTL(stateTtlDays、窓の2倍以上)で消える。
  * TTL は「このジョブが最後に書いてからの実時間」で項目ごとに切れる。台帳の一部だけが消えた状態で判定しないよう、
  * 台帳の最も古い項目が TTL に達した加入者は、次の記録が届いたときに状態を全部捨ててから処理する。
- * 入力が進んでいるかぎり、項目は保持期間(届いた時刻で測る)で先に消えるので、TTL に達するのは
- * 記録の来なくなった加入者だけで、保持期間の中の結果は変わらない。
+ * 入力が進んでいるかぎり、項目は窓(届いた時刻で測る)で先に消えるので、TTL に達するのは
+ * 記録の来なくなった加入者だけで、窓の中の結果は変わらない。
  * 入力の進み具合が TTL より長く止まったとき(記録の来ないパーティションがある)は、動いている加入者の台帳も
  * TTL ごとに捨てられ、その区間の残高の検査が1回抜ける(誤った finding は出ない)。
  */
@@ -79,7 +86,53 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     /** チャージの並びのキー = 時刻(ミリ秒)× SLOTS + 同じ時刻の中の順番。 */
     static final long SLOTS = 1000L;
 
-    /** 保持している利用1件と、いま出している料金の判定。 */
+    /**
+     * 重複課金の指紋の元の記録。どちらが元かを決めるのに要るものだけを持つ(利用の中身は持たない)。
+     * 複製は同じ出来事の記録なので、サービス・料金・場所などの軸は、後から届いた相手の記録と同じものを使う。
+     */
+    public static class FpEntry {
+        public String recordId;
+        public String sourceFile;
+        public String neToken;
+        /** null 可。 */
+        public Long fileSeq;
+        /** null 可。 */
+        public Long lineNo;
+        /** null は未課金。 */
+        public BigDecimal ratedAmount;
+        /** 届いた時刻。窓で捨てるのに使う。 */
+        public long arrivedMs;
+
+        public FpEntry() {}
+
+        static FpEntry of(Usage u) {
+            FpEntry e = new FpEntry();
+            e.recordId = u.recordId;
+            e.sourceFile = u.sourceFile;
+            e.neToken = u.neToken;
+            e.fileSeq = u.fileSeq;
+            e.lineNo = u.lineNo;
+            e.ratedAmount = u.ratedAmount;
+            e.arrivedMs = u.arrivedMs;
+            return e;
+        }
+
+        /** この記録の利用。ID とファイルの位置と金額はこの記録のもの、ほかの軸は同じ出来事の記録 same から取る。 */
+        Usage asUsage(Usage same) {
+            Usage c = forState(same);
+            c.subToken = same.subToken;
+            c.recordId = recordId;
+            c.sourceFile = sourceFile;
+            c.neToken = neToken;
+            c.fileSeq = fileSeq;
+            c.lineNo = lineNo;
+            c.ratedAmount = ratedAmount;
+            c.arrivedMs = arrivedMs;
+            return c;
+        }
+    }
+
+    /** 料金の finding を出している利用1件と、いま出している判定。 */
     public static class UsageEntry {
         public Usage usage;
         /** いま出している料金系の control。出していなければ null。 */
@@ -112,7 +165,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public boolean released;
         /** いま出している BALANCE_CONTINUITY の差額。出していなければ null。 */
         public BigDecimal reportedDelta;
-        /** 保持期間より遅れて届いた。前後の課金を分けられないので、つながりの判定はしない。 */
+        /** 窓より遅れて届いた。前後の課金を分けられないので、つながりの判定はしない。 */
         public boolean tooLate;
         /** 届いた時刻。 */
         public long arrivedMs;
@@ -165,27 +218,31 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public SubMeta() {}
     }
 
-    private final long retentionMs;
+    private final long windowMs;
     private final long stateTtlMs;
     private final Clock clock;
 
-    private transient MapState<String, Long> seenRecharges;
-    private transient MapState<String, UsageEntry> usages;
-    private transient MapState<String, String> fingerprints;
+    /** 窓の中で見た recharge_id の要約値 → 届いた時刻。 */
+    private transient MapState<Long, Long> seenRecharges;
+    /** 窓の中で見た record_id の要約値 → 届いた時刻。 */
+    private transient MapState<Long, Long> seenUsages;
+    /** 料金の finding を出している利用(record_id →)。解消したら捨てる。 */
+    private transient MapState<String, UsageEntry> flagged;
+    /** 重複課金の指紋の要約値 → 元の記録。窓の間だけ。 */
+    private transient MapState<Long, FpEntry> fingerprints;
     private transient MapState<Long, RechargePoint> recharges;
     private transient MapState<Long, LedgerEntry> ledger;
     private transient ValueState<SubMeta> meta;
-    private transient MapStateDescriptor<String, UsageEntry> usagesDescriptor;
+    private transient MapStateDescriptor<String, UsageEntry> flaggedDescriptor;
     private transient Counter resent;
     private transient Counter unverifiable;
-    private transient Counter pendingExpired;
     private transient Counter lateUsage;
     private transient Counter stateExpired;
     /** いま処理している加入者。finding の sub_token に使う。 */
     private transient String currentKey;
 
     public SubscriberChecks(ChecksSettings settings, Clock clock) {
-        this.retentionMs = settings.retentionMs();
+        this.windowMs = settings.subscriberWindowMs();
         this.stateTtlMs = settings.stateTtlMs();
         this.clock = clock;
     }
@@ -194,29 +251,33 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     public void open(OpenContext openContext) {
         // 実時間の TTL は片付けのためだけ。判定に使う期限(stateTtlMs)より1日長くし、判定より先に切れないようにする。
         StateTtlConfig ttl = StateTtlConfig.newBuilder(Duration.ofMillis(stateTtlMs + 86_400_000L)).build();
-        MapStateDescriptor<String, Long> seenD = new MapStateDescriptor<>("seen-recharges", Types.STRING, Types.LONG);
-        usagesDescriptor = new MapStateDescriptor<>("usages", Types.STRING, TypeInformation.of(UsageEntry.class));
-        MapStateDescriptor<String, String> fpD = new MapStateDescriptor<>("fingerprints", Types.STRING, Types.STRING);
+        // 名前は前の版(中身を持っていた状態)と分ける。前の版のチェックポイントから戻しても、古い形の状態は読まない。
+        MapStateDescriptor<Long, Long> seenD = new MapStateDescriptor<>("seen-recharge-ids", Types.LONG, Types.LONG);
+        MapStateDescriptor<Long, Long> seenUD = new MapStateDescriptor<>("seen-usage-ids", Types.LONG, Types.LONG);
+        flaggedDescriptor = new MapStateDescriptor<>("flagged-usages", Types.STRING, TypeInformation.of(UsageEntry.class));
+        MapStateDescriptor<Long, FpEntry> fpD =
+                new MapStateDescriptor<>("fingerprint-entries", Types.LONG, TypeInformation.of(FpEntry.class));
         MapStateDescriptor<Long, RechargePoint> rcD =
                 new MapStateDescriptor<>("recharges", Types.LONG, TypeInformation.of(RechargePoint.class));
         MapStateDescriptor<Long, LedgerEntry> ledgerD =
                 new MapStateDescriptor<>("usage-ledger", Types.LONG, TypeInformation.of(LedgerEntry.class));
         ValueStateDescriptor<SubMeta> metaD = new ValueStateDescriptor<>("meta", SubMeta.class);
         seenD.enableTimeToLive(ttl);
-        usagesDescriptor.enableTimeToLive(ttl);
+        seenUD.enableTimeToLive(ttl);
+        flaggedDescriptor.enableTimeToLive(ttl);
         fpD.enableTimeToLive(ttl);
         rcD.enableTimeToLive(ttl);
         ledgerD.enableTimeToLive(ttl);
         metaD.enableTimeToLive(ttl);
         seenRecharges = getRuntimeContext().getMapState(seenD);
-        usages = getRuntimeContext().getMapState(usagesDescriptor);
+        seenUsages = getRuntimeContext().getMapState(seenUD);
+        flagged = getRuntimeContext().getMapState(flaggedDescriptor);
         fingerprints = getRuntimeContext().getMapState(fpD);
         recharges = getRuntimeContext().getMapState(rcD);
         ledger = getRuntimeContext().getMapState(ledgerD);
         meta = getRuntimeContext().getState(metaD);
         resent = getRuntimeContext().getMetricGroup().counter("resentDropped");
         unverifiable = getRuntimeContext().getMetricGroup().counter("balanceUnverifiable");
-        pendingExpired = getRuntimeContext().getMetricGroup().counter("pendingTariffExpired");
         lateUsage = getRuntimeContext().getMetricGroup().counter("balanceLateUsage");
         stateExpired = getRuntimeContext().getMetricGroup().counter("subscriberStateExpired");
     }
@@ -232,7 +293,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             // 台帳の項目が TTL に達した(長く記録の無かった加入者)。課金やチャージの一部だけが消えた台帳で
             // 判定すると誤った finding になるので、全部捨ててから始める。
             seenRecharges.clear();
-            usages.clear();
+            seenUsages.clear();
+            flagged.clear();
             fingerprints.clear();
             recharges.clear();
             ledger.clear();
@@ -257,7 +319,9 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         Long ts = ctx.timestamp();
         // この記録が届いた時刻。Kafka が付けた時刻。付いていない入力(テストの並び)では今の時刻。
         long arrived = ts != null ? ts : now;
-        if (e.usage != null) {
+        if (e.rerate) {
+            onRerate(e.usage, m, now, ctx, out);
+        } else if (e.usage != null) {
             onUsage(e.usage, m, arrived, now, ctx, out);
         } else if (e.recharge != null) {
             onRecharge(e.recharge, m, arrived, now, ctx, out);
@@ -268,27 +332,28 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
 
     private void onUsage(Usage u, SubMeta m, long arrived, long now, ReadOnlyContext ctx, Collector<FindingUpdate> out)
             throws Exception {
-        if (usages.contains(u.recordId)) {
+        long idKey = hash64(u.recordId);
+        if (seenUsages.contains(idKey)) {
             resent.inc();
             return;
         }
         u.arrivedMs = arrived;
+        seenUsages.put(idKey, arrived);
 
         // 重複課金
-        String fp = fingerprint(u);
-        String firstId = fingerprints.get(fp);
-        UsageEntry firstEntry = firstId == null ? null : usages.get(firstId);
-        if (firstEntry == null) {
-            fingerprints.put(fp, u.recordId);
+        long fp = hash64(fingerprint(u));
+        FpEntry first = fingerprints.get(fp);
+        if (first == null) {
+            fingerprints.put(fp, FpEntry.of(u));
         } else {
             // どちらが元でどちらが重複かは、届いた順ではなくファイルの順で決める(まとめ読みでは届く順が入れ替わる)。
-            Usage original = firstEntry.usage;
+            Usage original = first.asUsage(u);
             original.subToken = currentKey;
             Usage copy = u;
             if (producedBefore(u, original)) {
                 copy = original;
                 original = u;
-                fingerprints.put(fp, u.recordId);
+                fingerprints.put(fp, FpEntry.of(u));
             }
             Finding f = Findings.forUsage(Findings.DUPLICATE_CHARGE, copy, now);
             f.expected = BigDecimal.ZERO.setScale(2);
@@ -305,7 +370,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         // 残高の台帳
         if (u.ratedAmount != null && u.ratedAmount.signum() != 0) {
             if (u.startMs <= m.frozenUntilMs && lowerPoint(m, u.startMs * SLOTS) == null) {
-                // 保持期間より遅れて届いた課金で、入る区間はもう畳んである。判定には使えない。
+                // 窓より遅れて届いた課金で、入る区間はもう畳んである。判定には使えない。
                 lateUsage.inc();
             } else {
                 LedgerEntry le = ledger.get(u.startMs);
@@ -330,13 +395,49 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             }
         }
 
-        // 料金
+        // 料金。正常なら中身は持たない(料金表が後から届いたら、流し直しで判定し直す)。
         UsageEntry entry = new UsageEntry();
         entry.usage = u;
         transition(entry, Rating.judge(u, ctx.getBroadcastState(TARIFFS).get(u.tariffId)), now, out);
-        entry.usage = forState(u);
-        usages.put(u.recordId, entry);
+        if (entry.control != null) {
+            entry.usage = forState(u);
+            flagged.put(u.recordId, entry);
+        }
         prune(m, ctx.currentWatermark());
+    }
+
+    /**
+     * 料金表の新しい版のために流し直された利用(ra.rerate)。料金の判定だけをし直し、前の判定(finding を出していれば状態にある。
+     * 無ければ正常だった)との違いだけを出す。再送の確かめ、重複課金、残高の台帳には触れない(どれも届いたときに済んでいる)。
+     */
+    private void onRerate(Usage u, SubMeta m, long now, ReadOnlyContext ctx, Collector<FindingUpdate> out)
+            throws Exception {
+        UsageEntry entry = flagged.get(u.recordId);
+        boolean held = entry != null;
+        if (!held) {
+            entry = new UsageEntry();
+            entry.usage = u;
+        } else {
+            entry.usage.subToken = currentKey;
+        }
+        transition(entry, Rating.judge(entry.usage, ctx.getBroadcastState(TARIFFS).get(entry.usage.tariffId)), now, out);
+        if (entry.control != null) {
+            entry.usage = forState(entry.usage);
+            flagged.put(u.recordId, entry);
+        } else if (held) {
+            flagged.remove(u.recordId);
+        }
+        meta.update(m);
+    }
+
+    /** ID や指紋の要約値(SHA-256 の先頭8バイト)。1人の加入者の窓の中で重なる確率は無視できる。 */
+    static long hash64(String s) {
+        byte[] d = Hashing.sha256(s);
+        long v = 0;
+        for (int i = 0; i < 8; i++) {
+            v = (v << 8) | (d[i] & 0xFF);
+        }
+        return v;
     }
 
     /**
@@ -441,11 +542,11 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         table.put(tv);
         ctx.getBroadcastState(TARIFFS).put(tv.tariffId, table);
 
-        // 保持している利用のうち、このタリフで、この版の有効開始より後のものを判定し直す。
-        // 全加入者の状態を回るので重いが、料金表の版が届くのはまれ(文書が出たときだけ)。
+        // finding を出している利用のうち、このタリフで、この版の有効開始より後のものを判定し直す(状態にあるのは finding を
+        // 出したものだけなので小さい)。正常と判定して捨てた利用は、流し直しの係が ra.rerate で流し直す(onRerate)。
         final TariffTable current = table;
         final long now = clock.nowMs();
-        ctx.applyToKeyedState(usagesDescriptor, (String key, MapState<String, UsageEntry> held) -> {
+        ctx.applyToKeyedState(flaggedDescriptor, (String key, MapState<String, UsageEntry> held) -> {
             List<UsageEntry> hits = new ArrayList<>();
             for (UsageEntry e : held.values()) {
                 if (tv.tariffId.equals(e.usage.tariffId) && e.usage.startMs >= tv.effectiveFromMs) {
@@ -458,7 +559,9 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 BigDecimal beforeDelta = e.delta;
                 String beforeReason = e.reason;
                 transition(e, Rating.judge(e.usage, current), now, out);
-                if (!Objects.equals(before, e.control) || !Objects.equals(beforeDelta, e.delta)
+                if (e.control == null) {
+                    held.remove(e.usage.recordId);
+                } else if (!Objects.equals(before, e.control) || !Objects.equals(beforeDelta, e.delta)
                         || !Objects.equals(beforeReason, e.reason)) {
                     e.usage = forState(e.usage);
                     held.put(e.usage.recordId, e);
@@ -471,11 +574,12 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
 
     private void onRecharge(Recharge r, SubMeta m, long arrived, long now, ReadOnlyContext ctx,
             Collector<FindingUpdate> out) throws Exception {
-        if (seenRecharges.contains(r.rechargeId)) {
+        long idKey = hash64(r.rechargeId);
+        if (seenRecharges.contains(idKey)) {
             resent.inc();
             return;
         }
-        seenRecharges.put(r.rechargeId, arrived);
+        seenRecharges.put(idKey, arrived);
         m.oldestSeenMs = Math.min(m.oldestSeenMs, now);
 
         BigDecimal shouldBe = r.balanceBefore.add(r.amount);
@@ -862,10 +966,22 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
 
     // --- 掃除 ---
 
+    private static void removeOlder(MapState<Long, Long> seen, long old) throws Exception {
+        List<Long> drop = new ArrayList<>();
+        for (Map.Entry<Long, Long> e : seen.entries()) {
+            if (e.getValue() < old) {
+                drop.add(e.getKey());
+            }
+        }
+        for (Long k : drop) {
+            seen.remove(k);
+        }
+    }
+
     /**
      * 古い状態を消す。記録が届いたときにだけ行う(タイマーは使わない)。
      *
-     * <p>「古い」は、届いた時刻がウォーターマーク − 保持期間 より前のもの。ウォーターマークは、読んでいる
+     * <p>「古い」は、届いた時刻がウォーターマーク − 窓 より前のもの。ウォーターマークは、読んでいる
      * 全パーティションが「届いた時刻」でそこまで進んだことを表すので、まとめ読みの途中で進みすぎることがない。
      * ウォーターマークがまだ無いとき(入力に時刻が付いていないとき)は何も消さない。
      */
@@ -879,39 +995,25 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             meta.update(m);
             return;
         }
-        if (watermark - m.lastPruneMs < retentionMs / 8) {
+        if (watermark - m.lastPruneMs < windowMs / 8) {
             meta.update(m);
             return;
         }
-        long old = watermark - retentionMs;
+        long old = watermark - windowMs;
         long oldest = Long.MAX_VALUE;
 
-        List<String> oldIds = new ArrayList<>();
-        for (Map.Entry<String, Long> e : seenRecharges.entries()) {
-            if (e.getValue() < old) {
-                oldIds.add(e.getKey());
+        // 再送の確かめと重複の指紋は、窓より前に届いたものを捨てる。finding を出している利用(flagged)は窓では捨てない
+        // (解消・訂正に要る。解消したら捨てる。記録の来なくなった加入者は実時間の TTL)。
+        removeOlder(seenRecharges, old);
+        removeOlder(seenUsages, old);
+        List<Long> oldFps = new ArrayList<>();
+        for (Map.Entry<Long, FpEntry> e : fingerprints.entries()) {
+            if (e.getValue().arrivedMs < old) {
+                oldFps.add(e.getKey());
             }
         }
-        for (String k : oldIds) {
-            seenRecharges.remove(k);
-        }
-
-        List<Usage> oldUsages = new ArrayList<>();
-        for (UsageEntry e : usages.values()) {
-            if (e.usage.arrivedMs < old) {
-                oldUsages.add(e.usage);
-                if (Rating.UNRATED_USAGE.equals(e.control) && e.delta == null) {
-                    pendingExpired.inc();
-                }
-            }
-        }
-        for (Usage u : oldUsages) {
-            usages.remove(u.recordId);
-            // 重複課金の指紋は、その記録を指しているものだけを一緒に消す(指紋が指すのは、いつも usages にある記録)
-            String fp = fingerprint(u);
-            if (u.recordId.equals(fingerprints.get(fp))) {
-                fingerprints.remove(fp);
-            }
+        for (Long k : oldFps) {
+            fingerprints.remove(k);
         }
 
         // 残高の台帳。畳んでよいのは、記録の時刻の順で見て「古いものだけが並んでいる」先頭の部分。

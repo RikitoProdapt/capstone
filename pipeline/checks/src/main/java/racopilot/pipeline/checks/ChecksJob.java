@@ -25,7 +25,7 @@ public final class ChecksJob {
     public static final String NAME = "ra-checks";
     /** eval.label は読まない。 */
     public static final List<String> INPUT_TOPICS = List.of(Topics.RA_USAGE, Topics.RA_RECHARGE, Topics.RA_FILE,
-            Topics.RA_LOG, Topics.RA_SETTLEMENT, Topics.RA_REJECT, Topics.RA_TARIFF);
+            Topics.RA_LOG, Topics.RA_SETTLEMENT, Topics.RA_REJECT, Topics.RA_TARIFF, Topics.RA_RERATE);
 
     public static void main(String[] args) throws Exception {
         ChecksSettings settings = ChecksSettings.fromEnv(System.getenv());
@@ -37,7 +37,7 @@ public final class ChecksJob {
     /** 加入者ごとの検査に入るトピック。状態を消す基準(入力の進み具合)は、この2つのパーティションだけで決める。 */
     public static final List<String> SUBSCRIBER_TOPICS = List.of(Topics.RA_USAGE, Topics.RA_RECHARGE);
     public static final List<String> OTHER_TOPICS =
-            List.of(Topics.RA_FILE, Topics.RA_LOG, Topics.RA_SETTLEMENT, Topics.RA_REJECT);
+            List.of(Topics.RA_FILE, Topics.RA_LOG, Topics.RA_SETTLEMENT, Topics.RA_REJECT, Topics.RA_RERATE);
 
     /**
      * 加入者のトピックの進み具合(ウォーターマーク)。時刻は Kafka が記録に付けた時刻(届いた時刻)で、パーティションごとに

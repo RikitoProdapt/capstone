@@ -60,6 +60,13 @@ public class Router extends ProcessFunction<KafkaMsg, SubEvent> {
                 }
                 break;
             }
+            case Topics.RA_RERATE: {
+                Usage u = Records.usage(m.value);
+                if (ok = u != null) {
+                    out.collect(SubEvent.rerateOf(u));
+                }
+                break;
+            }
             case Topics.RA_RECHARGE: {
                 Recharge r = Records.recharge(m.value);
                 if (ok = r != null) {

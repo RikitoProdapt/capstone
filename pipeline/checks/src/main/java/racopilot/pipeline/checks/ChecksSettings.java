@@ -17,6 +17,12 @@ public class ChecksSettings extends JobSettings {
      */
     public long retentionHours = 168;
     /**
+     * 加入者ごとの検査が、再送の確かめ・重複課金の指紋・残高の台帳の細目を持つ長さ(届いた時刻で測る)。
+     * これより遅れて届いた記録は、流れの中の検査には反映されない(ADR 0011)。仮の値で、本番の値は事業者の遅延と再送の実態で決める。
+     * 状態の大きさはこの長さ × 毎秒の件数で決まる。
+     */
+    public long subscriberWindowHours = 6;
+    /**
      * 加入者ごとの状態を、実時間でいつまで残すか。記録が来なくなった加入者の状態を片付けるためだけのもの。
      * 保持期間の2倍以上にする(それより短い値は起動時に断る)。
      */
@@ -40,6 +46,10 @@ public class ChecksSettings extends JobSettings {
         return retentionHours * 3_600_000L;
     }
 
+    public long subscriberWindowMs() {
+        return subscriberWindowHours * 3_600_000L;
+    }
+
     public static ChecksSettings fromEnv(Map<String, String> env) {
         ChecksSettings s = new ChecksSettings();
         JobSettings base = JobSettings.fromEnv(env);
@@ -51,12 +61,14 @@ public class ChecksSettings extends JobSettings {
         s.transactionTimeoutMs = base.transactionTimeoutMs;
         s.restorePath = str(env, "CHECKS_RESTORE_PATH", base.restorePath);
         s.retentionHours = num(env, "CHECKS_RETENTION_HOURS", s.retentionHours);
+        s.subscriberWindowHours = num(env, "CHECKS_SUBSCRIBER_WINDOW_HOURS", s.subscriberWindowHours);
         s.settlementTtlDays = num(env, "CHECKS_SETTLEMENT_TTL_DAYS", s.settlementTtlDays);
         s.alarmTtlDays = num(env, "CHECKS_ALARM_TTL_DAYS", s.alarmTtlDays);
         s.rejectTtlDays = num(env, "CHECKS_REJECT_TTL_DAYS", s.rejectTtlDays);
         s.stateTtlDays = num(env, "CHECKS_STATE_TTL_DAYS", s.stateTtlDays);
-        if (s.stateTtlMs() < 2 * s.retentionMs()) {
-            throw new IllegalArgumentException("CHECKS_STATE_TTL_DAYS は CHECKS_RETENTION_HOURS の2倍以上にする");
+        if (s.stateTtlMs() < 2 * Math.max(s.retentionMs(), s.subscriberWindowMs())) {
+            throw new IllegalArgumentException(
+                    "CHECKS_STATE_TTL_DAYS は CHECKS_RETENTION_HOURS と CHECKS_SUBSCRIBER_WINDOW_HOURS の2倍以上にする");
         }
         s.startFrom = str(env, "CHECKS_START_FROM", s.startFrom).toLowerCase();
         if (!s.startFrom.equals("earliest") && !s.startFrom.equals("committed")) {

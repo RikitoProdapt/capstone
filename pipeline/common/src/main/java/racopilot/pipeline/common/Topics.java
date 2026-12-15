@@ -19,6 +19,8 @@ public final class Topics {
     public static final String RA_SETTLEMENT = "ra.settlement";
     public static final String RA_REJECT = "ra.reject";
     public static final String RA_TARIFF = "ra.tariff";
+    /** 料金表の新しい版が届いたときに、判定し直す利用(ClickHouse から引いて流し直す。値は ra.usage と同じ形)。ADR 0011。 */
+    public static final String RA_RERATE = "ra.rerate";
     public static final String RA_FINDING = "ra.finding";
     public static final String RA_ALARM = "ra.alarm";
 

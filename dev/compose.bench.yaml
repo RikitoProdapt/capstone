@@ -34,4 +34,8 @@ services:
         jobmanager.rpc.address: checks-jobmanager
         taskmanager.numberOfTaskSlots: ${BENCH_CHECKS_PARALLELISM:-2}
         taskmanager.memory.process.size: ${BENCH_CHECKS_TM_MEMORY:-2g}
+        # 状態の内訳(状態の種類ごとの大きさとキーの数)を、Flink の数えとして出す
+        state.backend.rocksdb.metrics.total-sst-files-size: true
+        state.backend.rocksdb.metrics.estimate-num-keys: true
+        state.backend.rocksdb.metrics.estimate-live-data-size: true
     volumes: [ckpt_checks:/checkpoints, ../pipeline/checks/target/checks-0.1.0-job.jar:/opt/flink/usrlib/job.jar:ro]
