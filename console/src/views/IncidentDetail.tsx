@@ -62,6 +62,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
               <span className="meta num">
                 {formatCount(inc.alarm_count)} alarms · started {since(inc.first_alarm_at)} ago
               </span>
+              <Owner inc={inc} canAssign={canAct && !done} onChanged={reload} />
               <SigChips pairs={inc.signature} />
               {canUnmask(me) &&
                 inc.signature
@@ -142,6 +143,34 @@ function FraudNotes({ inc, canWrite, onChanged }: { inc: IncidentDetail; canWrit
         </form>
       )}
     </section>
+  );
+}
+
+/** D5: 誰が持つか。担当にできる人を、いま持っている件数と一緒に出す。 */
+function Owner({ inc, canAssign, onChanged }: { inc: IncidentDetail; canAssign: boolean; onChanged: () => void }) {
+  const api = useApi();
+  const people = useAsync((s) => (canAssign ? api.assignees(s) : Promise.resolve([])), [canAssign]);
+  const assign = useAction(async (userId: string | null) => {
+    await api.assign(inc.incident_id, userId);
+    onChanged();
+  });
+  if (!canAssign) return inc.assigned_to ? <span className="meta">Owner <span className="mono">{inc.assigned_to}</span></span> : null;
+  return (
+    <span className="owner">
+      <label htmlFor="owner" className="meta">
+        Owner
+      </label>
+      <select id="owner" value={inc.assigned_to ?? ''} disabled={assign.busy} onChange={(e) => void assign.run(e.target.value || null)}>
+        <option value="">Unassigned</option>
+        {(people.data ?? []).map((p) => (
+          <option key={p.user_id} value={p.user_id}>
+            {p.display_name} · {p.open_incidents} open
+          </option>
+        ))}
+        {inc.assigned_to && !(people.data ?? []).some((p) => p.user_id === inc.assigned_to) && <option value={inc.assigned_to}>{inc.assigned_to}</option>}
+      </select>
+      <InlineError error={assign.error} />
+    </span>
   );
 }
 

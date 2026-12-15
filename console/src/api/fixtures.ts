@@ -677,6 +677,15 @@ export const fixtureTransport: Transport = async (url, init) => {
       offset: 0,
     });
   }
+  if (path === '/incidents/assignees') {
+    if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
+    const open = (u: string) => incidents.filter((i) => i.assigned_to === u && ['open', 'confirmed', 'mitigated'].includes(String(i.status))).length;
+    return json(200, { items: [
+      { user_id: 'analyst01', display_name: 'Priya Analyst', open_incidents: open('analyst01') },
+      { user_id: 'analyst02', display_name: 'Karan Analyst', open_incidents: open('analyst02') + 2 },
+      { user_id: 'fraud01', display_name: 'Sana Fraud', open_incidents: open('fraud01') + 1 },
+    ] });
+  }
   if ((m = /^\/incidents\/([^/]+)$/.exec(path))) {
     const inc = incidents.find((i) => i.incident_id === decodeURIComponent(m![1]!));
     if (!inc) return notFound();
@@ -704,6 +713,14 @@ export const fixtureTransport: Transport = async (url, init) => {
       top_subscribers: [1, 2, 3].map((n) => ({ sub_token: sub(n), circle: 'CIRCLE07', amount_over: im.amount_over ? 199 - n * 20 : 0, amount_under: im.amount_over ? 0 : 310 - n * 40, findings: 4 - n })),
       computed_at: new Date().toISOString(),
     });
+  }
+  if ((m = /^\/incidents\/([^/]+)\/assignee$/.exec(path)) && method === 'PUT') {
+    if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
+    const inc = incidents.find((i) => i.incident_id === decodeURIComponent(m![1]!));
+    if (!inc) return notFound();
+    inc.assigned_to = body.user_id ?? null;
+    inc.assigned_at = body.user_id ? new Date().toISOString() : null;
+    return json(200, inc);
   }
   if ((m = /^\/incidents\/([^/]+)\/restricted-notes$/.exec(path)) && method === 'POST') {
     if (!is('fraud_investigator')) return forbidden();

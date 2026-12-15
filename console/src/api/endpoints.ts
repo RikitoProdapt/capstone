@@ -110,6 +110,8 @@ export function normalizeIncident(v: unknown): Incident {
     confirmed_cause: strOrNull(o.confirmed_cause),
     confirmed_by: strOrNull(o.confirmed_by),
     merged_into: strOrNull(o.merged_into),
+    assigned_to: strOrNull(o.assigned_to),
+    assigned_at: strOrNull(o.assigned_at),
     closure: o.closure
       ? (() => {
           const c = obj(o.closure);
@@ -698,6 +700,18 @@ export function makeApi(c: ApiClient) {
           };
         }),
       };
+    },
+    /** 担当にできる人と、それぞれが担当している閉じていないインシデントの数。 */
+    async assignees(signal?: AbortSignal): Promise<{ user_id: string; display_name: string; open_incidents: number }[]> {
+      const o = obj(await c.request('/incidents/assignees', { signal }));
+      return arr(o.items).map((x) => {
+        const io = obj(x);
+        return { user_id: str(io.user_id), display_name: str(io.display_name) || str(io.user_id), open_incidents: num(io.open_incidents) };
+      });
+    },
+    /** 担当を決める。null で外す。 */
+    async assign(id: string, userId: string | null): Promise<void> {
+      await c.request(`/incidents/${enc(id)}/assignee`, { method: 'PUT', body: { user_id: userId } });
     },
     /** 人がインシデントを閉じる(incident.close)。note は 10〜1000 字。 */
     async closeIncident(id: string, note: string): Promise<void> {

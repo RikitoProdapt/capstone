@@ -2,7 +2,7 @@
 // 状態で分け(既定は対応中)、影響の大きい順に並べる。新しく開いたインシデントの行には、一度だけ光が通る。
 import { useEffect, useMemo, useState } from 'react';
 import type { Incident } from '../api/types';
-import { href, useApi, useAsync } from '../lib/app';
+import { href, useApi, useAsync, useSession } from '../lib/app';
 import { formatCount, formatScore, since, statusLabel, statusTag } from '../lib/format';
 import { orderIncidents } from '../lib/logic';
 import { markSeen } from '../lib/seen';
@@ -23,6 +23,9 @@ export function Incidents() {
   const state = useAsync((s) => api.incidents(s), [], 15_000);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<TabKey>('active');
+  const { me } = useSession();
+  const [owner, setOwner] = useState<'all' | 'mine' | 'unassigned'>('all');
+  const byOwner = (i: Incident) => (owner === 'mine' ? i.assigned_to === me.user_id : owner === 'unassigned' ? !i.assigned_to : true);
 
   useEffect(() => {
     if (!state.data) return;
@@ -41,19 +44,28 @@ export function Incidents() {
 
   const all = state.data ?? [];
   const current = TABS.find((t) => t.key === tab)!;
-  const rows = useMemo(() => orderIncidents(all.filter(current.match)), [all, current]);
+  const rows = useMemo(() => orderIncidents(all.filter((i) => current.match(i) && byOwner(i))), [all, current, owner]);
 
   return (
     <>
       <PageHead
         title="Incidents"
         right={
+          <div className="head-actions">
+          <div className="segmented" role="tablist" aria-label="Owner">
+            {(['all', 'mine', 'unassigned'] as const).map((k) => (
+              <button key={k} type="button" role="tab" aria-selected={owner === k} className={owner === k ? 'on' : ''} onClick={() => setOwner(k)}>
+                {k === 'all' ? 'All' : k === 'mine' ? 'Mine' : 'Unassigned'}
+              </button>
+            ))}
+          </div>
           <div className="segmented" role="tablist" aria-label="Status">
             {TABS.map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={tab === t.key ? 'on' : ''} onClick={() => setTab(t.key)}>
-                {t.label} <span className="num">{formatCount(all.filter(t.match).length)}</span>
+                {t.label} <span className="num">{formatCount(all.filter((i) => t.match(i) && byOwner(i)).length)}</span>
               </button>
             ))}
+          </div>
           </div>
         }
       />
@@ -69,6 +81,7 @@ export function Incidents() {
                 <th scope="col" className="r">Leakage</th>
                 <th scope="col" className="r">Alarms</th>
                 <th scope="col" className="r">Age</th>
+                <th scope="col">Owner</th>
               </tr>
             </thead>
             <tbody>
@@ -119,6 +132,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
       </td>
       <td className="r num">{formatCount(i.alarm_count)}</td>
       <td className="r num">{since(i.first_alarm_at)}</td>
+      <td className="mono small">{i.assigned_to ?? <span className="faint">—</span>}</td>
     </tr>
   );
 }

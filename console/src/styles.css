@@ -1650,3 +1650,18 @@ tr.picked td {
   border-radius: 2px 2px 0 0;
   background: var(--md-on-surface-variant);
 }
+
+.owner select {
+  width: auto;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.page-head-right .head-actions {
+  flex-wrap: nowrap;
+}

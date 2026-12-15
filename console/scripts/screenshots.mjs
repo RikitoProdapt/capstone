@@ -172,6 +172,20 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.close();
 }
 
+// 8e. 分析担当: 担当を決め、一覧で自分の分に絞る
+{
+  const s = await session('analyst01');
+  await s.go('#/incidents/INC-FX-0001');
+  await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
+  await s.page.getByLabel('Owner').selectOption('analyst01');
+  await s.page.waitForTimeout(400);
+  await s.go('#/incidents');
+  await s.page.getByRole('tab', { name: 'Mine' }).click();
+  await s.page.waitForTimeout(400);
+  await s.shot('38-incidents-mine');
+  await s.close();
+}
+
 // 8c. 分析担当: 是正の無いインシデントを閉じる(誤検知として)
 {
   const s = await session('analyst01');

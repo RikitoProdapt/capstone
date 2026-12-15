@@ -19,6 +19,8 @@ const inc = (id: string, over: number, under: number, subs: number, first = '202
   confirmed_cause: null,
   confirmed_by: null,
   merged_into: null,
+  assigned_to: null,
+  assigned_at: null,
   closure: null,
 });
 
