@@ -77,6 +77,9 @@ export function Approvals({ focus }: { focus: string | null }) {
   };
   const candidates = [...attention, ...mine];
   const leadId = (candidates.find((a) => hasPrimary(a, me) && !unconfirmed(a)) ?? candidates.find((a) => hasPrimary(a, me)))?.adjustment_id;
+  const leadFirst = (x: Adjustment, y: Adjustment) => (y.adjustment_id === (focus ?? leadId) ? 1 : 0) - (x.adjustment_id === (focus ?? leadId) ? 1 : 0);
+  mine.sort(leadFirst);
+  attention.sort(leadFirst);
   // ほかを待つものも、急ぎの順(要確認・失敗 → 取り消しの依頼 → 承認待ち → 実行中)
   const urgency = (a: Adjustment) => (a.needs_attention || a.status === 'failed' ? 0 : a.reversal?.state === 'requested' ? 1 : a.status === 'proposed' ? 2 : 3);
   const waiting = current === 'pending' ? list.filter((a) => !isStuck(a) && !myTurn(a, me)).sort((x, y) => urgency(x) - urgency(y)) : [];
@@ -509,9 +512,9 @@ function Proposal({
               return (
                 <li key={r} className={done ? 'done' : 'todo'}>
                   <span className="unit">{roleLabel(r)}</span>
+                  {done && ' '}
                   {done && (
                     <span className="dim small unit">
-                      {' '}
                       <span className="mono">{done.approver}</span> · {formatTime(done.decided_at)}
                       {done.comment && ` · ${done.comment}`}
                     </span>

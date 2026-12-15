@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { Adjustment, AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { adjustmentTarget, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
+import { adjustmentTarget, causeLabel, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
 import { Unmask } from './Bill';
 import { Amount, Async, CauseMark, Empty, Est, InlineError, PageHead, SigChips } from '../components/bits';
@@ -388,6 +388,12 @@ function CloseForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: () 
   return (
     <section className="block next" aria-labelledby="h-close">
       <h2 id="h-close">Close incident</h2>
+      {!inc.confirmed_cause && inc.causes.length > 0 && open.length === 0 && (
+        <p className="notice warn" role="note">
+          <strong>The cause is not confirmed</strong>
+          <span>Closing records it as likely {causeLabel(inc.causes[0]!.cause)}.</span>
+        </p>
+      )}
       {open.length > 0 && (
         <div className="notice warn" role="note">
           <strong>

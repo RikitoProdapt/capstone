@@ -112,7 +112,7 @@ export function Incidents() {
             <thead>
               <tr>
                 <th scope="col">Incident</th>
-                <th scope="col" className="opt-narrow">Likely cause</th>
+                <th scope="col" className="opt-narrow">Cause</th>
                 <th scope="col" className="r opt-narrow">Subscribers</th>
                 <th scope="col" className="r">Overcharge</th>
                 <th scope="col" className="r">Leakage</th>
@@ -145,7 +145,8 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         </a>
         {top && (
           <span className="cause-line">
-            {i.confirmed_cause ? 'Cause' : 'Likely cause'} {causeLabel(i.confirmed_cause ?? top.cause)} · {formatCount(i.impact.subscribers)} subscribers
+            Cause {causeLabel(i.confirmed_cause ?? top.cause)}
+            {!i.confirmed_cause && ' · likely'} · {formatCount(i.impact.subscribers)} subscribers
           </span>
         )}
         <div className="row-sub">
@@ -165,6 +166,8 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         {top ? (
           <>
             <CauseMark cause={i.confirmed_cause ?? top.cause} />
+            {/* 詳細と同じ書き分け: 確定前は likely を添える */}
+            {!i.confirmed_cause && <span className="dim small"> · likely</span>}
 
           </>
         ) : (

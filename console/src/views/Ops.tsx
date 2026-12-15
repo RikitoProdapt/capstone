@@ -46,22 +46,6 @@ function Body({ m }: { m: OpsMetrics }) {
 
   return (
     <>
-      <section className="health" aria-label="Health">
-        {m.pipeline.map((c) => {
-          const h = componentHealth(c);
-          return (
-            <Tile
-              key={c.component}
-              name={COMPONENT[c.component] ?? c.component}
-              h={h}
-              detail={c.last_error_at && h.tone !== 'ok' ? `last error ${formatTime(c.last_error_at)}` : `lag ${formatDuration(c.lag_seconds)}`}
-            />
-          );
-        })}
-        <Tile name="API" h={apiHealth} detail={`p95 ${ms(m.api.p95_ms)}`} />
-        <Tile name="Language model" h={llmHealth} detail={`${formatCount(llm.calls)} calls · 24h`} />
-      </section>
-
       <section className="block lead" aria-labelledby="h-rev">
         <h2 id="h-rev">Revenue</h2>
         <dl className="figures">
@@ -137,7 +121,9 @@ function Body({ m }: { m: OpsMetrics }) {
 
       <div className="cols two">
         <section className="block" aria-labelledby="h-api">
-          <h2 id="h-api">API · {m.api.window_minutes} min</h2>
+          <h2 id="h-api">
+            API · {m.api.window_minutes} min <span className={`tag ${apiHealth.tone}`}>{apiHealth.label}</span>
+          </h2>
           <dl className="figures">
             <div>
               <dt>Requests</dt>
@@ -160,7 +146,9 @@ function Body({ m }: { m: OpsMetrics }) {
           </dl>
         </section>
         <section className="block" aria-labelledby="h-llm">
-          <h2 id="h-llm">Language model · 24h</h2>
+          <h2 id="h-llm">
+            Language model · 24h <span className={`tag ${llmHealth.tone}`}>{llmHealth.label}</span>
+          </h2>
           {m.llm.degraded_turns_24h > 0 && (
             <Degraded>
               {formatCount(m.llm.degraded_turns_24h)} of {formatCount(m.llm.copilot_turns_24h)} answers
@@ -288,15 +276,6 @@ function ChangeTable({ title, rows }: { title: string; rows: { key: string; labe
 /** 赤にするのは、閾値を超えたときだけ(少しのエラーを毎回赤にすると、本当の異常が埋もれる)。 */
 const shown = (rate: number | null, limit = 0.01) => !!rate && rate > limit && formatShare(rate) !== '0.0%';
 
-function Tile({ name, h, detail }: { name: string; h: Health; detail: string }) {
-  return (
-    <div className={`tile t-${h.tone}`}>
-      <p className="tile-name">{name}</p>
-      <p className="tile-state">{h.label}</p>
-      <p className="dim small num">{detail}</p>
-    </div>
-  );
-}
 
 function Counts({ id, title, rows }: { id: string; title: string; rows: [string, number, boolean][] }) {
   return (

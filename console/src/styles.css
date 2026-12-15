@@ -2295,3 +2295,9 @@ tr.match > td:last-child {
 .group-label.attn {
   color: var(--md-error);
 }
+
+/* 開いている引用の札(どれの詳細かが分かる) */
+.chip-btn[aria-expanded='true'] {
+  background: var(--md-secondary-container);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
