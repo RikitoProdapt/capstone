@@ -63,14 +63,15 @@ echo "VNET_IP=$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)" > dep
 # 置き場のオリジンは .env にも書く。compose は毎回 .env を読むので、vm-deploy.sh 以外(rebuild.sh、手で起こし直すなど)で
 # 部品を作り直しても API が置き場からの呼び出しを断らない(2026-12-15 に、作り直しで消えて画面が Server unreachable になった)
 echo "CONSOLE_ORIGINS=$CONSOLE_ORIGINS" >> deploy/.env
+echo "GRAFANA_ROOT_URL=https://$PUBLIC_HOST/grafana/" >> deploy/.env
 # コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次にデプロイする時に移せない)
 mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
 # 作るのは、1回流すコンポーネント(profile jobs: seed、docintake)のイメージも含めて全部。
 # 含めないと、それらだけ古いコードのまま残る。
 # 送り手(通信会社の代わり)は Container Apps で動かす(deploy/azure/sender-aca.sh)。SFTP の鍵
 # data/runtime/sftp/authorized_keys があれば、受け口の sftp を起こす。
-UP=(--profile public up -d)   # 外からの入り口(caddy)も起こす
-if [ -e data/runtime/sftp/authorized_keys ]; then UP=(--profile public --profile sender up -d); fi
+UP=(--profile public --profile observe up -d)   # 外からの入り口(caddy)と、進み具合の画面(Grafana)も起こす
+if [ -e data/runtime/sftp/authorized_keys ]; then UP=(--profile public --profile observe --profile sender up -d); fi
 # PostgreSQL の形は、ボリュームを最初に作ったときにしか当たらない(initdb)。足した列や表を既存の DB にも当てるため、
 # 部品を起こす前に毎回流す。schema.sql は IF NOT EXISTS で書いてあり、何度流してもデータを消さない(racopilot.db)。
 # (2026-12-15 に、新しい API が無い列 assigned_to を読み、一覧が 500 になった)

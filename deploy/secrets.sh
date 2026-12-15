@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .secrets && chmod 700 .secrets 2>/dev/null || true
 gen() { [ -s ".secrets/$1" ] || python3 -c "import secrets,sys; sys.stdout.write(secrets.token_hex(32))" > ".secrets/$1"; }
-for f in mask.key vault.key jwt.key vault-service.token pg.password vault-pg.password; do gen "$f"; done
+for f in mask.key vault.key jwt.key vault-service.token pg.password vault-pg.password grafana.password; do gen "$f"; done
 # ディレクトリは本人だけ(700)。中のファイルは 444: コンテナの中の利用者(app、flink、postgres)は
 # 番号がそれぞれ違い、compose のファイル型の secret は所有者を変えられないため。ホストの他の利用者は、
 # ディレクトリに入れないので読めない。
