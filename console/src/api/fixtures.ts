@@ -337,6 +337,10 @@ function billFor(token: string) {
     ],
     usage,
     usage_truncated: false,
+    // この加入者の ₹199 の二重課金は、INC-FX-0003 の一括の補償で返し終えている
+    credits: token === sub(1)
+      ? [{ adjustment_id: 'a1f1c0de-0000-4000-8000-00000000f005', scope: 'bulk', incident_id: 'INC-FX-0003', status: 'executed', created_at: ago(400), amount: 199.0, netted: 0, state: 'done', separate: false, live: true }]
+      : [],
   };
 }
 

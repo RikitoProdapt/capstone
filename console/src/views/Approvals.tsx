@@ -1,7 +1,7 @@
 // 承認。承認者が「根拠は十分か、承認するか」を決める画面。人の手を待っているものと、済んだものに分ける。
 // 1件の中で下す判断(console/WORKFLOWS.md): P2 承認・却下、P3 実行の結果、P4 やり直し、P5 取り消しの依頼、P6 取り消しの承認・却下。
 import { useMemo, useState } from 'react';
-import type { Adjustment, AdjustmentItem } from '../api/types';
+import type { Adjustment, AdjustmentItem, Me } from '../api/types';
 import type { AdjustmentAction } from '../api/endpoints';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { formatAmount, formatCount, formatTime, kindLabel, statusLabel, statusTag } from '../lib/format';
@@ -33,7 +33,11 @@ export function Approvals({ focus }: { focus: string | null }) {
   const focused = all.find((a) => a.adjustment_id === focus);
   const [tab, setTab] = useState<'pending' | 'done' | null>(null);
   const current = tab ?? (focused && !awaitsPeople(focused) ? 'done' : 'pending');
+  const { me } = useSession();
   const list = all.filter((a) => (current === 'pending' ? awaitsPeople(a) : !awaitsPeople(a)));
+  // Open は「自分の番」を先に。ほかの人を待っているものは畳む
+  const mine = current === 'pending' ? list.filter((a) => myTurn(a, me)) : list;
+  const waiting = current === 'pending' ? list.filter((a) => !myTurn(a, me)) : [];
   const counts = { pending: all.filter(awaitsPeople).length, done: all.filter((a) => !awaitsPeople(a)).length };
 
   return (
@@ -52,11 +56,28 @@ export function Approvals({ focus }: { focus: string | null }) {
       />
       <Async state={state} isEmpty={() => list.length === 0} empty={current === 'pending' ? 'Nothing waiting' : 'None'}>
         {() => (
-          <ul className="proposals">
-            {list.map((a) => (
-              <Proposal key={a.adjustment_id} a={a} focused={a.adjustment_id === focus} onChanged={state.reload} />
-            ))}
-          </ul>
+          <>
+            {current === 'pending' && <h2 className="group-label">Your turn <span className="num">{formatCount(mine.length)}</span></h2>}
+            {mine.length > 0 ? (
+              <ul className="proposals">
+                {mine.map((a) => (
+                  <Proposal key={a.adjustment_id} a={a} focused={a.adjustment_id === focus} onChanged={state.reload} />
+                ))}
+              </ul>
+            ) : (
+              <p className="block dim">Nothing for you right now</p>
+            )}
+            {waiting.length > 0 && (
+              <>
+                <h2 className="group-label">Waiting on others <span className="num">{formatCount(waiting.length)}</span></h2>
+                <ul className="proposals">
+                  {waiting.map((a) => (
+                    <Proposal key={a.adjustment_id} a={a} focused={a.adjustment_id === focus} compact onChanged={state.reload} />
+                  ))}
+                </ul>
+              </>
+            )}
+          </>
         )}
       </Async>
     </>
@@ -73,15 +94,31 @@ function target(a: Adjustment): string {
   return a.scope === 'single' && str('sub_token') ? `${str('sub_token')} · ${each}` : each;
 }
 
-function Proposal({ a, focused, onChanged }: { a: Adjustment; focused: boolean; onChanged: () => void }) {
+/** 自分が手を動かす番か(承認・やり直し・取り消しの承認)。並べる順と、畳むかどうかに使う。 */
+function myTurn(a: Adjustment, me: Me): boolean {
+  return approveGate(a, me).allowed || canRetry(a, me) || (a.reversal?.state === 'requested' && reversalGate(a, me).allowed);
+}
+
+/** ほかの人を待っている理由(畳んだ行に出す)。 */
+function waitingFor(a: Adjustment, me: Me): string {
+  if (a.reversal?.state === 'requested') return `Reversal waits for ${a.reversal.required_approvals.map(roleLabel).join(', ')}`;
+  if (a.needs_attention || a.status === 'failed') return 'Waiting for an approver to retry';
+  const gate = approveGate(a, me);
+  if (gate.reason) return gate.reason;
+  if (a.status === 'approved') return 'Executing';
+  return `Waiting for ${a.missing_approvals.map(roleLabel).join(', ') || 'execution'}`;
+}
+
+function Proposal({ a, focused, compact = false, onChanged }: { a: Adjustment; focused: boolean; compact?: boolean; onChanged: () => void }) {
   const { me } = useSession();
+  const [open, setOpen] = useState(!compact || focused);
   const [showItems, setShowItems] = useState(false);
   const headId = `adj-${a.adjustment_id}`;
   const items = a.item_states;
   const hasItems = items.done > 0 || items.failed > 0 || items.pending > 0 || items.held > 0 || items.reversed > 0;
 
   return (
-    <li className={`proposal${focused ? ' focused' : ''}`} aria-labelledby={headId}>
+    <li className={`proposal${focused ? ' focused' : ''}${a.needs_attention || a.status === 'failed' ? ' alert' : ''}${open ? '' : ' compact'}`} aria-labelledby={headId}>
       <div className="proposal-head">
         <h2 id={headId}>
           {kindLabel(a.kind)}
@@ -99,6 +136,19 @@ function Proposal({ a, focused, onChanged }: { a: Adjustment; focused: boolean; 
         </ol>
       </div>
       <p className="target mono">{target(a)}</p>
+      {!open ? (
+        <p className="compact-line">
+          <span className="tag">{waitingFor(a, me)}</span>
+          {a.kind === 'credit' && <span className="num over">{formatAmount(a.total_amount)}</span>}
+          <span className="dim small num">
+            {a.requested_by} · {formatTime(a.created_at)}
+          </span>
+          <button type="button" className="btn quiet small-btn" onClick={() => setOpen(true)}>
+            Details
+          </button>
+        </p>
+      ) : (
+      <>
       <dl className="figures">
         {(a.kind === 'credit' || a.subscriber_count > 0) && (
           <div>
@@ -234,6 +284,8 @@ function Proposal({ a, focused, onChanged }: { a: Adjustment; focused: boolean; 
           onChanged={onChanged}
         />
       )}
+      </>
+      )}
     </li>
   );
 }
@@ -243,17 +295,13 @@ function Decide({ a, headId, onChanged }: { a: Adjustment; headId: string; onCha
   const { me } = useSession();
   const gate = approveGate(a, me);
   const others = a.missing_approvals.filter((r) => !satisfies(r, me.roles));
+  // 押せない承認ボタンは出さない。理由だけを札で示す
   if (!gate.allowed)
-    return (
-      <div className="decide">
-        <button type="button" className="btn primary" disabled aria-describedby={`${headId}-why`}>
-          Approve
-        </button>
-        <span id={`${headId}-why`} className="dim small">
-          {gate.reason}
-        </span>
-      </div>
-    );
+    return gate.reason ? (
+      <p className="decide" id={`${headId}-why`}>
+        <span className="tag">{gate.reason}</span>
+      </p>
+    ) : null;
   return (
     <ActionBar
       id={a.adjustment_id}

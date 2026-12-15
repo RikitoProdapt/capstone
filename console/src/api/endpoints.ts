@@ -3,6 +3,7 @@
 // 応答は normalize* を通して、欠けた値を既定で埋める(画面側で undefined を踏まないため)。
 import { ApiClient } from './client';
 import type {
+  BillCredit,
   Adjustment,
   AdjustmentProposal,
   Alarm,
@@ -408,6 +409,21 @@ export function normalizeBill(v: unknown, subToken: string, rechargesOnly = fals
     recharges: arr(o.recharges).map(normalizeRecharge),
     findings: arr(o.findings).map(normalizeFinding),
     recharges_only: rechargesOnly,
+    credits: arr(o.credits).map((c) => {
+      const co = obj(c);
+      return {
+        adjustment_id: str(co.adjustment_id),
+        scope: co.scope === 'bulk' ? 'bulk' : 'single',
+        incident_id: strOrNull(co.incident_id),
+        status: str(co.status) as BillCredit['status'],
+        created_at: str(co.created_at),
+        amount: num(co.amount),
+        netted: num(co.netted),
+        state: str(co.state) as BillCredit['state'],
+        separate: co.separate === true,
+        live: co.live === true,
+      };
+    }),
   };
 }
 

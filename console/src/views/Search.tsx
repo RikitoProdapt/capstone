@@ -89,7 +89,7 @@ function Results({ query }: { query: SearchQuery }) {
                 <li key={d.doc_id}>
                   <p>
                     <strong>{link(d) ? <a href={link(d)!}>{d.title}</a> : d.title}</strong>
-                    <span className="tag">{KIND[d.kind] ?? d.kind}</span>
+                    <span className={`tag kind-${d.kind}`}>{KIND[d.kind] ?? d.kind}</span>
                   </p>
                   <p className="dim">{d.snippet}</p>
                   <p className="mono faint small">{[d.source_ref, d.plan, d.circle, d.doc_date].filter(Boolean).join('  ')}</p>

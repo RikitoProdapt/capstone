@@ -18,6 +18,9 @@ const TABS = [
 ] as const;
 type TabKey = (typeof TABS)[number]['key'];
 
+// 1日を過ぎても閉じていないものは、経過時間を注意の色にする
+const STALE_MS = 24 * 3600 * 1000;
+
 export function Incidents() {
   const api = useApi();
   const state = useAsync((s) => api.incidents(s), [], 15_000);
@@ -131,7 +134,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
         <Amount value={i.impact.amount_under} side="under" />
       </td>
       <td className="r num">{formatCount(i.alarm_count)}</td>
-      <td className="r num">{since(i.first_alarm_at)}</td>
+      <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && i.status !== 'closed' ? ' aging' : ''}`}>{since(i.first_alarm_at)}</td>
       <td className="mono small">{i.assigned_to ?? <span className="faint">—</span>}</td>
     </tr>
   );

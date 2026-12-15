@@ -126,6 +126,11 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.page.getByRole('button', { name: 'Open' }).click();
   await s.page.getByRole('heading', { name: 'Activity' }).waitFor();
   await s.shot('15-bill');
+  await s.page.getByRole('button', { name: 'Propose credit' }).click();
+  await s.page.getByText('Already covered by a bulk credit').waitFor();
+  await s.page.getByRole('heading', { name: 'Credits to this subscriber' }).scrollIntoViewIfNeeded();
+  await s.shot('39-bill-credit-covered');
+  await s.page.getByRole('button', { name: 'Cancel' }).click();
   await s.page.getByPlaceholder(/Customer says/).fill('Customer says ₹199 was deducted twice yesterday');
   await s.page.getByRole('button', { name: 'Explain', exact: true }).click();
   await s.page.getByText('was charged twice').waitFor({ timeout: 10_000 });
@@ -205,7 +210,7 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   await s.go('#/approvals');
   await s.page.getByRole('button', { name: 'Retry failed and held items' }).waitFor();
   await s.page.getByRole('button', { name: 'View list' }).first().click();
-  await s.page.getByText('500 of 82,140').waitFor();
+  await s.page.getByText(/of 2,310/).waitFor();
   await s.page.screenshot({ path: `${OUT}31-approvals-ops-full.png`, fullPage: true });
   await s.close();
 }

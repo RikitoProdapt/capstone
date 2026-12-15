@@ -54,7 +54,7 @@ function Draft({ d }: { d: ProposalDraft }) {
   return (
     <li className="draft">
       <p>
-        <span className="tag warn">Draft</span> <strong>{kindLabel(d.kind)}</strong> <span className="tag">{d.scope === 'bulk' ? 'Bulk' : 'Single'}</span>{' '}
+        <span className="tag ai">Draft</span> <strong>{kindLabel(d.kind)}</strong> <span className="tag">{d.scope === 'bulk' ? 'Bulk' : 'Single'}</span>{' '}
         <span className="mono">{target(d)}</span>
       </p>
       {doneId ? (
@@ -62,7 +62,7 @@ function Draft({ d }: { d: ProposalDraft }) {
           <span className="tag">Proposed</span> <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>Open in approvals</a>
         </p>
       ) : !open ? (
-        <button type="button" className="btn" onClick={() => setOpen(true)}>
+        <button type="button" className="btn primary" onClick={() => setOpen(true)}>
           Review and propose
         </button>
       ) : (

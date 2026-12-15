@@ -282,6 +282,26 @@ export interface Bill {
   recharges: RechargeLine[];
   findings: FindingLine[];
   recharges_only: boolean;
+  /** この加入者への補償(単発も一括も、新しい順)。チャージだけの窓口には無い。 */
+  credits?: BillCredit[];
+}
+
+/** 請求の credits の1行。理由や根拠は入らない(お客様対応はインシデントを読めない)。 */
+export interface BillCredit {
+  adjustment_id: string;
+  scope: 'single' | 'bulk';
+  incident_id: string | null;
+  status: AdjustmentStatus;
+  created_at: string;
+  /** この加入者に払う額。 */
+  amount: number;
+  /** 一括が差し引いた単発の額。 */
+  netted: number;
+  state: 'pending' | 'done' | 'failed' | 'held' | 'reversed';
+  /** 単発で、インシデントの取りすぎとは別件だと明示した。 */
+  separate: boolean;
+  /** 払う(払った)もの。却下・取り消し・失敗でない。 */
+  live: boolean;
 }
 
 /** 根拠の引用。サーバーの形は {id, type, label, source_ref?, doc_id?, ref_id?, …}。 */
@@ -466,6 +486,8 @@ export interface AdjustmentProposal {
   to_version?: string;
   partner_id?: string;
   usage_date?: string;
+  /** 単発の補償: インシデントの取りすぎとは別件(一括の補償と重なっても出せる)。 */
+  separate?: boolean;
 }
 
 export interface CopilotSession {

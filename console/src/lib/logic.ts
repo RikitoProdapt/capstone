@@ -139,7 +139,8 @@ export function statusTimeline(status: Adjustment['status']): TimelineStep[] {
   const idx = reversed ? STATUS_FLOW.length - 1 : STATUS_FLOW.indexOf(status as (typeof STATUS_FLOW)[number]);
   const steps: TimelineStep[] = STATUS_FLOW.map((key, i) => ({
     key,
-    state: reversed || i < idx ? 'done' : i === idx ? 'current' : 'todo',
+    // 最後の段(照合済み)まで来たら、それも済み
+    state: reversed || i < idx || (i === idx && key === 'reconciled') ? 'done' : i === idx ? 'current' : 'todo',
   }));
   if (reversed) steps.push({ key: 'reversed', state: 'current' });
   return steps;

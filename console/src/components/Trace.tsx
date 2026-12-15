@@ -42,6 +42,9 @@ function Waterfall({ traceId }: { traceId: string }) {
         const start = Math.min(...t.spans.map((x) => Date.parse(x.started_at)));
         const end = Math.max(...t.spans.map((x) => Date.parse(x.started_at) + (x.duration_ms ?? 0)));
         const total = Math.max(1, end - start);
+        // 子を持たない区間のうち、いちばん長いもの
+        const parents = new Set(t.spans.map((x) => x.parent).filter(Boolean));
+        const slowest = [...t.spans].filter((x) => !parents.has(x.span_id)).sort((a, b) => (b.duration_ms ?? 0) - (a.duration_ms ?? 0))[0]?.span_id;
         return (
           <>
             {t.spans.length > 0 && (
@@ -60,6 +63,9 @@ function Waterfall({ traceId }: { traceId: string }) {
                   {t.spans.map((x) => {
                     const off = Date.parse(x.started_at) - start;
                     const dur = x.duration_ms ?? 0;
+                    // 落ちた区間はエラーの色。いちばん長い葉の区間(遅れの元)は主役の色。ほかは無彩色
+                    const failed = Number(x.attrs.status) >= 500 || x.attrs.error !== undefined;
+                    const tone = failed ? 'failed' : x.span_id === slowest ? 'slowest' : '';
                     return (
                       <tr key={x.span_id}>
                         <th scope="row" className="mono">
@@ -68,7 +74,7 @@ function Waterfall({ traceId }: { traceId: string }) {
                         <td className="r num">+{formatCount(off)} ms</td>
                         <td className="r num">{x.duration_ms === null ? '—' : `${formatCount(dur)} ms`}</td>
                         <td className="bar-col">
-                          <span className="lane" aria-hidden="true">
+                          <span className={`lane${tone ? ` ${tone}` : ''}`} aria-hidden="true">
                             <span style={{ left: `${(off / total) * 100}%`, width: `${Math.max(0.5, (dur / total) * 100)}%` }} />
                           </span>
                         </td>

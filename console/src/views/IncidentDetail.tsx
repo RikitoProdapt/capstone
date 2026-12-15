@@ -41,6 +41,10 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
   const stored = impact.data?.stored;
   const im = stored && (stored.subscribers || stored.amount_over || stored.amount_under) ? stored : inc.impact;
 
+  // 原因が決まる前は、1位の原因の Confirm が次の一手。是正が出ている間は、新しい提案を主にしない
+  const causeFirst = !closeFirst && !inc.confirmed_cause && inc.causes.length > 0;
+  const proposedAlready = inc.adjustments.some((a) => a.status === 'proposed' || a.status === 'approved');
+
   function openPropose() {
     setProposing(true);
     requestAnimationFrame(() => actionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -77,7 +81,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                 <button type="button" className={`btn${closeFirst ? ' primary' : ' quiet'}`} onClick={() => setClosing(true)}>
                   Close incident
                 </button>
-                <button type="button" className={`btn${closeFirst ? '' : ' primary'}`} onClick={openPropose}>
+                <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready ? '' : ' primary'}`} onClick={openPropose}>
                   Propose adjustment
                 </button>
               </div>
@@ -87,7 +91,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         {inc.closure && <Closure inc={inc} />}
         {closing && !done && <CloseForm inc={inc} onDone={reload} onCancel={() => setClosing(false)} />}
         <Summary inc={inc} im={im} />
-        <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} />
+        <Causes inc={inc} onChanged={reload} canConfirm={canAct && !done} leadConfirm={causeFirst} />
         <Breakdown inc={inc} im={im} view={impact.data} />
         <Actions inc={inc} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
         {inc.restricted_notes !== undefined && <FraudNotes inc={inc} canWrite={hasRole(me, 'fraud_investigator') && !done} onChanged={reload} />}
@@ -238,12 +242,11 @@ function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'
     <section className="block lead" aria-label="Summary">
       <dl className="figures summary">
         <div>
-          <dt>Likely cause</dt>
+          <dt>{inc.confirmed_cause ? 'Cause' : 'Likely cause'}</dt>
           <dd>
             {cause ? (
               <>
-                <CauseMark cause={cause} />{' '}
-                {inc.confirmed_cause ? <span className="tag ok">Confirmed</span> : <span className="score-num num">{formatScore(top!.score)}</span>}
+                <CauseMark cause={cause} /> {!inc.confirmed_cause && <span className="score-num num">{formatScore(top!.score)}</span>}
               </>
             ) : (
               <span className="faint">—</span>
@@ -271,7 +274,7 @@ function Summary({ inc, im }: { inc: IncidentDetail; im: IncidentDetail['impact'
   );
 }
 
-function Causes({ inc, onChanged, canConfirm }: { inc: IncidentDetail; onChanged: () => void; canConfirm: boolean }) {
+function Causes({ inc, onChanged, canConfirm, leadConfirm }: { inc: IncidentDetail; onChanged: () => void; canConfirm: boolean; leadConfirm: boolean }) {
   const api = useApi();
   const confirm = useAction(async (cause: string) => {
     await api.confirmCause(inc.incident_id, cause);
@@ -307,7 +310,7 @@ function Causes({ inc, onChanged, canConfirm }: { inc: IncidentDetail; onChanged
                   <span className="num">{formatScore(c.score)}</span>
                   {confirmed && <span className="tag ok">Confirmed · {inc.confirmed_by ?? '—'}</span>}
                   {canConfirm && !confirmed && (
-                    <button type="button" className="btn quiet" disabled={confirm.busy} onClick={() => void confirm.run(c.cause)}>
+                    <button type="button" className={`btn ${leadConfirm && i === 0 ? 'primary' : 'quiet'}`} disabled={confirm.busy} onClick={() => void confirm.run(c.cause)}>
                       {inc.confirmed_cause ? 'Confirm instead' : 'Confirm'}
                     </button>
                   )}
@@ -334,7 +337,7 @@ function Causes({ inc, onChanged, canConfirm }: { inc: IncidentDetail; onChanged
       )}
       {withdrawing && (
         <form
-          className="decide"
+          className="form wide sub-block"
           onSubmit={(e) => {
             e.preventDefault();
             void withdraw.run();
@@ -342,14 +345,16 @@ function Causes({ inc, onChanged, canConfirm }: { inc: IncidentDetail; onChanged
         >
           <label>
             Why withdraw
-            <input required minLength={10} maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus />
+            <textarea required rows={2} minLength={10} maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus />
           </label>
-          <button type="submit" className="btn" disabled={withdraw.busy || why.trim().length < 10}>
-            Withdraw confirmation
-          </button>
-          <button type="button" className="btn quiet" onClick={() => setWithdrawing(false)}>
-            Cancel
-          </button>
+          <div className="actions">
+            <button type="submit" className="btn" disabled={withdraw.busy || why.trim().length < 10}>
+              Withdraw confirmation
+            </button>
+            <button type="button" className="btn quiet" onClick={() => setWithdrawing(false)}>
+              Cancel
+            </button>
+          </div>
         </form>
       )}
       <InlineError error={confirm.error ?? withdraw.error} />
@@ -522,7 +527,7 @@ function Actions({
       )}
       {doneId && (
         <p role="status">
-          <span className="tag">Proposed</span> <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>Open in approvals</a>
+          <span className="tag active">Proposed</span> <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>Open in approvals</a>
         </p>
       )}
       {open && (

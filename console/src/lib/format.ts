@@ -174,8 +174,11 @@ export const STATUS_LABEL: Record<string, string> = {
 };
 export const statusLabel = (s: string): string => STATUS_LABEL[s] ?? s;
 
-/** Status tag colour (DESIGN.md): done → ok, needs a person → attn, otherwise neutral. */
-const STATUS_TONE: Record<string, 'ok' | 'attn'> = {
+/** Status tag colour (DESIGN.md): done → ok, needs a person → attn, in progress → active (main colour), otherwise neutral. */
+const STATUS_TONE: Record<string, 'ok' | 'attn' | 'active'> = {
+  proposed: 'active',
+  approved: 'active',
+  executed: 'active',
   reconciled: 'ok',
   confirmed: 'ok',
   mitigated: 'ok',

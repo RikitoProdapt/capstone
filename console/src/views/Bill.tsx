@@ -2,10 +2,10 @@
 // 並び: 加入者(見出し、解除・補償の操作) → 期間の合計 → 説明(主役) → 利用の内訳 → 記録の時系列。
 // 加入者はトークンで引く。平文は、権限のある人が理由を添えて解除したときだけ、30 秒だけ見える。
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import type { Bill, CopilotReply } from '../api/types';
+import type { Bill, BillCredit, CopilotReply } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { controlLabel, formatAmount, formatCount, formatQuantity, formatSignedAmount, formatTime } from '../lib/format';
-import { canUnmask, hasRole, myLimit, seesFullBill } from '../lib/logic';
+import { controlLabel, formatAmount, formatCount, formatQuantity, formatSignedAmount, formatTime, statusLabel, statusTag } from '../lib/format';
+import { canUnmask, hasRole, myLimit, seesFullBill, visibleViews } from '../lib/logic';
 import { Answer, Async, InlineError, PageHead } from '../components/bits';
 
 export function BillView({ token }: { token: string }) {
@@ -106,10 +106,14 @@ function BillBody({ token }: { token: string }) {
     [token, full, from, to],
   );
   const lines = useMemo(() => (state.data ? timeline(state.data) : []), [state.data]);
+  // 検査が指した記録(例: 二重課金の2件目)
+  const flagged = useMemo(() => new Set((state.data?.findings ?? []).map((f) => f.ref_id)), [state.data]);
   const [crediting, setCrediting] = useState(false);
+  // 担当外の circle は、サーバーが拒否して監査に残す。画面は、なぜかを添える
+  const otherCircle = me.circle && !token.includes(me.circle) ? `Outside your circle (${me.circle})` : undefined;
 
   return (
-    <Async state={state}>
+    <Async state={state} errorHint={otherCircle}>
       {(b) => {
         const canCredit = !b.recharges_only && hasRole(me, 'care_agent', 'ra_analyst', 'fraud_investigator');
         return (
@@ -160,7 +164,10 @@ function BillBody({ token }: { token: string }) {
                   </div>
                   <div>
                     <dt>Overcharge</dt>
-                    <dd className="num">{b.totals.overcharged ? <span className="over">{formatAmount(b.totals.overcharged)}</span> : <span className="faint">—</span>}</dd>
+                    <dd className="num">
+                      {b.totals.overcharged ? <span className="over">{formatAmount(b.totals.overcharged)}</span> : <span className="faint">—</span>}
+                      {b.totals.overcharged > 0 && refunded(b) >= b.totals.overcharged && <span className="tag ok">Refunded</span>}
+                    </dd>
                   </div>
                   <div>
                     <dt>Undercharge</dt>
@@ -169,6 +176,7 @@ function BillBody({ token }: { token: string }) {
                 </dl>
               </section>
             )}
+            {b.credits && b.credits.length > 0 && <Credits credits={b.credits} />}
             {crediting && <SingleCredit bill={b} onClose={() => setCrediting(false)} />}
             {!b.recharges_only && <Explain token={b.sub_token} />}
             {b.usage_summary.length > 0 && (
@@ -224,7 +232,10 @@ function BillBody({ token }: { token: string }) {
                     {lines.map((l) => (
                       <tr key={l.kind + l.id} className={`k-${l.kind}`}>
                         <td className="num">{formatTime(l.t)}</td>
-                        <td>{l.kind === 'finding' ? <span className="tag attn">{KIND_LABEL[l.kind]}</span> : KIND_LABEL[l.kind]}</td>
+                        <td>
+                          {l.kind === 'finding' ? <span className="tag attn">{KIND_LABEL[l.kind]}</span> : KIND_LABEL[l.kind]}
+                          {l.kind === 'usage' && flagged.has(l.id) && <span className="tag warn">Flagged</span>}
+                        </td>
                         <td>
                           {l.main}
                           <div className="dim small">{l.sub}</div>
@@ -276,8 +287,9 @@ function Explain({ token }: { token: string }) {
           Customer's complaint
         </label>
         <input id="explain-q" maxLength={500} value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Customer says ₹199 was deducted twice yesterday" />
-        <button type="submit" className="btn primary" disabled={explain.busy}>
-          {explain.busy ? 'Checking records' : 'Explain'}
+        {/* 答えが出たら、次の一手は下書きの確認。Explain は主にしない */}
+        <button type="submit" className={`btn${result ? '' : ' primary'}`} disabled={explain.busy}>
+          {explain.busy ? 'Checking records' : result ? 'Explain again' : 'Explain'}
         </button>
       </form>
       <InlineError error={explain.error} />
@@ -364,12 +376,15 @@ function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
   const cap = limit ? (limit.per === null ? limit.total : limit.total === null ? limit.per : Math.min(limit.per, limit.total)) : null;
   const [amount, setAmount] = useState(bill.totals?.overcharged ? String(bill.totals.overcharged) : '');
   const [reason, setReason] = useState('');
+  const [separate, setSeparate] = useState(false);
+  const covering = coveringBulk(bill);
   const [doneId, setDoneId] = useState<string | null>(null);
   const submit = useAction(async () => {
     const a = await api.propose({
       kind: 'credit',
       scope: 'single',
       sub_token: token,
+      ...(separate ? { separate: true } : {}),
       amount: Number(amount),
       amount_mode: 'fixed',
       reason: reason.trim(),
@@ -387,7 +402,7 @@ function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
       <h2 id="h-credit">Credit</h2>
       {doneId ? (
         <p role="status">
-          <span className="tag">Proposed</span> <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>Open in approvals</a>{' '}
+          <span className="tag active">Proposed</span> <a href={`#/approvals?id=${encodeURIComponent(doneId)}`}>Open in approvals</a>{' '}
           <button type="button" className="btn quiet" onClick={onClose}>
             Close
           </button>
@@ -400,6 +415,18 @@ function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
             void submit.run();
           }}
         >
+          {covering.length > 0 && (
+            <div className="notice warn" role="note">
+              <strong>Already covered by a bulk credit</strong>
+              <span>
+                {covering.map((c) => `${c.incident_id ?? 'Bulk'} · ${formatAmount(c.amount)} · ${PAY_STATE[c.state].text}`).join(', ')}
+              </span>
+              <label className="check">
+                <input type="checkbox" checked={separate} onChange={(e) => setSeparate(e.target.checked)} />
+                This is a separate issue
+              </label>
+            </div>
+          )}
           <label>
             Amount (₹){cap !== null && <span className="dim"> · your limit {formatAmount(cap)}</span>}
             <input type="number" min="0.01" max={cap ?? 100000} step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} />
@@ -410,7 +437,7 @@ function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
           </label>
           <InlineError error={submit.error} />
           <div className="actions">
-            <button type="submit" className="btn primary" disabled={submit.busy}>
+            <button type="submit" className="btn primary" disabled={submit.busy || (covering.length > 0 && !separate)}>
               Submit for approval
             </button>
             <button type="button" className="btn quiet" onClick={onClose}>
@@ -419,6 +446,68 @@ function SingleCredit({ bill, onClose }: { bill: Bill; onClose: () => void }) {
           </div>
         </form>
       )}
+    </section>
+  );
+}
+
+const PAY_STATE: Record<BillCredit['state'], { text: string; tone: string }> = {
+  pending: { text: 'Not paid yet', tone: '' },
+  done: { text: 'Paid', tone: ' ok' },
+  failed: { text: 'Failed', tone: ' attn' },
+  held: { text: 'Held', tone: ' warn' },
+  reversed: { text: 'Reversed', tone: '' },
+};
+
+/** 補償で払い終えた額(一括も単発も)。 */
+function refunded(bill: Bill): number {
+  return (bill.credits ?? []).filter((c) => c.live && c.state === 'done').reduce((t, c) => t + c.amount, 0);
+}
+
+/** 一括の補償で、取りすぎの分を返す(返した)もの。単発で返すと二重になる。 */
+export function coveringBulk(bill: Bill): BillCredit[] {
+  return (bill.credits ?? []).filter((c) => c.live && c.scope === 'bulk');
+}
+
+function Credits({ credits }: { credits: BillCredit[] }) {
+  const { me } = useSession();
+  const readsIncidents = visibleViews(me).includes('incidents');
+  return (
+    <section className="block" aria-labelledby="h-credits">
+      <h2 id="h-credits">Credits to this subscriber</h2>
+      <table className="rows">
+        <thead>
+          <tr>
+            <th scope="col">Credit</th>
+            <th scope="col">Incident</th>
+            <th scope="col">Approval</th>
+            <th scope="col">Payment</th>
+            <th scope="col" className="r">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {credits.map((c) => (
+            <tr key={c.adjustment_id} className={c.live ? '' : 'dead'}>
+              <th scope="row">
+                {c.scope === 'bulk' ? 'Bulk' : 'Single'} <span className="dim small num">{formatTime(c.created_at)}</span>
+                {c.separate && <span className="tag">Separate issue</span>}
+              </th>
+              <td className="mono">
+                {c.incident_id ? readsIncidents ? <a href={href(`#/incidents/${encodeURIComponent(c.incident_id)}`)}>{c.incident_id}</a> : c.incident_id : <span className="faint">—</span>}
+              </td>
+              <td>
+                <span className={statusTag(c.status)}>{statusLabel(c.status)}</span>
+              </td>
+              <td>
+                <span className={`tag${PAY_STATE[c.state].tone}`}>{PAY_STATE[c.state].text}</span>
+              </td>
+              <td className="r num">
+                <span className={c.live ? 'credit' : 'faint'}>{formatAmount(c.amount)}</span>
+                {c.netted > 0 && <div className="dim small">after {formatAmount(c.netted)} already paid</div>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }
