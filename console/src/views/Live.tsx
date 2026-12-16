@@ -38,6 +38,9 @@ const DEF = Object.fromEntries(STAGES.map((s) => [s.key, s])) as Record<LiveStag
 const TAG: Record<LiveStage, string> = { arrived: 'Received', masked: 'Masked', stored: 'Stored', detected: 'Finding', alarm: 'Alarm', incident: 'Incident' };
 // 届いたファイルは1件ずつ出さず、この間隔で「N files received」の1行にまとめる(行の右はいつも空で、量が増えるだけなので)
 const ARRIVED_EVERY_MS = 2000;
+// 検査の段の大きな数(サーバーの summary.open)と、その言い方
+const OPEN_KEY: Partial<Record<LiveStage, 'findings' | 'alarms' | 'incidents'>> = { detected: 'findings', alarm: 'alarms', incident: 'incidents' };
+const OPEN_UNIT: Partial<Record<LiveStage, string>> = { detected: 'unresolved', alarm: 'open', incident: 'open' };
 // 箱の待ちの行の言い方(その段の手前で待っている)
 const WAIT_VERB: Partial<Record<LiveStage, string>> = { masked: 'mask', stored: 'store' };
 // 畳んだ行の単位
@@ -405,7 +408,7 @@ function Flow({
   return (
     <section className={`block live-flow-block${stale ? ' stale' : ''}`} aria-label="Flow">
       <p className="live-flow-note">
-        <span>{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Rates over the last 60 s · lines show the last 2 min · times UTC'}</span>
+        <span>{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Files: rates over the last 60 s · Checks: open now · lines: last 2 min · times UTC'}</span>
         {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので、隅に小さく(deploy/docker/Caddyfile の /carrier) */}
         <a className="live-foot" href="/carrier/" target="_blank" rel="noopener noreferrer">
           Test sender
@@ -425,9 +428,11 @@ function Flow({
           const hot = s.lane === 'checks' && now - lastAt[s.key] < HOT_MS;
           // ファイルの段で行数が無い(Received。届いた時点の行数は API に無い)ときは、なぜ行数でないかを小さく書く
           const noRows = !!s.files && !!st && !rows;
-          // 検査の段は、線と同じ直近 2 分の件数を大きな数にする(物差しを 1 つに。毎分の率は数件だと重く読める)
+          // 検査の段の大きな数は「いま解決していない数」(解決するまで減らない。率だと、起きた問題が勝手に消えたように見える)。
+          // 新しく起きた分は、線の縦棒と下の行(直近 2 分)で見せる
           const recent = s.lane === 'checks' ? ticks[s.key].filter((x) => serverNow - x.t < WINDOW_MS).reduce((a, x) => a + x.n, 0) : 0;
-          const big = s.lane === 'checks' ? (st ? { value: recent, unit: `${plural(recent, s.unit)} in 2 min` } : null) : main;
+          const openN = s.lane === 'checks' ? summary?.open?.[OPEN_KEY[s.key]!] : undefined;
+          const big = s.lane === 'checks' ? (openN !== undefined ? { value: openN, unit: OPEN_UNIT[s.key]! } : null) : main;
           // 管の粒は、流れてくるもの(手前の段)の色で
           const from = i > 0 ? STAGES[i - 1]!.key : s.key;
           return (
@@ -447,10 +452,7 @@ function Flow({
               {/* Received だけ物差しがファイル数(行数は Masked から)。単位の字で見分ける */}
               <span className="live-flow-unit">
                 {s.lane === 'checks' ? (
-                  <>
-                    <span className="live-long">{plural(recent, s.unit)} in 2 min</span>
-                    <span className="live-short">in the last 2 min</span>
-                  </>
+                  OPEN_UNIT[s.key]
                 ) : (
                   (big?.unit ?? (s.files && s.key !== 'arrived' ? 'rows / min' : `${s.unit}s / min`))
                 )}
@@ -477,7 +479,13 @@ function Flow({
               </span>
               {s.lane === 'checks' ? <Ticks at={ticks[s.key]} now={serverNow} /> : <Spark values={hist[s.key]} />}
               <span className="live-flow-wait">
-                {/* 待ちは取り込みの段でいつも出す(0 でも)。検査の段には待ちが無い */}
+                {/* 検査の段は、直近 2 分に新しく起きた数。取り込みの段は待ち(0 でも出す) */}
+                {s.lane === 'checks' && (
+                  <>
+                    +{formatCount(recent)} new <span className="live-long">in the last 2 min</span>
+                    <span className="live-short">in 2 min</span>
+                  </>
+                )}
                 {/* 待ちは、その段の手前で待っているファイル(Received には手前の待ちが無い) */}
                 {st && s.key === 'arrived' && (
                   <span className="live-hint">
