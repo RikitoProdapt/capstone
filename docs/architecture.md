@@ -21,8 +21,8 @@
 | | `remediation-executor` | 承認された是正(残高の調整、料金設定の巻き戻し、精算の保留)と、承認された取り消し(精算の保留を解くを含む)を課金システムに実行する。苦情の状態の更新を CRM に送る | `executor` |
 | Masked zone(隠した後) | `masked-queue` | 隠した後の記録の列(Kafka の `ra.*`) | `kafka` |
 | | `revenue-assurance-checks` | 二重課金・料金の誤り・残高・連番の抜け・件数の差・精算などを検査する(Flink) | `checks-jobmanager`、`checks-taskmanager` |
-| | `store-loader` | 記録と検査の結果を `analytics-store` と `case-db` に入れ、入れ終わるたびに `incident-builder` を呼ぶ。ファイルごとに入れた件数を `ra.loaded` に出す | `loader` |
-| | `incident-builder` | アラームをインシデントにまとめ、原因の順位と影響を出す。人がまとめた・分けた決まりを守る | (`loader` の中。人がまとめる・分けるときは `api` の中) |
+| | `store-loader` | 記録と検査の結果を `analytics-store` と `case-db` に入れ、入れ終わるたびに `incident-builder` に頼む(PostgreSQL の NOTIFY。待たない)。ファイルごとに入れた件数を `ra.loaded` に出す | `loader` |
+| | `incident-builder` | アラームをインシデントにまとめ、原因の順位と影響を出す。人がまとめた・分けた決まりを守る。1 回が数分かかることがあるので、取り込みとは別のプロセスで 1 つだけ動かす | `incident-builder`(人がまとめる・分けるときは `api` の中) |
 | | `analytics-store` | 記録と検査の結果(ClickHouse) | `clickhouse`、`clickhouse-keeper` |
 | | `case-db` | インシデント・承認・監査・台帳・苦情(PostgreSQL) | `postgres`(形は `migrate` が当てる。`store/postgres/README.md`) |
 | | `document-search` | タリフや苦情の文書を探す(Qdrant) | `qdrant` |

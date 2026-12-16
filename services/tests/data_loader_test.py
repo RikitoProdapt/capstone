@@ -234,3 +234,38 @@ def test_counts_progress_for_metrics(analytics, pg_dsn):
     apply_batch(batch(), analytics, pg_dsn)
     assert [value(n, **labels) - b for (n, labels), b in zip(names, before)] == [11, 2, 1, 1, 1]   # 同じ記録の再送(1件)も数える
     assert value("racopilot_loader_records_total", topic="ra.reject", outcome="ok") == 0   # 対象外の流れは数えない
+
+
+def test_incident_builder_rebuilds_on_start_and_on_each_request_without_the_loader_waiting(analytics, pg_dsn):
+    """まとめ直しは incident-builder だけが動かす。起動で 1 回、loader が頼むたびに(溜まった知らせは 1 回に)まとめる。
+    頼む側は待たない(まとめ直しが長いと、loader が Kafka を読めずに consumer group から外れる。2026-12-16 VM)。"""
+    import threading
+    import time
+
+    from racopilot.loader import builder
+
+    calls = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow(store, pg):
+        calls.append(1)
+        started.set()
+        release.wait(5)
+
+    stop = threading.Event()
+    t = threading.Thread(target=builder.serve, args=(analytics, pg_dsn),
+                         kwargs={"on_alarms": slow, "stop": stop, "wait_s": 0.1}, daemon=True)
+    t.start()
+    assert started.wait(5)                                  # 起動で 1 回
+    t0 = time.perf_counter()
+    for _ in range(3):
+        builder.request(pg_dsn)                             # まとめ直しの途中でも、頼む側はすぐ戻る
+    assert time.perf_counter() - t0 < 2
+    started.clear()
+    release.set()
+    assert started.wait(5)                                  # 途中で届いた 3 つの頼みを、終わったあとに 1 回で
+    time.sleep(0.5)
+    stop.set()
+    t.join(5)
+    assert len(calls) == 2

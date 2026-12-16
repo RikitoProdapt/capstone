@@ -424,11 +424,11 @@ services:
       CRM_URL: http://crm:8091   # 苦情の状態の更新(原因の確定・補償済み・取り消し)を窓口の CRM に送る
 
   # ---------- マスク済みのゾーンのコンポーネント ----------
-  loader:   # ra.* をストアに入れ、入れ終わるたびに検知を呼ぶ(時計では動かない)
+  loader:   # ra.* をストアに入れ、入れ終わるたびに incident-builder に頼む(時計では動かない)
     logging: *logging
     <<: *services
     # 1 プロセスでは毎秒約 1.4 万件で 1 コアを使い切った(2026-12-15、VM)。同じ consumer group で 4 つ動かし、
-    # パーティション(4)を分けて読む。ID で重複を除くので並べても結果は同じ。「まとめる」はロックで 1 つずつ動く。
+    # パーティション(4)を分けて読む。ID で重複を除くので並べても結果は同じ。「まとめる」は incident-builder が動かす。
     scale: 4
     networks: [masked]
     depends_on:
@@ -443,6 +443,20 @@ services:
       PG_PASSWORD_FILE: /run/secrets/pg_password
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
       ANALYTICS_RETENTION: ${ANALYTICS_RETENTION:-on}   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる。日付の決まったデータを置く所(画面の確かめ用の環境)は off
+
+  incident-builder:   # アラームをインシデントにまとめる。1 つだけ動かす。loader が取り込み終えるたびに NOTIFY で頼む
+    logging: *logging
+    <<: *services
+    networks: [masked]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      clickhouse: { condition: service_healthy }
+    command: python -m racopilot.loader.builder
+    secrets: [pg_password]
+    environment:
+      PG_HOST: postgres
+      PG_PASSWORD_FILE: /run/secrets/pg_password
+      ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
 
   degree-refresh:   # 程度側のキャッシュのリフレッシュ。取り込みとは別に、新しく入った行の区切りを作り直す
     logging: *logging

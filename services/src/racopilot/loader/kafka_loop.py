@@ -5,8 +5,9 @@
 - `isolation.level=read_committed`:Flink が確定した記録だけを読む。
 - 自動コミットは切る。ストアに入れ終わってから、同期でオフセットを進める。
   途中で落ちたら同じバッチをもう一度読むが、ID で重複を除くので結果は変わらない。
-- 利用記録が入ったら、そのバッチの中で程度側の部品を作り直す。アラームが変わったら「まとめる」処理を呼ぶ
-  (記録の到着がきっかけ。時計では起こさない)。
+- 利用記録が入ったら、そのバッチの中で程度側の部品を作り直す。アラームが変わったら、取り込み終えたところで
+  incident-builder に「まとめる」を頼む(記録の到着がきっかけ。時計では起こさない)。まとめ直しは別のプロセスで動き、
+  ここでは待たない(`builder.py`)。
 
 ## 「まとめる」をまとめて呼ぶ(`Detection`)
 
@@ -186,14 +187,13 @@ class LoadedOut:
 
 
 def run(bootstrap: str, store: AnalyticsStore, pg_dsn: str, *, group_id: str = "racopilot-loader",
-        on_alarms: Hook | None = None, stop: threading.Event | None = None,
-        max_batch: int = 20_000) -> None:
+        stop: threading.Event | None = None, max_batch: int = 20_000) -> None:
     """`max_batch`: 1 回に読む件数の上限。ClickHouse は 1 回の insert ごとに part を作るので、小さく何度も入れると遅い
     (2,000 件では 1 件あたりの時間の 7 割が ClickHouse への insert だった。20,000 件で約 2 倍速い。2026-12-15 手元)。"""
     from confluent_kafka import Consumer
 
-    if on_alarms is None:
-        on_alarms = default_hook()
+    from .builder import request
+
     consumer = Consumer({
         "bootstrap.servers": bootstrap, "group.id": group_id, "isolation.level": "read_committed",
         "enable.auto.commit": False, "auto.offset.reset": "earliest",
@@ -201,7 +201,7 @@ def run(bootstrap: str, store: AnalyticsStore, pg_dsn: str, *, group_id: str = "
     consumer.subscribe(list(TOPICS))
     loaded = LoadedOut(bootstrap)
     stop = stop or threading.Event()
-    detection = Detection(store, pg_dsn, on_alarms)
+    alarms_changed = False
     timing = Timing()
     try:
         while not stop.is_set():
@@ -211,17 +211,22 @@ def run(bootstrap: str, store: AnalyticsStore, pg_dsn: str, *, group_id: str = "
             batch = [Message(m.topic(), m.value(), m.key().decode("utf-8", "replace") if m.key() else None)
                      for m in polled if m.error() is None]
             if batch:
-                started = t
                 result = apply_batch(batch, store, pg_dsn)      # 例外ならオフセットを進めずに落ちる(再起動で読み直す)
                 t = timing.add("store", t)
                 consumer.commit(asynchronous=False)
                 t = timing.add("commit", t)
                 if result.files:
                     loaded.send(result.files)
-                detection.note(result, t - started)
+                alarms_changed = alarms_changed or bool(result.alarm_ids)
                 timing.records += len(batch)
-            if detection.due(caught_up=len(polled) < max_batch):
-                detection.run()
+            # 取り込み終えたら、incident-builder にまとめ直しを頼む。まとめ直しは待たない(数分かかると、その間 Kafka を
+            # 読めずに consumer group から外される。builder.py)。頼めなければ、次の回にまた頼む
+            if alarms_changed and len(polled) < max_batch:
+                try:
+                    request(pg_dsn)
+                    alarms_changed = False
+                except Exception as exc:  # noqa: BLE001
+                    log.error("could not ask incident-builder: %s", type(exc).__name__)
                 timing.add("detect", t)
             timing.maybe_log()
     finally:
