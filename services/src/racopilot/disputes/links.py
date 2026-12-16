@@ -32,26 +32,32 @@ def _queue(conn: Any, rows: Iterable[dict[str, Any]], event: str) -> None:
                                                 "status": r["status"], **(r.get("extra") or {})})))
 
 
-def link_confirmed(conn: Any, analytics: Any, incident_id: str, cause: str) -> dict[str, int]:
-    """原因の確定で、合いそうな苦情を候補として入れる。もう結び付いていれば、原因を書き換えて確定に戻す
-    (補償済みのものは補償済みのまま)。もう related と判定したものは、CRM にも送る。"""
+def _candidates(conn: Any, analytics: Any, incident_id: str) -> list[dict[str, Any]]:
+    """合いそうな苦情: 影響を受けた加入者の、障害の最初の記録の日以降の苦情(場所に料金があれば、その料金プランのもの)。"""
     with conn.cursor(row_factory=dict_row) as cur:
         inc = cur.execute("SELECT signature, first_alarm_at FROM incident WHERE incident_id = %s",
                           (incident_id,)).fetchone()
         if inc is None:
-            return {"candidates": 0, "related": 0}
+            return []
         scopes = incident_scopes(conn, incident_id)
         subs = sorted({r["sub_token"] for r in analytics.affected_subscribers(scopes)}) if scopes else []
         if not subs:
-            return {"candidates": 0, "related": 0}
+            return []
         plans = sorted({p["value"] for p in inc["signature"] or [] if p.get("column") == "tariff_id"})
         since = _first_event_date(conn, incident_id) or inc["first_alarm_at"].date()
-        docs = cur.execute(
+        return cur.execute(
             """SELECT doc_id, sub_token FROM document
                WHERE kind = 'complaint' AND sub_token = ANY(%s) AND doc_date >= %s
                  AND (cardinality(%s::text[]) = 0 OR plan IS NULL OR plan = ANY(%s))""",
             (subs, since, plans, plans)).fetchall()
-        sent = []
+
+
+def link_confirmed(conn: Any, analytics: Any, incident_id: str, cause: str) -> dict[str, int]:
+    """原因の確定で、合いそうな苦情を候補として入れる。もう結び付いていれば、原因を書き換えて確定に戻す
+    (補償済みのものは補償済みのまま)。もう related と判定したものは、CRM にも送る。"""
+    docs = _candidates(conn, analytics, incident_id)
+    sent = []
+    with conn.cursor(row_factory=dict_row) as cur:
         for d in docs:
             row = cur.execute(
                 """INSERT INTO complaint_link (complaint_id, incident_id, sub_token, cause, status)
@@ -65,6 +71,35 @@ def link_confirmed(conn: Any, analytics: Any, incident_id: str, cause: str) -> d
                 sent.append(row)
     _queue(conn, sent, "cause_confirmed")
     return {"candidates": len(docs), "related": len(sent)}
+
+
+def link_later_complaints(conn: Any, analytics: Any) -> int:
+    """確定のあとに届いた苦情を、原因の確定したインシデント(確定・緩和済み)の候補に足す。足した数を返す。
+
+    流し続けの送り手は、障害の最中にも後にも苦情を置く。確定の時点にあった苦情だけでは足りない。
+    もう候補にあるものは触らない。その加入者に、突き合わせまで済んだ補償があれば「補償済み」で入れる
+    (このインシデントの補償か、別件と明示していない単発の補償。mark_credited と同じ扱い)。"""
+    with conn.cursor(row_factory=dict_row) as cur:
+        incidents = cur.execute("SELECT incident_id, confirmed_cause FROM incident WHERE confirmed_cause IS NOT NULL"
+                                " AND status IN ('confirmed', 'mitigated') ORDER BY incident_id").fetchall()
+        added = 0
+        for inc in incidents:
+            for d in _candidates(conn, analytics, inc["incident_id"]):
+                row = cur.execute(
+                    """INSERT INTO complaint_link (complaint_id, incident_id, sub_token, cause, status)
+                       SELECT %(c)s, %(i)s, %(s)s, %(cause)s,
+                              CASE WHEN EXISTS (
+                                  SELECT 1 FROM adjustment a JOIN adjustment_item it USING (adjustment_id)
+                                  WHERE a.kind = 'credit' AND a.status = 'reconciled' AND it.state = 'done'
+                                    AND it.sub_token = %(s)s
+                                    AND (a.incident_id = %(i)s OR (a.incident_id IS NULL AND a.scope = 'single'
+                                         AND NOT coalesce((a.params->>'separate')::boolean, false))))
+                                   THEN 'credited' ELSE 'cause_confirmed' END
+                       ON CONFLICT (complaint_id, incident_id) DO NOTHING RETURNING complaint_id""",
+                    {"c": d["doc_id"].removeprefix(PREFIX), "i": inc["incident_id"], "s": d["sub_token"],
+                     "cause": inc["confirmed_cause"]}).fetchone()
+                added += row is not None
+    return added
 
 
 def _first_event_date(conn: Any, incident_id: str) -> Any:

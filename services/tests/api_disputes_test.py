@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 import psycopg
+from psycopg.rows import dict_row
 
 from api_support import INCIDENT, S3A, S7A, FakeLLM, env, make_env, reply, text_block  # noqa: F401
 from racopilot import disputes
@@ -192,3 +193,41 @@ def test_a_complaint_with_values_that_must_not_leave_goes_to_people_not_to_the_l
     assert counts == {"related": 1, "unrelated": 0, "needs_review": 1, "failed": 0}
     assert "9876543210" not in llm.sent_text() and "C-102" not in llm.sent_text()
     assert env.get("analyst1", f"/incidents/{INCIDENT}").json()["complaints"]["needs_review"] == 1
+
+
+def _late_complaint(env, complaint_id, day="2026-12-13"):
+    with psycopg.connect(env.pg_dsn) as conn:
+        conn.execute(
+            """INSERT INTO document (doc_id, kind, title, body, plan, circle, doc_date, sub_token, source_ref, restricted)
+               VALUES (%s, 'complaint', 'Overcharge', 'My data was charged three times the rate.', 'PP199',
+                       'CIRCLE07', %s, %s, %s, false)""", (f"complaint:{complaint_id}", day, S7A, complaint_id))
+
+
+def _link_later(env):
+    with psycopg.connect(env.pg_dsn, row_factory=dict_row) as conn:      # 争いのエージェントのプロセスと同じ形
+        return disputes.link_later_complaints(conn, env.analytics)
+
+
+def test_complaints_that_arrive_after_the_confirmation_become_candidates(env):
+    _late_complaint(env, "C-200")
+    assert _link_later(env) == 0                      # 原因がまだ確定していない
+    _confirm(env)
+    _late_complaint(env, "C-201")
+    assert _link_later(env) == 1                      # 確定の後に届いた C-201 だけ(C-200 は確定の時に結び付いた)
+    assert {k: (v["status"], v["related"]) for k, v in _links(env).items()} == {
+        "C-100": ("cause_confirmed", None), "C-200": ("cause_confirmed", None), "C-201": ("cause_confirmed", None)}
+    assert _link_later(env) == 0                      # 2回目は何も足さない
+    assert _outbox(env) == []                         # 判定まで CRM には送らない
+
+
+def test_a_late_complaint_from_a_subscriber_already_credited_is_linked_as_credited(env):
+    _confirm(env)
+    aid = env.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    env.post("ops1", f"/adjustments/{aid}/approve")
+    env.post("fin1", f"/adjustments/{aid}/approve")
+    _late_complaint(env, "C-202", day="2026-12-14")
+    assert _link_later(env) == 1
+    assert _links(env)["C-202"]["status"] == "credited"
+    _judge(env, [{"complaint_id": "C-100", "related": True, "reason": "over-charge"},
+                 {"complaint_id": "C-202", "related": True, "reason": "over-charge"}])
+    assert [(p["complaint_id"], p["event"]) for p in _outbox(env)] == [("C-100", "credited"), ("C-202", "credited")]

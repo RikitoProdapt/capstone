@@ -4,8 +4,19 @@
 - triage: 争いのエージェントが、候補の苦情がその障害の苦情かを本文で判定する(LLM)。
 - `python -m racopilot.disputes`: 判定を回し続けるプロセス。
 """
-from racopilot.disputes.links import (deliver, for_incident, for_subscriber, hold_for_review, link_confirmed,
-                                      mark_credited, pending, record_judgement, withdraw)
+from racopilot.disputes.links import (
+                                      deliver,
+                                      for_incident,
+                                      for_subscriber,
+                                      hold_for_review,
+                                      link_confirmed,
+                                      link_later_complaints,
+                                      mark_credited,
+                                      pending,
+                                      record_judgement,
+                                      withdraw,
+)
 
-__all__ = ["deliver", "for_incident", "for_subscriber", "hold_for_review", "link_confirmed", "mark_credited",
+__all__ = ["deliver", "for_incident", "for_subscriber", "hold_for_review", "link_confirmed", "link_later_complaints",
+           "mark_credited",
            "pending", "record_judgement", "withdraw"]

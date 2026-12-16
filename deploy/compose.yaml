@@ -328,6 +328,28 @@ services:
       REF_DIR: /landing/ref
     volumes: [../data/landing:/landing:ro]
 
+  complaint-intake:   # 苦情の置き場(landing/complaints)を見張り、流し続けの送り手が新しく置いた苦情を取り込み続ける
+    <<: *services
+    restart: unless-stopped
+    networks: [clear]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      vault-migrate: { condition: service_completed_successfully }
+    command: python -m racopilot.docintake
+    secrets: [mask_key, vault_key, pg_password, vault_pg_password]
+    environment:
+      PG_HOST: postgres
+      PG_PASSWORD_FILE: /run/secrets/pg_password
+      VAULT_PG_HOST: vault-postgres
+      VAULT_PG_PASSWORD_FILE: /run/secrets/vault_pg_password
+      MASK_KEY_FILE: /run/secrets/mask_key
+      VAULT_KEY_FILE: /run/secrets/vault_key
+      QDRANT_URL: http://qdrant:6333
+      LANDING_DIR: /landing
+      REF_DIR: /landing/ref
+      DOCINTAKE_WATCH_SECONDS: "30"
+    volumes: [../data/landing:/landing:ro]
+
   collector:   # collector。通信会社が inbox(data/runtime/inbox。SFTP の inbox に当たる場所)に置いた利用記録と精算の
                # ファイルを、届いた順に拾って op.* に入れる。Kafka に入れたものは消す。名前の分からないものは data/runtime/rejected に残す
     <<: *services
@@ -442,6 +464,7 @@ services:
     environment:
       PG_HOST: postgres
       PG_PASSWORD_FILE: /run/secrets/pg_password
+      ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra   # 確定のあとに届いた苦情の加入者が、影響を受けたか引く
       KEY_VAULT_URL: ${KEY_VAULT_URL:-}            # OpenAI の API キーのストア(api と同じ)。鍵が無ければ候補は判定待ちのまま
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DISPUTE_AGENT_MODEL: ${DISPUTE_AGENT_MODEL:-}   # 請求の争いの担当と同じ。空なら gpt-6-luna(本文を読んで分けるだけ)

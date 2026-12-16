@@ -5,9 +5,9 @@
 """
 from __future__ import annotations
 
-import os
-
 import logging
+import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -117,9 +117,14 @@ def store_complaints(pg_dsn: str, complaints: list[Complaint]) -> None:
         } for c in complaints])
 
 
+def complaint_files(folder: Path) -> list[Path]:
+    return sorted(p for p in folder.iterdir() if p.suffix.lower() in (".txt", ".eml")) if folder.is_dir() else []
+
+
 def load_complaints(folder: Path, masker: Masker, vault: Vault, pg_dsn: str, vocabulary: set[str],
-                    report: IntakeReport) -> None:
-    files = sorted(p for p in folder.iterdir() if p.suffix.lower() in (".txt", ".eml")) if folder.is_dir() else []
+                    report: IntakeReport, files: list[Path] | None = None) -> None:
+    """`files` を渡せばそれだけ(見張りで、新しく置かれたもの)。渡さなければ置き場の全部。"""
+    files = complaint_files(folder) if files is None else files
     for at in range(0, len(files), 500):
         # 500 件ずつ。保管庫の KYC はバッチごとに1回で読む(1件ずつ読むと、接続を開く時間が件数の分だけかかる)
         parsed = []
@@ -138,6 +143,35 @@ def load_complaints(folder: Path, masker: Masker, vault: Vault, pg_dsn: str, voc
 
 
 PARTS = ("tariffs", "subscribers", "complaints")
+SETTLE_SECONDS = 3.0
+
+
+def watch_complaints(landing_dir: str | Path, *, masker: Masker, vault: Vault, pg_dsn: str,
+                     reindex: Callable[[], int] | None, every: float,
+                     stop: Callable[[], bool] = lambda: False) -> None:
+    """苦情の置き場を見張り、新しく置かれたファイルを取り込み続ける(流し続けの送り手は、苦情を時々置く)。
+
+    最初の回は置き場の全部を取り込む(何度入れても同じ結果)。そのあとは、まだ取り込んでいないファイルだけ。
+    台帳の氏名の語は最初に1回だけ読む(本番の人数では台帳が大きい。台帳を入れ直したら、見張りを起こし直す)。"""
+    landing = Path(landing_dir)
+    vocabulary = name_vocabulary(landing / "subscribers.csv")
+    seen: set[str] = set()
+    while not stop():
+        # 書き終わったばかりかもしれないもの(この数秒に変わったもの)は、次の回に読む
+        settled = time.time() - SETTLE_SECONDS
+        new = [p for p in complaint_files(landing / "complaints")
+               if p.name not in seen and p.stat().st_mtime <= settled]
+        if new:
+            report = IntakeReport()
+            load_complaints(landing / "complaints", masker, vault, pg_dsn, vocabulary, report, files=new)
+            seen.update(p.name for p in new)
+            if reindex is not None:
+                try:
+                    reindex()
+                except Exception as exc:  # noqa: BLE001 索引に入らなかった文書は indexed_at が NULL のまま。次の回に入る
+                    log.warning("search index unavailable, documents stay pending: %s", type(exc).__name__)
+            log.info("docintake watch: complaints=%d rejected=%d", report.complaints, len(report.rejected))
+        time.sleep(every)
 
 
 def run_intake(landing_dir: str | Path, *, masker: Masker, vault: Vault, pg_dsn: str, publisher: Publisher,
@@ -191,6 +225,12 @@ def main() -> None:
     if unknown:
         raise RuntimeError(f"DOCINTAKE_PARTS に知らない物がある: {sorted(unknown)}")
     workers = int(os.environ.get("DOCINTAKE_WORKERS", str(os.cpu_count() or 1)))
+    # DOCINTAKE_WATCH_SECONDS: あれば、1回流して終わらず、苦情の置き場を見張り続ける(この間隔で見る)
+    watch = os.environ.get("DOCINTAKE_WATCH_SECONDS")
+    if watch:
+        watch_complaints(settings.landing_dir, masker=masker, vault=vault, pg_dsn=settings.pg_dsn,
+                         reindex=search.reindex, every=float(watch))
+        return
     run_intake(settings.landing_dir, masker=masker, vault=vault, pg_dsn=settings.pg_dsn,
                publisher=KafkaPublisher(settings.kafka_bootstrap), reindex=search.reindex, parts=parts,
                workers=workers, worker_args=(mask_key, str(settings.ref_dir), settings.vault_pg_dsn, vault_key,

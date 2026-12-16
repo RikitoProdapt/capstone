@@ -310,3 +310,36 @@ def test_ledger_tracks_the_holder_and_numbers_that_left(tmp_path, pg_dsn, vault_
     # 2 が新しい人に割り当てられて戻ってくる
     assert load({"9820000001": "2026-12-10", "9820000002": "2026-12-14"})["deactivated"] == 0
     assert holder("9820000002") == ("2026-12-14", False)
+
+
+def test_watch_takes_in_complaints_placed_later_and_each_file_once(landing, parts, pg_dsn, monkeypatch):
+    """流し続けの送り手は苦情を時々置く。見張りは新しく置かれたものだけを取り込み、書き終わったばかりのものは待つ。"""
+    from racopilot.docintake import run as intake_run
+    masker, vault, _, search = parts
+    rounds, indexed = [], []
+    late = landing / "complaints" / "CMP-L0000001.txt"
+
+    def sleep(_seconds):
+        rounds.append(1)
+        if len(rounds) == 1:          # 1回目のあとに、送り手が新しい苦情を置く
+            late.write_text("complaint_id: CMP-L0000001\nmsisdn: 9820012345\nreceived_at: 2026-12-12T09:00:00Z\n"
+                            "channel: sms\ncircle: CIRCLE07\nplan: PP199\n\nCharged twice for one data session.\n",
+                            encoding="utf-8")
+            monkeypatch.setattr(intake_run, "SETTLE_SECONDS", 3600.0)   # 書き終わったばかり: この回は待つ
+        elif len(rounds) == 2:
+            monkeypatch.setattr(intake_run, "SETTLE_SECONDS", 0.0)
+
+    def reindex():
+        indexed.append(search.reindex())
+        return indexed[-1]
+
+    monkeypatch.setattr(intake_run, "SETTLE_SECONDS", 0.0)
+    monkeypatch.setattr(intake_run.time, "sleep", sleep)
+    intake_run.watch_complaints(landing, masker=masker, vault=vault, pg_dsn=pg_dsn, reindex=reindex, every=1,
+                                stop=lambda: len(rounds) >= 4)
+    with psycopg.connect(pg_dsn) as conn:
+        docs = [r[0] for r in conn.execute("SELECT doc_id FROM document WHERE kind='complaint' ORDER BY doc_id")]
+        body = conn.execute("SELECT body FROM document WHERE doc_id='complaint:CMP-L0000001'").fetchone()[0]
+    assert "complaint:CMP-L0000001" in docs and len(docs) == 4
+    assert "9820012345" not in body
+    assert len(indexed) == 2                  # 最初の全部と、遅れて置かれた1件の2回だけ索引に入れた

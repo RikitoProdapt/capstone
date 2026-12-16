@@ -16,7 +16,7 @@
 | | `file-collector` | 受けたファイルを1行ずつ Kafka に入れる | `collector` |
 | | `raw-queue` | 隠す前の記録の列(Kafka の `op.*`) | `kafka` |
 | | `parse-and-mask` | 読み解く・番号を隠す・形を確かめる(Flink) | `intake-jobmanager`、`intake-taskmanager` |
-| | `tariff-complaint-ingest` | タリフ PDF から料金表を作り、苦情を隠して取り込む | `docintake` |
+| | `tariff-complaint-ingest` | タリフ PDF から料金表を作り、苦情を隠して取り込む。苦情の置き場は見張り続け、流し続けの送り手が新しく置いた苦情も取り込む | `docintake`(1回流すジョブ)、`complaint-intake`(見張り) |
 | | `pii-vault` | 隠した番号と元の番号の対応 | `vault`、`vault-postgres`(形は `vault-migrate` が当てる) |
 | | `remediation-executor` | 承認された是正(残高の調整、料金設定の巻き戻し、精算の保留)と、承認された取り消し(精算の保留を解くを含む)を課金システムに実行する。苦情の状態の更新を CRM に送る | `executor` |
 | Masked zone(隠した後) | `masked-queue` | 隠した後の記録の列(Kafka の `ra.*`) | `kafka` |
@@ -30,7 +30,7 @@
 | | `analyst-api` | 画面の裏の API | `api` |
 | | `billing-dispute-agent` | 加入者の案件(請求の説明と争い)に根拠つきで答える。速いモデルで答え、引用の確かめに落ちたら強いモデルで答え直す(ADR 0013。`analyst-api` と同じプロセス) | (`api` の中) |
 | | `revenue-assurance-agent` | インシデントの調査(原因・影響・打ち手)に根拠つきで答える。強いモデル(ADR 0013。`analyst-api` と同じプロセス) | (`api` の中) |
-| | `dispute-triage-agent` | 原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する(ADR 0012) | `disputes` |
+| | `dispute-triage-agent` | 原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する。確定のあとに届いた苦情も候補に足す(ADR 0012) | `disputes` |
 | | `analyst-console` | 分析担当が見る画面 | `console`(入り口は `caddy`) |
 | Observability(進み具合を見る。数字だけで、記録の中身は読まない) | `queue-metrics-exporter` | Kafka の列の末尾の位置と、係(ra-intake、ra-checks、racopilot-loader)が読み終えた位置を数字にする | `kafka-exporter` |
 | | `container-metrics` | コンテナごとの CPU とメモリを数字にする | `cadvisor` |
