@@ -30,7 +30,7 @@ from racopilot.auth.policy import Denied
 from racopilot.config import Settings, read_key
 from racopilot.copilot.engine import CopilotEngine
 from racopilot.copilot.guard import OutboundGuard
-from racopilot.copilot.llm import from_settings
+from racopilot.copilot import agents as copilot_agents
 
 log = logging.getLogger("racopilot.api")
 MAX_BODY_BYTES = 64 * 1024
@@ -155,8 +155,8 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
     guard = guard or OutboundGuard()
     search = search or _default_search(settings, pool)
     vault = _default_vault(settings) if vault is _AUTO else vault
-    llm = from_settings(settings.openai_api_key) if llm is _AUTO else llm
-    engine = CopilotEngine(pool, analytics, search, llm, guard, tracer)
+    agents = copilot_agents.build(api_key=settings.openai_api_key) if llm is _AUTO else copilot_agents.build(llm=llm)
+    engine = CopilotEngine(pool, analytics, search, agents, guard, tracer)
     deps = Deps(pool=pool, pg_dsn=settings.pg_dsn, jwt_key=jwt_key or read_key(settings.jwt_key_file, "JWT"),
                 analytics=analytics, search=search, vault=vault, guard=guard, tracer=tracer, engine=engine)
 

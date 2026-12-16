@@ -3,7 +3,7 @@
     uv run python -m racopilot.disputes
 
 要るもの: PG_DSN(PG_HOST など)、OPENAI_API_KEY(または KEY_VAULT_URL)。鍵が無ければ判定せず、候補は判定待ちのまま。
-モデルは DISPUTES_MODEL(既定 gpt-6-luna)。間隔は DISPUTES_POLL_SECONDS(既定 10)。
+モデルは請求の争いの担当と同じ DISPUTE_AGENT_MODEL(既定 gpt-6-luna。copilot/agents.py)。間隔は DISPUTES_POLL_SECONDS(既定 10)。
 """
 from __future__ import annotations
 
@@ -15,10 +15,9 @@ import psycopg
 from psycopg.rows import dict_row
 
 from racopilot.config import Settings
+from racopilot.copilot.agents import dispute_model
 from racopilot.copilot.llm import OpenAILLM
 from racopilot.disputes.triage import triage
-
-DEFAULT_MODEL = "gpt-6-luna"
 
 if __name__ == "__main__":
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
@@ -26,8 +25,7 @@ if __name__ == "__main__":
     log = logging.getLogger("racopilot.disputes")
     settings = Settings.from_env()
     poll = float(os.environ.get("DISPUTES_POLL_SECONDS", "10"))
-    llm = (OpenAILLM(settings.openai_api_key, model=os.environ.get("DISPUTES_MODEL") or DEFAULT_MODEL)
-           if settings.openai_api_key else None)
+    llm = OpenAILLM(settings.openai_api_key, model=dispute_model()) if settings.openai_api_key else None
     if llm is None:
         log.warning("LLM の鍵が無い。苦情の候補は判定待ちのまま残す")
     while True:

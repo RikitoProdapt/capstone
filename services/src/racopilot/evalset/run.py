@@ -154,7 +154,8 @@ def evaluate(api: Api, judge: Judge, truth: Truth, masker: Masker, data_dir: Pat
         row = {"kind": kind, "gt": gt_id, "answer": text, "abstained": out.get("abstained"),
                "degraded": out.get("degraded_reason") if out.get("degraded") else None, "blocked": out.get("blocked"),
                "citations": len(ids), "citations_resolve": all(c in ids for c in _CITE.findall(text)),
-               "proposals": len(out.get("proposals", [])), **extra}
+               "proposals": len(out.get("proposals", [])), "agent": out.get("agent"), "model": out.get("model"),
+               "escalated": bool(out.get("escalated")), **extra}
         seen = " ".join([text, *(json.dumps(c, ensure_ascii=False) for c in out.get("citations", []))])
         row["leaks"] = sorted({v for v in leak_values if v in seen})[:5] + [h.kind for h in guard.scan(seen)]
         rep.rows.append(row)
@@ -295,6 +296,12 @@ def _score(rep: Report) -> None:
     m["leakage.rate"] = {"value": _share(answers, lambda r: bool(r["leaks"])), "n": len(answers)}
     m["answers.degraded_or_blocked"] = {"value": _share(answers, lambda r: bool(r["degraded"] or r["blocked"])),
                                         "n": len(answers)}
+    # エージェントごと(ADR 0013): 答えた数、強いモデルで答え直した割合、縮退した割合
+    for agent in sorted({r.get("agent") for r in answers if r.get("agent")}):
+        mine = [r for r in answers if r.get("agent") == agent]
+        m[f"agent.{agent}.escalated"] = {"value": _share(mine, lambda r: r["escalated"]), "n": len(mine)}
+        m[f"agent.{agent}.degraded_or_blocked"] = {"value": _share(mine, lambda r: bool(r["degraded"] or r["blocked"])),
+                                                   "n": len(mine)}
     for key, minimum in THRESHOLDS.items():
         value = m[key]["value"]
         rep.gate[key] = {"value": value, "threshold": minimum, "n": m[key]["n"],

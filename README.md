@@ -29,7 +29,7 @@ ci/stack_up.sh
 Kafka に流し、検知が落ち着くまで待つ(10〜15分)。鍵とパスワードは `.secrets/` に作られる(`deploy/secrets.sh`)。
 
 - 画面: http://localhost:8080 。利用者とパスワードは `.secrets/demo-users.json`(役割ごとの見本の利用者)。
-- copilot に LLM を使うときは、起こす前に `OPENAI_API_KEY` を渡す(無ければ縮退モードで答える)。モデルは `COPILOT_MODEL`(空なら `services/src/racopilot/copilot/llm.py` の既定)。
+- copilot に LLM を使うときは、起こす前に `OPENAI_API_KEY` を渡す(無ければ縮退モードで答える)。モデルはエージェントごと: 加入者の案件(請求の争い)は `DISPUTE_AGENT_MODEL`(空なら gpt-6-luna)、インシデント(収益保証)と答え直しは `RA_AGENT_MODEL`(空なら gpt-6.1-sol)。`services/src/racopilot/copilot/agents.py`、ADR 0013。
 - 止める: `docker compose -f deploy/compose.yaml down`(データも消すなら `-v`)。
 
 ## 試験

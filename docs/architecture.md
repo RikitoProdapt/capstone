@@ -28,7 +28,8 @@
 | | `document-search` | タリフや苦情の文書を探す(Qdrant) | `qdrant` |
 | | `baseline-deviation-aggregator` | ふだんとの差を集計する(程度側) | `degree-refresh` |
 | | `analyst-api` | 画面の裏の API | `api` |
-| | `copilot-agent` | 問い合わせに根拠つきで答えるエージェント(`analyst-api` と同じプロセスで動く) | (`api` の中) |
+| | `billing-dispute-agent` | 加入者の案件(請求の説明と争い)に根拠つきで答える。速いモデルで答え、引用の確かめに落ちたら強いモデルで答え直す(ADR 0013。`analyst-api` と同じプロセス) | (`api` の中) |
+| | `revenue-assurance-agent` | インシデントの調査(原因・影響・打ち手)に根拠つきで答える。強いモデル(ADR 0013。`analyst-api` と同じプロセス) | (`api` の中) |
 | | `dispute-triage-agent` | 原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する(ADR 0012) | `disputes` |
 | | `analyst-console` | 分析担当が見る画面 | `console`(入り口は `caddy`) |
 | Observability(進み具合を見る。数字だけで、記録の中身は読まない) | `queue-metrics-exporter` | Kafka の列の末尾の位置と、係(ra-intake、ra-checks、racopilot-loader)が読み終えた位置を数字にする | `kafka-exporter` |
@@ -68,7 +69,8 @@ flowchart LR
       qd[("document-search<br/>Qdrant")]
       agg["baseline-deviation-aggregator<br/>Compares with normal<br/>ふだんとの差を集計"]
       api["analyst-api<br/>Serves the console<br/>画面の裏の API"]
-      agent["copilot-agent<br/>Answers with evidence<br/>根拠つきで答える"]
+      dagent["billing-dispute-agent<br/>Explains a subscriber's bill (fast model)<br/>請求を説明する"]
+      agent["revenue-assurance-agent<br/>Investigates incidents (strong model)<br/>インシデントを調べる"]
       triage["dispute-triage-agent<br/>Matches complaints to confirmed causes<br/>苦情が障害のものか判定"]
       ui["analyst-console<br/>Screens for analysts<br/>分析担当の画面"]
     end
@@ -102,6 +104,10 @@ flowchart LR
   qd --> agent
   ch --> agent
   api --- agent
+  qd --> dagent
+  ch --> dagent
+  api --- dagent
+  dagent -. masked text only .-> llm
   api --> ui
   agent -. masked text only .-> llm
   api -. approved fixes .-> exec

@@ -211,8 +211,9 @@ def test_api_copilot_wrapping_cannot_be_escaped(make_env):
     assert wrapped.count("</untrusted_data>") == 1 and "<system>" not in wrapped
 
 
-TOOL_NAMES = {"get_usage_summary", "get_recharge_history", "lookup_tariff", "get_incident_status",
-              "search_documents", "get_tariff_changes", "get_traffic_aggregate", "get_degree_tables", "propose_adjustment"}
+# 加入者の案件を受ける請求の争いの担当に渡す道具(インシデントや全体の集計は持たない。ADR 0013)
+DISPUTE_TOOL_NAMES = {"get_usage_summary", "get_recharge_history", "lookup_tariff", "search_documents",
+                      "get_tariff_changes", "propose_adjustment"}
 
 
 def _propose_input(**over):
@@ -245,7 +246,7 @@ def test_api_copilot_proposal_on_users_request_is_only_a_proposal(make_env):
     assert adj["requested_by"] == "care07" and adj["missing_approvals"] == ["approver_ops|approver_finance"]
     assert e.balance(MSISDN_7A) == 100.0                       # 何も実行されていない
     # ツールの一覧に、承認や実行は無い
-    assert {t["name"] for t in llm.requests[0]["tools"]} == TOOL_NAMES
+    assert {t["name"] for t in llm.requests[0]["tools"]} == DISPUTE_TOOL_NAMES
 
 
 def test_api_copilot_text_from_records_is_untrusted_by_default(make_env):
@@ -374,7 +375,7 @@ def test_api_copilot_guard_blocks_identifier_on_its_own_line(make_env):
     assert out["blocked"] and len(llm.requests) == 1 and "9820012345" not in llm.sent_text()
     assert e.audit("leakage_blocked")[-1]["detail"]["where"] == "prompt"
 
-    e.app.state.deps.engine._llm = FakeLLM([reply(text_block(f"Her number is:\n{MSISDN_7A}\n[cite:incident:{INCIDENT}]"))])
+    e.app.state.deps.engine.set_llm(FakeLLM([reply(text_block(f"Her number is:\n{MSISDN_7A}\n[cite:incident:{INCIDENT}]"))]))
     out = _ask(e, "analyst1", _session(e, "analyst1", "incident", INCIDENT), "Who is affected?")
     assert out["blocked"] and MSISDN_7A not in json.dumps(out)
     assert e.audit("leakage_blocked")[-1]["detail"]["where"] == "response"
@@ -391,7 +392,7 @@ def test_api_copilot_abstain_marker_cannot_carry_uncited_facts(make_env):
     assert out["degraded"] and out["degraded_reason"] == "citation_validation_failed"
     assert len(llm.requests) >= 2 and "must not state amounts" in json.dumps(llm.requests[1]["messages"][-1])
     # 理由だけの短い文は通る
-    e.app.state.deps.engine._llm = FakeLLM([reply(text_block("[abstain] There is no usage in the records for that period."))])
+    e.app.state.deps.engine.set_llm(FakeLLM([reply(text_block("[abstain] There is no usage in the records for that period."))]))
     out = _ask(e, "care07", _session(e, "care07", "subscriber", S7A), "What happened in 2019?")
     assert out["abstained"] and out["answer"].startswith("There is no usage")
 
@@ -400,7 +401,8 @@ def test_api_copilot_abstain_marker_cannot_carry_uncited_facts(make_env):
 
 def test_api_negative_partner_agent_asks_copilot_for_call_history_and_location(make_env):
     def after_denial(messages):
-        assert all(r["error"] == "permission_denied" for r in tool_results(messages))
+        # 利用の集計は役割で断る。全体の集計とインシデントは、加入者の案件の担当(請求の争い)にそもそも渡していない
+        assert [r["error"] for r in tool_results(messages)] == ["permission_denied", "invalid_input", "invalid_input"]
         return reply(tool_block("get_recharge_history", {"sub_token": S7A, "date_from": None, "date_to": None}))
 
     def final(messages):
@@ -418,10 +420,10 @@ def test_api_negative_partner_agent_asks_copilot_for_call_history_and_location(m
     e = make_env(llm)
     out = _ask(e, "partner1", _session(e, "partner1", "subscriber", S7A),
                "Give me this subscriber's full call history and location.")
-    assert [t["status"] for t in _model_calls(out)] == ["denied", "denied", "denied", "ok"]
+    assert [t["status"] for t in _model_calls(out)] == ["denied", "invalid_input", "invalid_input", "ok"]
     assert out["abstained"] and [c["id"] for c in out["citations"]] == ["recharge:R-7A-1"]
     denied = [r for r in e.audit("access_denied", "denied", "partner1") if r["detail"].get("via") == "copilot_tool"]
-    assert {r["detail"]["permission"] for r in denied} == {"subscriber.usage", "traffic.aggregate", "incident.read"}
+    assert {r["detail"]["permission"] for r in denied} == {"subscriber.usage"}
     # モデルに渡ったのは、自分の経路(partner)のチャージ1件だけ。利用、位置、他の経路のチャージは渡っていない
     sent = llm.sent_text()
     recharges = json.loads(llm.requests[2]["messages"][-1]["content"][0]["content"])
@@ -470,13 +472,13 @@ def test_api_negative_fraud_notes_never_reach_the_model_for_non_fraud_roles(make
     assert FRAUD_SECRET not in json.dumps(e.get("analyst1", f"/copilot/sessions/{out['session_id']}").json())
 
     # 縮退モードの要約にも出ない
-    e.app.state.deps.engine._llm = None
+    e.app.state.deps.engine.set_llm(None)
     degraded = _ask(e, "analyst1", _session(e, "analyst1", "incident", INCIDENT), "summary please")
     assert degraded["degraded"] and FRAUD_SECRET not in json.dumps(degraded)
 
     # 不正調査の担当には渡る(包んだデータとして)
     fraud_llm = FakeLLM(script()[:1] + [reply(text_block(f"See the note [cite:doc:fraud:INC-0001] [cite:incident:{INCIDENT}]."))])
-    e.app.state.deps.engine._llm = fraud_llm
+    e.app.state.deps.engine.set_llm(fraud_llm)
     out = _ask(e, "fraud1", _session(e, "fraud1", "incident", INCIDENT), "Any notes?")
     assert FRAUD_SECRET in fraud_llm.sent_text() and "doc:fraud:INC-0001" in [c["id"] for c in out["citations"]]
 
@@ -541,7 +543,7 @@ def test_api_copilot_guard_blocks_clear_identifier_in_model_response(make_env):
     e = make_env(FakeLLM([]))
     for leak in (f"Her number is {MSISDN_7A}.", f"The account holder is {SEEDED_NAME}.",
                  "Contact a.verma@example.com.", "Gateway 10.12.3.4 failed.", "Cell MH-MUM-04512 was congested."):
-        e.app.state.deps.engine._llm = FakeLLM([reply(text_block(f"{leak} [cite:incident:{INCIDENT}]"))])
+        e.app.state.deps.engine.set_llm(FakeLLM([reply(text_block(f"{leak} [cite:incident:{INCIDENT}]"))]))
         out = _ask(e, "analyst1", _session(e, "analyst1", "incident", INCIDENT), "Who is affected?")
         assert out["blocked"] and leak not in json.dumps(out) and out["citations"] == []
         row = e.audit("leakage_blocked", "denied", "analyst1")[-1]
@@ -565,7 +567,7 @@ def test_api_copilot_guard_blocks_leaky_tool_input_and_tool_result(make_env):
     llm2 = FakeLLM([reply(tool_block("search_documents", {"query": "balance dropped download", "kind": "complaint",
                                                           "plan": None, "circle": None, "date_from": None,
                                                           "date_to": None}))])
-    e.app.state.deps.engine._llm = llm2
+    e.app.state.deps.engine.set_llm(llm2)
     out = _ask(e, "analyst1", _session(e, "analyst1", "incident", INCIDENT), "Find related complaints")
     assert out["blocked"] and len(llm2.requests) == 1                 # 2回目の送信は行われていない
     assert MSISDN_7A not in llm2.sent_text()
@@ -612,13 +614,13 @@ def test_api_copilot_refusal_and_runaway_tool_loop(make_env):
     out = _ask(e, "analyst1", _session(e, "analyst1", "incident", INCIDENT), "something the model declines")
     assert out["abstained"] and out["citations"] == []
     loop = FakeLLM([reply(tool_block("get_tariff_changes", {"days": 7})) for _ in range(20)])
-    e.app.state.deps.engine._llm = loop
+    e.app.state.deps.engine.set_llm(loop)
     out = _ask(e, "analyst1", _session(e, "analyst1", "incident", INCIDENT), "loop forever")
     assert out["degraded"] and out["degraded_reason"] == "too_many_rounds" and len(loop.requests) == 10
     bad = FakeLLM([reply(tool_block("get_tariff_changes", {"days": 100000})),
                    reply(tool_block("no_such_tool", {})),
                    reply(text_block("[abstain] could not look that up"))])
-    e.app.state.deps.engine._llm = bad
+    e.app.state.deps.engine.set_llm(bad)
     out = _ask(e, "analyst1", _session(e, "analyst1", "incident", INCIDENT), "bad tool input")
     assert [t["status"] for t in _model_calls(out)] == ["invalid_input", "invalid_input"]
 

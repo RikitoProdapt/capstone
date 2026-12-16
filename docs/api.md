@@ -464,8 +464,10 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 201:
 ```json
 {"session_id": "0b0e9d4e-…", "scope_type": "incident", "scope_id": "INC-0001", "created_at": "…",
- "llm_available": true}
+ "llm_available": true, "agent": "revenue_assurance"}
 ```
+- `agent`: 答えるエージェント。会話の範囲で決まる(ADR 0013): 加入者は `billing_dispute`(請求の争い)、インシデントは
+  `revenue_assurance`(収益保証)。エージェントごとに指示、使える道具、モデルが違う。権限は役割で決まり、エージェントでは変わらない。
 
 ### `POST /copilot/sessions/{session_id}/messages`
 ```json
@@ -481,8 +483,11 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
                 "source_ref": "PP199_v2.pdf p.2 §3", "doc_id": "tariff:PP199:v2:c3"}],
  "degraded": false, "degraded_reason": null, "abstained": false, "blocked": false,
  "tool_calls": [{"name": "get_usage_summary", "status": "ok"}],
- "proposals": [], "proposal_drafts": []}
+ "proposals": [], "proposal_drafts": [],
+ "agent": "billing_dispute", "model": "gpt-6-luna", "escalated": false}
 ```
+- `agent` `model`: 答えたエージェントと、最後に呼んだ LLM のモデル(縮退の答えでは、その前に呼んだもの。呼ばなかったら `null`)。
+  `escalated: true` は、請求の争いの答えが引用の確かめに2回落ちたので、`RA_AGENT_MODEL` で最初から答え直したもの。
 - `answer` の中の `[cite:ID]` は、必ず `citations` の `id` のどれかに対応する。対応しない引用のある回答は捨てて作り直す。
   `citations[].type`: `usage_summary|usage_record|recharge|finding|tariff_clause|complaint|incident|fraud_note|alarm|tariff_change|traffic_aggregate|adjustment`
   (検索で得た文書は、その文書の `kind`)。
@@ -846,7 +851,8 @@ executor が OCS に保留を解かせる(`POST /settlement-holds/{hold_ref}/rel
 | `API_HOST` `API_PORT` | `127.0.0.1` `8080` | 待ち受け |
 | `API_PG_POOL` | `16` | PostgreSQL の接続の上限 |
 | `CONSOLE_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | CORS で許す origin |
-| `COPILOT_MODEL` `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `gpt-6.1-sol` `low` `30` | copilot の LLM(OpenAI の Responses API) |
+| `DISPUTE_AGENT_MODEL` `RA_AGENT_MODEL` | `gpt-6-luna` `gpt-6.1-sol` | copilot のエージェントのモデル。加入者の案件は請求の争いの担当、インシデントは収益保証の担当(ADR 0013)。請求の争いの答えが引用の確かめに落ちたら `RA_AGENT_MODEL` で答え直す。苦情の判定(`disputes`)も `DISPUTE_AGENT_MODEL` |
+| `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `low` `30` | copilot の LLM(OpenAI の Responses API)の考える深さと、1回の呼び出しの時間切れ |
 | `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | なし | 保管庫のサービス(`python -m racopilot.vault`)の URL と、サービス用の資格情報のファイル。API は保管庫をこのサービス経由でしか使わない(`VAULT_URL` が無ければ保管庫なしで、`/unmask` は 503)。是正の実行は API の中では動かさず、承認の通知を受けた `python -m racopilot.executor` がする |
 | `VAULT_HOST` `VAULT_PORT` | `127.0.0.1` `8091` | 保管庫のサービスの待ち受け(コンテナでは `VAULT_HOST=0.0.0.0`) |
 | `AUDIT_ANCHOR_EVERY` | `50` | 監査記録の何行ごとに、先頭の `seq` とハッシュをログ(`racopilot.audit.anchor`)に出すか |

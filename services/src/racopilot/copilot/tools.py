@@ -472,6 +472,8 @@ def get_incident_status(ctx: ToolContext, a: IncidentIn) -> dict[str, Any]:
         "adjustments": [{"adjustment_id": x["adjustment_id"], "kind": x["kind"], "scope": x["scope"],
                          "status": x["status"], "total_amount": x["total_amount"]} for x in inc["adjustments"]],
         "linked_complaints": inc["complaints"],
+        "note": "alarms_by_control covers every alarm of the incident. sample_alarms are only the first five; "
+                "do not rank cells, partners or plans from them.",
     }
     if inc.get("restricted_notes"):
         out["restricted_notes"] = wrap_untrusted(inc["restricted_notes"], f"fraud_note:{a.incident_id}")
@@ -616,7 +618,11 @@ def get_degree_tables(ctx: ToolContext, a: DegreeIn) -> dict[str, Any]:
                              f"Degree tables {end.isoformat()} width {a.width_minutes} min"),
             "end": end.isoformat(), "as_of": out["as_of"].isoformat(), "width_minutes": a.width_minutes,
             "bases": out["bases"], "rank_by": out["rank_by"], "periods": out["periods"], "tables": tables[:40],
-            "truncated": len(tables) > 40}
+            "truncated": len(tables) > 40,
+            # 道具の説明に書いた読み方を、結果にも置く(答えの根拠は、結果に書いてあることだけにするため)
+            "note": "Counts include only what had arrived by as_of, for the window and for each past period alike. "
+                    "Each table lists only its top rows, ranked by how far each value is from its own past; "
+                    "rows not listed were not compared here."}
 
 
 def _nullable(t: str, **extra: Any) -> dict[str, Any]:

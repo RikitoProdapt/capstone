@@ -1,7 +1,7 @@
 """LLM の呼び出し。copilot の本体は、このインターフェース(`create`)だけを使う。テストではスクリプトどおりに返すフェイクを差し込む。
 
 LLM は OpenAI の GPT(ADR 0010)を Responses API で呼ぶ。鍵は `OPENAI_API_KEY`(か、その中身を書いたファイル)で渡す。
-モデルは `COPILOT_MODEL`(既定は DEFAULT_MODEL)、考える深さは `COPILOT_EFFORT`。
+モデルは作るときに渡す(どのエージェントがどのモデルかは agents.py)。考える深さは `COPILOT_EFFORT`。
 OpenAI の側に会話を残さない(`store=False`)。ツールを挟んで考えを続けるため、暗号化された考えの跡を受け取り、次の要求で返す。
 
 copilot の本体と、このインターフェースのあいだの会話の形(どの LLM にも依らない):
@@ -182,7 +182,7 @@ class OpenAILLM:
         import openai
 
         self._openai = openai
-        self.model = model or os.environ.get("COPILOT_MODEL") or DEFAULT_MODEL
+        self.model = model or DEFAULT_MODEL
         self._effort = effort or os.environ.get("COPILOT_EFFORT") or "low"
         # 1回の呼び出しの時間切れ。SDK が1回だけやり直す
         self._client = openai.OpenAI(api_key=api_key, max_retries=1,
@@ -220,6 +220,3 @@ class OpenAILLM:
         return from_response(response)
 
 
-def from_settings(api_key: str | None) -> LLMClient | None:
-    """鍵が無ければ None(copilot は縮退モードで動く)。"""
-    return OpenAILLM(api_key) if api_key else None
