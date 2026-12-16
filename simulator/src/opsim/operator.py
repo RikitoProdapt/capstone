@@ -26,24 +26,24 @@ from .common import resolve
 
 PREFIX = "/carrier"
 
-# 場面の説明(docs/live-operator.md の「障害を起こす」)
-SCENARIO_TEXT = {
-    "GT1": "料金設定の誤り: ローミングのデータが文書の3倍で課金される(取りすぎ。苦情が来る)",
-    "GT2": "中継の欠落: ゲートウェイが記録を落とし、ファイルごと消えることもある(取り漏れ)",
-    "GT3": "二重課金: 直近1時間のファイルが読み直され、同じ利用が2回引かれる(苦情が来る)",
-    "GT4": "相手先の欠落: ローミングが未課金で届き、翌日の精算と合わない",
-    "GT5": "0円の不正: クラスタの回線が zero-rating を悪用して数 GB を流す",
-    "C1": "ファイルが丸ごと消える(連番の抜け)",
-    "C2": "運ぶ途中で記録が落ちる(ファイルの件数の差)",
-    "C3": "中継の出口で記録が落ちる(中継の入出の差)",
-    "C4": "相手先の記録が少しずつ届かない(翌日の精算の不一致)",
-    "D2": "装置のファイルが30分遅れて届く",
-    "D3": "装置1台のファイルが届かなくなる",
-    "D4": "全部の装置のファイルが届かなくなる",
-    "D5": "量が3倍になる",
-    "D6": "量がゆっくり減っていく",
-    "D7": "装置1台が60分止まり、溜まった分がまとめて届く",
-    "D8": "装置のファイルが90分遅れて届く(判断の済んだ時間帯に後から届く)",
+# 場面の題と説明(docs/live-operator.md の「障害を起こす」)。画面は製品の画面(console)に合わせて英語
+SCENARIOS_SHOWN = {
+    "GT1": ("Tariff misconfiguration", "Roaming data is rated at 3x the documented price. Overcharge; complaints follow."),
+    "GT2": ("Mediation drop", "A gateway drops records, sometimes whole files. Leakage."),
+    "GT3": ("Duplicate charging", "The last hour of files is read again; the same usage is charged twice. Complaints follow."),
+    "GT4": ("Partner gap", "Roaming arrives unrated and does not match next day's settlement."),
+    "GT5": ("Zero-rating fraud", "A cluster of lines abuses zero-rating to move several GB."),
+    "C1": ("File lost", "A whole file disappears (gap in the sequence)."),
+    "C2": ("Records lost in transfer", "Records drop on the way (file count mismatch)."),
+    "C3": ("Records lost at mediation exit", "Records drop at mediation output (in/out mismatch)."),
+    "C4": ("Partner records trickle away", "Partner records slowly stop arriving (settlement mismatch next day)."),
+    "D2": ("Late files (30 min)", "One device's files arrive 30 minutes late."),
+    "D3": ("Device silent", "One device stops sending files."),
+    "D4": ("All devices silent", "Every device stops sending files."),
+    "D5": ("Volume x3", "Traffic triples."),
+    "D6": ("Slow decline", "Traffic slowly falls."),
+    "D7": ("Outage then burst", "One device stops for 60 minutes, then sends the backlog at once."),
+    "D8": ("Very late files (90 min)", "Files arrive 90 minutes late, after their hour was already judged."),
 }
 
 
@@ -105,7 +105,7 @@ def state() -> dict:
                       "started_at": a.get("started_at"), "until": a.get("until"), "counts": a.get("counts") or {},
                       "targets": a.get("targets") or {}, "error": a.get("error") or ""})
     return {"items": items, "rate": ctl.get("rate"), "flow": inject.flow(st),
-            "scenarios": [{"name": k, "text": v} for k, v in SCENARIO_TEXT.items()]}
+            "scenarios": [{"name": k, "title": t, "text": d} for k, (t, d) in SCENARIOS_SHOWN.items()]}
 
 
 @app.post(PREFIX + "/api/start", dependencies=[Depends(guard)])
@@ -142,72 +142,159 @@ def page() -> str:
 
 
 PAGE = """<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>通信会社の操作</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Carrier simulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@300..700&display=swap">
 <style>
-:root{--bg:#f6f7f9;--fg:#1d2330;--muted:#5d6676;--card:#fff;--line:#dde1e7;--accent:#c0392b;--ok:#1e7f4f;--btn:#1d2330}
-@media (prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#e7eaf0;--muted:#9aa3b2;--card:#1c2027;--line:#2c323c;--accent:#e5675a;--ok:#4cc38a;--btn:#e7eaf0}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif}
-main{max-width:1100px;margin:0 auto;padding:20px 16px 48px}h1{font-size:20px;margin:0 0 4px}p.sub{color:var(--muted);margin:0 0 20px}
-section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
-h2{font-size:16px;margin:0 0 12px}.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
-.sc{border:1px solid var(--line);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px}
-.sc b{font-size:15px}.sc span{color:var(--muted);font-size:13px;flex:1}
-button{background:var(--btn);color:var(--bg);border:0;border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
-button.danger{background:var(--accent);color:#fff}button.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
-input,select{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
-table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--muted);font-weight:600}.st-active{color:var(--accent);font-weight:600}.st-stopped{color:var(--muted)}
-.big{font-size:24px;font-weight:700}.muted{color:var(--muted)}#msg{min-height:1.5em;color:var(--ok)}.wrap{overflow-x:auto}
+/* 製品の画面(console)と同じ作り: 同じ字、角(札 8・入力 12・まとまり 28)、全丸のボタン、主役の青(#4285F4 から作った明るい版)。
+   白いテーマだけ。色は意味にだけ使う: 青 = 主な操作と流れ、赤 = 障害(起こす・起きている)、黄 = 待っている、灰 = 終わった */
+:root{
+  --surface:#f8fafd;--container:#ffffff;--container-high:#eef2f9;--outline:#747775;--outline-variant:#d7dbe2;
+  --text:#1f1f1f;--text-2:#444746;--text-3:#5f6368;
+  --primary:#0b57d0;--on-primary:#ffffff;--primary-container:#d3e3fd;--on-primary-container:#041e49;
+  --error:#b3261e;--error-container:#fbe3e1;--on-error-container:#601410;
+  --warning-container:#ffefc9;--on-warning-container:#5c4300;
+  --r-s:8px;--r-m:12px;--r-xl:28px;
+  --font:'Google Sans Flex','Google Sans',system-ui,-apple-system,'Segoe UI','Hiragino Sans','Noto Sans JP',sans-serif;
+  --mono:ui-monospace,'Cascadia Mono','SF Mono',Consolas,monospace;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--surface);color:var(--text);font:15px/1.5 var(--font);font-variation-settings:'ROND' 100}
+main{max-width:1180px;margin:0 auto;padding:28px 24px 64px;display:grid;gap:20px}
+header{display:flex;align-items:end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+h1{font-size:32px;line-height:1.15;font-weight:600;margin:0}
+.sub{color:var(--text-2);margin:6px 0 0;max-width:68ch}
+.tag{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:var(--r-s);font-size:12.5px;font-weight:600;
+  background:var(--container-high);color:var(--text-2);white-space:nowrap}
+.tag.run{background:var(--error-container);color:var(--on-error-container)}
+.tag.run::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--error);animation:blink 1.2s ease-in-out infinite}
+.tag.wait{background:var(--warning-container);color:var(--on-warning-container)}
+@keyframes blink{50%{opacity:.25}}
+.block{background:var(--container);border-radius:var(--r-xl);padding:24px 28px;box-shadow:0 1px 2px rgba(31,31,31,.06),0 0 0 1px var(--outline-variant)}
+h2{font-size:18px;font-weight:600;margin:0 0 16px}
+.flow{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:center;
+  background:radial-gradient(80% 140% at 0% 0%,var(--primary-container),transparent 60%),var(--container)}
+.big{font-size:clamp(40px,5vw,64px);font-weight:700;line-height:1.05;color:var(--primary);font-variant-numeric:tabular-nums}
+.big small{font-size:18px;font-weight:600;color:var(--text-2);margin-left:6px}
+.label{font-size:12.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--text-2)}
+.dim{color:var(--text-3)}
+.form{display:grid;gap:14px}
+.fields{display:flex;gap:14px;flex-wrap:wrap;align-items:end}
+.field{display:grid;gap:5px;font-size:13px;color:var(--text-2)}
+input[type=number]{font:inherit;font-size:16px;width:150px;padding:10px 14px;border-radius:var(--r-m);border:1px solid var(--outline-variant);
+  background:var(--container);color:var(--text);font-variant-numeric:tabular-nums}
+input:focus-visible,button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.seg{display:inline-flex;border:1px solid var(--outline);border-radius:999px;overflow:hidden}
+.seg label{position:relative;cursor:pointer}
+.seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.seg span{display:block;padding:8px 16px;font-size:14px;font-weight:600;color:var(--text-2);border-left:1px solid var(--outline)}
+.seg label:first-child span{border-left:0}
+.seg input:checked+span{background:var(--primary-container);color:var(--on-primary-container)}
+.seg input:focus-visible+span{outline:2px solid var(--primary);outline-offset:-2px}
+button{font:inherit;font-size:14px;font-weight:600;border:0;border-radius:999px;padding:10px 20px;cursor:pointer;min-height:40px}
+button.primary{background:var(--primary);color:var(--on-primary)}
+button.danger{background:var(--error-container);color:var(--on-error-container)}
+button.danger:hover{background:#f6d3cf}
+button.quiet{background:transparent;color:var(--primary);box-shadow:inset 0 0 0 1px var(--outline)}
+button:disabled{opacity:.5;cursor:default}
+.head-row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.head-row h2{margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+#scenarios-main{grid-template-columns:repeat(auto-fill,minmax(196px,1fr))}
+.sc{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;border-radius:var(--r-m);background:var(--container-high)}
+.sc .name{display:flex;gap:8px;align-items:baseline}
+.sc .code{font-family:var(--mono);font-size:12.5px;color:var(--text-3)}
+.sc b{font-size:15px}
+.sc p{margin:0;font-size:13.5px;color:var(--text-2);flex:1;align-self:stretch}
+.sc button{justify-self:start}
+.sc.live{box-shadow:inset 0 0 0 2px var(--error)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--outline-variant);vertical-align:top}
+th{font-size:12.5px;font-weight:600;color:var(--text-2)}
+td.num{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:13px;white-space:nowrap}
+h3{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-2);margin:20px 0 10px}
+h3:first-of-type{margin-top:0}
+.sc .tag.run{justify-self:start}
+.empty{color:var(--text-3);padding:12px 0}
+.wrap{overflow-x:auto}
+#msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#303030;color:#f2f2f2;padding:12px 20px;border-radius:var(--r-m);
+  font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.18);opacity:0;transition:opacity .2s;pointer-events:none;max-width:min(640px,90vw)}
+#msg.show{opacity:1}
+@media (max-width:820px){.flow{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.tag.run::before{animation:none}#msg{transition:none}}
 </style></head><body><main>
-<h1>通信会社の操作</h1>
-<p class="sub">通信会社の側(carrier-simulator)で起きることを再現する。押すと、その場で送り手に障害が起き、選んだ分だけ続いて自動で止まる。</p>
-<section><h2>流量</h2>
-<div class="row"><div><div class="muted">いまの流れ(実際)</div><div class="big" id="actual">-</div></div>
-<div><div class="muted">設定</div><div id="setting">-</div></div></div>
-<div class="row" style="margin-top:12px">
-<label>山の毎秒の件数 <input id="peak" type="number" min="0" max="100000" step="100" style="width:120px"></label>
-<label><input type="radio" name="shape" value="wave" checked> 1日の波</label>
-<label><input type="radio" name="shape" value="flat"> 平ら(いつもこの件数)</label>
-<button onclick="setRate()">変える</button></div></section>
-<section><h2>障害を起こす</h2>
-<div class="row" style="margin-bottom:12px"><label>続ける時間 <select id="minutes">
-<option value="10">10 分</option><option value="30" selected>30 分</option><option value="60">60 分</option><option value="">止めるまで</option>
-</select></label><span class="muted">押すとすぐに起きる</span></div>
-<div class="grid" id="scenarios"></div></section>
-<section><h2>起こしたもの</h2><div id="msg"></div><div class="wrap"><table><thead><tr>
-<th>ID</th><th>場面</th><th>状態</th><th>始まり</th><th>終わり</th><th>当たった数</th><th></th></tr></thead><tbody id="items"></tbody></table></div></section>
-</main><script>
+<header><div><h1>Carrier simulator</h1>
+<p class="sub">Plays the telecom operator's side: the switches and mediation that send usage files. Start a failure here and watch it reach the Revenue Assurance console within minutes.</p></div>
+<span class="tag">Demo tool · not part of the product</span></header>
+
+<section class="block flow" aria-labelledby="h-flow">
+<div><div class="label" id="h-flow">Traffic now</div><div class="big" id="actual">—</div><div class="dim" id="setting">—</div></div>
+<form class="form" id="rate-form"><div class="fields">
+<label class="field">Peak records / s<input id="peak" type="number" min="0" max="100000" step="100" required></label>
+<div class="field"><span>Shape</span><div class="seg" role="radiogroup" aria-label="Shape">
+<label><input type="radio" name="shape" value="wave" checked><span>Daily wave</span></label>
+<label><input type="radio" name="shape" value="flat"><span>Flat</span></label></div></div>
+<button class="primary" type="submit">Apply</button></div>
+<span class="dim" style="font-size:13px">Takes about 10 seconds to show in the traffic.</span></form>
+</section>
+
+<section class="block" aria-labelledby="h-sc">
+<div class="head-row"><h2 id="h-sc">Start a failure</h2>
+<div style="display:flex;gap:10px;align-items:center"><span class="dim" style="font-size:13px">Runs for</span>
+<div class="seg" role="radiogroup" aria-label="Runs for">
+<label><input type="radio" name="minutes" value="10"><span>10 min</span></label>
+<label><input type="radio" name="minutes" value="30" checked><span>30 min</span></label>
+<label><input type="radio" name="minutes" value="60"><span>60 min</span></label>
+<label><input type="radio" name="minutes" value=""><span>Until stopped</span></label></div></div></div>
+<h3>Main scenarios</h3><div class="grid" id="scenarios-main"></div>
+<h3>Other failures</h3><div class="grid" id="scenarios-other"></div></section>
+
+<section class="block" aria-labelledby="h-items"><h2 id="h-items">Started</h2>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Failure</th><th>Status</th><th>Started</th><th>Ends</th><th>Effect so far</th><th></th></tr></thead>
+<tbody id="items"></tbody></table><p class="empty" id="none" hidden>Nothing started yet.</p></div></section>
+</main><div id="msg" role="status" aria-live="polite"></div>
+<script>
 const P='/carrier/api/';
-const fmt=n=>n==null?'-':Number(n).toLocaleString('ja-JP');
-const time=s=>s?String(s).replace('T',' ').replace('Z',' UTC'):'-';
+const fmt=n=>n==null?'—':Number(n).toLocaleString('en-US');
+const time=s=>s?String(s).slice(5,16).replace('T',' ')+' UTC':'—';
+const STATUS={active:['Running','run'],waiting:['Starting','wait'],'stop requested':['Stopping','wait'],stopped:['Stopped',''],done:['Ended',''],error:['Failed','run']};
+const COUNT={records_labelled:'records hit',records_absent:'records missing',files_affected:'files hit',files_lost:'files lost',complaints:'complaints',amount_over_paise:'overcharged',amount_under_paise:'undercharged'};
+let titles={},msgTimer=0,filled=false;
 async function call(path,body){const r=await fetch(P+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
 if(!r.ok){throw new Error((await r.json().catch(()=>({detail:r.statusText}))).detail)}return r.json()}
-function say(t){document.getElementById('msg').textContent=t}
-let filled=false;
+function say(t){const m=document.getElementById('msg');m.textContent=t;m.classList.add('show');clearTimeout(msgTimer);msgTimer=setTimeout(()=>m.classList.remove('show'),4000)}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 async function load(){try{const s=await call('state');
-const f=s.flow;document.getElementById('actual').textContent=f?fmt(f.records_per_s)+' 件/秒':'(送り手が動いていない)';
+const f=s.flow;const a=document.getElementById('actual');a.textContent=f?fmt(f.records_per_s):'Sender not running';
+if(f){a.appendChild(el('small',null,'records / s'))}
 const r=s.rate||(f?{peak_rate:f.peak_rate,flat:f.flat}:null);
-document.getElementById('setting').textContent=r?('山 '+fmt(r.peak_rate)+' 件/秒・'+(r.flat?'平ら':'1日の波')):'-';
-if(!filled&&r){document.getElementById('peak').value=r.peak_rate;document.querySelector('input[value='+(r.flat?'flat':'wave')+']').checked=true;filled=true}
-const g=document.getElementById('scenarios');if(!g.children.length){for(const x of s.scenarios){const d=document.createElement('div');d.className='sc';
-d.innerHTML='<b></b><span></span><button class="danger">起こす</button>';d.querySelector('b').textContent=x.name;d.querySelector('span').textContent=x.text;
-d.querySelector('button').onclick=()=>startOne(x.name);g.appendChild(d)}}
-const tb=document.getElementById('items');tb.innerHTML='';
-for(const it of s.items){const tr=document.createElement('tr');
-const L={records_labelled:'印の付いた記録',records_absent:'届かない記録',files_affected:'当たったファイル',files_lost:'消えたファイル',complaints:'苦情',amount_over_paise:'取りすぎ',amount_under_paise:'取り漏れ'};
-const counts=Object.entries(it.counts).map(([k,v])=>(L[k]||k)+' '+(k.endsWith('_paise')?'Rs '+fmt(Math.round(v/100)):fmt(v))).join(' / ');
-const cells=[it.id,it.scenario,it.status,time(it.started_at),time(it.until),counts||'-'];
-for(const c of cells){const td=document.createElement('td');td.textContent=c;tr.appendChild(td)}
-tr.children[2].className='st-'+it.status;const td=document.createElement('td');
-if(it.status==='active'||it.status==='waiting'){const b=document.createElement('button');b.className='ghost';b.textContent='止める';b.onclick=()=>stopOne(it.id);td.appendChild(b)}
-tr.appendChild(td);tb.appendChild(tr)}}catch(e){say('読めない: '+e.message)}}
-async function startOne(name){const m=document.getElementById('minutes').value;
-try{const r=await call('start',{scenario:name,minutes:m?Number(m):null});say(r.id+'('+name+')を起こした。送り手が1秒以内に読む');load()}catch(e){say('起こせない: '+e.message)}}
-async function stopOne(id){try{await call('stop',{id});say(id+' を止めた');load()}catch(e){say('止められない: '+e.message)}}
-async function setRate(){const peak=Number(document.getElementById('peak').value);const flat=document.querySelector('input[name=shape]:checked').value==='flat';
-try{await call('rate',{peak_rate:peak,flat});say('流量を 山 '+fmt(peak)+' 件/秒・'+(flat?'平ら':'1日の波')+' にした(10 秒ほどで実際の流れに出る)');load()}catch(e){say('変えられない: '+e.message)}}
+document.getElementById('setting').textContent=r?('Set to peak '+fmt(r.peak_rate)+' records / s · '+(r.flat?'flat':'daily wave')):'';
+if(!filled&&r){document.getElementById('peak').value=r.peak_rate;document.querySelector('input[name=shape][value='+(r.flat?'flat':'wave')+']').checked=true;filled=true}
+const running=new Map();for(const i of [...s.items].reverse()){if(i.status==='active'||i.status==='waiting')running.set(i.scenario,i.status)}
+const gm=document.getElementById('scenarios-main'),go=document.getElementById('scenarios-other');
+if(!gm.children.length){for(const x of s.scenarios){titles[x.name]=x.title||x.name;const d=el('div','sc');d.dataset.name=x.name;
+const n=el('div','name');n.append(el('span','code',x.name),el('b',null,x.title||x.name));
+const b=el('button','danger','Start');b.type='button';b.onclick=()=>startOne(x.name,b);d.append(n,el('p',null,x.text),b);
+(x.name.startsWith('GT')?gm:go).appendChild(d)}}
+for(const d of [...gm.children,...go.children]){const st=running.get(d.dataset.name);d.classList.toggle('live',!!st);
+d.querySelector('.tag')?.remove();if(st){const [lab,cls]=STATUS[st];d.querySelector('.name').after(el('span','tag '+cls,lab))}}
+const tb=document.getElementById('items');tb.replaceChildren();document.getElementById('none').hidden=s.items.length>0;
+for(const it of s.items){const tr=el('tr');const [lab,cls]=STATUS[it.status]||[it.status,''];
+const counts=Object.entries(it.counts).map(([k,v])=>(k.endsWith('_paise')?'₹'+fmt(Math.round(v/100)):fmt(v))+' '+(COUNT[k]||k)).join(' · ');
+const st=el('td');st.appendChild(el('span','tag '+cls,lab));
+tr.append(el('td','mono',it.id),el('td',null,(titles[it.scenario]||it.scenario)+' ('+it.scenario+')'),st,el('td','num',time(it.started_at)),el('td','num',time(it.until)),el('td','num',counts||'—'));
+const td=el('td');if(it.status==='active'||it.status==='waiting'){const b=el('button','quiet','Stop');b.type='button';b.onclick=()=>stopOne(it.id,b);td.appendChild(b)}
+tr.appendChild(td);tb.appendChild(tr)}}catch(e){say('Could not read the state: '+e.message)}}
+async function startOne(name,b){const m=document.querySelector('input[name=minutes]:checked').value;b.disabled=true;
+try{const r=await call('start',{scenario:name,minutes:m?Number(m):null});say('Started '+(titles[name]||name)+' ('+r.id+'). The sender picks it up within a second.');await load()}
+catch(e){say('Could not start: '+e.message)}finally{b.disabled=false}}
+async function stopOne(id,b){b.disabled=true;try{await call('stop',{id});say('Stopped '+id);await load()}catch(e){say('Could not stop: '+e.message);b.disabled=false}}
+document.getElementById('rate-form').onsubmit=async e=>{e.preventDefault();const peak=Number(document.getElementById('peak').value);
+const flat=document.querySelector('input[name=shape]:checked').value==='flat';
+try{await call('rate',{peak_rate:peak,flat});say('Traffic set to peak '+fmt(peak)+' records / s · '+(flat?'flat':'daily wave'));await load()}catch(e){say('Could not change: '+e.message)}};
 load();setInterval(load,5000);
 </script></body></html>
 """
