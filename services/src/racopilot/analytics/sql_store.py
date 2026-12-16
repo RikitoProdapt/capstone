@@ -229,7 +229,7 @@ class SqlAnalyticsStore(AnalyticsStore):
     # --- 影響(start <= event_time <= end) ---
     # 範囲の表の列。dims は FINDING_DIMS の順で、'' はその列を問わない
     SCOPE_STRUCTURE = ("control String, bucket DateTime64(3, 'UTC'), start DateTime64(3, 'UTC'), end DateTime64(3, 'UTC'), "
-                       + ", ".join(f"{c} String" for c in FINDING_DIMS))
+                       + ", ".join(f"{c} String" for c in FINDING_DIMS) + ", pattern String")
 
     def _scope_sql(self, scopes: Iterable[Scope]) -> tuple[str, list[Any], list[tuple]]:
         """範囲(アラームが指す finding)の条件。→ (WHERE の条件, 引数, 範囲の表)。
@@ -237,6 +237,9 @@ class SqlAnalyticsStore(AnalyticsStore):
         範囲は SQL の文に書かず、表(外部データ `scopes`)にして渡し、finding と control・1時間の区切りで突き合わせる。
         文に OR で並べると、アラームの数に比例して文が大きくなり、何万件のアラームでは ClickHouse が断った(2026-12-16)。
         1つの範囲が何時間にもまたがるときは、1時間ごとの行に分ける(突き合わせを等号の join にするため)。
+        範囲が値を決めているカラムの組(pattern)ごとに、そのカラムも join の等号に入れる。control と時間だけで突き合わせると、
+        同じ時間の範囲全部と finding を1件ずつ比べることになり、6,500 件のアラームで1回の問い合わせが数分かかった
+        (2026-12-16 VM)。組はアラームの種類ごとに決まるので、数は少ない。
         """
         table: list[tuple] = []
         for s in scopes:
@@ -246,16 +249,22 @@ class SqlAnalyticsStore(AnalyticsStore):
             start, end = to_utc_naive(s.start), to_utc_naive(s.end)
             hour = start.replace(minute=0, second=0, microsecond=0)
             dims = tuple(str(s.dims.get(c) or "") for c in FINDING_DIMS)
+            pattern = ",".join(c for c, v in zip(FINDING_DIMS, dims) if v)
             while hour <= end:
                 for control in s.controls:
-                    table.append((control, hour, start, end, *dims))
+                    table.append((control, hour, start, end, *dims, pattern))
                 hour += timedelta(hours=1)
         if not table:
             return "", [], []
-        match = " AND ".join(f"(s.{c} = '' OR coalesce(f.{c}, '') = s.{c})" for c in FINDING_DIMS)
-        where = (f"finding_id IN (SELECT f.finding_id FROM {self._table_as('finding', 'f')} "
-                 f"INNER JOIN scopes AS s ON f.control = s.control AND toStartOfHour(f.event_time) = s.bucket "
-                 f"WHERE f.event_time >= s.start AND f.event_time <= s.end AND {match}) AND {self._LIVE}")
+        parts = []
+        for pattern in sorted({row[-1] for row in table}):
+            keys = "".join(f" AND coalesce(f.{c}, '') = s.{c}" for c in pattern.split(",") if c)
+            parts.append(
+                f"SELECT f.finding_id FROM {self._table_as('finding', 'f')} "
+                f"INNER JOIN (SELECT * FROM scopes WHERE pattern = '{pattern}') AS s "
+                f"ON f.control = s.control AND toStartOfHour(f.event_time) = s.bucket{keys} "
+                f"WHERE f.event_time >= s.start AND f.event_time <= s.end")
+        where = f"finding_id IN ({' UNION ALL '.join(parts)}) AND {self._LIVE}"
         return where, [], table
 
     # 解消済み(最新の状態が resolved)の finding は、影響にも請求の明細にも数えない
