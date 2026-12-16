@@ -28,6 +28,7 @@ PUBLIC_HOST=${PUBLIC_HOST:-app.example.com}   # 画面を HTTPS で出す名前(
 CONSOLE_ORIGINS=${CONSOLE_ORIGINS:-http://localhost:8080}
 SERVICES=${SERVICES:-}                         # 起こす部品(空なら全部)
 ANALYTICS_RETENTION=${ANALYTICS_RETENTION:-on} # 古い記録を消す決まり。日付の決まったデータを置く VM は off
+DEMO_LOGIN=${DEMO_LOGIN:-off}                  # パスワードなしのログイン。合成データのデモ用の VM(画面の確かめ用の環境)だけ on
 CODE_URL=${CODE_URL:-}
 
 # 再デプロイは同時に1つだけ(run.sh は並べて流せるので、ほかのスレッドの再デプロイと場所の入れ替えがぶつからないように)
@@ -79,7 +80,7 @@ echo "$SHA" > capstone-v2/DEPLOYED_COMMIT
 cd capstone-v2
 bash deploy/secrets.sh     # 足りない鍵だけを作る(ある鍵は作り直さない)。要る鍵が増えた時のため、毎回流す
 export KEY_VAULT_URL=https://example-kv.vault.azure.net   # 外部のサービスの鍵のストア(README.md)
-export PUBLIC_HOST CONSOLE_ORIGINS ANALYTICS_RETENTION
+export PUBLIC_HOST CONSOLE_ORIGINS ANALYTICS_RETENTION DEMO_LOGIN
 C="docker compose -f deploy/compose.yaml"
 # Kafka の VNET の口と SFTP は、この VM のプライベート IP にだけ開く(deploy/compose.yaml)
 echo "VNET_IP=$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)" > deploy/.env
@@ -87,6 +88,7 @@ echo "VNET_IP=$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)" > dep
 # 部品を作り直しても API が置き場からの呼び出しを断らない(2026-12-15 に、作り直しで消えて画面が Server unreachable になった)
 echo "CONSOLE_ORIGINS=$CONSOLE_ORIGINS" >> deploy/.env
 echo "ANALYTICS_RETENTION=$ANALYTICS_RETENTION" >> deploy/.env   # 同じ理由で、古い記録を消す決まりも
+echo "DEMO_LOGIN=$DEMO_LOGIN" >> deploy/.env                       # 同じ理由で、デモのログインの口も
 echo "GRAFANA_ROOT_URL=https://$PUBLIC_HOST/grafana/" >> deploy/.env   # 進み具合の画面(Grafana)の外からの名前
 # コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次にデプロイする時に移せない)
 mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/ref

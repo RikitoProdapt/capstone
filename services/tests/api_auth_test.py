@@ -580,3 +580,24 @@ def test_api_incident_list_shows_open_work_by_impact(env):
                FROM alarm WHERE alarm_id = 'AL-1'""")
     detect = env.get("ops1", "/ops/metrics").json()["revenue"]["time_to_detect_seconds"]
     assert detect["incidents"] == 1 and detect["median"] == 600.0
+
+
+# --- デモ用の環境の、パスワードなしのログイン(DEMO_LOGIN=on のときだけ) ---
+
+def test_demo_login_is_absent_unless_the_environment_turns_it_on(env):
+    assert env.client.get("/api/v1/auth/demo-users").status_code == 404
+    assert env.client.post("/api/v1/auth/demo-login", json={"user_id": "analyst1"}).status_code == 404
+
+
+def test_demo_login_opens_a_session_and_is_audited(make_env, monkeypatch):
+    monkeypatch.setenv("DEMO_LOGIN", "on")
+    e = make_env()
+    users = e.client.get("/api/v1/auth/demo-users").json()["users"]
+    assert {"user_id": "analyst1"}.items() <= next(u for u in users if u["user_id"] == "analyst1").items()
+    assert "ra_analyst" in next(u for u in users if u["user_id"] == "analyst1")["roles"]
+    r = e.client.post("/api/v1/auth/demo-login", json={"user_id": "analyst1"})
+    assert r.status_code == 200 and r.json()["user"]["user_id"] == "analyst1"
+    me = e.client.get("/api/v1/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"})
+    assert me.status_code == 200
+    assert e.audit("login", "allowed", "analyst1")[-1]["detail"] == {"method": "demo"}
+    assert e.client.post("/api/v1/auth/demo-login", json={"user_id": "nobody"}).status_code == 401

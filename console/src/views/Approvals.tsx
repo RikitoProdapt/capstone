@@ -574,7 +574,8 @@ function Proposal({
       {a.reversal && <ReversalBlock a={a} lead={lead} onChanged={onChanged} />}
       {canReverse(a, me) && !reversing && (
         <p className="decide">
-          <button type="button" className="btn outlined" onClick={() => setReversing(true)}>
+          {/* 取り消しは例外の操作。主の操作と並べて目を引かないよう、文字だけのボタンに */}
+          <button type="button" className="btn quiet small-btn" onClick={() => setReversing(true)}>
             {a.kind === 'settlement_hold' ? 'Request release…' : a.kind === 'credit' ? 'Reverse the whole credit…' : 'Request reversal…'}
           </button>
         </p>

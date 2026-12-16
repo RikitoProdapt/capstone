@@ -98,6 +98,8 @@ class Deps:
     tracer: tracing.Tracer
     engine: Any
     denials: DenialLimiter = field(default_factory=lambda: DenialLimiter())
+    # パスワードなしで好きな利用者に入る口(合成データのデモ用の環境だけ。API の環境変数 DEMO_LOGIN=on)
+    demo_login: bool = False
 
 
 class ApiError(Exception):

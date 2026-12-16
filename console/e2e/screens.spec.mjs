@@ -94,7 +94,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   await page.goto(`${BASE}/${query}`);
   if (user) {
-    await page.getByRole('button', { name: new RegExp(`^${user}`) }).click();
+    // 主の流れで使わない役割は「Other roles」に畳んである
+    const pick = page.getByRole('button', { name: new RegExp(`^${user}`) });
+    if (!(await pick.isVisible())) await page.getByText('Other roles').click();
+    await pick.click();
     await page.getByRole('navigation', { name: 'Screens' }).waitFor();
   }
   const shot = async (name) => {
@@ -262,6 +265,8 @@ test('8e. 分析担当: 担当を決め、一覧で自分の分に絞る', async
   const s = await session('analyst01');
   await s.go('#/incidents/INC-FX-0001');
   await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
+  // 担当は、見出しの「More」の中
+  await s.page.locator('.more-menu > summary').click();
   await s.page.getByLabel('Owner').selectOption('analyst01');
   await s.page.waitForTimeout(400);
   await s.go('#/incidents');
@@ -276,6 +281,7 @@ test('8c. 分析担当: 是正の無いインシデントを閉じる(誤検知�
   const s = await session('analyst01');
   await s.go('#/incidents/INC-FX-0002');
   await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
+  await s.page.locator('.more-menu > summary').click();
   await s.page.getByRole('button', { name: 'Close incident' }).first().click();
   await s.page.getByLabel('Note').fill('Element NE_FIXTUREMEDA replayed the missing files; counts now match.');
   await s.page.getByRole('button', { name: 'Close incident' }).last().click();

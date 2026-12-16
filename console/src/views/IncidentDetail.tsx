@@ -95,12 +95,8 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
               </span>
               </div>
               <div className="head-line">
-                <Owner inc={inc} canAssign={canAct && !done} onChanged={reload} />
                 <SigChips pairs={inc.signature} />
-                {canUnmask(me) &&
-                  inc.signature
-                    .filter((p) => p.column === 'ne_token')
-                    .map((p) => <Unmask key={p.value} token={p.value} label="Unmask element" />)}
+                {inc.assigned_to && <span className="dim small">Owner <span className="mono">{inc.assigned_to}</span></span>}
               </div>
             </>
           }
@@ -114,37 +110,53 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
                   </a>
                 )}
 
-                {/* Merge・Split・Close は、終わっていない是正があると止まる。まとめて置き、理由はその下に1行 */}
-                <div className="held-actions">
-                  <div className="row">
-                    {canMergeLater && (
-                      <>
-                        <button type="button" className="btn outlined" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setMerging(true)}>
-                          Merge
-                        </button>
-                        {canSplit && (
-                          <button type="button" className="btn outlined" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setSplitting(true)}>
-                            Split
-                          </button>
-                        )}
-                      </>
-                    )}
-                    <button type="button" className={`btn${closeFirst && !formOpen && openAdj === 0 ? ' primary' : ' outlined'}`} disabled={openAdj > 0} aria-describedby={openAdj > 0 ? 'open-adj' : undefined} onClick={() => setClosing(true)}>
-                      Close incident
-                    </button>
-                  </div>
-                  {openAdj > 0 && (
-                    <span className="why-not" id="open-adj">
-                      <a href="#h-actions" onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}>
-                        {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
-                      </a>{' '}
-                      · {stuck ? 'fix or reverse the stuck credit' : 'finish them'} to {canMergeLater ? (canSplit ? 'merge, split or close' : 'merge or close') : 'close'}
-                    </span>
-                  )}
-                </div>
+                {/* 是正が済んで閉じるのが次の一手のときだけ、閉じるを外に出す */}
+                {closeFirst && !formOpen && openAdj === 0 && (
+                  <button type="button" className="btn primary" onClick={() => setClosing(true)}>
+                    Close incident
+                  </button>
+                )}
                 <button type="button" className={`btn${closeFirst || causeFirst || proposedAlready || formOpen || stuck ? '' : ' primary'}`} onClick={openPropose}>
                   Propose adjustment
                 </button>
+                {/* 主の流れ(調べる → 確定 → 提案)で使わない操作は、ここにまとめる(担当、まとめ・分け、閉じる、装置のマスクを外す) */}
+                <details className="more-menu">
+                  <summary className="btn quiet">More</summary>
+                  <div className="more-pop">
+                    <Owner inc={inc} canAssign={canAct && !done} onChanged={reload} />
+                    <div className="more-row">
+                      {canMergeLater && (
+                        <>
+                          <button type="button" className="btn outlined" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setMerging(true)}>
+                            Merge
+                          </button>
+                          {canSplit && (
+                            <button type="button" className="btn outlined" disabled={!mergeable} aria-describedby={mergeable ? undefined : 'open-adj'} onClick={() => setSplitting(true)}>
+                              Split
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {!(closeFirst && openAdj === 0) && (
+                        <button type="button" className="btn outlined" disabled={openAdj > 0} aria-describedby={openAdj > 0 ? 'open-adj' : undefined} onClick={() => setClosing(true)}>
+                          Close incident
+                        </button>
+                      )}
+                    </div>
+                    {openAdj > 0 && (
+                      <span className="why-not" id="open-adj">
+                        <a href="#h-actions" onClick={(e) => (e.preventDefault(), actionsRef.current?.scrollIntoView({ behavior: 'smooth' }))}>
+                          {formatCount(openAdj)} adjustment{openAdj > 1 ? 's' : ''} open
+                        </a>{' '}
+                        · {stuck ? 'fix or reverse the stuck credit' : 'finish them'} to {canMergeLater ? (canSplit ? 'merge, split or close' : 'merge or close') : 'close'}
+                      </span>
+                    )}
+                    {canUnmask(me) &&
+                      inc.signature
+                        .filter((p) => p.column === 'ne_token')
+                        .map((p) => <Unmask key={p.value} token={p.value} label="Unmask element" />)}
+                  </div>
+                </details>
               </div>
             )
           }
@@ -883,6 +895,9 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
       a.kind === k && (k === 'credit' ? a.scope === 'bulk' && !['rejected', 'reversed', 'failed'].includes(a.status) : a.status === 'proposed' || a.status === 'approved'),
     );
   const [kind, setKind] = useState<AdjustmentKind>(KINDS.find((k) => !busyKind(k)) ?? 'credit');
+  // 精算の保留は相手先の件のときだけ並べる。ほかの件では、選べるリンクとして下に置く(使わない選択肢で目を引かない)
+  const holdRelevant = inc.signature.some((p) => p.column === 'partner_id') || (inc.confirmed_cause ?? inc.causes[0]?.cause) === 'partner';
+  const shownKinds = KINDS.filter((k) => k !== 'settlement_hold' || holdRelevant || kind === 'settlement_hold');
   // 巻き戻しのタリフと保留の相手先。インシデントの特徴にあればそれを、無ければここで選ぶ。
   const [tariffId, setTariffId] = useState(sig.tariff_id ?? '');
   const [partnerId, setPartnerId] = useState(sig.partner_id ?? '');
@@ -974,7 +989,7 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
         </p>
       )}
       <div className="segmented" role="radiogroup" aria-label="Type">
-        {KINDS.map((k) => (
+        {shownKinds.map((k) => (
           <button
             key={k}
             type="button"
@@ -989,6 +1004,11 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
           </button>
         ))}
       </div>
+      {!shownKinds.includes('settlement_hold') && (
+        <button type="button" className="btn quiet small-btn" onClick={() => setKind('settlement_hold')}>
+          Settlement hold…
+        </button>
+      )}
       {kind === 'credit' && (
         <>
           <div className="segmented" role="radiogroup" aria-label="Amount">

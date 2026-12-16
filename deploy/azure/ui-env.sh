@@ -86,6 +86,11 @@ SH
 )
 clamp_mss() { printf '%s\n' "$CLAMP_MSS" | on_vm | grep -v '^\[std' || true; }
 
+# 合成データのデモ用の環境なので、パスワードなしで好きな利用者に入る口を開く(DEMO_LOGIN=on)。create の前に作った VM の
+# ~/capstone.env にも足す(何度流しても同じ)。計測の VM には書かないので、そちらでは口が閉じたまま
+DEMO_ON='f=/home/vmuser/capstone.env; grep -q "^DEMO_LOGIN=" "$f" || echo "DEMO_LOGIN=on" >> "$f"'
+demo_on() { printf '%s\n' "$DEMO_ON" | on_vm | grep -v '^\[std' || true; }
+
 wait_ok() {   # <パス>: provisioningState が Succeeded になるまで待つ
   local s
   for _ in $(seq 120); do
@@ -159,6 +164,7 @@ PUBLIC_HOST=$HOST
 CONSOLE_ORIGINS=http://localhost:8080,$PREVIEW_ORIGIN
 SERVICES="$SERVICES"
 ANALYTICS_RETENTION=off
+DEMO_LOGIN=on
 ENV
 chown vmuser: /home/vmuser/capstone.env
 docker --version; docker compose version
@@ -176,6 +182,7 @@ deploy() {
   put_big "$f" "code/$sha.tar.gz"
   rm -f "$f"
   clamp_mss
+  demo_on
   (cd "$ROOT" && AZ_VM=$VM_NAME CODE_URL="$B/code/$sha.tar.gz" "$HERE/deploy.sh" "$sha")
 }
 

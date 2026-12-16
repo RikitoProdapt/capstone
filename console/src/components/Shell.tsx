@@ -14,7 +14,14 @@ const LABEL: Record<ViewKey, string> = {
   audit: 'Audit',
 };
 
+// 主の流れの画面。ほかは「More」に畳む(機能は残す)。主の画面を1つも持たない役割(セキュリティ管理など)は、全部を並べる
+const MAIN: ViewKey[] = ['incidents', 'approvals', 'bill'];
+
 export function Shell({ views, current, children }: { views: ViewKey[]; current: string; children: ReactNode }) {
+  const hasMain = views.some((v) => MAIN.includes(v));
+  // 主の画面は流れの順(Incidents → Approvals → Bills)
+  const main = hasMain ? MAIN.filter((v) => views.includes(v)) : views;
+  const more = hasMain ? views.filter((v) => !MAIN.includes(v)) : [];
   const { me, logout, ctx } = useSession();
   const [reachable, setReachable] = useState(true);
   useEffect(() => ctx.client.onReachability(setReachable), [ctx]);
@@ -44,7 +51,7 @@ export function Shell({ views, current, children }: { views: ViewKey[]; current:
       <nav className="rail" aria-label="Screens">
         <p className="brand">Revenue Assurance</p>
         <ul>
-          {views.map((v) => (
+          {main.map((v) => (
             <li key={v}>
               <a href={`#/${v}`} aria-current={current === v ? 'page' : undefined}>
                 {LABEL[v]}
@@ -57,6 +64,21 @@ export function Shell({ views, current, children }: { views: ViewKey[]; current:
             </li>
           ))}
         </ul>
+        {/* 主の流れ(Incidents → Approvals → Bills)で使わない画面は、畳んだ「More」の中。開いている画面がここなら開いておく */}
+        {more.length > 0 && (
+          <details className="rail-more" open={more.includes(current as ViewKey)}>
+            <summary>More</summary>
+            <ul>
+              {more.map((v) => (
+                <li key={v}>
+                  <a href={`#/${v}`} aria-current={current === v ? 'page' : undefined}>
+                    {LABEL[v]}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <div className="who">
           <p>{me.display_name}</p>
           <p className="dim small">{me.roles.map(roleLabel).join(', ')}</p>

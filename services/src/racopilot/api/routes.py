@@ -20,7 +20,7 @@ from racopilot.api import metrics
 from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_principal, idempotent
 from racopilot.api.ports import search_for
 from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, AssignIn, CloseIn, ConfirmIn,
-                                   CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
+                                   CopilotMessageIn, CopilotSessionIn, DecisionIn, DemoLoginIn, ExplainIn, LoginIn, ReverseIn,
                                    MergeIn, NoteIn, RoleIn, SplitIn, UnmaskIn, WithdrawIn)
 from racopilot import disputes
 from racopilot.auth import service as auth_service
@@ -76,6 +76,27 @@ def build_router(deps: Deps) -> APIRouter:
         except auth_service.AuthError as exc:
             audit_unauthenticated(deps, request, actor=body.user_id, event="login", detail={"reason": exc.reason})
             raise ApiError(401, "invalid_credentials", "利用者 ID かパスワードが違う") from None
+        return {"access_token": token, "token_type": "Bearer", "expires_at": expires,
+                "user": auth_service.user_view(principal)}
+
+    # デモ用の環境だけ: パスワードなしで入る口。DEMO_LOGIN=on でなければ、口が無いのと同じ(404)
+    @r.get("/auth/demo-users")
+    def demo_users() -> dict[str, Any]:
+        if not deps.demo_login:
+            raise ApiError(404, "not_found", "この環境には無い")
+        with deps.pool.connection() as conn:
+            return {"users": auth_service.demo_users(conn)}
+
+    @r.post("/auth/demo-login")
+    def demo_login(request: Request, body: DemoLoginIn) -> dict[str, Any]:
+        if not deps.demo_login:
+            raise ApiError(404, "not_found", "この環境には無い")
+        try:
+            with deps.pool.connection() as conn:
+                token, expires, principal = auth_service.demo_login(conn, deps.jwt_key, body.user_id)
+        except auth_service.AuthError as exc:
+            audit_unauthenticated(deps, request, actor=body.user_id, event="login", detail={"reason": exc.reason, "method": "demo"})
+            raise ApiError(401, "invalid_credentials", "この利用者では入れない") from None
         return {"access_token": token, "token_type": "Bearer", "expires_at": expires,
                 "user": auth_service.user_view(principal)}
 

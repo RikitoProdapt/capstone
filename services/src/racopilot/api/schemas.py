@@ -20,6 +20,10 @@ class Body(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
 
 
+class DemoLoginIn(Body):
+    user_id: str = Field(pattern=USER_PATTERN)
+
+
 class LoginIn(Body):
     user_id: str = Field(pattern=USER_PATTERN)
     password: str = Field(min_length=1, max_length=256)

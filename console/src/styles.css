@@ -2486,3 +2486,44 @@ table.board td > div > .tag {
   content: ' · ';
   white-space: pre;
 }
+/* 主の流れで使わない操作のまとめ(見出しの右)。開くと下に重なる */
+.more-menu {
+  position: relative;
+}
+.more-menu > summary {
+  list-style: none;
+}
+.more-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.more-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 20;
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  min-width: 320px;
+  padding: 16px;
+  border-radius: var(--r-m);
+  background: var(--md-surface-container-highest);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+.more-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* 左の列の「More」: 主の流れで使わない画面 */
+.rail-more > summary {
+  cursor: pointer;
+  padding: 10px 16px;
+  font-size: 13px;
+  color: var(--text-2);
+  list-style-position: inside;
+}
+.other-users > summary {
+  cursor: pointer;
+  margin-top: 8px;
+}

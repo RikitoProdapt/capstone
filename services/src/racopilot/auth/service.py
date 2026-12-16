@@ -57,6 +57,30 @@ def login(conn, jwt_key: bytes, user_id: str, password: str) -> tuple[str, datet
         raise AuthError("bad_credentials", user_id)
     if not row["active"]:
         raise AuthError("user_inactive", user_id)
+    return _open_session(conn, jwt_key, user_id, {})
+
+
+def demo_login(conn, jwt_key: bytes, user_id: str) -> tuple[str, datetime, Principal]:
+    """パスワードを見ずにセッションを作る(合成データのデモ用の環境だけ。API の DEMO_LOGIN=on のときだけ呼ぶ)。
+    監査記録の login に method=demo を残す。"""
+    row = conn.execute("SELECT active FROM app_user WHERE user_id=%s", (user_id,)).fetchone()
+    if not row:
+        raise AuthError("bad_credentials", user_id)
+    if not row["active"]:
+        raise AuthError("user_inactive", user_id)
+    return _open_session(conn, jwt_key, user_id, {"method": "demo"})
+
+
+def demo_users(conn) -> list[dict[str, Any]]:
+    """デモのログインの選択肢: 使える利用者と役割。"""
+    rows = conn.execute(
+        """SELECT u.user_id, u.display_name, COALESCE(array_agg(r.role ORDER BY r.role) FILTER (WHERE r.role IS NOT NULL), '{}') AS roles
+           FROM app_user u LEFT JOIN user_role r ON r.user_id = u.user_id
+           WHERE u.active GROUP BY u.user_id, u.display_name ORDER BY u.user_id""").fetchall()
+    return [{"user_id": r["user_id"], "display_name": r["display_name"], "roles": list(r["roles"])} for r in rows]
+
+
+def _open_session(conn, jwt_key: bytes, user_id: str, detail: dict[str, Any]) -> tuple[str, datetime, Principal]:
     session_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
     expires = now + timedelta(hours=SESSION_HOURS)
@@ -67,7 +91,7 @@ def login(conn, jwt_key: bytes, user_id: str, password: str) -> tuple[str, datet
     principal = _load_principal(conn, user_id, session_id)
     assert principal is not None
     audit.write(conn, actor=user_id, roles=principal.roles, event="login", outcome="allowed",
-                object_type="session", object_id=session_id)
+                object_type="session", object_id=session_id, detail=detail or None)
     return token, expires, principal
 
 

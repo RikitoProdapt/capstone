@@ -675,7 +675,11 @@ export const fixtureTransport: Transport = async (url, init) => {
   const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
   await wait(fast ? 0 : 180);
 
-  if (path === '/auth/login' && method === 'POST') {
+  // 合成データなので、デモのログインの口が開いている(本物の API では DEMO_LOGIN=on の環境だけ)
+  if (path === '/auth/demo-users' && method === 'GET') {
+    return json(200, { users: FIXTURE_USERS.map((u) => ({ user_id: u.user_id, display_name: u.display_name, roles: u.roles })) });
+  }
+  if ((path === '/auth/login' || path === '/auth/demo-login') && method === 'POST') {
     const user = FIXTURE_USERS.find((x) => x.user_id === body.user_id);
     if (!user) return fail(401, 'invalid_credentials', 'invalid credentials');
     return json(200, { access_token: `fx.${user.user_id}`, token_type: 'Bearer', expires_at: ago(-480), user });

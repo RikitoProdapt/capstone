@@ -602,6 +602,25 @@ export function makeApi(c: ApiClient) {
       c.setToken(token);
       return { token, user: normalizeMe(r.user) };
     },
+    /** GET /auth/demo-users。デモ用の環境だけ(ほかは 404 → null)。 */
+    async demoUsers(): Promise<{ user_id: string; display_name: string; roles: string[] }[] | null> {
+      try {
+        const r = obj(await c.request('/auth/demo-users'));
+        return arr(r.users).map((u) => {
+          const o = obj(u);
+          return { user_id: str(o.user_id), display_name: str(o.display_name), roles: arr(o.roles).map((x) => str(x)) };
+        });
+      } catch {
+        return null;
+      }
+    },
+    /** POST /auth/demo-login: パスワードなしで入る(デモ用の環境だけ)。 */
+    async demoLogin(user_id: string): Promise<LoginResponse> {
+      const r = obj(await c.request('/auth/demo-login', { method: 'POST', body: { user_id } }));
+      const token = str(r.access_token);
+      c.setToken(token);
+      return { token, user: normalizeMe(r.user) };
+    },
     async logout(): Promise<void> {
       try {
         await c.request('/auth/logout', { method: 'POST' });
