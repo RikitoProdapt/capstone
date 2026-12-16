@@ -41,6 +41,43 @@ def test_api_affected_subscribers_can_be_walked_to_the_last_one(env):
     assert env.get("analyst1", f"/incidents/{INCIDENT}/affected", limit=5001).status_code == 422
 
 
+def test_api_affected_subscribers_can_be_walked_by_amount(env):
+    """画面は大きい額から見る。続きは(額, トークン)で指し、全員を1回ずつたどれる。"""
+    path = f"/incidents/{INCIDENT}/affected"
+    seen, cursor, pages = [], {}, 0
+    while True:
+        r = env.get("analyst1", path, limit=4, order="amount", **cursor)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        seen += body["items"]
+        pages += 1
+        if body["next_after"] is None:
+            assert body["next_after_amount"] is None
+            break
+        cursor = {"after": body["next_after"], "after_amount": body["next_after_amount"]}
+    assert sorted(x["sub_token"] for x in seen) == sorted([S7A, *BULK_TOKENS]) and len(seen) == 13
+    keys = [(-x["amount_over"], x["sub_token"]) for x in seen]
+    assert keys == sorted(keys) and pages == 4
+    # 上位は /impact の top_subscribers と同じ並び
+    top = env.get("analyst1", f"/incidents/{INCIDENT}/impact", top=3).json()["top_subscribers"]
+    assert [x["sub_token"] for x in top] == [x["sub_token"] for x in seen[:3]]
+    # 続きの片方だけは断る
+    assert env.get("analyst1", path, order="amount", after=S7A).status_code == 422
+    assert env.get("analyst1", path, order="sideways").status_code == 422
+
+
+def test_api_incident_alarms_can_be_walked_to_the_last_one(env):
+    """詳細の alarms は 500 件まで。全部はアラームの一覧でたどる。中身は詳細と同じ形。"""
+    detail = env.get("analyst1", f"/incidents/{INCIDENT}").json()
+    seen, pages, last = _walk(env, "analyst1", f"/incidents/{INCIDENT}/alarms", 1)
+    assert sorted(a["alarm_id"] for a in detail["alarms"]) == [a["alarm_id"] for a in seen]
+    assert last["total"] == len(seen) and pages == len(seen) + 1
+    assert seen[0].keys() == detail["alarms"][0].keys()
+    assert env.get("care07", f"/incidents/{INCIDENT}/alarms").status_code == 403
+    assert env.get("analyst1", "/incidents/INC-9999/alarms").status_code == 404
+    assert env.get("analyst1", f"/incidents/{INCIDENT}/alarms", after="bad id!").status_code == 422
+
+
 def test_api_adjustment_items_can_be_walked_and_filtered_by_state(env):
     aid = env.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
     seen, pages, last = _walk(env, "ops1", f"/adjustments/{aid}/items", 4)

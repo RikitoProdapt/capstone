@@ -7,6 +7,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Iterable, Sequence
 
 Row = dict[str, Any]
@@ -94,10 +95,13 @@ class AnalyticsStore(ABC):
     def affected_subscribers(self, scopes: Iterable[Scope]) -> list[Row]:
         """[{sub_token, circle, amount_over, amount_under, findings}] 取りすぎの大きい順"""
 
-    def affected_page(self, scopes: Iterable[Scope], after: str | None, limit: int) -> list[Row]:
-        """影響を受けた加入者を、トークンの順に `after` の次から `limit` 人。形は `affected_subscribers` と同じ。
+    def affected_page(self, scopes: Iterable[Scope], after: str | None, limit: int, *,
+                      by_amount: bool = False, after_amount: Decimal | None = None) -> list[Row]:
+        """影響を受けた加入者を `after` の次から `limit` 人。形は `affected_subscribers` と同じ。
 
-        全員をたどるための読み方。並びをトークンにするのは、読む間に額が変わっても、抜けも重なりも出さないため。
+        既定はトークンの順。全員を書き出すための読み方で、読む間に額が変わっても抜けも重なりも出さない。
+        `by_amount` は取りすぎの大きい順(同じ額はトークンの順)で、画面で大きい人から見るための読み方。
+        続きは最後の人の `(after_amount, after)` から。読む間に額が変わった人は、抜けるか重なることがある。
         """
         raise NotImplementedError
 

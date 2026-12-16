@@ -105,6 +105,20 @@ def collect(conn, *, complaint_days: int = 7, as_of: datetime | None = None) -> 
         """SELECT COALESCE(sum(i.amount),0) AS amount, count(*) AS items
            FROM adjustment_item i JOIN adjustment a USING (adjustment_id)
            WHERE a.kind = 'credit' AND a.status = 'reconciled' AND i.state = 'done'""").fetchone()
+    # 補償の額のうち、実際に払った分(実行の済んだ対象。突き合わせ前でも、止まった実行の済んだ分も入る)
+    paid = conn.execute(
+        """SELECT COALESCE(sum(i.amount),0) AS amount, count(*) AS items
+           FROM adjustment_item i JOIN adjustment a USING (adjustment_id)
+           WHERE a.kind = 'credit' AND i.state = 'done'""").fetchone()
+    # 開いているインシデントの取りすぎのうち、まだ返していない額(インシデントごとに、払った補償を差し引いて 0 で止める)
+    outstanding = conn.execute(
+        """SELECT COALESCE(sum(GREATEST((n.impact->>'amount_over')::numeric - COALESCE(p.paid, 0), 0)),0) AS over
+           FROM incident n LEFT JOIN (
+               SELECT a.incident_id, sum(i.amount) AS paid
+               FROM adjustment_item i JOIN adjustment a USING (adjustment_id)
+               WHERE a.kind = 'credit' AND i.state = 'done' AND a.incident_id IS NOT NULL
+               GROUP BY a.incident_id) p ON p.incident_id = n.incident_id
+           WHERE n.status IN ('open','confirmed')""").fetchone()
     by_status = {r["status"]: r["n"] for r in conn.execute(
         "SELECT status, count(*) AS n FROM incident GROUP BY status")}
     detect = conn.execute(
@@ -135,11 +149,15 @@ def collect(conn, *, complaint_days: int = 7, as_of: datetime | None = None) -> 
         "revenue": {
             # 開いているインシデントの、取り漏れ(入ってこなかった売上)と取りすぎ(返す義務のある額)
             "revenue_at_risk": {"undercharged": float(risk["under"]), "overcharged": float(risk["over"]),
-                                "total": float(risk["under"] + risk["over"]), "incidents": risk["n"]},
+                                "total": float(risk["under"] + risk["over"]), "incidents": risk["n"],
+                                # 取りすぎのうち、補償でまだ返していない額
+                                "overcharged_outstanding": float(outstanding["over"])},
             # 取り戻した分: 手当ての済んだインシデントの取り漏れと、突き合わせまで済んだ補償の額
             "leakage_recovered": {"undercharge_stopped": float(stopped["under"]), "incidents": stopped["n"],
                                   "credits_refunded": float(refunded["amount"]),
-                                  "credited_subscribers": refunded["items"]},
+                                  "credited_subscribers": refunded["items"],
+                                  # 実行の済んだ補償の額(突き合わせの前でも、払った分)
+                                  "credits_paid": float(paid["amount"]), "paid_items": paid["items"]},
             "incidents_open": by_status.get("open", 0) + by_status.get("confirmed", 0),
             "incidents_by_status": by_status,
             # 最初の出来事の時刻から、インシデントを開くまで

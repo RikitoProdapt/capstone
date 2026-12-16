@@ -216,6 +216,26 @@ def build_router(deps: Deps) -> APIRouter:
             raise ApiError(404, "not_found", "このインシデントは無い")
         return out
 
+    @r.get("/incidents/{incident_id}/alarms")
+    def incident_alarms(p: P, incident_id: IncidentId, after: str | None = Query(None, pattern=ID_PATTERN),
+                        limit: int = Query(200, ge=1, le=1000)) -> dict[str, Any]:
+        """インシデントのアラームの全部を、アラーム ID の順にページ送りでたどる(`next_after` が null になるまで)。
+
+        詳細(`GET /incidents/{id}`)の `alarms` は時刻の順の 500 件まで。それより多い件でも全部を見るのはこちら。"""
+        enforce(p, "incident.read", object_type="incident", object_id=incident_id)
+        with deps.pool.connection() as conn:
+            if not conn.execute("SELECT 1 FROM incident WHERE incident_id=%s", (incident_id,)).fetchone():
+                raise ApiError(404, "not_found", "このインシデントは無い")
+            total = conn.execute("SELECT count(*) AS n FROM alarm WHERE incident_id=%s", (incident_id,)).fetchone()["n"]
+            rows = conn.execute(
+                """SELECT alarm_id, control, dims, bucket_start, count, amount_over, amount_under, subscribers,
+                          first_event_time, last_event_time, first_detected_at, updated_at, status, sample_refs
+                   FROM alarm WHERE incident_id=%s AND (%s::text IS NULL OR alarm_id > %s)
+                   ORDER BY alarm_id LIMIT %s""", (incident_id, after, after, limit)).fetchall()
+        items = [T.alarm_out(a) for a in rows]
+        return {"incident_id": incident_id, "total": total, "items": items,
+                "next_after": items[-1]["alarm_id"] if len(items) == limit else None}
+
     @r.put("/incidents/{incident_id}/confirm")
     def confirm(request: Request, p: P, incident_id: IncidentId, body: ConfirmIn) -> JSONResponse:
         enforce(p, "incident.confirm", object_type="incident", object_id=incident_id)
@@ -451,20 +471,29 @@ def build_router(deps: Deps) -> APIRouter:
 
     @r.get("/incidents/{incident_id}/affected")
     def affected(p: P, incident_id: IncidentId, after: str | None = Query(None, pattern=SUB_TOKEN_PATTERN),
-                 limit: int = Query(500, ge=1, le=5000)) -> dict[str, Any]:
-        """影響を受けた加入者の全員を、トークンの順にページ送りでたどる(`next_after` が null になるまで)。
+                 limit: int = Query(500, ge=1, le=5000), order: Literal["token", "amount"] = "token",
+                 after_amount: Decimal | None = Query(None, ge=0, max_digits=16, decimal_places=2)) -> dict[str, Any]:
+        """影響を受けた加入者の全員を、ページ送りでたどる(`next_after` が null になるまで)。
 
-        `/impact` の `top_subscribers` は取りすぎの大きい順の上位だけ。全員を特定するのはこちら。"""
+        `/impact` の `top_subscribers` は取りすぎの大きい順の上位だけ。全員を特定するのはこちら。
+        `order=token`(既定)はトークンの順で、書き出しのための読み方(読む間に額が変わっても抜けも重なりも無い)。
+        `order=amount` は取りすぎの大きい順で、続きは `after` と `after_amount`(どちらも前のページの最後の人)。"""
         enforce(p, "impact.read", object_type="incident", object_id=incident_id)
         with deps.pool.connection() as conn:
             row = conn.execute("SELECT status FROM incident WHERE incident_id=%s", (incident_id,)).fetchone()
             if not row:
                 raise ApiError(404, "not_found", "このインシデントは無い")
             scopes = incident_scopes(conn, incident_id)
-        items = deps.analytics.affected_page(scopes, after, limit) if scopes else []
+        if order == "amount" and (after is None) != (after_amount is None):
+            raise ApiError(422, "invalid_cursor", "額の順の続きは after と after_amount の両方で指す")
+        by_amount = order == "amount"
+        items = (deps.analytics.affected_page(scopes, after, limit, by_amount=by_amount, after_amount=after_amount)
+                 if scopes else [])
         total = deps.analytics.impact(scopes)["subscribers"] if scopes else 0
+        more = len(items) == limit
         return {"incident_id": incident_id, "status": row["status"], "total": total, "items": items,
-                "next_after": items[-1]["sub_token"] if len(items) == limit else None}
+                "order": order, "next_after": items[-1]["sub_token"] if more else None,
+                "next_after_amount": items[-1]["amount_over"] if more and by_amount else None}
 
     @r.get("/degree/watches")
     def degree_watches(p: P) -> dict[str, Any]:

@@ -698,3 +698,20 @@ def test_api_adjust_each_failed_item_says_why_and_the_reasons_are_counted(make_e
     after = e.get("ops1", f"/adjustments/{aid}").json()
     assert after["item_states"]["failed"] == 0 and after["item_issues"] == {"failed": {}, "held": {}}
     assert "9999999999" not in e.everything_stored()
+
+
+def test_api_ops_metrics_net_off_credits_paid_against_open_incidents(env):
+    """運用の指標: 取りすぎのうち、まだ返していない額は、払った補償を差し引く。払った額は突き合わせ前でも数える。"""
+    before = env.get("ops1", "/ops/metrics").json()["revenue"]
+    assert before["revenue_at_risk"]["overcharged_outstanding"] == before["revenue_at_risk"]["overcharged"] == 260.0
+    aid = env.post("care07", "/adjustments", {**SINGLE, "incident_id": INCIDENT}).json()["adjustment_id"]
+    assert env.post("ops1", f"/adjustments/{aid}/approve").status_code == 200
+    m = env.get("ops1", "/ops/metrics").json()["revenue"]
+    assert m["leakage_recovered"]["credits_paid"] == 100.0 and m["leakage_recovered"]["paid_items"] == 1
+    # 補償が済むとインシデントは手当て済みになり、開いた件の取りすぎからは外れる
+    assert env.get("analyst1", f"/incidents/{INCIDENT}").json()["status"] == "mitigated"
+    assert m["revenue_at_risk"]["overcharged_outstanding"] == 0.0
+    # 同じ件がまた開いたとき(新しいアラームが来た): 総額はそのまま、まだ返していない額は払った分を差し引く
+    env.sql("UPDATE incident SET status = 'open' WHERE incident_id = %s", (INCIDENT,))
+    m = env.get("ops1", "/ops/metrics").json()["revenue"]
+    assert m["revenue_at_risk"]["overcharged"] == 260.0 and m["revenue_at_risk"]["overcharged_outstanding"] == 160.0

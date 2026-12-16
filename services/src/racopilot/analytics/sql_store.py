@@ -374,11 +374,21 @@ class SqlAnalyticsStore(AnalyticsStore):
     def affected_subscribers(self, scopes: Iterable[Scope]) -> list[Row]:
         return self._affected(scopes, "", [], "amount_over DESC, amount_under DESC, sub_token")
 
-    def affected_page(self, scopes: Iterable[Scope], after: str | None, limit: int) -> list[Row]:
+    def affected_page(self, scopes: Iterable[Scope], after: str | None, limit: int, *,
+                      by_amount: bool = False, after_amount: Decimal | None = None) -> list[Row]:
+        if by_amount:
+            # 集計した額で続きを決めるので HAVING。額は Decimal のまま比べる(浮動小数にすると同じ額が割れる)
+            having = (" HAVING amount_over < toDecimal128(?, 2) OR "
+                      "(amount_over = toDecimal128(?, 2) AND sub_token > ?)")
+            args = [str(after_amount), str(after_amount), after]
+            if not (after and after_amount is not None):
+                having, args = "", []
+            return self._affected(scopes, "", [], f"amount_over DESC, sub_token LIMIT {int(limit)}", having, args)
         extra, args = (" AND sub_token > ?", [after]) if after else ("", [])
         return self._affected(scopes, extra, args, f"sub_token LIMIT {int(limit)}")
 
-    def _affected(self, scopes: Iterable[Scope], extra: str, extra_params: list[Any], order: str) -> list[Row]:
+    def _affected(self, scopes: Iterable[Scope], extra: str, extra_params: list[Any], order: str,
+                  having: str = "", having_params: Sequence[Any] = ()) -> list[Row]:
         where, params = self._scope_sql(scopes)
         if not where:
             return []
@@ -388,7 +398,7 @@ class SqlAnalyticsStore(AnalyticsStore):
             f"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings, "
             f"min(CASE WHEN delta > 0 THEN event_time END) AS first_over_at "
             f"FROM {self._table('finding')} WHERE sub_token IS NOT NULL AND ({where}){extra} "
-            f"GROUP BY sub_token ORDER BY {order}", [*params, *extra_params])
+            f"GROUP BY sub_token{having} ORDER BY {order}", [*params, *extra_params, *having_params])
         return [{"sub_token": r["sub_token"], "circle": r["circle"], "amount_over": round(_num(r["amount_over"]), 2),
                  "amount_under": round(_num(r["amount_under"]), 2), "findings": int(r["findings"]),
                  "first_over_at": _out(r["first_over_at"])} for r in rows]
