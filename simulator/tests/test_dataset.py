@@ -77,6 +77,7 @@ def test_format_round_trip(ds):
                 continue  # ふだんから混ざる壊れた行
             again = fmt.csv_record(r) if f["fmt"] == "csv" else fmt.fw_record(r)
             assert again == line
+            assert r["start_time"] <= h["created_utc"]  # まだ起きていない記録は入らない
             assert ts_re.match(r["start_time"]) and int(r["quantity"]) > 0
             assert r["service"] in ("voice", "sms", "data", "roaming")
             assert (r["partner_id"] != "") == (r["service"] == "roaming")

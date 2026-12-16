@@ -241,6 +241,9 @@ pub struct Engine {
     pub ocs: Option<String>,
     pending_labels: Vec<(i64, String, Value)>,
     resend: Vec<(i64, Rc<LiveFile>)>,
+    // SMS の続き(時刻が来たら作る)。起こし直すと消える(数秒〜数分ぶんの SMS だけ)
+    bursts: BTreeMap<(i64, u64), (Rec, usize, u8)>,
+    burst_seq: u64,
     // 苦情(流し続けの送り手だけ。complaints.rs)
     pub complaints_on: bool,
     pub(crate) cq: BTreeMap<(i64, u64), crate::complaints::Pending>,
@@ -396,7 +399,7 @@ impl Engine {
             open: BTreeMap::new(), outq: BTreeMap::new(), history: BTreeMap::new(), copies: BinaryHeap::new(),
             copy_src: HashMap::new(), copy_no: 0, unstalled: BTreeMap::new(), gap_after: BTreeMap::new(),
             timed: BinaryHeap::new(), timed_no: 0, stats: BTreeMap::new(), records: 0, skipped: 0, facts: None, ocs: None,
-            pending_labels: vec![], resend: vec![],
+            pending_labels: vec![], resend: vec![], bursts: BTreeMap::new(), burst_seq: 0,
             complaints_on: false, cq: BTreeMap::new(), complaint_seq: 0, noticed: BTreeMap::new(), complaint_no: 0,
             city: w.circles.iter().map(|c| (c.code.clone(), c.city.clone())).collect(),
         };
@@ -591,6 +594,7 @@ impl Engine {
         }
         events.sort_unstable();
         let vol: Vec<usize> = [self.active_of("surge"), self.active_of("decline")].concat();
+        self.due_sms(t1);
         let mut lost = 0;
         for (start, mut b, svc, ci) in events {
             // 残高が無くて使えなかったら、その利用は起きない。量(毎秒の件数)はそろえるので、同じ種類の別の人に回し、
@@ -752,20 +756,39 @@ impl Engine {
         if self.place(rec, ne, false).is_none() {
             return false;
         }
-        if let Some(mut r) = next {
-            let li = self.li(idx);
-            for _ in 1..5 {
-                if self.rng.gen::<f64>() >= SMS_BURST_P {
-                    break;
-                }
-                r.start += self.rng.gen_range(5..=90);
-                if self.last[li] > r.start {
-                    break; // 残高が尽きて使えなくなった
-                }
-                self.place(r.clone(), ne, false);
-            }
+        if let Some(r) = next {
+            self.next_sms(r, ne, 1);
         }
         true
+    }
+
+    /// SMS の続き(5〜90 秒あと)を決める。続きは、その時刻が来てから作る(先回りして作ると、まだ起きていない
+    /// 記録が、それより前に閉じるファイルに入り、残高も前倒しで引かれる)
+    fn next_sms(&mut self, mut r: Rec, ne: usize, n: u8) {
+        if n >= 5 || self.rng.gen::<f64>() >= SMS_BURST_P {
+            return;
+        }
+        r.start += self.rng.gen_range(5..=90);
+        self.burst_seq += 1;
+        self.bursts.insert((r.start, self.burst_seq), (r, ne, n));
+    }
+
+    /// 時刻の来た SMS の続きを作る(作る区間の終わり t1 より前のもの)
+    fn due_sms(&mut self, t1: f64) {
+        while let Some((&(start, no), _)) = self.bursts.iter().next() {
+            if start as f64 >= t1 {
+                break;
+            }
+            let (r, ne, n) = self.bursts.remove(&(start, no)).unwrap();
+            let li = self.li(r.idx as usize);
+            if self.last[li] > r.start {
+                continue; // 残高が尽きて使えなくなった
+            }
+            let again = r.clone();
+            if self.place(r, ne, false).is_some() {
+                self.next_sms(again, ne, n + 1);
+            }
+        }
     }
 
     fn inj_by_label(&self, label: u16) -> usize {
@@ -1060,7 +1083,9 @@ impl Engine {
     fn close(&mut self, mut f: LiveFile, created: i64) {
         let ne = f.ne;
         let label = self.els[ne].label.clone();
-        let created = created.max(self.last_created.get(&label).copied().unwrap_or(0) + 1);
+        // 作成時刻は、中のどの記録よりも後(まだ起きていない記録はファイルに入らない)
+        let newest = f.recs.iter().map(|r| r.start).max().unwrap_or(0);
+        let created = created.max(newest + 1).max(self.last_created.get(&label).copied().unwrap_or(0) + 1);
         self.last_created.insert(label.clone(), created);
         f.created = created;
         let s = self.seq.entry(label.clone()).or_insert(0);

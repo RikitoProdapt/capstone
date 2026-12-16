@@ -91,6 +91,8 @@ class Live:
             parsed = [usage_line(line, kind) for line in p.read_text().splitlines()]
             assert parsed[0][0] == "HEADER" and parsed[-1][0] == "TRAILER", p.name
             assert p.parent.name == p.name.split("_")[1]  # 装置ごとの場所に置く
+            created = parsed[0][1]["created_utc"]
+            assert all(x[1]["start_time"] <= created for x in parsed[1:-1] if x[0] == "RECORD"), p.name  # まだ起きていない記録は入らない
             out.append({"name": p.name, "header": parsed[0][1], "trailer": parsed[-1][1],
                         "records": [x[1] for x in parsed[1:-1] if x[0] == "RECORD"], "arrived": int(p.stat().st_mtime),
                         "bad": sum(1 for x in parsed[1:-1] if x[0] == "BAD")})
