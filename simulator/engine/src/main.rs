@@ -420,6 +420,7 @@ fn live(a: &HashMap<String, String>) {
     std::fs::create_dir_all(&state_dir).unwrap();
     let seed = a.get("seed").map(|x| x.parse().unwrap()).unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64);
     let mut e = Engine::new(world.clone(), pop.clone(), 0, 1, seed);
+    e.keep_recent = true;   // 人が後から読み直しを注入できる(opsim.inject)
     if let Some(r) = a.get("peak-rate") {
         e.peak_rate = r.parse().unwrap();
     }

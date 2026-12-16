@@ -200,6 +200,10 @@ pub struct Engine {
     plan_199: Option<(String, i64, i64)>,
     retention: HashMap<String, i64>,
     planned_dups: HashMap<String, (i64, i64)>,
+    // 予定の読み直し(windows つき)が装置ごとに起きる時刻。過去を作るときは、その時間帯のファイルだけをそれまで残す
+    planned_reread_at: HashMap<String, i64>,
+    /// 直近のファイルを残すか(人が後から読み直しを注入できる live だけ true)。
+    pub keep_recent: bool,
     // 状態
     pub seq: BTreeMap<String, i64>,
     pub counter: BTreeMap<String, u64>,
@@ -353,11 +357,13 @@ impl Engine {
         let mut schedule = w.plan.schedule.clone();
         schedule.sort_by_key(|i| i["start"].as_i64().unwrap_or(0));
         let mut planned_dups = HashMap::new();
+        let mut planned_reread_at = HashMap::new();
         for i in &schedule {
             if i["kind"] == "duplicate" && i["params"]["once"].as_bool().unwrap_or(false) {
                 if let Some(ws) = i["params"]["windows"].as_object() {
                     for (lab, v) in ws {
                         planned_dups.insert(lab.clone(), (v[0].as_i64().unwrap(), v[1].as_i64().unwrap()));
+                        planned_reread_at.insert(lab.clone(), i["start"].as_i64().unwrap_or(i64::MAX));
                     }
                 }
             }
@@ -375,6 +381,7 @@ impl Engine {
             labels: vec![String::new()], label_ix: HashMap::new(), tariff_label: BTreeMap::new(),
             habit_idx, habit_cum, habit_rate, peak_rate: w.peak_rate / shards as f64, file_records: w.file_records.max(1),
             release_lag: 0, log_ratio: 0.03, schedule, plan_199, retention: w.plan.retention.clone(), planned_dups,
+            planned_reread_at, keep_recent: false,
             seq: BTreeMap::new(), counter: BTreeMap::new(), last_created: BTreeMap::new(), recharge_no: 0, id_tag: String::new(),
             log_no: 0, bal: vec![0; size], last: vec![0; size], settle: BTreeMap::new(), ours: BTreeMap::new(),
             next_sync: BTreeMap::new(), injections: vec![], inj_ix: HashMap::new(), active: BTreeMap::new(),
@@ -1154,12 +1161,23 @@ impl Engine {
         let f = Rc::new(f);
         self.outq.entry(ne).or_default().push_back(f.clone());
         if keep_hist {
-            // 読み直しのために、装置ごとに決めた秒数ぶん(既定 1 時間)の閉じたファイルを残す
-            let keep = self.retention.get(&label).copied().unwrap_or(3600);
+            // 読み直しのために閉じたファイルを中身ごと残す。残すのは読み直しに使う分だけ(中身ごとなので、5,000 万人・
+            // 毎秒 2 万件では 1 時間分で数 GB になり、全部の装置で持ち続けると送り手が落ちた。2026-12-15)。
+            // - live: 人が後から読み直しを注入できるので、装置ごとに決めた秒数ぶん(既定 1 時間)
+            // - 過去を作るとき: 予定の読み直し(windows つき)の時間帯のファイルだけを、読み直しが起きるまで
             let h = self.history.entry(ne).or_default();
-            h.push_back(f.clone());
-            while h.front().map(|x| x.created < created - keep).unwrap_or(false) {
-                h.pop_front();
+            if self.keep_recent {
+                let keep = self.retention.get(&label).copied().unwrap_or(3600);
+                h.push_back(f.clone());
+                while h.front().map(|x| x.created < created - keep).unwrap_or(false) {
+                    h.pop_front();
+                }
+            } else if let (Some(&(lo, hi)), Some(&at)) = (self.planned_dups.get(&label), self.planned_reread_at.get(&label)) {
+                if created <= at && lo <= f.slot && f.slot < hi {
+                    h.push_back(f.clone());
+                } else if created > at + 3600 {
+                    h.clear();
+                }
             }
             for i in self.active_of("duplicate") {
                 if self.injections[i].ts_list("elements").contains(&label) && !self.injections[i].pb("once") {
