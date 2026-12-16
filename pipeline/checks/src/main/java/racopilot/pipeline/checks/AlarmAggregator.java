@@ -111,6 +111,8 @@ public class AlarmAggregator extends KeyedProcessFunction<String, FindingUpdate,
             a.sampleRefs.remove(f.refId);
         }
         a.firstEventMs = Math.min(a.firstEventMs, f.eventMs);
+        // 最初に検知した時刻は、届いた順ではなく、足し込んだ finding の検知した時刻のいちばん早いもの
+        a.firstDetectedMs = Math.min(a.firstDetectedMs, f.detectedMs);
         a.lastEventMs = Math.max(a.lastEventMs, f.eventMs);
         a.updatedMs = Math.max(a.updatedMs, f.detectedMs);
     }
