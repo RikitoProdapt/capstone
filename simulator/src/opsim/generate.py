@@ -22,13 +22,14 @@ import os
 import random
 import shutil
 import subprocess
+import time
 from email.utils import formatdate
 from pathlib import Path
 from types import SimpleNamespace
 
 from . import complaints as cmp
 from . import incidents as inc
-from .common import CLEAN_DAYS, DAY, DAYS, END_DATE, money, resolve, sub_rng, to_epoch, ts, window
+from .common import CLEAN_DAYS, DAY, DAYS, END_DATE, money, resolve, sub_rng, to_epoch, to_paise, ts, window
 from .logs import build_releases, build_secrets
 from .pattern import SERIES, load_pattern
 from .tariffdoc import clauses, write_tariff_pdf
@@ -610,6 +611,33 @@ def finish(su: Setup, out: Path, landing: Path, *, quiet: bool = True) -> dict:
     return manifest
 
 
+def fresh(su: Setup, out: Path) -> dict:
+    """過去を作らずに「いまから」始めるとき(本番の量で、過去を流し切れないとき)に要るもの。prepare の後に流す。
+    - OCS の代役の初期状態: 加入者ごとの残高は期間の始まりの残高(送り手が過去なしで始めるときと同じ)。料金設定の版は、
+      料金表の文書どおりのものだけ(過去の障害の版を入れると、始めた途端に取りすぎが続く)
+    - 過去の終わりの状態(live_state.*)は消す(残っていると、送り手はその続きから始める)
+    - world.json に苦情の材料が無ければ足す(古い版で作った世界)"""
+    wpath = out / "world.json"
+    wj = json.loads(wpath.read_text(encoding="utf-8"))
+    if not wj.get("complaint_kit"):
+        bitext = cmp.load_bitext(su.raw / "bitext" / BITEXT)
+        wj["complaint_kit"] = cmp.kit(su.world, bitext, sub_rng(su.seed, "complaint-kit"))
+        _write(wpath, json.dumps(wj, ensure_ascii=False))
+    doc = {t["tariff_id"]: ({rg: list(v) for rg, v in t["rates"].items()}, sorted(t["zero_rated"])) for t in wj["tariffs"]}
+    def as_doc(r: dict) -> bool:
+        rates = {rg: [v["unit_size"], to_paise(v["price_per_unit"])] for rg, v in r["rates"].items()}
+        return (rates, sorted(r["zero_rated_groups"])) == doc[r["tariff_id"]]
+    config = [r for r in wj["releases"] if as_doc(r)]
+    for name in ("live_state.json", "live_state.bin"):
+        (out / name).unlink(missing_ok=True)
+    subprocess.run([str(engine_path()), "opening", "--world", str(wpath), "--out", str(out)], check=True, capture_output=True)
+    n = wj["subscribers_total"] or len(wj["types"])
+    seed = {"as_of": ts(int(time.time())), "subscribers_file": "ocs_subscribers.csv", "subscribers": n,
+            "tariff_config": config}
+    _json(out / "ocs_seed.json", seed)
+    return {"subscribers": n, "tariff_versions": len(config), "dropped": len(wj["releases"]) - len(config)}
+
+
 def generate(seed: int, out: Path, landing: Path, raw: Path, derived: Path, scale: float = 1.0, quiet: bool = False,
              peak_rate: float = 50.0, subscribers: int = 0, replicas: int = 1, file_records: int = 200,
              shards: int | None = None, deliver: dict | None = None) -> dict:
@@ -660,7 +688,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--max-backlog", type=int, default=None, help="置き場に溜まった利用ファイルがこの数を下回るまで待つ")
     ap.add_argument("--inbox-key", default=None)
     ap.add_argument("--known-hosts", default=None)
-    ap.add_argument("--phase", choices=["all", "prepare", "history", "finish"], default="all",
+    ap.add_argument("--phase", choices=["all", "prepare", "history", "finish", "fresh"], default="all",
                     help="prepare(世界、台帳、タリフ)→ history(過去の記録)→ finish(苦情、正解、OCS の初期状態)")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
@@ -678,6 +706,8 @@ def main(argv: list[str] | None = None) -> None:
                 replicas=a.replicas, file_records=a.file_records)
     elif a.phase == "history":
         print(json.dumps(history(out, a.shards, deliver)))
+    elif a.phase == "fresh":
+        print(json.dumps(fresh(Setup(a.seed, raw, derived, a.scale), out)))
     else:
         finish(Setup(a.seed, raw, derived, a.scale), out, landing, quiet=a.quiet)
 

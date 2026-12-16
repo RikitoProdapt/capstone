@@ -9,6 +9,8 @@
 //!       過去の終わり(--init の live_state.*)か、状態(--state)の続きを、壁時計の「いま」で作り続ける。
 //!   opsim-engine upload --from DIR --to sftp://user@host:port/<置き場> --inbox-key K --known-hosts H
 //!   opsim-engine people --world world.json < 番号の一覧
+//!   opsim-engine opening --world world.json --out DIR
+//!       過去を作らずに始めるときの、加入者ごとの残高(ocs_subscribers.csv)
 
 mod complaints;
 mod engine;
@@ -63,6 +65,17 @@ fn main() {
             write_reference(&w, &pop, Path::new(&a["landing"]));
         }
         "upload" => upload(&a),
+        "opening" => {
+            // 過去を作らずに始めるときの、加入者ごとの残高(期間の始まり。live が過去なしで始めるときと同じ)
+            let w = load_world(Path::new(&a["world"]));
+            let pop = Population::new(&w);
+            let mut f = BufWriter::with_capacity(1 << 20, std::fs::File::create(Path::new(&a["out"]).join("ocs_subscribers.csv")).unwrap());
+            writeln!(f, "msisdn,balance,tariff_id").unwrap();
+            for idx in 0..pop.n {
+                let bal = if idx < pop.b { w.opening[idx] } else { pop.opening(idx) };
+                writeln!(f, "{},{},{}", pop.msisdn(idx), money(bal), pop.ty(idx).tariff_id).unwrap();
+            }
+        }
         _ => {
             eprintln!("使い方: opsim-engine history … | live …(src/main.rs の頭)");
             std::process::exit(2);

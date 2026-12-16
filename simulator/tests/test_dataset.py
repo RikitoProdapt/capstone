@@ -426,3 +426,25 @@ def test_usage_follows_daily_pattern(ds):
     """ミラノの形が効いている: インド時間の深夜(2〜4時台)は、夕方(18〜20時台)よりずっと少ない。"""
     hours = Counter(((to_epoch(r["start_time"]) + 19800) % 86400) // 3600 for r in ds.records if not r["gt_incident_id"])
     assert sum(hours[h] for h in (2, 3, 4)) * 3 < sum(hours[h] for h in (18, 19, 20))
+
+
+def test_fresh_start_state(small, tmp_path):
+    """過去を作らずに始めるとき: OCS の残高は期間の始まりの残高、料金の版は文書どおりだけ、過去の終わりの状態は消す。"""
+    import json, shutil, subprocess, sys
+    out = tmp_path / "g"
+    out.mkdir()
+    shutil.copy(small.out / "world.json", out / "world.json")
+    (out / "live_state.json").write_text("{}")
+    subprocess.run([sys.executable, "-m", "opsim.generate", "--seed", "7", "--scale", str(SCALE), "--out", str(out), "--phase", "fresh"],
+                   check=True, capture_output=True)
+    w = json.loads((out / "world.json").read_text(encoding="utf-8"))
+    seed = json.loads((out / "ocs_seed.json").read_text(encoding="utf-8"))
+    rows = (out / "ocs_subscribers.csv").read_text(encoding="utf-8").splitlines()[1:]
+    assert not (out / "live_state.json").exists()
+    assert len(rows) == seed["subscribers"] == len(w["types"])
+    assert [int(round(float(r.split(",")[1]) * 100)) for r in rows] == w["opening"]  # 型の加入者は期間の始まりの残高
+    doc = {t["tariff_id"]: t["rates"] for t in w["tariffs"]}
+    assert seed["tariff_config"] and all(
+        {rg: [v["unit_size"], round(float(v["price_per_unit"]) * 100)] for rg, v in r["rates"].items()} == doc[r["tariff_id"]]
+        for r in seed["tariff_config"])
+    assert len(seed["tariff_config"]) == len(w["releases"]) - 1  # 過去の料金の誤り(INC-GT-1)の版だけを外す
