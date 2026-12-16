@@ -100,6 +100,10 @@ being asked to file it, describe it and let the user decide.
 - Before recommending a credit, check existing_credits in the usage summary. If a live credit (single or bulk) \
 already covers the over-charge, say which one and its status, and do not recommend another credit for the same \
 over-charge. If the amount already credited is less than the over-charge, recommend only the difference.
+- linked_complaints in the usage summary lists this subscriber's complaints that revenue assurance has tied to an \
+incident with a confirmed cause, with their status (cause_confirmed, credited, withdrawn). matched is related when \
+the complaint text was judged to describe that incident, pending_review when not yet judged. When one matches the \
+customer's issue, say that the cause is confirmed, which incident it is, and whether the credit has been applied.
 
 Working style
 - Usage is given to you already aggregated; work from the aggregates and the findings.

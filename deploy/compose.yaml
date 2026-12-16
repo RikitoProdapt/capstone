@@ -63,6 +63,7 @@ volumes:
   ckpt_intake: {}
   ckpt_checks: {}
   ocs: {}
+  crm: {}
   prometheus: {}
   grafana: {}
   caddy: {}   # 証明書と ACME のアカウント(作り直しのたびに取り直すと Let's Encrypt の回数の上限に当たる)
@@ -359,6 +360,7 @@ services:
       VAULT_PG_PASSWORD_FILE: /run/secrets/vault_pg_password
       VAULT_KEY_FILE: /run/secrets/vault_key
       OCS_URL: http://ocs:8090
+      CRM_URL: http://crm:8091   # 苦情の状態の更新(原因の確定・補償済み・取り消し)を窓口の CRM に送る
 
   # ---------- マスク済みのゾーンのコンポーネント ----------
   loader:   # ra.* をストアに入れ、入れ終わるたびに検知を呼ぶ(時計では動かない)
@@ -419,6 +421,20 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
+
+  disputes:   # 争いのエージェント。原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する(合うものを CRM へ)
+    <<: *services
+    networks: [masked]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    command: python -m racopilot.disputes
+    secrets: [pg_password]
+    environment:
+      PG_HOST: postgres
+      PG_PASSWORD_FILE: /run/secrets/pg_password
+      KEY_VAULT_URL: ${KEY_VAULT_URL:-}            # OpenAI の API キーのストア(api と同じ)。鍵が無ければ候補は判定待ちのまま
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DISPUTES_MODEL: ${DISPUTES_MODEL:-}         # 空なら gpt-6-luna(本文を読んで分けるだけ。速く安いもので足りる)
 
   console:
     build: { context: .., dockerfile: deploy/docker/console.Dockerfile }
@@ -514,3 +530,11 @@ services:
     ports: ["${VNET_IP:-127.0.0.1}:8090:8090"]   # 送り手(Container Apps)が料金の版を読み、料金の誤りを起こす(VNet の中だけ)
     environment: { OPSIM_DATA_DIR: /generated, OPSIM_OCS_DB: /state/ocs_state.sqlite }
     volumes: [../data/generated:/generated:ro, ocs:/state]
+
+  crm:   # 窓口の CRM(苦情の正本)の代役。実行役から苦情の状態の更新を受ける
+    build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
+    restart: unless-stopped
+    networks: [clear]
+    command: uvicorn opsim.crm:app --host 0.0.0.0 --port 8091 --log-level warning
+    environment: { OPSIM_CRM_DB: /state/crm_state.sqlite }
+    volumes: [crm:/state]

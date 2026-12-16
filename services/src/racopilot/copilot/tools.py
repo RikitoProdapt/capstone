@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from racopilot import disputes
 from racopilot.adjust import service as adjust
 from racopilot.copilot.guard import letter_digest
 from racopilot.analytics.base import SLICE_COLUMNS
@@ -324,12 +325,22 @@ def get_usage_summary(ctx: ToolContext, a: SubscriberPeriodIn) -> dict[str, Any]
     # この加入者への、生きている補償(単発も一括も)。同じ取りすぎに、もう一度補償を勧めないため
     with ctx.pool.connection() as conn:
         live = [c for c in adjust.credits_of(conn, a.sub_token) if c["live"]]
+        links = disputes.for_subscriber(conn, a.sub_token)[:10]
     facts["existing_credits"] = [
         {"cite": ctx.cite(f"adjustment:{c['adjustment_id']}", "adjustment",
                           f"{'Bulk' if c['scope'] == 'bulk' else 'Single'} credit ({c['status']})",
                           sub_token=a.sub_token),
          "scope": c["scope"], "incident_id": c["incident_id"], "status": c["status"], "amount": c["amount"],
          "netted": c["netted"], "separate": c["separate"]} for c in live[:10]]
+    # この加入者の苦情のうち、収益保証の側で原因が確定したインシデントに結び付いたもの(争いの側への連絡)
+    facts["linked_complaints"] = [
+        {"cite": ctx.cite(f"complaint-link:{c['complaint_id']}:{c['incident_id']}", "complaint_link",
+                          f"Complaint {c['complaint_id']} linked to {c['incident_id']}", sub_token=a.sub_token),
+         "complaint_id": c["complaint_id"], "incident_id": c["incident_id"], "confirmed_cause": c["cause"],
+         "status": c["status"], "received_on": _iso(c["received_on"]),
+         # 争いのエージェントが本文でこの障害の苦情と判定したか(まだなら判定待ち)
+         "matched": "related" if c["related"] else "pending_review"}
+        for c in links]
     return facts
 
 
@@ -424,6 +435,7 @@ def incident_view(conn, principal: Principal, incident_id: str) -> dict[str, Any
     out["alarms"] = [alarm_out(a) for a in alarms]
     out["adjustments"] = [{**a, "adjustment_id": str(a["adjustment_id"]),
                            "total_amount": _num(a["total_amount"])} for a in adjustments]
+    out["complaints"] = disputes.for_incident(conn, incident_id)
     if principal.has("incident.restricted_notes"):
         out["restricted_notes"] = row["restricted_notes"]
     return out
@@ -459,6 +471,7 @@ def get_incident_status(ctx: ToolContext, a: IncidentIn) -> dict[str, Any]:
         "sample_alarms": samples,
         "adjustments": [{"adjustment_id": x["adjustment_id"], "kind": x["kind"], "scope": x["scope"],
                          "status": x["status"], "total_amount": x["total_amount"]} for x in inc["adjustments"]],
+        "linked_complaints": inc["complaints"],
     }
     if inc.get("restricted_notes"):
         out["restricted_notes"] = wrap_untrusted(inc["restricted_notes"], f"fraud_note:{a.incident_id}")

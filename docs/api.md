@@ -178,9 +178,13 @@
  "closure": null,
  "adjustments": [{"adjustment_id": "…", "kind": "credit", "scope": "bulk", "status": "proposed",
                   "subscriber_count": 13, "total_amount": 650.0, "requested_by": "analyst1", "created_at": "…"}],
+ "complaints": {"related": 1, "by_status": {"cause_confirmed": 1}, "pending": 0, "unrelated": 1, "needs_review": 0},
  "restricted_notes": "…"}
 ```
 - `causes` と `impact` は detector が書いた形のまま(`racopilot.detector`)。`alarms` は最大 500 件。
+- `complaints`: 原因の確定で結び付けた苦情の数(ADR 0012)。`related` は争いのエージェントがこの障害の苦情と判定したもので、
+  `by_status` はその状態(`cause_confirmed` 確定、`credited` 補償済み、`withdrawn` 確定の取り消し)。`pending` は判定待ち、
+  `unrelated` は同じ加入者の別の用件の苦情、`needs_review` は本文に外に出せない値があり人が見るもの。
 - `restricted_notes` は `fraud_investigator` にだけ入る。ほかの役割には項目そのものが無い。
 
 ### `PUT /incidents/{incident_id}/confirm`(`ra_analyst` / `fraud_investigator`)
@@ -191,6 +195,10 @@
 確認は `cause_feedback` に残り、原因の順位づけに戻る。`merged` のインシデントは `409 incident_merged`。
 - 確定し直し: 確定済みのインシデントにもう一度送ると上書きする。前の確認は `cause_feedback` に残るが(`superseded_at` が付く)、
   順位づけに戻すのはいまの確認だけ。監査記録 `incident_confirmed` の `detail.previous` に前の原因が入る。
+- 苦情への連絡(ADR 0012): 影響を受けた加入者の、障害の最初の記録の日以降の苦情(場所に料金があればその料金プランのもの)を
+  候補として結び付ける(監査記録 `complaints_linked`、`detail` に候補の数)。争いのエージェント(`disputes`)が本文で判定し、
+  この障害の苦情と判定したものだけを CRM に送る。確定し直しでは原因を書き換え、判定はやり直さない。取り消し
+  (`/confirm/withdraw`)では結び付いた苦情を `withdrawn` にし、補償が突き合わせまで済むと `credited` にする。
 
 ### `POST /incidents/{incident_id}/confirm/withdraw`(`incident.confirm`: `ra_analyst` / `fraud_investigator`)
 原因の確定を取り消す(確定が誤りだったが、まだ別の原因は決まらないとき。別の原因が分かっていれば `PUT /confirm` で確定し直す)。
@@ -372,8 +380,13 @@
             "partner_id": null}],
  "usage_truncated": false,
  "credits": [{"adjustment_id": "…", "scope": "bulk", "incident_id": "INC-0001", "status": "proposed", "created_at": "…",
-              "amount": 30.0, "netted": 20.0, "state": "pending", "separate": false, "live": true}]}
+              "amount": 30.0, "netted": 20.0, "state": "pending", "separate": false, "live": true}],
+ "complaints": [{"complaint_id": "C-100", "incident_id": "INC-0001", "cause": "tariff", "status": "cause_confirmed",
+                 "related": true, "related_reason": "…", "updated_at": "…", "received_on": "2026-12-12"}]}
 ```
+- `complaints`: この加入者の苦情のうち、原因の確定したインシデントに結び付いたもの(ADR 0012)。`related` は争いのエージェントの
+  判定(`true` この障害の苦情、`null` 判定待ち。別の用件と判定したものは入らない)。`cause` は確定した原因、`status` は
+  `cause_confirmed` / `credited` / `withdrawn`。お客様対応が「原因は確定した、補償は済んだ」と答えるのに使う。
 - `credits`: この加入者への補償(単発も一括も、新しい順に 50 件まで)。お客様対応が「個別に返すか、一括の補償に任せるか」を決めるのに
   使う。`amount` はこの加入者に払う額、`netted` は一括が差し引いた単発の額、`live` は払う(払った)ものか(却下・取り消し・失敗でない)。
   是正の理由・根拠・ほかの対象は入らない。`incident_id` は ID だけ(お客様対応はインシデントを読めない)。
@@ -489,6 +502,9 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
   本文、タリフの条項と名前、変更の出どころと詳細、インシデントの題、原因の根拠の文、確認された原因など。
   ID・区分の語・日時・数字(空白を含まない 64 文字までの並び)だけの結果(利用の集計、チャージ、検査結果)は当たらない。
   つまり、インシデントやタリフを調べた会話からの是正は、必ず下書きになる。
+- 結び付いた苦情: copilot は加入者の利用の集計(`get_usage_summary`)で、その加入者の苦情のうち原因の確定したインシデントに
+  結び付いたもの(`linked_complaints`。`matched` は `related` か `pending_review`)を見て、確定した原因と補償の状態を答える。
+  インシデントの状況(`get_incident_status`)には、結び付いた苦情の数(`linked_complaints`)が入る。
 - 既にある補償: copilot は加入者の利用の集計(`get_usage_summary`)で、その加入者への生きている補償(`existing_credits`。
   単発も一括も)を見て、答えの文で考慮する(覆われていればもう勧めない。足りない分だけを勧める)。
   その加入者を含む生きている一括の補償があれば、copilot の単発の補償は提案も下書きも作らない(`POST /adjustments` の

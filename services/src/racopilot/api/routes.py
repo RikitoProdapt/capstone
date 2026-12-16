@@ -22,6 +22,7 @@ from racopilot.api.ports import search_for
 from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, AssignIn, CloseIn, ConfirmIn,
                                    CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
                                    MergeIn, NoteIn, RoleIn, SplitIn, UnmaskIn, WithdrawIn)
+from racopilot import disputes
 from racopilot.auth import service as auth_service
 from racopilot.search import incidents as incident_docs
 from racopilot.auth.policy import (PERMISSIONS, ROLES, SUB_TOKEN_RE, Denied, Principal, enforce,
@@ -262,6 +263,11 @@ def build_router(deps: Deps) -> APIRouter:
                               status = CASE WHEN status = 'open' THEN 'confirmed' ELSE status END
                        WHERE incident_id=%s""", (body.cause, p.user_id, incident_id))
                 incident_docs.sync(conn, [incident_id])
+                # 争いの側への連絡: 合いそうな苦情を候補に並べる(争いのエージェントが本文で判定し、合うものを CRM へ)
+                linked = disputes.link_confirmed(conn, deps.analytics, incident_id, body.cause)
+                if linked["candidates"]:
+                    audit.write(conn, actor=p.user_id, roles=p.roles, event="complaints_linked", outcome="allowed",
+                                object_type="incident", object_id=incident_id, detail={"cause": body.cause, **linked})
                 # 分析担当の確認を、原因の順位づけに戻す材料として残す
                 conn.execute(
                     """INSERT INTO cause_feedback (incident_id, signature, proposed_top, confirmed, by_user)
@@ -301,6 +307,7 @@ def build_router(deps: Deps) -> APIRouter:
                 conn.execute("UPDATE cause_feedback SET superseded_at = now() WHERE incident_id=%s"
                              " AND superseded_at IS NULL", (incident_id,))
                 incident_docs.sync(conn, [incident_id])
+                disputes.withdraw(conn, incident_id)
                 audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_confirm_withdrawn",
                             outcome="allowed", object_type="incident", object_id=incident_id,
                             detail={"withdrawn": row["confirmed_cause"], "reason": body.reason})
@@ -549,6 +556,7 @@ def build_router(deps: Deps) -> APIRouter:
         facts["circle"] = stored
         with deps.pool.connection() as conn:
             facts["credits"] = adjust.credits_of(conn, sub_token)
+            facts["complaints"] = disputes.for_subscriber(conn, sub_token)
         return facts
 
     @r.get("/subscribers/{sub_token}/recharges")

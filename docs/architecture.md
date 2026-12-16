@@ -11,13 +11,14 @@
 |---|---|---|---|
 | Operator side(通信会社の代わり) | `carrier-simulator` | 通信会社の代わりに、利用記録・チャージ・ログ・精算を作って届ける | `live`(Azure では Container Apps) |
 | | `billing-system-stub` | 課金システム(OCS)の代役。残高と料金設定の版を持ち、是正を受ける | `ocs` |
+| | `crm-stub` | 窓口の CRM(苦情の正本)の代役。苦情の状態の更新(原因の確定・補償済み・取り消し)を受ける | `crm` |
 | Clear zone(番号を隠す前) | `file-inbox` | 利用記録と精算のファイルを受ける(SFTP) | `sftp` |
 | | `file-collector` | 受けたファイルを1行ずつ Kafka に入れる | `collector` |
 | | `raw-queue` | 隠す前の記録の列(Kafka の `op.*`) | `kafka` |
 | | `parse-and-mask` | 読み解く・番号を隠す・形を確かめる(Flink) | `intake-jobmanager`、`intake-taskmanager` |
 | | `tariff-complaint-ingest` | タリフ PDF から料金表を作り、苦情を隠して取り込む | `docintake` |
 | | `pii-vault` | 隠した番号と元の番号の対応 | `vault`、`vault-postgres`(形は `vault-migrate` が当てる) |
-| | `remediation-executor` | 承認された是正(残高の調整、料金設定の巻き戻し、精算の保留)と、承認された取り消し(精算の保留を解くを含む)を課金システムに実行する | `executor` |
+| | `remediation-executor` | 承認された是正(残高の調整、料金設定の巻き戻し、精算の保留)と、承認された取り消し(精算の保留を解くを含む)を課金システムに実行する。苦情の状態の更新を CRM に送る | `executor` |
 | Masked zone(隠した後) | `masked-queue` | 隠した後の記録の列(Kafka の `ra.*`) | `kafka` |
 | | `revenue-assurance-checks` | 二重課金・料金の誤り・残高・連番の抜け・件数の差・精算などを検査する(Flink) | `checks-jobmanager`、`checks-taskmanager` |
 | | `store-loader` | 記録と検査の結果を `analytics-store` と `case-db` に入れ、入れ終わるたびに `incident-builder` を呼ぶ | `loader` |
@@ -28,6 +29,7 @@
 | | `baseline-deviation-aggregator` | ふだんとの差を集計する(程度側) | `degree-refresh` |
 | | `analyst-api` | 画面の裏の API | `api` |
 | | `copilot-agent` | 問い合わせに根拠つきで答えるエージェント(`analyst-api` と同じプロセスで動く) | (`api` の中) |
+| | `dispute-triage-agent` | 原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する(ADR 0012) | `disputes` |
 | | `analyst-console` | 分析担当が見る画面 | `console`(入り口は `caddy`) |
 | Observability(進み具合を見る。数字だけで、記録の中身は読まない) | `queue-metrics-exporter` | Kafka の列の末尾の位置と、係(ra-intake、ra-checks、racopilot-loader)が読み終えた位置を数字にする | `kafka-exporter` |
 | | `container-metrics` | コンテナごとの CPU とメモリを数字にする | `cadvisor` |
@@ -41,6 +43,7 @@ flowchart LR
   subgraph op["Operator side / 通信会社の代わり"]
     sim["carrier-simulator<br/>Generates and sends records<br/>記録を作って届ける<br/>1,240,000/s max"]
     ocs["billing-system-stub<br/>Holds balances and tariffs<br/>残高と料金設定を持つ"]
+    crm["crm-stub<br/>Holds complaints<br/>苦情の正本を持つ"]
   end
 
   subgraph vm["VM: 8 cores, 64 GB (Standard_E8s_v5)"]
@@ -66,6 +69,7 @@ flowchart LR
       agg["baseline-deviation-aggregator<br/>Compares with normal<br/>ふだんとの差を集計"]
       api["analyst-api<br/>Serves the console<br/>画面の裏の API"]
       agent["copilot-agent<br/>Answers with evidence<br/>根拠つきで答える"]
+      triage["dispute-triage-agent<br/>Matches complaints to confirmed causes<br/>苦情が障害のものか判定"]
       ui["analyst-console<br/>Screens for analysts<br/>分析担当の画面"]
     end
 
@@ -103,6 +107,10 @@ flowchart LR
   api -. approved fixes .-> exec
   exec -. look up numbers .-> vault
   exec --> ocs
+  pg -- complaint candidates --> triage
+  triage -- judgements --> pg
+  triage -. masked text only .-> llm
+  exec -- complaint status --> crm
   kafka -.- raw
   kafka -.- mq
   kafka -. offsets .-> kexp
@@ -128,6 +136,7 @@ flowchart LR
 | masked zone → 検索の索引(埋め込み) | マスク済みの文書だけ | 索引に入れるのは `case-db` の `document`(マスク済み)。不正調査のメモは閲覧を限った文書にする |
 | 人 → 画面・API | 役割と担当の範囲の中の、マスク済みの値 | 要求ごとに権限を読み直す(キャッシュや開いたセッションの権限は使わない)。番号を元に戻せるのは画面の上で、個別の権限 `unmask` を持つ人だけ。毎回監査に残し、値はどのストアにも残さない |
 | masked zone → 課金システム(是正) | 承認された是正だけ | `remediation-executor`(clear zone)が、承認のそろった是正だけをトークンから番号に戻して `billing-system-stub` に送る |
+| masked zone → CRM(苦情の状態) | 苦情の ID、インシデントの ID、確定した原因、状態だけ | 争いのエージェントがその障害の苦情と判定したものだけを、`remediation-executor` が送り箱から順に送る。番号も本文も送らない |
 
 3つの出口(LLM への入力と応答、埋め込みと索引、ログ・追跡・エラー)に平文が出ないことは、試験(`services/tests` の漏れの試験、
 `pipeline` の `IntakeLeakIT`、e2e)と、動いている環境の見回り(`ci/leak_sweep.sh`。記録は `evidence/leakage/`)で確かめる。

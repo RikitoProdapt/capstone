@@ -26,6 +26,7 @@ from psycopg.types.json import Jsonb
 
 from racopilot import audit, tracing
 from racopilot.adjust import service as adjust
+from racopilot import disputes
 from racopilot.search import incidents as incident_docs
 from racopilot.executor.ocs import OcsError, OcsUnavailable, credit_id_of, ocs_failure_reason, version_of
 
@@ -51,11 +52,12 @@ def credit_key(adjustment_id: str, sub_token: str) -> str:
 
 class Executor:
     def __init__(self, pg_dsn: str, resolve_tokens: TokenResolver, ocs: Any,
-                 tracer: tracing.Tracer | None = None):
+                 tracer: tracing.Tracer | None = None, crm: Callable[[dict[str, Any]], None] | None = None):
         self._dsn = pg_dsn
         self._resolve = resolve_tokens
         self._ocs = ocs
         self._tracer = tracer
+        self._crm = crm            # 苦情の更新を窓口の CRM に送る(無ければ送り箱に残すだけ)
 
     # --- エントリポイント ---
 
@@ -99,12 +101,24 @@ class Executor:
         with psycopg.connect(self._dsn, autocommit=True) as conn:
             conn.execute(f"LISTEN {adjust.NOTIFY_CHANNEL}")
             while not stop():
+                self.deliver_complaint_updates()
                 for note in conn.notifies(timeout=5.0, stop_after=1):
                     try:
                         self.run(note.payload)
                     except Exception as exc:  # noqa: BLE001 ループは止めない
                         log.warning("是正の実行を中断した。次の通知か再起動で続きから進む: %s %s",
                                     note.payload, type(exc).__name__)
+
+    def deliver_complaint_updates(self) -> int:
+        """苦情の更新の送り箱を CRM に送る(CRM が無ければ何もしない)。"""
+        if self._crm is None:
+            return 0
+        try:
+            with psycopg.connect(self._dsn) as conn:
+                return disputes.deliver(conn, self._crm)
+        except Exception as exc:  # noqa: BLE001 送り箱は残る。次の回にまた送る
+            log.warning("苦情の更新を送れなかった: %s", type(exc).__name__)
+            return 0
 
     # --- 中身 ---
 
@@ -421,6 +435,12 @@ class Executor:
                 conn.execute("UPDATE incident SET status='mitigated', updated_at=now()"
                              " WHERE incident_id=%s AND status IN ('open','confirmed')", (adj["incident_id"],))
                 incident_docs.sync(conn, [adj["incident_id"]])
+                if kind == "credit":
+                    # 争いの側への連絡: 補償が届いた加入者の、結び付いた苦情を「補償済み」に
+                    done = [r["sub_token"] for r in conn.execute(
+                        "SELECT sub_token FROM adjustment_item WHERE adjustment_id=%s AND state='done'",
+                        (adjustment_id,))]
+                    disputes.mark_credited(conn, adj["incident_id"], adjustment_id, done)
             audit.write(conn, actor=ACTOR, event="adjustment_reconciled", outcome="allowed",
                         object_type="adjustment", object_id=adjustment_id, detail=report)
         return "reconciled"
