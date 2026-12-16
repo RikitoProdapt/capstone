@@ -38,7 +38,7 @@ SMS の通知は作っていない。
 | 問題 | 影響 | 状態 |
 |---|---|---|
 | 2026-12-16 に直した: 精算の検査に許容幅(額の 0.5%)を入れ、こちらが退けた行も数に入れた。正解の 6 件ちょうど | — | 許容幅は仮の値。事業者と決める(`docs/to-confirm.md`) |
-| 誰の課金か読めない壊れた行(番号が空、途中で切れた行)が、BALANCE_CONTINUITY を出す(seed 7 の関門のデータで 2 件)。正解表は 0 件を期待している | release の関門の functional の e2e(GeneratedDataIT)が通らない | 検知は正しい(残高が説明のつかない額だけ減る)。carrier-simulator の担当に、正解表に載せるよう頼んだ |
+| 2026-12-16 に直した: 誰の課金か読めない壊れた行の分の BALANCE_CONTINUITY を、正解の bad_lines から導いて試験が期待する。関門の functional は通った(43f984c) | — | — |
 | 残高の連続の検査が、正解に無いものを 3 件出す | 余計なアラーム | 原因は未調査 |
 | 請求の問い合わせの答えが 8 秒(P95)にわずかに届かない(10.2 秒。往復が3回の答え、答え直した答え) | 応答の遅さ | 往復を減らす問いの作り(料金表を先に引くのは、安全の決まりを弱めるので入れていない。ADR 0013) |
 | 正解の「仲介の欠落」はアラームが 100 件に届かない(課題文は各 100 件以上) | データの条件 | データの担当の範囲 |
@@ -51,7 +51,7 @@ SMS の通知は作っていない。
 
 | 種類 | 記録 |
 |---|---|
-| 機能・セキュリティの関門 | `ci/gates.py`。Actions の実行(PR RikitoProdapt/capstone#3: security は通過、functional は 3章の精算の件で停止) |
+| 機能・セキュリティの関門 | `ci/gates.py`。Actions の実行(PR RikitoProdapt/capstone#3: security は通過。functional は 2026-12-16 に develop で通過(43f984c)) |
 | 漏れ(3つの出口) | 試験(関門)と、動いている環境の見回り `evidence/leakage/2026-12-15-sweep.md` |
 | 権限の否定テスト | `services/tests/api_auth_test.py` の `test_api_negative_*` ほか(関門で回る) |
 | 障害の模擬(LLM、ベクトル DB、Kafka) | `evidence/failures/2026-12-15-outages.md` |
