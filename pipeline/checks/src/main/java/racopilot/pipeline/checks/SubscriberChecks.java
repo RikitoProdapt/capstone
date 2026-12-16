@@ -282,6 +282,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
          * 台帳を読むのはタイマーごとに 1 回になる(1 件ごとに読むと、まとめて送り直されたときに検査が止まった。2026-12-15)。
          */
         public boolean betweenStale;
+        /** 区間を作り直す前に届いた課金で、判定し直しを待っているチャージのキー(作り直した後に判定する)。 */
+        public long[] reevalKeys;
 
         public SubMeta() {}
     }
@@ -508,6 +510,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                     // 判定を待っているチャージなら、待ちが明けたときにまとめて判定する。区間を作り直す前は判定しない
                     if (!m.betweenStale) {
                         evaluateBalance(m, next.key, next.point, now, out);
+                    } else {
+                        m.reevalKeys = addSorted(m.reevalKeys, next.key);
                     }
                 } else {
                     m.tailSum = m.tailSum.add(u.ratedAmount);
@@ -858,6 +862,20 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         if (m == null) {
             return;
         }
+        long now = clock.nowMs();
+        if (m.betweenStale) {
+            // 遅れたチャージで区間が変わった。作り直してから、待っている間に課金が届いたチャージを判定し直す
+            fillRechargeTimes(m);
+            rebuildBetween(m, m.rechargeKeys, rows());
+            long[] waiting = m.reevalKeys == null ? new long[0] : m.reevalKeys;
+            m.reevalKeys = null;
+            for (long k : waiting) {
+                if (Arrays.binarySearch(m.rechargeKeys, k) >= 0) {
+                    evaluateBalance(m, k, recharges.get(k), now, out);
+                }
+            }
+            meta.update(m);
+        }
         if (m.pendingKeys == null || m.pendingKeys.length == 0) {
             if (m.timerMs != Long.MIN_VALUE && m.timerMs <= timestamp) {
                 m.timerMs = Long.MIN_VALUE;
@@ -865,12 +883,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             }
             return;
         }
-        long now = clock.nowMs();
         fillPendingArrived(m);
         fillRechargeTimes(m);
-        if (m.betweenStale) {
-            rebuildBetween(m, m.rechargeKeys, rows());
-        }
         if (m.timerMs <= timestamp) {
             m.timerMs = Long.MIN_VALUE; // いま鳴ったもの(前の版で立てた、チャージごとのタイマーのこともある)
         }
@@ -903,6 +917,23 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         }
         scheduleTimer(m, ctx.timerService());
         meta.update(m);
+    }
+
+    /** 並んだ配列に値を足す(同じ値があれば足さない)。 */
+    private static long[] addSorted(long[] a, long v) {
+        if (a == null) {
+            return new long[] {v};
+        }
+        int i = Arrays.binarySearch(a, v);
+        if (i >= 0) {
+            return a;
+        }
+        int at = -i - 1;
+        long[] out = new long[a.length + 1];
+        System.arraycopy(a, 0, out, 0, at);
+        out[at] = v;
+        System.arraycopy(a, at, out, at + 1, a.length - at);
+        return out;
     }
 
     /** チャージのキーと、その中身。 */
