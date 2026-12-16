@@ -207,6 +207,10 @@ export function LiveView() {
         title="Live"
         right={
           <div className="head-actions">
+            {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので目立たせない(deploy/docker/Caddyfile の /carrier) */}
+            <a className="small dim live-carrier" href="/carrier/" target="_blank" rel="noopener noreferrer">
+              Test sender
+            </a>
             {!connected && (
               <span className="tag warn" role="status">
                 Reconnecting…
