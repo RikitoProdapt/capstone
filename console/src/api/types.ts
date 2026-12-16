@@ -662,7 +662,6 @@ export interface LiveEvent {
   count?: number | null;
   rejected?: number;
   expected?: number;
-  incomplete?: boolean;
   control?: string;
   alarm_id?: string;
   state?: 'opened' | 'cleared';

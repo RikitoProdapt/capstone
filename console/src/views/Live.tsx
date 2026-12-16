@@ -259,7 +259,6 @@ function EventLine({ e }: { e: LiveEvent }) {
           <span className="num">
             {formatCount(e.count ?? 0)} / {formatCount(e.expected ?? e.count ?? 0)}
           </span>
-          {e.incomplete && <span className="tag attn">Incomplete</span>}
         </>
       );
       break;
