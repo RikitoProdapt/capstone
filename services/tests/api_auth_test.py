@@ -433,7 +433,7 @@ def test_api_ops_metrics(env):
     assert m["revenue"]["incidents_open"] == 1
     assert m["revenue"]["time_to_detect_seconds"]["median"] == 600.0
     # アラームを検知してから、初めてインシデントに入るまで(要件 5 分)。初めて入った時刻はトリガが付け、付け替えでは変わらない
-    env.sql("UPDATE alarm SET incident_id = NULL, first_bundled_at = NULL, first_detected_at = now() - interval '2 seconds'")
+    env.sql("UPDATE alarm SET incident_id = NULL, first_bundled_at = NULL, created_at = now() - interval '2 seconds'")
     env.sql("UPDATE alarm SET incident_id = %s", (INCIDENT,))
     first = env.sql("SELECT first_bundled_at FROM alarm")[0]["first_bundled_at"]
     env.sql("UPDATE incident SET status = 'open' WHERE incident_id = %s", (INCIDENT,))

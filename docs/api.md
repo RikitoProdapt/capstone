@@ -817,10 +817,11 @@ executor が OCS に保留を解かせる(`POST /settlement-holds/{hold_ref}/rel
   額と件数(止まった実行で済んだ分も入る)。
 - `time_to_detect_seconds`: アラームの最初の出来事の時刻から、インシデントを開くまで。`cleared` と `merged` のインシデントは
   母集団に入れない。
-- `alarm_to_incident_seconds`: アラームごとに、検知してから(`alarm.first_detected_at`)初めてインシデントに入るまで
-  (`alarm.first_bundled_at`。V9 のトリガが付ける)。どちらも壁の時計。要件「最初のアラームから 5 分以内」を測る。
+- `alarm_to_incident_seconds`: アラームごとに、業務の DB に行ができてから(`alarm.created_at`)初めてインシデントに入るまで
+  (`alarm.first_bundled_at`。V9 のトリガが付ける)。どちらも業務の DB の時計。要件「最初のアラームから 5 分以内」を測る。
+  記録が届いてからアラームになるまでは `time_to_detect_seconds` の側。
   まとめ直しで付け替えた時刻は使わない(新しい ID のインシデントは前からのアラームを受け継ぐので、インシデントの作った時刻では
-  測れない)。V9 より前からインシデントに入っていたアラームは数えない。
+  測れない)。V10 より前からあるアラームは数えない。
 - `complaints`: 取り込んだ苦情(`docintake` が入れた `document` の `complaint`)の量。苦情の受付と管理は既存の CRM の仕事で、
   ここは増え方を見るためだけに数える(苦情を管理する API は無い)。期間は `to`(いま = 届いている記録の最新の時刻と時計の
   遅いほうの日付)までの `days` 日で、日付は受付日。`previous_total` と各行の `previous` は、その前の同じ長さの期間。

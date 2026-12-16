@@ -128,11 +128,11 @@ def collect(conn, *, complaint_days: int = 7, as_of: datetime | None = None) -> 
                WHERE a.first_event_time IS NOT NULL AND i.status NOT IN ('merged','cleared') GROUP BY i.incident_id, i.opened_at)
            SELECT count(*) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY s) AS median,
                   percentile_cont(0.95) WITHIN GROUP (ORDER BY s) AS p95 FROM d""").fetchone()
-    # アラームを検知してから、初めてインシデントに入るまで(要件: 最初のアラームから 5 分以内)。どちらも壁の時計。
-    # まとめ直しで付け替えた時刻ではなく、初めて入った時刻(V9 のトリガ)。移行より前から入っていたアラームは数えない
+    # アラームの行ができてから、初めてインシデントに入るまで(要件: 最初のアラームから 5 分以内)。どちらも業務の DB の時計。
+    # まとめ直しで付け替えた時刻ではなく、初めて入った時刻(V9 のトリガ)。V10 より前からあるアラームは数えない
     to_incident = conn.execute(
-        """WITH d AS (SELECT EXTRACT(EPOCH FROM (first_bundled_at - first_detected_at)) AS s FROM alarm
-                      WHERE first_bundled_at IS NOT NULL)
+        """WITH d AS (SELECT EXTRACT(EPOCH FROM (first_bundled_at - created_at)) AS s FROM alarm
+                      WHERE first_bundled_at IS NOT NULL AND created_at IS NOT NULL)
            SELECT count(*) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY s) AS median,
                   percentile_cont(0.95) WITHIN GROUP (ORDER BY s) AS p95, max(s) AS max FROM d""").fetchone()
     adj = {r["status"]: r["n"] for r in conn.execute("SELECT status, count(*) AS n FROM adjustment GROUP BY status")}
