@@ -492,6 +492,24 @@ class SubscriberChecksTest {
     }
 
     @Test
+    void usageArrivingAfterTheWindowStillCorrectsTheFindingOfItsRecharge() throws Exception {
+        tariff(Fixtures.t100());
+        progress(0);
+        in(recharge("RC1", "2026-12-01T09:00:00Z", "100.00", "0.00", "100.00"), 0);
+        in(recharge("RC2", "2026-12-02T09:00:00Z", "50.00", "98.50", "148.50"), DAY);
+        in(recharge("RC3", "2026-12-03T09:00:00Z", "50.00", "148.50", "198.50"), 2 * DAY);
+        progress(2 * DAY + 1);
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()), "RC1 から RC2 の間の 1.50 がまだ届いていない");
+        // 窓(1時間)を過ぎ、RC1 は畳まれる。課金は台帳に入れられないが、保持期間の内なので RC2 の差額は直す
+        progress(3 * DAY);
+        in(recharge("RC4", "2026-12-04T09:00:00Z", "50.00", "198.50", "248.50"), 3 * DAY);
+        progress(3 * DAY + 1);
+        assertEquals(List.of(), fresh());
+        in(ev(voice("U1", "2026-12-01T10:00:00Z", "125", "1.50")), 3 * DAY);
+        assertEquals(List.of("BALANCE_CONTINUITY:resolved"), controls(fresh()));
+    }
+
+    @Test
     void tariffVersionArrivingAfterTheUsageRejudgesIt() throws Exception {
         tariff(Fixtures.t100()); // v1: 60秒ごとに 0.50
         // 10:00 から有効な v2(0.80)が、まだ届いていない。10:05 の利用は v2 どおりに 0.80 で課金されている。
