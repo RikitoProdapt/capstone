@@ -794,7 +794,7 @@ executor が OCS に保留を解かせる(`POST /settlement-holds/{hold_ref}/rel
                                    "credited_subscribers": 13, "credits_paid": 750.0, "paid_items": 14},
              "incidents_open": 1, "incidents_by_status": {"open": 1},
              "time_to_detect_seconds": {"incidents": 1, "median": 600.0, "p95": 600.0},
-             "alarm_to_incident_seconds": {"incidents": 1, "median": 2.1, "p95": 2.1, "max": 2.1}},
+             "alarm_to_incident_seconds": {"alarms": 1, "median": 2.1, "p95": 2.1, "max": 2.1}},
  "adjustments": {"by_status": {"reconciled": 1}},
  "security_24h": {"access_denied:denied": 4, "login": 12, "unmask": 1, "leakage_blocked:denied": 0},
  "complaints": {"days": 7, "from": "2026-12-06", "to": "2026-12-12", "total": 3, "previous_total": 1,
@@ -817,8 +817,10 @@ executor が OCS に保留を解かせる(`POST /settlement-holds/{hold_ref}/rel
   額と件数(止まった実行で済んだ分も入る)。
 - `time_to_detect_seconds`: アラームの最初の出来事の時刻から、インシデントを開くまで。`cleared` と `merged` のインシデントは
   母集団に入れない。
-- `alarm_to_incident_seconds`: 最初のアラームを検知してから(`alarm.first_detected_at`)、インシデントの行ができるまで
-  (`incident.created_at`)。どちらも壁の時計。要件「最初のアラームから 5 分以内」を測る。母集団は上と同じ。
+- `alarm_to_incident_seconds`: アラームごとに、検知してから(`alarm.first_detected_at`)初めてインシデントに入るまで
+  (`alarm.first_bundled_at`。V9 のトリガが付ける)。どちらも壁の時計。要件「最初のアラームから 5 分以内」を測る。
+  まとめ直しで付け替えた時刻は使わない(新しい ID のインシデントは前からのアラームを受け継ぐので、インシデントの作った時刻では
+  測れない)。V9 より前からインシデントに入っていたアラームは数えない。
 - `complaints`: 取り込んだ苦情(`docintake` が入れた `document` の `complaint`)の量。苦情の受付と管理は既存の CRM の仕事で、
   ここは増え方を見るためだけに数える(苦情を管理する API は無い)。期間は `to`(いま = 届いている記録の最新の時刻と時計の
   遅いほうの日付)までの `days` 日で、日付は受付日。`previous_total` と各行の `previous` は、その前の同じ長さの期間。
