@@ -678,11 +678,12 @@ export const fixtureTransport: Transport = async (url, init) => {
   const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
   await wait(fast ? 0 : 180);
 
-  // 合成データなので、デモのログインの口が開いている(本物の API と同じ)
+  // 合成データなので、クイックログインは合言葉に何を入れても通る(本物は各環境の .secrets/demo.passphrase)
   if (path === '/auth/demo-users' && method === 'GET') {
     return json(200, { users: FIXTURE_USERS.map((u) => ({ user_id: u.user_id, display_name: u.display_name, roles: u.roles })) });
   }
   if ((path === '/auth/login' || path === '/auth/demo-login') && method === 'POST') {
+    if (path === '/auth/demo-login' && !String(body.passphrase ?? '')) return fail(422, 'validation_error', 'invalid input', [{ path: 'body.passphrase', reason: 'missing' }]);
     const user = FIXTURE_USERS.find((x) => x.user_id === body.user_id);
     if (!user) return fail(401, 'invalid_credentials', 'invalid credentials');
     return json(200, { access_token: `fx.${user.user_id}`, token_type: 'Bearer', expires_at: ago(-480), user });

@@ -2072,6 +2072,9 @@ label.check {
 .fixture-users .tag {
   justify-self: start;
 }
+.fixture-users .passphrase {
+  max-width: 240px;
+}
 .scroll-box {
   margin-bottom: 16px;
 }

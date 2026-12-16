@@ -567,7 +567,7 @@ export function makeApi(c: ApiClient) {
     liveStream(after: number | null, onLine: (line: unknown) => void, signal: AbortSignal): Promise<void> {
       return c.stream('/live/stream', { after: after ?? undefined }, onLine, signal);
     },
-    /** GET /auth/demo-users。デモ用の環境だけ(ほかは 404 → null)。 */
+    /** GET /auth/demo-users: クイックログインの利用者。合言葉の無い環境では空。 */
     async demoUsers(): Promise<{ user_id: string; display_name: string; roles: string[] }[] | null> {
       try {
         const r = obj(await c.request('/auth/demo-users'));
@@ -579,9 +579,9 @@ export function makeApi(c: ApiClient) {
         return null;
       }
     },
-    /** POST /auth/demo-login: パスワードなしで入る(デモ用の環境だけ)。 */
-    async demoLogin(user_id: string): Promise<LoginResponse> {
-      const r = obj(await c.request('/auth/demo-login', { method: 'POST', body: { user_id } }));
+    /** POST /auth/demo-login: 全員共通の合言葉で、選んだ利用者として入る(パスワードは要らない)。 */
+    async demoLogin(user_id: string, passphrase: string): Promise<LoginResponse> {
+      const r = obj(await c.request('/auth/demo-login', { method: 'POST', body: { user_id, passphrase } }));
       const token = str(r.access_token);
       c.setToken(token);
       return { token, user: normalizeMe(r.user) };

@@ -94,7 +94,8 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   await page.goto(`${BASE}/${query}`);
   if (user) {
-    // 主の流れで使わない役割は「Other roles」に畳んである
+    // クイックログイン: 合言葉を入れてから選ぶ(合成データ版は何でも通る)。主の流れで使わない役割は「Other roles」に畳んである
+    await page.getByLabel('Passphrase').fill('fixture');
     const pick = page.getByRole('button', { name: new RegExp(`^${user}`) });
     if (!(await pick.isVisible())) await page.getByText('Other roles').click();
     await pick.click();

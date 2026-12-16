@@ -21,6 +21,12 @@ const FORBIDDEN_REASON: Record<string, string> = {
   role_already_covered: 'Your role has already approved. It needs the other approver.',
 };
 
+/** ログインの口の 401 は、セッション切れではなく入力の誤り。画面に返す文 */
+const LOGIN_MESSAGES: Record<string, string> = {
+  '/auth/login': 'Wrong user ID or password',
+  '/auth/demo-login': 'Wrong passphrase',
+};
+
 /** 業務の code ごとの画面の文(サーバーの日本語の文は出さない)。知らない code は種類ごとの文になる。 */
 const CODE_MESSAGES: Record<string, string> = {
   illegal_transition: 'Not allowed in its current state. Reload.',
@@ -38,6 +44,7 @@ const CODE_MESSAGES: Record<string, string> = {
   not_assignable: 'This person cannot own incidents',
   idempotency_key_reused: 'Already submitted with different content. Reload.',
   idempotency_in_progress: 'Already being processed. Wait a moment.',
+  too_many_attempts: 'Too many wrong tries. Wait 10 minutes and try again.',
   vault_unavailable: 'Unmasking is unavailable right now',
   no_matching_alarms: 'No open alarms match',
   would_empty_incident: 'Every alarm matches. Nothing would be left.',
@@ -283,11 +290,12 @@ export class ApiClient {
       const code = info.code ?? null;
       if (kind === 'unauthorized') {
         // ログインの失敗そのものは画面に返す。それ以外の 401 はセッション切れ(役割を外された場合も含む)。
-        if (path !== '/auth/login') {
+        const signIn = LOGIN_MESSAGES[path];
+        if (!signIn) {
           this.token = null;
           this.onUnauthorized?.();
         }
-        throw new ApiError(kind, res.status, path === '/auth/login' ? 'Wrong user ID or password' : undefined, traceId, code);
+        throw new ApiError(kind, res.status, signIn, traceId, code);
       }
       // 403・404・500 は、対象が在るかどうかや中身を漏らさないために、決まった文だけを出す。
       if (kind === 'forbidden') throw new ApiError(kind, res.status, (info.reason && FORBIDDEN_REASON[info.reason]) || undefined, traceId, code);

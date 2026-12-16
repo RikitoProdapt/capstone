@@ -89,6 +89,21 @@ describe('エラーの対応づけ', () => {
     await expect(c.request('/auth/login', { method: 'POST', body: {} })).rejects.toMatchObject({ kind: 'unauthorized' });
     expect(on).not.toHaveBeenCalled();
   });
+  it('クイックログインの合言葉の誤りも、合図を出さず「Wrong passphrase」で画面に返す', async () => {
+    const { c, calls } = client(() => json(401, { error: { code: 'invalid_credentials', message: '合言葉が違う' } }));
+    let signalled = false;
+    c.onUnauthorized = () => (signalled = true);
+    const err = await c.request('/auth/demo-login', { method: 'POST', body: { user_id: 'a', passphrase: 'x' } }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toBe('Wrong passphrase');
+    expect(signalled).toBe(false);
+    expect(calls.length).toBe(1);
+  });
+  it('合言葉の間違いが続いた 429 は、待つ時間を言う', async () => {
+    const { c } = client(() => json(429, { error: { code: 'too_many_attempts', message: '…' } }));
+    const err = await c.request('/auth/demo-login', { method: 'POST', body: { user_id: 'a', passphrase: 'x' } }).catch((e) => e);
+    expect(err.message).toBe('Too many wrong tries. Wait 10 minutes and try again.');
+  });
   it('403 はサーバーの詳細を出さず、決まった文だけにする', async () => {
     const { c } = client(() => json(403, { error: { code: 'forbidden', message: 'subscriber 98XX-CIRCLE03-SUB_X belongs to CIRCLE03' } }, { 'X-Trace-Id': 'tr-1' }));
     const e = (await c.request('/subscribers/x/bill').catch((x: unknown) => x)) as ApiError;

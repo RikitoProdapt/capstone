@@ -6,13 +6,17 @@ import { InlineError } from '../components/bits';
 export function Login({ ctx, notice, onLogin }: { ctx: AppCtx; notice: string | null; onLogin: (me: Me) => void }) {
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
-  // デモ用: 利用者を選ぶだけで入れる(一覧が取れないときは出さない)
+  // クイックログイン: 全員共通の合言葉を1回入れて、利用者を選ぶだけで入る(合言葉の無い環境では一覧が空で、出さない)
   const [demo, setDemo] = useState<DemoUser[] | null>(null);
+  const [passphrase, setPassphrase] = useState('');
+  // 誤りは、押した側(パスワードの欄か、クイックログインか)の近くに出す
+  const [via, setVia] = useState<'password' | 'quick'>('password');
   useEffect(() => {
     void ctx.api.demoUsers().then(setDemo);
   }, [ctx]);
   const login = useAction(async (u: string, p: string | null) => {
-    const r = p === null ? await ctx.api.demoLogin(u) : await ctx.api.login(u, p);
+    setVia(p === null ? 'quick' : 'password');
+    const r = p === null ? await ctx.api.demoLogin(u, passphrase) : await ctx.api.login(u, p);
     // 上限(limits)は /me にだけある。読めなければ、ログインの応答の利用者で入る
     onLogin(await ctx.api.me().catch(() => r.user));
   });
@@ -39,12 +43,22 @@ export function Login({ ctx, notice, onLogin }: { ctx: AppCtx; notice: string | 
           Password
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
         </label>
-        <InlineError error={login.error} />
+        <InlineError error={via === 'password' ? login.error : null} />
         <button type="submit" className="btn primary" disabled={login.busy}>
           {login.busy ? 'Signing in' : 'Sign in'}
         </button>
       </form>
-      {demo && demo.length > 0 && <DemoUsers users={demo} synthetic={ctx.fixtures} onPick={(u) => void login.run(u, null)} />}
+      {demo && demo.length > 0 && (
+        <DemoUsers
+          users={demo}
+          synthetic={ctx.fixtures}
+          passphrase={passphrase}
+          setPassphrase={setPassphrase}
+          busy={login.busy}
+          error={via === 'quick' ? login.error : null}
+          onPick={(u) => void login.run(u, null)}
+        />
+      )}
     </main>
   );
 }
@@ -53,13 +67,31 @@ type DemoUser = { user_id: string; display_name: string; roles: string[] };
 
 const FLOW_ROLES = ['ra_analyst', 'approver_ops', 'approver_finance', 'care_agent'];
 
-function DemoUsers({ users, synthetic, onPick }: { users: DemoUser[]; synthetic: boolean; onPick: (userId: string) => void }) {
+function DemoUsers({
+  users,
+  synthetic,
+  passphrase,
+  setPassphrase,
+  busy,
+  error,
+  onPick,
+}: {
+  users: DemoUser[];
+  synthetic: boolean;
+  passphrase: string;
+  setPassphrase: (v: string) => void;
+  busy: boolean;
+  error: unknown;
+  onPick: (userId: string) => void;
+}) {
+  // 合言葉が空のうちは選べない(押しても 422 になるだけ)
+  const ready = passphrase.trim() !== '' && !busy;
   const inFlow = (u: DemoUser) => u.roles.length === 1 && FLOW_ROLES.includes(u.roles[0]!);
   const flow = users.filter(inFlow);
   const others = users.filter((u) => !inFlow(u));
   const pick = (u: DemoUser) => (
     <li key={u.user_id}>
-      <button type="button" className="btn quiet" onClick={() => onPick(u.user_id)}>
+      <button type="button" className="btn quiet" disabled={!ready} onClick={() => onPick(u.user_id)}>
         <span className="mono">{u.user_id}</span>
         <span className="dim small">{u.roles.join(', ')}</span>
       </button>
@@ -67,7 +99,12 @@ function DemoUsers({ users, synthetic, onPick }: { users: DemoUser[]; synthetic:
   );
   return (
     <section className="fixture-users" aria-label="Demo users">
-      <p className="tag">{synthetic ? 'Synthetic data' : 'Demo · sign in without a password'}</p>
+      <p className="tag">{synthetic ? 'Synthetic data' : 'Quick sign-in'}</p>
+      <label className="inline passphrase">
+        Passphrase
+        <input type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} autoComplete="off" spellCheck={false} />
+      </label>
+      <InlineError error={error} />
       <ul>{flow.map(pick)}</ul>
       {/* 主の流れで使わない役割(不正調査、相手先・販売店の窓口、セキュリティ管理)は畳む */}
       {others.length > 0 && (
