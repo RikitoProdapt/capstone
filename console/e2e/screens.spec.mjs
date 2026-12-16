@@ -321,6 +321,19 @@ test('14. ライブ: 流れの出来事が下から流れる', async ({ browser 
   await s.close();
 });
 
+test('15. ライブ: 開いたままの画面は、黙って止まったつなぎを見切ってつなぎ直す', async ({ browser }) => {
+  test.setTimeout(90_000);
+  B = browser;
+  const s = await session('analyst01', { query: '?fx=live-stall' });
+  await s.go('#/live');
+  const rows = s.page.locator('.live-log > li');
+  await s.page.waitForTimeout(5000);
+  expect(await rows.count()).toBe(0);
+  // 流れ図が 15 秒来なければ見切る。つなぎ直した後は流れる
+  await expect(rows.first()).toBeVisible({ timeout: 30_000 });
+  await s.close();
+});
+
 test('10. セキュリティ管理: 監査記録とトレース', async ({ browser }) => {
   B = browser;
   const s = await session('secadmin');

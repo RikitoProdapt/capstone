@@ -4,7 +4,10 @@
 // - 出来事は塊で届く(取り込みは 10 秒、検査は 60 秒ごと)。1 秒 20 行までにならして流し、溜まりすぎたら古い分を段ごとに1行へまとめる
 //   (まとめても、どの段が流れているかは見える)。
 // - 並びは届いた順(seq)。時刻は出来事の時刻で、取り込みは「置かれた時刻」なので、過去の分を流すと日付が付く。
-// - 残す行は最新 500 行まで。利用者が上へ巻き戻したら自動で止め、「N new · Jump to latest」を出す。
+// - 溜めない: 画面に残す行は最新 500 行まで(古い行から消す)。止めている間は表示を動かさず、届いた分は別に
+//   最新 500 行まで持ち、再開したときに足す。受けたがまだ流していない出来事も、2 秒ぶんを超えたらまとめの行に畳む。
+//   API の側も、出来事は最新 2,000 件しか持たない(racopilot.api.live)。
+// - 利用者が上へ巻き戻したら自動で止め、「N new · Jump to latest」を出す。
 // - 動きを減らす設定のときは、1 秒ごとにまとめて足す。
 // - 読み上げは行ごとにはせず、流れ図の件数を 10 秒ごとに読む。
 import { useEffect, useRef, useState } from 'react';
@@ -26,6 +29,8 @@ const LABEL = Object.fromEntries(STAGES.map((s) => [s.key, s.label])) as Record<
 const SLOW_S: Partial<Record<LiveStage, number>> = { masked: 30, stored: 30 };
 const KEEP = 500;
 const PER_SECOND = 20;
+// 流れ図は 2 秒ごとに来る。これだけ何も来なければ、止まったとみなしてつなぎ直す
+const STALL_MS = 15_000;
 
 type Row = { key: string; event: LiveEvent } | { key: string; collapsed: number; stage: LiveStage; t: string };
 
@@ -38,6 +43,8 @@ export function LiveView() {
   const [unseen, setUnseen] = useState(0);
   const [spoken, setSpoken] = useState('');
   const queue = useRef<LiveEvent[]>([]);
+  // 止めている間に流した行(最新 KEEP 行まで)。再開したら表示に足す
+  const held = useRef<Row[]>([]);
   const lastSeq = useRef<number | null>(null);
   const pausedRef = useRef(false);
   pausedRef.current = paused;
@@ -47,15 +54,24 @@ export function LiveView() {
   const summaryRef = useRef<LiveSummary | null>(null);
   summaryRef.current = summary;
 
-  // 受ける: 切れたら 2 秒あけて、最後に受けた seq の続きからつなぎ直す
+  // 受ける: 切れたら 2 秒あけて、最後に受けた seq の続きからつなぎ直す。
+  // 開いたままにする画面なので、切れずに黙って止まった(流れ図が 2 秒ごとに来なくなった)ときも、
+  // STALL_MS で見切ってつなぎ直す
   useEffect(() => {
-    const ctl = new AbortController();
+    let ctl = new AbortController();
     let stopped = false;
+    let lastLine = Date.now();
+    const watchdog = setInterval(() => {
+      if (Date.now() - lastLine > STALL_MS) ctl.abort();
+    }, 5000);
     const run = async () => {
       while (!stopped) {
+        ctl = new AbortController();
+        lastLine = Date.now();
         try {
           setConnected(true);
           await api.liveStream(lastSeq.current, (line) => {
+            lastLine = Date.now();
             const o = line as LiveEvent | LiveSummary;
             if (o.type === 'summary') setSummary(o);
             // つなぎ直しや二重のつなぎで同じ出来事が来ても、seq で1回だけにする
@@ -64,8 +80,8 @@ export function LiveView() {
               queue.current.push(o);
             }
           }, ctl.signal);
-        } catch (e) {
-          if (e instanceof DOMException && e.name === 'AbortError') return;
+        } catch {
+          // 切れた・見切った・API が落ちた: どれも下でつなぎ直す(画面を閉じたときは stopped で抜ける)
         }
         if (stopped) return;
         setConnected(false);
@@ -75,6 +91,7 @@ export function LiveView() {
     void run();
     return () => {
       stopped = true;
+      clearInterval(watchdog);
       ctl.abort();
     };
   }, [api]);
@@ -97,7 +114,12 @@ export function LiveView() {
         }
       }
       for (const e of q.splice(0, take)) out.push({ key: `e${e.seq}`, event: e });
-      if (pausedRef.current) setUnseen((n) => n + out.length);
+      if (pausedRef.current) {
+        // 止めている間は、読んでいる行を動かさない(古い行を消すと、読んでいる所がずれる)
+        held.current = [...held.current, ...out].slice(-KEEP);
+        setUnseen((n) => n + out.length);
+        return;
+      }
       setRows((r) => [...r, ...out].slice(-KEEP));
     }, step);
     return () => clearInterval(id);
@@ -133,6 +155,9 @@ export function LiveView() {
   };
 
   function resume() {
+    const add = held.current;
+    held.current = [];
+    if (add.length) setRows((r) => [...r, ...add].slice(-KEEP));
     setPaused(false);
     setUnseen(0);
   }

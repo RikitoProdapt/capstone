@@ -656,11 +656,15 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let firstIncidentCall: number | null = null;
 let llmDown = false;
+// fx=live-stall: 最初のライブのつなぎは、切れずに黙って止まる(開いたままの画面がつなぎ直せるかを見る)
+let liveStall = false;
+let liveFirstAt: number | null = null;
 
 /** 画面の確認用。?fx=llm-down で縮退、?fx=fast で待ち時間なし。 */
 function flags(): { fast: boolean } {
   const q = typeof location !== 'undefined' ? location.search : '';
   if (q.includes('fx=llm-down')) llmDown = true;
+  if (q.includes('fx=live-stall')) liveStall = true;
   return { fast: q.includes('fast') };
 }
 
@@ -1228,7 +1232,12 @@ function liveStream(signal?: AbortSignal): Response {
   const timers: ReturnType<typeof setInterval>[] = [];
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      const send = (o: unknown) => controller.enqueue(enc.encode(`${JSON.stringify(o)}\n`));
+      // 開いた直後のつなぎ(開発の StrictMode では2回つなぐので、最初の 1 秒のもの)だけ黙る
+      liveFirstAt ??= Date.now();
+      const silent = liveStall && Date.now() - liveFirstAt < 1000;
+      const send = (o: unknown) => {
+        if (!silent) controller.enqueue(enc.encode(`${JSON.stringify(o)}\n`));
+      };
       const ev = (o: Record<string, unknown>) => send({ type: 'event', seq: liveSeq++, t: new Date().toISOString(), ...o });
       const intakeBatch = () => {
         for (let i = 0; i < 40; i++) {
