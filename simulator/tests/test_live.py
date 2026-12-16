@@ -275,6 +275,19 @@ def test_starts_without_past(small, tmp_path):
     assert st["injections"] == []
 
 
+def test_flat_rate_ignores_the_daily_wave(small, tmp_path):
+    """--flat-rate N: 夜中でも山の時間でも、毎秒 N 件(負荷試験で、山の速さを何時間も保つ)。"""
+    out = {}
+    for name, hour in (("night", "2026-12-14T21:00:00Z"), ("noon", "2026-12-15T06:00:00Z")):  # インド時間の 2:30 と 11:30
+        d = tmp_path / name
+        r = subprocess.run([str(engine_path()), "live", "--world", str(small.out / "world.json"), "--state", str(d / "state"),
+                            "--inbox", str(d / "inbox"), "--dry-run", str(d / "m.jsonl"), "--flat-rate", "40",
+                            "--clock-start", str(to_epoch(hour)), "--speed", "60", "--duration", "10", "--report-every", "100000"],
+                           capture_output=True, text=True, timeout=120, check=True)
+        out[name] = json.loads(r.stdout.strip().splitlines()[-1])["records"]
+    assert 0.8 < out["night"] / out["noon"] < 1.25, out  # 波があれば夜中は山の 2 割ほどになる
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

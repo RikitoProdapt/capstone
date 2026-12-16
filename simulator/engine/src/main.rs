@@ -4,7 +4,8 @@
 //!       加入者の台帳と、番号帯・装置の参照表を書く(本番の人数でも1行ずつ)。
 //!   opsim-engine history --world world.json --out data/generated [--shards 4] [--inbox …] [--kafka …] [--max-backlog N]
 //!       過去の期間を、偽の時計で作る。受け持ちを shards 個に分けて並べて走らせる(装置の写しの数を割り切ること)。
-//!   opsim-engine live --world world.json --state DIR --init data/generated --kafka host:9092 --inbox DIR|sftp://… [--landing DIR|sftp://…] …
+//!   opsim-engine live --world world.json --state DIR --init data/generated --kafka host:9092 --inbox DIR|sftp://… [--landing DIR|sftp://…]
+//!       [--peak-rate N | --flat-rate N] …
 //!       過去の終わり(--init の live_state.*)か、状態(--state)の続きを、壁時計の「いま」で作り続ける。
 //!   opsim-engine upload --from DIR --to sftp://user@host:port/<置き場> --inbox-key K --known-hosts H
 //!   opsim-engine people --world world.json < 番号の一覧
@@ -425,6 +426,11 @@ fn live(a: &HashMap<String, String>) {
     if let Some(r) = a.get("peak-rate") {
         e.peak_rate = r.parse().unwrap();
     }
+    // --flat-rate N: 1日の波を使わず、いつも毎秒 N 件(負荷試験で、山の速さを何時間も保つとき)
+    if let Some(r) = a.get("flat-rate") {
+        e.peak_rate = r.parse().unwrap();
+        e.flat = true;
+    }
     e.ocs = a.get("ocs").cloned();
     // 続き: 自分の状態があればそれ、無ければ過去の終わり。過去を作っていなければ(負荷試験で世界だけ作ったとき)、
     // いまから、期間の始まりの残高で始める
@@ -517,7 +523,7 @@ fn live(a: &HashMap<String, String>) {
             let dt = now - last_report;
             println!("{}", json!({
                 "at": ts(now as i64), "records_per_s": ((e.records - last_records) as f64 / dt * 10.0).round() / 10.0,
-                "messages_per_s": ((m - last_msgs) as f64 / dt * 10.0).round() / 10.0, "level": e.mixer.level(now as i64),
+                "messages_per_s": ((m - last_msgs) as f64 / dt * 10.0).round() / 10.0, "level": e.level(now as i64),
                 "behind_s": (now - e.gen_until.unwrap_or(now)).round(), "skipped": e.skipped, "errors": msgs.errors(),
                 "sent": e.stats, "active": e.injections.iter().filter(|i| i.status == "active").map(|i| i.id.clone()).collect::<Vec<_>>(),
             }));

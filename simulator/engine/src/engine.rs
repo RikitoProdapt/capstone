@@ -241,6 +241,8 @@ pub struct Engine {
     pub ocs: Option<String>,
     pending_labels: Vec<(i64, String, Value)>,
     resend: Vec<(i64, Rc<LiveFile>)>,
+    /// 1日の波を使わず、いつも peak_rate で作る(負荷試験で、山の速さを何時間も保つとき)
+    pub flat: bool,
     // SMS の続き(時刻が来たら作る)。起こし直すと消える(数秒〜数分ぶんの SMS だけ)
     bursts: BTreeMap<(i64, u64), (Rec, usize, u8)>,
     burst_seq: u64,
@@ -399,7 +401,7 @@ impl Engine {
             open: BTreeMap::new(), outq: BTreeMap::new(), history: BTreeMap::new(), copies: BinaryHeap::new(),
             copy_src: HashMap::new(), copy_no: 0, unstalled: BTreeMap::new(), gap_after: BTreeMap::new(),
             timed: BinaryHeap::new(), timed_no: 0, stats: BTreeMap::new(), records: 0, skipped: 0, facts: None, ocs: None,
-            pending_labels: vec![], resend: vec![], bursts: BTreeMap::new(), burst_seq: 0,
+            pending_labels: vec![], resend: vec![], flat: false, bursts: BTreeMap::new(), burst_seq: 0,
             complaints_on: false, cq: BTreeMap::new(), complaint_seq: 0, noticed: BTreeMap::new(), complaint_no: 0,
             city: w.circles.iter().map(|c| (c.code.clone(), c.city.clone())).collect(),
         };
@@ -421,6 +423,11 @@ impl Engine {
         self.schedule.clear();
         self.planned_dups.clear();
         self.plan_199 = None;
+    }
+
+    /// いまの量の、山に対する割合(平らにしているときは 1)
+    pub fn level(&self, t: i64) -> f64 {
+        if self.flat { 1.0 } else { self.mixer.level(t) }
     }
 
     pub fn label_of(&mut self, s: &str) -> u16 {
@@ -587,8 +594,9 @@ impl Engine {
     // ---------------------------------------------------------------- 作る
 
     pub fn generate(&mut self, t0: f64, t1: f64) {
+        let add = self.peak_rate * self.level(t0 as i64) * (t1 - t0);
         let c = self.carry.entry("usage".into()).or_insert(0.0);
-        *c += self.peak_rate * self.mixer.level(t0 as i64) * (t1 - t0);
+        *c += add;
         let n = *c as usize;
         *c -= n as f64;
         let lo = t0 as i64;
