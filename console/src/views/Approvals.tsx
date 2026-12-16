@@ -5,7 +5,7 @@ import type { Adjustment, AdjustmentItem, Incident, Me, TariffChange, TariffDocu
 import type { AdjustmentAction } from '../api/endpoints';
 import { href, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { causeLabel, formatAmount, formatCount, formatDuration, formatTime, kindLabel, since, statusLabel, statusTag } from '../lib/format';
-import { approveGate, awaitsPeople, canRetry, canReverse, hasRole, reversalGate, roleLabel, satisfies, statusTimeline } from '../lib/logic';
+import { approveGate, awaitsPeople, canRetry, canReverse, hasRole, reversalGate, roleLabel, satisfies, statusTimeline, visibleViews } from '../lib/logic';
 import { Async, InlineError, PageHead, Target } from '../components/bits';
 import { PagedList, exportCsv } from '../components/PagedList';
 
@@ -301,7 +301,7 @@ function Proposal({
         </ol>
       </div>
       <p className="target">
-        <Target a={a} />
+        <Target a={a} linkSub={visibleViews(me).includes('bill')} />
       </p>
       {release && (
         <p className="small num">
@@ -370,6 +370,15 @@ function Proposal({
               </span>
             )
           )}
+          {/* 畳んだままでも、元のインシデントへ移れる(終わった件をたどる) */}
+          {a.incident_id &&
+            (visibleViews(me).includes('incidents') ? (
+              <a className="mono small" href={href('incidents', a.incident_id)}>
+                {a.incident_id}
+              </a>
+            ) : (
+              <span className="mono small">{a.incident_id}</span>
+            ))}
           <span className="dim small num">
             {a.requested_by} · {awaitsPeople(a) ? `waiting ${since(a.created_at)}` : formatTime(a.updated_at ?? a.created_at)}
           </span>

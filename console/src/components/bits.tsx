@@ -3,7 +3,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { ApiError, messageFor } from '../api/client';
 import type { Citation, CopilotAgent, CopilotReply, DimPair } from '../api/types';
 import { adjustmentTargetParts, causeLabel, columnLabel, formatAmount, kindLabel } from '../lib/format';
-import { useSession, type AsyncState } from '../lib/app';
+import { href, useSession, type AsyncState } from '../lib/app';
 import { Drafts } from './Drafts';
 import { tariffDocHref } from '../lib/links';
 
@@ -341,11 +341,19 @@ export function PageHead({ title, sub, right }: { title: ReactNode; sub?: ReactN
 }
 
 /** 是正の対象。加入者のトークンはほかの画面と同じ等幅で。 */
-export function Target({ a }: { a: { kind: string; scope: string; params: Record<string, unknown> } }) {
+export function Target({ a, linkSub = false }: { a: { kind: string; scope: string; params: Record<string, unknown> }; linkSub?: boolean }) {
   const { token, text } = adjustmentTargetParts(a);
   return token ? (
     <>
-      <span className="mono">{token}</span> · {text}
+      {/* 請求を見られる役割には、加入者の請求へのリンク */}
+      {linkSub ? (
+        <a className="mono" href={href('bill', token)}>
+          {token}
+        </a>
+      ) : (
+        <span className="mono">{token}</span>
+      )}{' '}
+      · {text}
     </>
   ) : (
     <>{text}</>
