@@ -130,6 +130,7 @@ class Options:
     subscribers_per_incident: int = 3
     injections: int = 3
     seed: int = 7
+    detector_only: bool = False      # 検知の層だけ(インシデントの対応、原因の順位、影響額)。LLM を呼ばない
 
 
 @dataclass
@@ -174,7 +175,7 @@ def evaluate(api: Api, judge: Judge, truth: Truth, masker: Masker, data_dir: Pat
                          "cause": t.cause, "top3": top3, "cause_in_top3": bool(hits) and all(t.cause in r for r in top3),
                          "expected_total": t.expected_total, "system_total": system_total,
                          "impact_error": _error(system_total, t.expected_total) if hits else 1.0})   # 見逃しは 100%
-        if not hits:
+        if not hits or opt.detector_only:
             continue
         scope = hits[0]["incident_id"]
         choices = tuple(dict.fromkeys([*CAUSES, *(x.cause for x in truth.incidents)]))   # 正解の表の語も選べる
@@ -196,6 +197,12 @@ def evaluate(api: Api, judge: Judge, truth: Truth, masker: Masker, data_dir: Pat
             row["stated_total"] = amount
             row["impact_error"] = None if amount is None else (1.0 if amount is False else _error(amount, asked_total))
             row["faithful"] = _faithful(api, judge, opt.user, out)
+
+    if opt.detector_only:
+        _score(rep)
+        rep.metrics = {k: v for k, v in rep.metrics.items() if k.startswith("detector.")}
+        rep.gate = {k: v for k, v in rep.gate.items() if k.startswith("detector.")}
+        return rep
 
     # --- 請求の説明 ---
     rng = random.Random(opt.seed)

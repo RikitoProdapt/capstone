@@ -47,7 +47,7 @@ python3 ci/gates.py --only ai_quality
   PostgreSQL・ClickHouse(`dev/up.sh`)と、e2e のデータ(`.work/ci-data`)は、無ければ自分で用意する。
 - security: 静的解析、依存と秘密の検査、漏れの試験、権限の否定テスト。
 - ai_quality: 動いている環境(上の `ci/stack_up.sh`)に対して、検知を正解の表と突き合わせ(`ci/truth_check.py`)、copilot を
-  正解つきの集合で評価し(`racopilot.evalset`。LLM の鍵が要る)、3つの出口に平文が出ていないかを見回る(`ci/leak_sweep.sh`)。
+  正解つきの集合で評価し(`racopilot.evalset`。LLM の鍵が要る。検知の層だけなら `--detector-only` で LLM を呼ばずに測れる)、3つの出口に平文が出ていないかを見回る(`ci/leak_sweep.sh`)。
 - 記録は `.work/ci/<実行ID>/`(git には入れない)。
 
 ## データを作り直す

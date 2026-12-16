@@ -205,3 +205,15 @@ def test_bill_is_correct_only_with_the_record_level_reason_and_this_subscribers_
     assert "Rs 3.00 per 1024 KB instead of the Rs 1.00 in the tariff document" in prompt and "Rs 20.00" in prompt
     assert "release" not in prompt                                       # 事業者の内部の原因は渡さない
     assert rep.metrics["bill.reason_correct"]["value"] == 1.0 and rep.metrics["bill.amount_correct"]["value"] == 0.0
+
+
+def test_evalset_detector_only_measures_the_detection_layer_without_any_llm(make_env, tmp_path):
+    """検知の層(インシデントの対応、原因の順位、影響額)は LLM を使わずに測れる。copilot にも採点役にも聞かない。"""
+    llm = FakeLLM([])                       # 呼ばれたら「台本より多く呼ばれた」で落ちる
+    env = make_env(llm=llm)
+    data = _data(tmp_path, "tariff_config")
+    rep = run.evaluate(_api(env), None, truth.load(data, MASKER), MASKER, data, run.Options(detector_only=True))
+    assert [r["kind"] for r in rep.rows] == ["detector"] and llm.requests == []
+    assert rep.rows[0]["cause_in_top3"] and rep.rows[0]["impact_error"] == 0
+    assert set(rep.metrics) == {"detector.incidents_matched", "detector.root_cause_top3", "detector.impact_within_10pct"}
+    assert rep.passed and set(rep.gate) <= set(rep.metrics)
