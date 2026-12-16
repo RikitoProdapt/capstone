@@ -176,6 +176,7 @@ class Facts:
         self.missing_amount = 0
         self.missing_by_day: dict[str, int] = {}
         self.settlement: list[dict] = []
+        self.bad_lines: list[dict] = []
         self.general = [[sub, when, None] for sub, when in general]
         self.general_by_sub: dict[int, list] = {}
         for g in self.general:
@@ -251,6 +252,11 @@ class Facts:
     def _lost_file(self, d: dict, world: World) -> None:
         if d["inj"] == inc.GT2:
             self.lost.append({"file": d["file"], "seq": d["seq"], "records": d["records"]})
+
+    def _bad_line(self, d: dict, world: World) -> None:
+        b = dict(d["d"])
+        b["rated"] = None if b["rated"] is None else b["rated"] / 100
+        self.bad_lines.append(b)
 
     def _short_file(self, d: dict, world: World) -> None:
         if d["inj"] == inc.GT2:
@@ -514,6 +520,9 @@ def finish(su: Setup, out: Path, landing: Path, *, quiet: bool = True) -> dict:
         "window": {"start": ts(su.win_start), "end": ts(su.win_end), "clean_until": ts(su.win_start + CLEAN_DAYS * DAY)},
         "incidents": ground_truth(world, plan, facts, su.releases),
         "settlement_mismatch": facts.settlement,
+        # 送り手が壊した行(受ける側は取り込みで退ける)。課金はされているので、番号の読めない行は、その人の残高の
+        # 通し計算(BALANCE_CONTINUITY)に説明のつかない差を残す。どの検査の結果になるかは、評価の側がこれから導く
+        "bad_lines": sorted(facts.bad_lines, key=lambda b: (b["file"], b["line"])),
         "complaints": complaint_index,
     }
     _json(out / "ground_truth.json", gt)

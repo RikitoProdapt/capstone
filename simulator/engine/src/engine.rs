@@ -1314,9 +1314,21 @@ impl Engine {
                     continue;
                 }
                 let arrived = if force { t.max(f.due) } else { f.due.max(self.unstalled.get(&ne).copied().unwrap_or(0)) };
-                let (body, bad) = self.file_body(&f);
+                let (body, bads) = self.file_body(&f);
                 inbox.put("usage", &f.name, &body, arrived, &self.els[ne].label);
-                *self.stats.entry("usage_bad_lines").or_insert(0) += bad as u64;
+                *self.stats.entry("usage_bad_lines").or_insert(0) += bads.len() as u64;
+                // 正解: どの行を、どう壊したか(誰の、いつの、いくらの課金か)。受ける側は退けるが、課金はされている
+                for (line, r, how) in bads {
+                    let v = json!({"file": f.name, "line": line, "kind": how, "record_id": self.rid_str(&r, ne, &f.day),
+                                   "msisdn": self.pop.msisdn(r.idx as usize), "start": ts(r.start),
+                                   "rated": if r.rated == NONE { Value::Null } else { json!(r.rated) },
+                                   "partner_id": if r.partner != 255 { json!(self.w.partners[r.partner as usize].partner_id) } else { Value::Null },
+                                   "rating_group": RGS[r.rg as usize]});
+                    match self.facts.as_mut() {
+                        Some(fa) => fa.put(json!({"f": "bad_line", "d": v})),
+                        None => self.label_msg(msgs, arrived, &f.name, json!({"injection_id": Value::Null, "event": "bad_line", "source_file": f.name, "bad_line": v})),
+                    }
+                }
                 if self.rng.gen::<f64>() < RESEND_P {
                     // 受け取りの確認が返らず、同じファイルをもう一度送る
                     self.resend.push((arrived + self.rng.gen_range(60..=1800), f.clone()));
@@ -1360,8 +1372,8 @@ impl Engine {
         self.flush(t, true, inbox, msgs);
     }
 
-    /// ファイルの中身と、混ぜた壊れた行の数
-    fn file_body(&self, f: &LiveFile) -> (Vec<u8>, usize) {
+    /// ファイルの中身と、混ぜた壊れた行(ファイルの中の行番号、記録、壊し方)
+    fn file_body(&self, f: &LiveFile) -> (Vec<u8>, Vec<(usize, Rec, &'static str)>) {
         let e = &self.els[f.ne];
         let skew = self.skew[f.ne];
         let created = ts(f.created + skew);
@@ -1377,7 +1389,7 @@ impl Engine {
         }
         let roam = e.kind == "roaming-mediation";
         let fh = hstr(&f.name);
-        let mut n_bad = 0;
+        let mut bads = vec![];
         for (line, r) in f.present().enumerate() {
             let idx = r.idx as usize;
             let m = self.pop.msisdn(idx);
@@ -1392,7 +1404,9 @@ impl Engine {
             let h = mix64(fh ^ (line as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let bad = r.gt == 0 && unit(h) < BAD_LINE_P;
             let kind = (mix64(h) % 4) as u8;
-            n_bad += bad as usize;
+            if bad {
+                bads.push((line + 2, r.clone(), ["truncated", "empty_msisdn", "bad_quantity", "bad_start_time"][kind as usize]));
+            }
             if bad && kind == 1 {
                 fields[1] = String::new(); // 番号が空
             } else if bad && kind == 2 {
@@ -1422,7 +1436,7 @@ impl Engine {
         } else {
             out.push_str(&format!("T{}{}\n", pad(&f.name, 40, false), pad(&f.declared.to_string(), 8, true)));
         }
-        (out.into_bytes(), n_bad)
+        (out.into_bytes(), bads)
     }
 
     // ---------------------------------------------------------------- 精算と同期

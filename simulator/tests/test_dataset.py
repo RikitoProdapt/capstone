@@ -51,7 +51,10 @@ def test_volumes_small(small):
     assert small.manifest["peak_rate"] == PEAK
     assert c["usage_files_csv"] > 0 and c["usage_files_fw"] > 0
     assert len(small.records) + small.bad_lines == c["usage_records"] and len(small.recharges) == c["recharges"]
-    assert 0 < small.bad_lines == c["usage_bad_lines"] < c["usage_records"] * 0.001  # 壊れた行はごくまれ
+    assert 0 < small.bad_lines == c["usage_bad_lines"] == len(small.gt["bad_lines"]) < c["usage_records"] * 0.001  # 壊れた行はごくまれ
+    for b in small.gt["bad_lines"]:  # 正解の一覧は、ファイルの中の壊れた行を指す
+        f = next(x for x in small.files if x["name"] == b["file"])
+        assert usage_line(f["lines"][b["line"] - 1], f["fmt"])[0] == "BAD"
     assert len(small.log_lines) == c["log_lines"]
 
 
@@ -153,6 +156,9 @@ def test_balance_arithmetic_and_continuity(ds):
     for r in ds.records:
         if r["rated_amount"]:
             usage[r["msisdn10"]].append((r["true_start"], Decimal(r["rated_amount"])))
+    for b in ds.gt["bad_lines"]:  # 壊れた行も課金はされている(正解の一覧から足す)
+        if b["rated"] is not None:
+            usage[b["msisdn"]].append((b["start"], Decimal(str(b["rated"])).quantize(Decimal("0.01"))))
     by_sub = defaultdict(list)
     for rc in ds.recharges:
         assert rc["balance_before"] + rc["amount"] == rc["balance_after"]
@@ -173,7 +179,7 @@ def test_balance_arithmetic_and_continuity(ds):
             if prev["balance_after"] - spent != nxt["balance_before"]:
                 broken += 1
             checked += 1
-    assert checked > len(ds.recharges) * 0.2 and broken <= ds.bad_lines
+    assert checked > len(ds.recharges) * 0.2 and broken == 0
 
 
 def test_settlement_matches_usage_except_incident(ds):
