@@ -111,6 +111,7 @@ function TableBlock({
   const id = `d-${t.watch}-${t.measure}-${t.axis}`;
   // 物差しはどの表でも同じ(z 100 で端)。表ごとの最大で割ると、小さな変化も端まで伸びる
   const scale = 100;
+  const others = bases.filter((b) => b !== rankBy);
   return (
     <section className="block" aria-labelledby={id}>
       <h2 id={id}>
@@ -129,16 +130,19 @@ function TableBlock({
           <tr>
             <th scope="col">Value</th>
             <th scope="col" className="r">Now</th>
-            {bases.map((b) => (
-              <th key={b} scope="col" className={b === rankBy ? 'r' : 'r opt'}>
+            {/* 並べ替えの基準の比較を最初に置き、その棒を隣に。ほかの比較は後ろ(狭い幅では基準の欄に重ねる) */}
+            <th scope="col" className="r">
+              {basisLabel(rankBy)}
+              {others.length > 0 && <span className="narrow-only">{'\u00a0· '}{others.map((o) => basisLabel(o).toLowerCase()).join(' · ')}</span>}
+            </th>
+            <th scope="col" className="bar-col">
+              Deviation
+            </th>
+            {others.map((b) => (
+              <th key={b} scope="col" className="r opt">
                 {basisLabel(b)}
-                {/* 狭い幅では、外した比較もこの欄に重ねる */}
-                {b === rankBy && bases.length > 1 && <span className="narrow-only">{'\u00a0· '}{bases.filter((o) => o !== rankBy).map((o) => basisLabel(o).toLowerCase()).join(' · ')}</span>}
               </th>
             ))}
-            <th scope="col" className="bar-col">
-              Deviation · {basisLabel(rankBy).toLowerCase()}
-            </th>
           </tr>
         </thead>
         <tbody>
@@ -158,22 +162,17 @@ function TableBlock({
                   ))}
                 </th>
                 <td className="r num">{r.now === null ? '—' : formatNumber(r.now)}</td>
-                {bases.map((b) => (
-                  <td key={b} className={b === rankBy ? 'r num dim' : 'r num dim opt'}>
-                    {/* 狭い幅では、比較ごとに名前を付けた塊にして、外した列の比較もこの欄に重ねる(黙って消さない) */}
-                    {b === rankBy && bases.length > 1 && <span className="narrow-only basis-name">{basisLabel(b)}</span>}
-                    <Yard now={r.now} y={r.bases[b]} />
-                    {b === rankBy &&
-                      bases
-                        .filter((o) => o !== rankBy)
-                        .map((o) => (
-                          <span key={o} className="narrow-only other-basis">
-                            <span className="basis-name">{basisLabel(o)}</span>
-                            <Yard now={r.now} y={r.bases[o]} />
-                          </span>
-                        ))}
-                  </td>
-                ))}
+                <td className="r num dim">
+                  {/* 狭い幅では、比較ごとに名前を付けた塊にして、外した列の比較もこの欄に重ねる(黙って消さない) */}
+                  {others.length > 0 && <span className="narrow-only basis-name">{basisLabel(rankBy)}</span>}
+                  <Yard now={r.now} y={r.bases[rankBy]} />
+                  {others.map((o) => (
+                    <span key={o} className="narrow-only other-basis">
+                      <span className="basis-name">{basisLabel(o)}</span>
+                      <Yard now={r.now} y={r.bases[o]} />
+                    </span>
+                  ))}
+                </td>
                 <td className="bar-col">
                   <span
                     className={`bar ${(z ?? 0) < 0 || (r.now ?? 0) < (r.bases[rankBy]?.median ?? 0) ? 'neg' : 'pos'}${outsidePast(r.now, r.bases[rankBy]) ? ' out' : ''}`}
@@ -182,6 +181,11 @@ function TableBlock({
                     <span style={{ width: `${widthPct / 2}%` }} />
                   </span>
                 </td>
+                {others.map((b) => (
+                  <td key={b} className="r num dim opt">
+                    <Yard now={r.now} y={r.bases[b]} />
+                  </td>
+                ))}
               </tr>
             );
           })}

@@ -245,6 +245,23 @@ function alarmsFor(id: string): unknown[] {
     updated_at: inc.updated_at,
   };
   const over = impact.amount_over > 0;
+  // 本物の詳細と同じく、件数(alarm_count)の分だけアラームを返す。大きい2件が半分、残りが残りの半分を分ける
+  const n = Math.max(2, Number(inc.alarm_count) || 0);
+  const rest = n - 2;
+  const extra = Array.from({ length: rest }, (_, k) => ({
+    ...base,
+    alarm_id: `${id}-A${String(k + 3).padStart(3, '0')}`,
+    control: id.endsWith('2') ? 'FILE_SEQUENCE_GAP' : id.endsWith('3') ? 'DUPLICATE_CHARGE' : id.endsWith('4') ? 'SETTLEMENT_MISMATCH' : id.endsWith('5') ? 'INVALID_ZERO_RATING' : 'RATING_MISMATCH',
+    bucket_start: ago(180 - (k % 60) * 2),
+    count: 40 + ((k * 37) % 90),
+    amount_over: over ? Math.round((impact.amount_over * 0.5 * 100) / rest) / 100 : 0,
+    amount_under: over ? 0 : Math.round((impact.amount_under * 0.5 * 100) / rest) / 100,
+    subscribers: Math.max(1, Math.round((impact.subscribers * 0.5) / rest)),
+    first_event_time: ago(180 - (k % 60) * 2),
+    last_event_time: ago(178 - (k % 60) * 2),
+    status: k % 11 === 10 ? 'cleared' : 'open',
+    sample_refs: [`FXREC-${String(300 + k).padStart(6, '0')}`],
+  }));
   return [
     {
       ...base,
@@ -252,8 +269,8 @@ function alarmsFor(id: string): unknown[] {
       control: id.endsWith('2') ? 'FILE_SEQUENCE_GAP' : id.endsWith('3') ? 'DUPLICATE_CHARGE' : id.endsWith('4') ? 'SETTLEMENT_MISMATCH' : id.endsWith('5') ? 'INVALID_ZERO_RATING' : 'RATING_MISMATCH',
       bucket_start: ago(180),
       count: 4210,
-      amount_over: over ? impact.amount_over * 0.42 : 0,
-      amount_under: over ? 0 : impact.amount_under * 0.42,
+      amount_over: over ? impact.amount_over * (rest ? 0.21 : 0.42) : 0,
+      amount_under: over ? 0 : impact.amount_under * (rest ? 0.21 : 0.42),
       subscribers: Math.round(impact.subscribers * 0.4),
       first_event_time: ago(196),
       last_event_time: ago(121),
@@ -265,13 +282,14 @@ function alarmsFor(id: string): unknown[] {
       control: id.endsWith('2') ? 'MEDIATION_IN_OUT_DIFF' : 'RATING_MISMATCH',
       bucket_start: ago(120),
       count: 5630,
-      amount_over: over ? impact.amount_over * 0.58 : 0,
-      amount_under: over ? 0 : impact.amount_under * 0.58,
+      amount_over: over ? impact.amount_over * (rest ? 0.29 : 0.58) : 0,
+      amount_under: over ? 0 : impact.amount_under * (rest ? 0.29 : 0.58),
       subscribers: Math.round(impact.subscribers * 0.6),
       first_event_time: ago(120),
       last_event_time: ago(61),
       sample_refs: ['FXREC-000412', 'FXREC-000413'],
     },
+    ...extra,
   ];
 }
 
@@ -538,8 +556,9 @@ const metrics = () => ({
     degraded_turns_24h: llmDown ? 7 : 0,
   },
   revenue: {
-    revenue_at_risk: { undercharged: 506485.5, overcharged: 4566690.0, total: 5073175.5, incidents: 4 },
-    leakage_recovered: { undercharge_stopped: 88210.0, incidents: 2, credits_refunded: 199.0, credited_subscribers: 1 },
+    // 取りすぎのうち INC-FX-0003 の 2,296 人分(₹199)は一括の補償で払い済み
+    revenue_at_risk: { undercharged: 506485.5, overcharged: 4566690.0, total: 5073175.5, incidents: 4, overcharged_outstanding: 4566690.0 - 2296 * 199 },
+    leakage_recovered: { undercharge_stopped: 88210.0, incidents: 2, credits_refunded: 199.0, credited_subscribers: 1, credits_paid: 2296 * 199 + 199, paid_items: 2297 },
     incidents_open: 4,
     incidents_by_status: { open: 3, confirmed: 1, mitigated: 1, closed: 1 },
     time_to_detect_seconds: { incidents: 6, median: 142, p95: 268 },
@@ -963,6 +982,15 @@ export const fixtureTransport: Transport = async (url, init) => {
     const items = start < 0 ? [] : all.slice(start, start + limit);
     return { items, next_after: start >= 0 && start + limit < all.length ? items[items.length - 1]!.sub_token : null };
   };
+  if ((m = /^\/incidents\/([^/]+)\/alarms$/.exec(path))) {
+    if (!incidents.some((i) => i.incident_id === m![1])) return notFound();
+    const all = (alarmsFor(m[1]!) as { alarm_id: string }[]).sort((x, y) => x.alarm_id.localeCompare(y.alarm_id));
+    const after = u.searchParams.get('after');
+    const limit = Number(u.searchParams.get('limit') ?? 200);
+    const start = after ? all.findIndex((x) => x.alarm_id > after) : 0;
+    const items = start < 0 ? [] : all.slice(start, start + limit);
+    return json(200, { incident_id: m[1], total: all.length, items, next_after: start >= 0 && start + limit < all.length ? items[items.length - 1]!.alarm_id : null });
+  }
   if ((m = /^\/incidents\/([^/]+)\/credit-preview$/.exec(path))) {
     if (!is('ra_analyst', 'fraud_investigator')) return forbidden();
     const inc = incidents.find((x) => x.incident_id === m![1]);
@@ -992,10 +1020,22 @@ export const fixtureTransport: Transport = async (url, init) => {
     const all = Array.from({ length: n }, (_, i) => ({
       sub_token: `98XX-CIRCLE${String((i % 9) + 1).padStart(2, '0')}-SUB_FIXTURE${String(i).padStart(5, '0').replace(/\d/g, (d) => 'ABCDEFGHIJ'.charAt(Number(d)))}Q`,
       circle: `CIRCLE${String((i % 9) + 1).padStart(2, '0')}`,
-      amount_over: im.subscribers ? Math.round((im.amount_over / im.subscribers) * 100) / 100 : 0,
+      // 人ごとに額を散らす(平均は保つ)。額の順の読み方を確かめられるように
+      amount_over: im.subscribers ? Math.round((im.amount_over / im.subscribers) * (0.4 + ((i * 7) % 13) / 10.8) * 100) / 100 : 0,
       amount_under: im.subscribers ? Math.round((im.amount_under / im.subscribers) * 100) / 100 : 0,
       findings: 1 + (i % 3),
     })).sort((x, y) => x.sub_token.localeCompare(y.sub_token));
+    if (u.searchParams.get('order') === 'amount') {
+      // 取りすぎの大きい順、同じ額はトークンの順。続きは(額, トークン)
+      const byAmount = [...all].sort((x, y) => y.amount_over - x.amount_over || x.sub_token.localeCompare(y.sub_token));
+      const after = u.searchParams.get('after');
+      const afterAmount = Number(u.searchParams.get('after_amount'));
+      const limit = Number(u.searchParams.get('limit') ?? 500);
+      const start = after ? byAmount.findIndex((x) => x.amount_over < afterAmount || (x.amount_over === afterAmount && x.sub_token > after)) : 0;
+      const items = start < 0 ? [] : byAmount.slice(start, start + limit);
+      const more = start >= 0 && start + limit < byAmount.length;
+      return json(200, { incident_id: inc.incident_id, status: inc.status, total: im.subscribers, order: 'amount', items, next_after: more ? items.at(-1)!.sub_token : null, next_after_amount: more ? items.at(-1)!.amount_over : null });
+    }
     return json(200, { incident_id: inc.incident_id, status: inc.status, total: im.subscribers, ...pageOf(all) });
   }
   if ((m = /^\/adjustments\/([^/]+)\/items$/.exec(path))) {

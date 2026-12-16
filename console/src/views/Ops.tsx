@@ -66,8 +66,14 @@ function Body({ m, adjs }: { m: OpsMetrics; adjs: Adjustment[] | null }) {
             <dd className="num under">{formatAmount(r.revenue_at_risk.undercharged)}</dd>
           </div>
           <div>
-            <dt>Overcharge found</dt>
-            <dd className="num over">{formatAmount(r.revenue_at_risk.overcharged)}</dd>
+            {/* 返す義務の残り: 見つかった取りすぎから、補償で払った分を差し引いた額 */}
+            <dt>Overcharge outstanding</dt>
+            <dd className="num over">
+              {formatAmount(r.revenue_at_risk.overcharged_outstanding)}
+              {r.revenue_at_risk.overcharged_outstanding < r.revenue_at_risk.overcharged && (
+                <span className="figure-note">of {formatAmount(r.revenue_at_risk.overcharged)} found</span>
+              )}
+            </dd>
           </div>
           <div>
             <dt>Open incidents</dt>
@@ -87,8 +93,12 @@ function Body({ m, adjs }: { m: OpsMetrics; adjs: Adjustment[] | null }) {
             <dd className="num under">{formatAmount(r.leakage_recovered.undercharge_stopped)}</dd>
           </div>
           <div>
-            <dt>Credits reconciled · {formatCount(r.leakage_recovered.credited_subscribers)}</dt>
-            <dd className="num">{formatAmount(r.leakage_recovered.credits_refunded)}</dd>
+            {/* 実行の済んだ補償(突き合わせの前も)。突き合わせまで済んだ分は添え書き */}
+            <dt>Credits paid · {formatCount(r.leakage_recovered.paid_items)}</dt>
+            <dd className="num">
+              {formatAmount(r.leakage_recovered.credits_paid)}
+              <span className="figure-note">{formatAmount(r.leakage_recovered.credits_refunded)} reconciled</span>
+            </dd>
           </div>
         </dl>
       </section>
@@ -149,7 +159,7 @@ function Body({ m, adjs }: { m: OpsMetrics; adjs: Adjustment[] | null }) {
               <dd className={`num${shown(m.api.error_rate) ? ' bad' : ''}`}>{formatShare(m.api.error_rate)}</dd>
             </div>
             <div>
-              <dt>Denied</dt>
+              <dt>403 responses</dt>
               <dd className="num">{formatCount(m.api.denied)}</dd>
             </div>
             <div>

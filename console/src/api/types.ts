@@ -577,8 +577,10 @@ export interface OpsMetrics {
     degraded_turns_24h: number;
   };
   revenue: {
-    revenue_at_risk: { undercharged: number; overcharged: number; total: number; incidents: number };
-    leakage_recovered: { undercharge_stopped: number; incidents: number; credits_refunded: number; credited_subscribers: number };
+    /** overcharged は総額、overcharged_outstanding はそのうち補償でまだ返していない額。 */
+    revenue_at_risk: { undercharged: number; overcharged: number; total: number; incidents: number; overcharged_outstanding: number };
+    /** credits_refunded は突き合わせまで済んだ補償、credits_paid は実行の済んだ補償(突き合わせの前も)。 */
+    leakage_recovered: { undercharge_stopped: number; incidents: number; credits_refunded: number; credited_subscribers: number; credits_paid: number; paid_items: number };
     incidents_open: number;
     incidents_by_status: Record<string, number>;
     time_to_detect_seconds: { incidents: number; median: number | null; p95: number | null };

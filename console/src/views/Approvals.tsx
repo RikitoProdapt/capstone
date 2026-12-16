@@ -696,11 +696,27 @@ function ActionBar({
     onChanged();
   });
   const inputId = `${id}-${label.replace(/\s/g, '-')}`;
+  const split = actions.some((x) => x.needsComment);
+  const before = split ? actions.filter((x) => !x.needsComment) : [];
+  const after = split ? actions.filter((x) => x.needsComment) : actions;
   const long = text.trim().length >= comment.min;
   return (
     <div className="decide-wrap">
       {title && <h3>{title}</h3>}
       <div className="decide">
+        {/* 一言の要る操作(却下)だけが欄を使うときは、欄をその操作のすぐ横に、押すだけの操作を先に。全部が欄を使うときは欄が先 */}
+        {before.map((x) => (
+          <button
+            key={x.action}
+            type="button"
+            className={`btn${x.primary ? ' primary' : ''}`}
+            disabled={act.busy || !long || (x.needsComment && !text.trim())}
+            title={x.needsComment && !text.trim() ? 'Add a comment' : undefined}
+            onClick={() => void act.run(x.action)}
+          >
+            {x.text}
+          </button>
+        ))}
         <label htmlFor={inputId}>
           {/* 何を書けば押せるかを、欄の見出しに出す(押せないボタンの理由)。見出しは1行 */}
           <span>
@@ -709,7 +725,7 @@ function ActionBar({
           </span>
           <input id={inputId} value={text} minLength={comment.min || undefined} maxLength={500} onChange={(e) => setText(e.target.value)} />
         </label>
-        {actions.map((x) => (
+        {after.map((x) => (
           <button
             key={x.action}
             type="button"

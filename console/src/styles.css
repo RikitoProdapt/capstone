@@ -824,11 +824,13 @@ table.board {
   display: grid;
   gap: 4px;
 }
-.trace-cell {
-  max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.btn.small-btn.trace-link {
+  padding-left: 0;
+  margin-top: 2px;
+}
+/* 監査の対象の ID は、種類の下の行に全文(途中で割らない) */
+.id-full {
+  display: block;
 }
 /* ---- 請求 ---- */
 .timeline .k-finding td:nth-child(2) {
@@ -1778,9 +1780,6 @@ tr.match > * {
   padding: 24px 28px;
 }
 
-.aging {
-  color: var(--md-warning);
-}
 
 
 /* 承認: 実行の結果(対象の件数と照合)は、数字のすぐ下の1行 */
@@ -2443,4 +2442,12 @@ table.board td > div > .tag {
     padding-top: 8px;
     border-top: 1px solid var(--md-outline-variant);
   }
+}
+/* 特徴の札は文字として流す(名前と値の間で折り返し、名前の途中では割らない) */
+.chips .chip {
+  display: inline-block;
+}
+.chips .chip .chip-k {
+  white-space: nowrap;
+  margin-right: 6px;
 }

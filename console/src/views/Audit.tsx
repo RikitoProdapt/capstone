@@ -81,9 +81,8 @@ function AuditTable({ rows, onPick }: { rows: AuditEvent[]; onPick?: (traceId: s
           <th scope="col">Actor</th>
           <th scope="col">Event</th>
           <th scope="col">Result</th>
-          <th scope="col">Object</th>
+          <th scope="col">{onPick ? 'Object · trace' : 'Object'}</th>
           <th scope="col">Detail</th>
-          {onPick && <th scope="col">Trace</th>}
         </tr>
       </thead>
       <tbody>
@@ -105,24 +104,19 @@ function AuditTable({ rows, onPick }: { rows: AuditEvent[]; onPick?: (traceId: s
             </td>
             <td className="mono dim small">
               {a.object_type}
-              {a.object_id && ` ${a.object_id}`}
+              {a.object_id && <span className="nw id-full">{a.object_id}</span>}
+              {/* trace は全文で、対象の下の行に(列にすると表が面からはみ出す)。押すと上の Trace で開く */}
+              {onPick && a.trace_id && (
+                <button type="button" className="btn quiet small-btn mono id-full trace-link" onClick={() => onPick(a.trace_id!)}>
+                  {a.trace_id}
+                </button>
+              )}
             </td>
             <td className="mono dim small">
               {Object.entries(a.detail)
                 .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
                 .join('  ')}
             </td>
-            {onPick && (
-              <td className="mono small trace-cell">
-                {a.trace_id ? (
-                  <button type="button" className="btn quiet small-btn mono" title={a.trace_id} onClick={() => onPick(a.trace_id!)}>
-                    {a.trace_id.slice(0, 10)}…
-                  </button>
-                ) : (
-                  '—'
-                )}
-              </td>
-            )}
           </tr>
         ))}
       </tbody>

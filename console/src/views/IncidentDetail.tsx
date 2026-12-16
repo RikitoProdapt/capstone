@@ -158,7 +158,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
         <Breakdown inc={inc} im={im} view={impact.data} />
         <Actions inc={inc} fulls={fulls.data ?? []} canPropose={canAct} open={proposing} setOpen={setProposing} sectionRef={actionsRef} />
         {inc.restricted_notes !== undefined && <FraudNotes inc={inc} canWrite={hasRole(me, 'fraud_investigator') && !done} onChanged={reload} />}
-        <Alarms alarms={inc.alarms} total={inc.alarm_count} />
+        <Alarms incidentId={inc.incident_id} alarms={inc.alarms} total={inc.alarm_count} />
         <TariffChanges inc={inc} />
       </div>
       <aside className="split-side" aria-label="Copilot for this incident">
@@ -492,8 +492,12 @@ function Summary({ inc, im, credited }: { inc: IncidentDetail; im: IncidentDetai
           <dt>Leakage</dt>
           <dd>
             <Amount value={im.amount_under} side="under" />
-            {/* 是正せずに閉じた件の取り漏れは、調整では回収していない(再送などで直ったかは、閉じたときの記録を見る) */}
-            {inc.closure?.resolution === 'no_action' && im.amount_under > 0 && <span className="figure-note">no adjustment</span>}
+            {/* 閉じた件の取り漏れ: 是正で閉じたか、是正なしで閉じたか(再送などで直ったかは、閉じた記録の文で読む) */}
+            {inc.closure && im.amount_under > 0 && (
+              <span className="figure-note">
+                {inc.closure.resolution === 'remediated' ? <span className="tag ok">Adjusted</span> : <span className="tag warn">Closed without adjustment</span>}
+              </span>
+            )}
           </dd>
         </div>
       </dl>
@@ -606,7 +610,7 @@ function Causes({
               </span>
               <label className="check">
                 <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
-                Withdraw anyway (reverse them separately if needed)
+                Withdraw anyway
               </label>
             </div>
           )}
@@ -741,13 +745,13 @@ function Breakdown({ inc, im, view }: { inc: IncidentDetail; im: IncidentDetail[
           <button type="button" className="btn" aria-expanded={all} onClick={() => setAll(!all)}>
             {all ? 'Hide all subscribers' : `All ${formatCount(view?.affected_total)} subscribers`}
           </button>
-          {/* 全員の一覧はページで読むため、加入者の順(額の順は上の上位だけ) */}
-          {all && <span className="dim small"> In subscriber order · the top list above is by amount</span>}
         </p>
       )}
       {all && (
         <PagedList
-          load={(after, limit, s) => api.incidentAffected(inc.incident_id, after, limit, s)}
+          // 画面は上位と同じ額の順。書き出しは、たどる間に額が変わっても抜けの出ないトークンの順
+          load={(after, limit, s) => api.incidentAffected(inc.incident_id, after, limit, s, 'amount')}
+          exportLoad={(after, limit, s) => api.incidentAffected(inc.incident_id, after, limit, s, 'token')}
           columns={[{ label: 'Subscriber' }, { label: 'Circle' }, { label: 'Overcharge', right: true }, { label: 'Leakage', right: true }, { label: 'Findings', right: true }]}
           row={(t) => (
             <tr key={t.sub_token}>
@@ -1136,48 +1140,68 @@ function ProposeForm({ inc, onDone, onCancel }: { inc: IncidentDetail; onDone: (
   );
 }
 
-function Alarms({ alarms, total }: { alarms: Alarm[]; total: number }) {
+function Alarms({ incidentId, alarms, total }: { incidentId: string; alarms: Alarm[]; total: number }) {
+  const api = useApi();
+  // 詳細が返すのは 500 件まで。それより多いときは、全部をページ送りで読む
+  const partial = alarms.length < total;
+  const columns = [
+    { label: 'Control' },
+    { label: 'Window (UTC)' },
+    { label: 'Records', right: true },
+    { label: 'Subscribers', right: true },
+    { label: 'Overcharge', right: true },
+    { label: 'Leakage', right: true },
+    { label: 'Sample records' },
+  ];
+  const row = (a: Alarm) => (
+    <tr key={a.alarm_id} className={a.status === 'cleared' ? 'cleared' : undefined}>
+      <th scope="row">
+        {controlLabel(a.control)}
+        {a.status === 'cleared' && <span className="tag">Cleared</span>}
+      </th>
+      <td className="num">{formatTime(a.bucket_start)}</td>
+      <td className="r num">{formatCount(a.count)}</td>
+      <td className="r num">{formatCount(a.subscribers)}</td>
+      <td className="r">
+        <Amount value={a.amount_over} side="over" />
+      </td>
+      <td className="r">
+        <Amount value={a.amount_under} side="under" />
+      </td>
+      <td className="mono dim small">{a.sample_refs.slice(0, 3).join(' ') || '—'}</td>
+    </tr>
+  );
   return (
     <details className="block fold">
       <summary>
         <h2>Alarms</h2>
-        <span className="dim num">{alarms.length < total ? `${formatCount(alarms.length)} of ${formatCount(total)}` : formatCount(total)}</span>
+        <span className="dim num">{formatCount(partial ? total : alarms.length)}</span>
       </summary>
-      {alarms.length === 0 ? (
+      {partial ? (
+        <PagedList
+          load={(after, limit, s) => api.incidentAlarms(incidentId, after, limit, s)}
+          columns={columns}
+          row={row}
+          csv={{
+            header: ['alarm_id', 'control', 'bucket_start', 'records', 'subscribers', 'amount_over', 'amount_under', 'status'],
+            line: (a) => [a.alarm_id, a.control, a.bucket_start, a.count, a.subscribers, a.amount_over, a.amount_under, a.status],
+          }}
+          filename={`${incidentId}-alarms.csv`}
+        />
+      ) : alarms.length === 0 ? (
         <Empty>None</Empty>
       ) : (
         <table className="rows">
           <thead>
             <tr>
-              <th scope="col">Control</th>
-              <th scope="col">Window (UTC)</th>
-              <th scope="col" className="r">Records</th>
-              <th scope="col" className="r">Subscribers</th>
-              <th scope="col" className="r">Overcharge</th>
-              <th scope="col" className="r">Leakage</th>
-              <th scope="col">Sample records</th>
+              {columns.map((c) => (
+                <th key={c.label} scope="col" className={c.right ? 'r' : undefined}>
+                  {c.label}
+                </th>
+              ))}
             </tr>
           </thead>
-          <tbody>
-            {alarms.map((a) => (
-              <tr key={a.alarm_id} className={a.status === 'cleared' ? 'cleared' : undefined}>
-                <th scope="row">
-                  {controlLabel(a.control)}
-                  {a.status === 'cleared' && <span className="tag">Cleared</span>}
-                </th>
-                <td className="num">{formatTime(a.bucket_start)}</td>
-                <td className="r num">{formatCount(a.count)}</td>
-                <td className="r num">{formatCount(a.subscribers)}</td>
-                <td className="r">
-                  <Amount value={a.amount_over} side="over" />
-                </td>
-                <td className="r">
-                  <Amount value={a.amount_under} side="under" />
-                </td>
-                <td className="mono dim small">{a.sample_refs.slice(0, 3).join(' ') || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
+          <tbody>{alarms.map(row)}</tbody>
         </table>
       )}
     </details>
