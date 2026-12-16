@@ -54,8 +54,8 @@ def _state() -> Path:
 def _password() -> str:
     f = os.environ.get("OPSIM_OPERATOR_PASSWORD_FILE")
     pw = Path(f).read_text(encoding="utf-8").strip() if f else os.environ.get("OPSIM_OPERATOR_PASSWORD", "")
-    if len(pw) < 12:
-        raise SystemExit("合言葉(OPSIM_OPERATOR_PASSWORD_FILE か OPSIM_OPERATOR_PASSWORD、12 文字以上)が無いので起きない")
+    if len(pw) < 8:
+        raise SystemExit("合言葉(OPSIM_OPERATOR_PASSWORD_FILE か OPSIM_OPERATOR_PASSWORD、8 文字以上)が無いので起きない")
     return pw
 
 
