@@ -501,7 +501,14 @@ function Flow({
                     const w = (
                       <span className="live-wait" title={`${formatCount(st.waiting)} files waiting to ${WAIT_VERB[s.key]}; the oldest has waited ${formatCount(st.oldest_wait_s)} s`}>
                         <span>{formatCount(st.waiting)} waiting</span>
-                        <span className="live-wait-age">≤{formatCount(st.oldest_wait_s)} s</span>
+                        <span className="live-wait-age">
+                          <span className="live-age-word">oldest</span>
+                          <svg className="live-clock" viewBox="0 0 12 12" aria-hidden="true">
+                            <circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" strokeWidth="1.3" />
+                            <path d="M6 3.2V6l1.8 1.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                          </svg>
+                          ≤{formatCount(st.oldest_wait_s)} s
+                        </span>
                       </span>
                     );
                     return slow ? <strong>{w}</strong> : w;

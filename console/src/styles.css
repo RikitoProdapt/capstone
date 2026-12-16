@@ -2612,7 +2612,15 @@ table.board td > div > .tag {
   gap: 8px;
 }
 .live-wait-age {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   color: var(--text-3);
+}
+.live-clock {
+  display: none;
+  width: 12px;
+  height: 12px;
 }
 main:has(.live-page) {
   padding-bottom: 24px;
@@ -2992,7 +3000,7 @@ main:has(.live-page) {
 }
 /* 件数の列は固定の幅(中身で列が動かないように)。日付はどの行も同じなので出さない */
 .live-lane-intake .live-log {
-  grid-template-columns: max-content max-content minmax(0, 28rem) 9.5rem 1fr;
+  grid-template-columns: max-content max-content minmax(0, 1fr) 9.5rem;
 }
 .live-file-date {
   display: none;
@@ -3054,8 +3062,10 @@ main:has(.live-page) {
 }
 .live-log {
   display: grid;
-  /* 時刻 / 段 / 対象 / 件数 / 余り。行は subgrid で、全部の行の列を揃える。本文は 28rem までにして、件数を本文のすぐ右に置く */
-  grid-template-columns: max-content max-content minmax(0, 28rem) max-content 1fr;
+  /* 時刻 / 段 / 対象 / 件数。行は subgrid で、全部の行の列を揃える。
+     広い画面では行全体を 44rem で止める(件数が本文から離れないように。余りは右に空ける) */
+  grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+  max-width: 44rem;
   align-content: start;
   margin: 0;
   padding: 0;
@@ -3217,6 +3227,8 @@ main:has(.live-page) {
   color: var(--text);
 }
 .live-rejected {
+  flex: none;
+  margin-left: 10px;
   margin-right: 10px;
   font-weight: 700;
   color: var(--text);
@@ -3264,6 +3276,13 @@ main:has(.live-page) {
   }
   .live-flow-unit {
     font-size: 13px;
+  }
+  /* 狭い箱では「oldest」を時計の印に(意味は title にも) */
+  .live-age-word {
+    display: none;
+  }
+  .live-clock {
+    display: inline;
   }
   /* ログは縦に積む(検査の列は数行ぶん、残りを取り込みに) */
   .live-lanes {
