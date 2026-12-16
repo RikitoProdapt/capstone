@@ -432,11 +432,17 @@ def test_api_ops_metrics(env):
                                                "incidents": 1, "overcharged_outstanding": 260.0}
     assert m["revenue"]["incidents_open"] == 1
     assert m["revenue"]["time_to_detect_seconds"]["median"] == 600.0
-    # 最初のアラームを検知してから、インシデントの行ができるまで(要件 5 分)。試験のアラームは 2 秒前に検知したことにする
-    env.sql("UPDATE alarm SET first_detected_at = (SELECT created_at FROM incident WHERE incident_id = %s)"
-            " - interval '2 seconds'", (INCIDENT,))
+    # アラームを検知してから、初めてインシデントに入るまで(要件 5 分)。初めて入った時刻はトリガが付け、付け替えでは変わらない
+    env.sql("UPDATE alarm SET incident_id = NULL, first_bundled_at = NULL, first_detected_at = now() - interval '2 seconds'")
+    env.sql("UPDATE alarm SET incident_id = %s", (INCIDENT,))
+    first = env.sql("SELECT first_bundled_at FROM alarm")[0]["first_bundled_at"]
+    env.sql("UPDATE incident SET status = 'open' WHERE incident_id = %s", (INCIDENT,))
+    env.sql("INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at)"
+            " VALUES ('INC-OTHER', 'open', '[]', 'other', now(), now(), now())")
+    env.sql("UPDATE alarm SET incident_id = 'INC-OTHER'")                    # まとめ直し
+    assert env.sql("SELECT first_bundled_at FROM alarm")[0]["first_bundled_at"] == first
     after = env.get("ops1", "/ops/metrics").json()["revenue"]["alarm_to_incident_seconds"]
-    assert after == {"incidents": 1, "median": 2.0, "p95": 2.0, "max": 2.0}
+    assert after["alarms"] == 1 and 1.5 < after["median"] < 5
     assert m["security_24h"]["access_denied:denied"] >= 1
     assert env.get("care07", "/ops/metrics").status_code == 403
 
