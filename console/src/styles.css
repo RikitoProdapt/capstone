@@ -2612,6 +2612,7 @@ table.board td > div > .tag {
   gap: 8px;
 }
 .live-wait-age {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -3042,6 +3043,8 @@ main:has(.live-page) {
   flex-direction: column;
 }
 .live-lane-head {
+  /* 行と同じ幅で止める(見出しの右端を行の右端に揃える) */
+  max-width: 44rem;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -3228,7 +3231,6 @@ main:has(.live-page) {
 }
 .live-rejected {
   flex: none;
-  margin-left: 10px;
   margin-right: 10px;
   font-weight: 700;
   color: var(--text);
@@ -3276,13 +3278,6 @@ main:has(.live-page) {
   }
   .live-flow-unit {
     font-size: 13px;
-  }
-  /* 狭い箱では「oldest」を時計の印に(意味は title にも) */
-  .live-age-word {
-    display: none;
-  }
-  .live-clock {
-    display: inline;
   }
   /* ログは縦に積む(検査の列は数行ぶん、残りを取り込みに) */
   .live-lanes {
@@ -3336,5 +3331,14 @@ main:has(.live-page) {
   .live-file,
   .live-stage {
     font-size: 13px;
+  }
+}
+/* 箱が狭いときは「oldest」を時計の印に(画面の幅ではなく箱の幅で決める。「99 waiting」と「oldest ≤99 s」が並ばない幅) */
+@container (max-width: 210px) {
+  .live-age-word {
+    display: none;
+  }
+  .live-clock {
+    display: inline;
   }
 }
