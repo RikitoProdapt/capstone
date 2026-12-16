@@ -194,3 +194,30 @@ def test_summary_carries_rows_per_minute():
     assert stages_["arrived"]["per_min"] == 1                     # ファイルの数は変わらない
     assert [stages_[s]["rows_per_min"] for s in ("arrived", "masked", "stored")] == [200, 198, 198]
     assert "totals" not in f.summary()
+
+
+def test_hub_counts_what_is_still_open(pg_dsn):
+    """いま解決していない数: 開いているアラームとその検知(アラームの count)、open と confirmed のインシデント。"""
+    from datetime import UTC, datetime
+
+    from psycopg.types.json import Jsonb
+
+    from racopilot import db
+
+    pool = db.open_pool(pg_dsn, min_size=1, max_size=2)
+    now = datetime.now(UTC)
+    try:
+        with pool.connection() as conn:
+            for alarm_id, status, count in (("A1", "open", 3), ("A2", "open", 4), ("A3", "cleared", 9)):
+                conn.execute("INSERT INTO alarm (alarm_id, control, dims, bucket_start, count, first_detected_at, updated_at, "
+                             "status) VALUES (%s, 'RATING_MISMATCH', %s, %s, %s, %s, %s, %s)",
+                             (alarm_id, Jsonb({}), now, count, now, now, status))
+            for incident_id, status in (("I1", "open"), ("I2", "confirmed"), ("I3", "closed")):
+                _incident(conn, incident_id, now)
+                conn.execute("UPDATE incident SET status = %s WHERE incident_id = %s", (status, incident_id))
+        assert Hub("kafka:9092", pool)._open_counts() == {"findings": 7, "alarms": 2, "incidents": 2}
+    finally:
+        pool.close()
+    f, _ = feed()
+    f.set_open({"findings": 7, "alarms": 2, "incidents": 2})
+    assert f.summary()["open"] == {"findings": 7, "alarms": 2, "incidents": 2}

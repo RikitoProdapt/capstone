@@ -36,6 +36,7 @@ WINDOW_S = 60.0        # 流れ図の per_min の幅
 KEEP_EVENTS = 2000     # つなぎ直したときに続きから送れる数
 KEEP_FILES = 5000      # 追っているファイルの数の上限(古いものから忘れる)
 KEEP_IDS = 50000       # 出したアラーム・インシデントの ID を覚えておく数
+OPEN_S = 5.0           # いま解決していない数を数え直す間隔
 INCIDENT_LAG_S = 60.0  # インシデントの created_at(取引を始めた時刻)を遡って読む幅
 
 
@@ -68,6 +69,7 @@ class Feed:
         self.events: deque[dict[str, Any]] = deque(maxlen=KEEP_EVENTS)
         self.files: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.recent: dict[str, deque[tuple[float, int, int]]] = {s: deque() for s in STAGES}   # (時刻, 数, 行)
+        self.open: dict[str, int] | None = None        # いま解決していない数(Hub が業務のストアから数えて入れる)
         self.findings: dict[tuple[str, str | None], int] = {}
         self.opened = _Bounded(KEEP_IDS)
         self.cleared = _Bounded(KEEP_IDS)
@@ -192,7 +194,14 @@ class Feed:
                              "oldest_wait_s": round(now - min(since), 1) if since else 0}
                 if s in ("arrived", "masked", "stored"):
                     stages[s]["rows_per_min"] = sum(r for _, _, r in self.recent[s])
-            return {"type": "summary", "t": iso(now), "stages": stages}
+            out = {"type": "summary", "t": iso(now), "stages": stages}
+            if self.open is not None:
+                out["open"] = self.open
+            return out
+
+    def set_open(self, counts: dict[str, int]) -> None:
+        with self.cond:
+            self.open = counts
 
     # --- 画面に送る ---
 
@@ -277,7 +286,7 @@ class Hub:
         on_ok()
         started = since = datetime.now(UTC)
         seen = _Bounded(KEEP_IDS)
-        next_tick = next_poll = time.monotonic()
+        next_tick = next_poll = next_open = time.monotonic()
         try:
             while True:
                 for m in consumer.consume(num_messages=1000, timeout=0.5):
@@ -296,6 +305,9 @@ class Hub:
                 if now >= next_poll:
                     next_poll = now + 2.0
                     since = self._new_incidents(seen, since, started)
+                if now >= next_open:
+                    next_open = now + OPEN_S
+                    self.feed.set_open(self._open_counts())
         finally:
             consumer.close()
 
@@ -310,3 +322,14 @@ class Hub:
             if seen.add(r["incident_id"]):
                 self.feed.on_incident(r["incident_id"], r["title"])
         return now
+
+    def _open_counts(self) -> dict[str, int]:
+        """いま解決していない数。誰が開いても、API を起こし直しても同じ数(業務のストアから数える)。
+        - incidents: open と confirmed(運用の指標の incidents_open と同じ)
+        - alarms: 開いているアラーム
+        - findings: 開いているアラームに入っている検知。アラームの count は、開いている検知の数(検査が解決した検知を引く)"""
+        with self.pool.connection() as conn:
+            a = conn.execute("SELECT count(*) AS alarms, COALESCE(sum(count), 0) AS findings FROM alarm "
+                             "WHERE status = 'open'").fetchone()
+            i = conn.execute("SELECT count(*) AS n FROM incident WHERE status IN ('open', 'confirmed')").fetchone()
+        return {"findings": int(a["findings"]), "alarms": int(a["alarms"]), "incidents": int(i["n"])}

@@ -396,7 +396,11 @@ source_file, count(このバッチでストアに入れた、そのファイル�
 `per_min` は直近1分の数(`detected` は検知の数、ほかは出来事の数)。`arrived`・`masked`・`stored` には `rows_per_min`(直近1分の行数)もある。
 `arrived` の行は、送り手がファイルの終わりの印に書いた件数(`declared_count`。届いた時点では分からないので、終わりの印で数える)、
 `masked` の行は実際に読めた行(はじいた行を含む)、`stored` はストアに入った行。`arrived` と `masked` の差が、送ったはずで届かなかった行。
-`per_min` と `rows_per_min` は API が起きてからの分なので、起こし直した直後の1分は少なく出る。`waiting` と `oldest_wait_s` は、前の段まで来てこの段にまだ来ていない
+`per_min` と `rows_per_min` は API が起きてからの分なので、起こし直した直後の1分は少なく出る。
+
+`open` はいま解決していない数で、誰が開いても、API を起こし直しても同じ数(業務のストアから5秒ごとに数える)。
+`{"findings":…,"alarms":…,"incidents":…}`。incidents は open と confirmed(`/ops/metrics` の incidents_open と同じ)、
+alarms は開いているアラーム、findings は開いているアラームに入っている検知(アラームの count。検査が解決した検知は引かれる)。`waiting` と `oldest_wait_s` は、前の段まで来てこの段にまだ来ていない
 ファイルの数と、そのうち最も古いものの待ち秒数(`masked` と `stored` だけ。ほかは 0)。
 
 取り込みはチェックポイント(10 秒)ごと、検査は(60 秒)ごとに結果を確定させるので、`arrived`・`masked` は 10 秒ごと、
