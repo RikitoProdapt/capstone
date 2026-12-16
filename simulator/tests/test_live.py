@@ -263,6 +263,18 @@ def test_complaints_follow_overcharges(live, small):
     assert not any(iid in c["body"] or "INC-GT" in c["body"] for c in cs)
 
 
+def test_starts_without_past(small, tmp_path):
+    """過去を作っていない世界(負荷試験で世界だけ作ったとき)からでも、いまから始める。過去の障害の段取りは使わない。"""
+    d = tmp_path / "fresh"
+    r = subprocess.run([str(engine_path()), "live", "--world", str(small.out / "world.json"), "--state", str(d / "state"),
+                        "--inbox", str(d / "inbox"), "--dry-run", str(d / "m.jsonl"), "--peak-rate", "50", "--duration", "5",
+                        "--report-every", "100000"], capture_output=True, text=True, timeout=120, check=True)
+    res = json.loads(r.stdout.strip().splitlines()[-1])
+    assert res["records"] > 0 and (d / "state" / "state.json").exists()
+    st = json.loads((d / "state" / "state.json").read_text(encoding="utf-8"))
+    assert st["injections"] == []
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

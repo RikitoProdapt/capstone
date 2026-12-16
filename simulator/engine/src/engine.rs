@@ -416,6 +416,13 @@ impl Engine {
         e
     }
 
+    /// 過去を作らずに始める(流し続けの送り手を、世界だけから起こすとき)。過去の障害の段取りは、過去のためのものなので使わない。
+    pub fn start_fresh(&mut self) {
+        self.schedule.clear();
+        self.planned_dups.clear();
+        self.plan_199 = None;
+    }
+
     pub fn label_of(&mut self, s: &str) -> u16 {
         if s.is_empty() {
             return 0;

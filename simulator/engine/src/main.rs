@@ -426,16 +426,24 @@ fn live(a: &HashMap<String, String>) {
         e.peak_rate = r.parse().unwrap();
     }
     e.ocs = a.get("ocs").cloned();
-    // 続き: 自分の状態があればそれ、無ければ過去の終わり
-    let (sj, sb) = if state_dir.join("state.json").exists() {
-        (state_dir.join("state.json"), state_dir.join("state.bin"))
+    // 続き: 自分の状態があればそれ、無ければ過去の終わり。過去を作っていなければ(負荷試験で世界だけ作ったとき)、
+    // いまから、期間の始まりの残高で始める
+    let past = if state_dir.join("state.json").exists() {
+        Some((state_dir.join("state.json"), state_dir.join("state.bin")))
     } else {
-        let init = PathBuf::from(a.get("init").expect("状態が無いので --init(過去の終わり)が要る"));
-        (init.join("live_state.json"), init.join("live_state.bin"))
+        a.get("init").map(|d| (PathBuf::from(d).join("live_state.json"), PathBuf::from(d).join("live_state.bin"))).filter(|(j, _)| j.exists())
     };
-    let st: Value = serde_json::from_slice(&std::fs::read(&sj).unwrap()).unwrap();
-    e.load_state(&st);
-    e.load_arrays(&std::fs::read(&sb).unwrap());
+    match past {
+        Some((sj, sb)) => {
+            let st: Value = serde_json::from_slice(&std::fs::read(&sj).unwrap()).unwrap();
+            e.load_state(&st);
+            e.load_arrays(&std::fs::read(&sb).unwrap());
+        }
+        None => {
+            eprintln!("過去の終わりの状態が無いので、いまから始める(期間の始まりの残高、過去の障害の段取りは使わない)");
+            e.start_fresh();
+        }
+    }
 
     let mut inbox: Box<dyn Inbox> = match a.get("inbox").map(String::as_str) {
         Some(u) if u.starts_with("sftp://") => Box::new(SftpInbox::connect(u, Path::new(&a["inbox-key"]), Path::new(&a["known-hosts"]))),
