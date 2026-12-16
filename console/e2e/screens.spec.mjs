@@ -59,6 +59,13 @@ async function rules(page) {
       if (st.overflowX !== 'visible' || st.textOverflow === 'ellipsis') continue;
       if (el.scrollWidth > el.clientWidth + 2) out.push(`欄からあふれる(${el.scrollWidth}>${el.clientWidth}): 「${(el.textContent || '').trim().slice(0, 30)}」`);
     }
+    // 欄が潰れて、文が1文字ずつの縦長になる(列の幅の決め方で、残りの列が細くなりすぎたとき)
+    for (const el of document.querySelectorAll('td, th, li > *, .figures dd')) {
+      if (!visible(el)) continue;
+      const text = (el.textContent || '').trim();
+      const lh = parseFloat(getComputedStyle(el).lineHeight) || 20;
+      if (text.length > 10 && el.clientWidth < 72 && el.scrollHeight > lh * 4) out.push(`欄が潰れて縦に長い(幅 ${el.clientWidth}px): 「${text.slice(0, 20)}」`);
+    }
     return [...new Set(out)];
   });
 }
@@ -333,6 +340,25 @@ test('11. 言語モデルが落ちているとき', async ({ browser }) => {
   await s.page.waitForTimeout(1200);
   await s.shot('24-copilot-degraded');
   await s.close();
+});
+
+test('13. 幅 1280px・1536px・1920px: 列の幅が変わる所', async ({ browser }) => {
+  B = browser;
+  for (const width of [1280, 1536, 1920]) {
+    const s = await session('analyst01', { width, height: 900 });
+    await s.page.getByRole('table').waitFor();
+    await s.shot(`42-incidents-${width}`);
+    if (width === 1280) {
+      await s.go('#/incidents/INC-FX-0003');
+      await s.page.getByRole('heading', { name: 'Causes' }).waitFor();
+      await s.page.waitForTimeout(500);
+      await s.shot('43-incident-detail-1280');
+      await s.go('#/approvals');
+      await s.page.getByRole('heading', { name: /Balance credit/ }).first().waitFor();
+      await s.shot('44-approvals-1280');
+    }
+    await s.close();
+  }
 });
 
 test('12. 幅 1024px、動きを減らす設定', async ({ browser }) => {

@@ -96,7 +96,7 @@ export function Incidents() {
       <Async state={state} isEmpty={() => rows.length === 0} empty={tab === 'active' ? 'No active incidents' : 'None'}>
         {() => (
           <div className="board-scroll">
-          <table className="rows board">
+          <table className="rows board incidents">
             {/* 列の幅を決めておく(タブや絞り込みを変えても、列の位置が動かない) */}
             <colgroup>
               <col className="c-title" />
@@ -180,7 +180,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           )}
           <SigChips pairs={i.signature} />
           {/* 狭い幅では担当の列を外し、ここに出す */}
-          <span className={`narrow-only small ${!i.assigned_to && needsOwner ? 'warn-text' : 'dim'}`}>{i.assigned_to ? <span className="mono">{i.assigned_to}</span> : 'Unassigned'}</span>
+          <span className={`owner-line small ${!i.assigned_to && needsOwner ? 'warn-text' : 'dim'}`}>{i.assigned_to ? <span className="mono">{i.assigned_to}</span> : 'Unassigned'}</span>
         </div>
       </th>
       <td className="opt-narrow nowrap">

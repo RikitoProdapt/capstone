@@ -1233,7 +1233,7 @@ function TariffChanges({ inc }: { inc: IncidentDetail }) {
                 <th scope="col">Version</th>
                 <th scope="col">Time (UTC)</th>
                 <th scope="col">vs first alarm</th>
-                <th scope="col">Source</th>
+                <th scope="col" className="opt-source">Source</th>
               </tr>
             </thead>
             <tbody>
@@ -1245,14 +1245,14 @@ function TariffChanges({ inc }: { inc: IncidentDetail }) {
                     <tr key={t.change_id + t.tariff_id + t.version}>
                       <th scope="row" className="mono">
                         {t.tariff_id}
-                        {t.tariff_name && <span className="dim"> {t.tariff_name}</span>}
+                        {t.tariff_name && <span className="dim small tariff-name">{t.tariff_name}</span>}
                         {sigTariff === t.tariff_id && <span className="tag">This incident</span>}
                       </th>
                       <td className="nw">{CHANGE_KIND[t.kind] ?? t.kind}</td>
                       <td className="mono">{t.version}</td>
                       <td className="num">{formatTime(t.changed_at)}</td>
                       <td className="num">{Number.isFinite(diffMin) ? (diffMin >= 0 ? `${formatSpan(diffMin)} before` : `${formatSpan(-diffMin)} after`) : '—'}</td>
-                      <td className="mono dim small">{t.source}</td>
+                      <td className="mono dim small opt-source">{t.source}</td>
                     </tr>
                   );
                 })}
