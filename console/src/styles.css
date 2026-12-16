@@ -234,6 +234,12 @@ main:focus {
   justify-items: start;
   font-size: 13.5px;
 }
+.who > p {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .who .btn {
   margin: 10px 0 0 -10px;
 }
@@ -2615,6 +2621,9 @@ table.board td > div > .tag {
 }
 
 /* 見出しの右: つながりの札(同じ場所で Live と Reconnecting を切り替える) */
+.live-pause {
+  min-width: 11ch;
+}
 .live-status {
   display: inline-flex;
   align-items: center;
@@ -2660,9 +2669,9 @@ table.board td > div > .tag {
   container-type: inline-size;
   display: grid;
   /* 名前 / 大きな数と単位 / 小さな数 / 線 / 待ち。どの箱も同じ行にして、高さと線の位置を揃える */
-  grid-template-rows: auto auto 1.5em 32px 1.5em;
+  grid-template-rows: auto 46px 1.3em 1.6em 32px 1.5em;
   align-content: start;
-  gap: 4px;
+  gap: 3px;
   padding: 14px 14px 12px;
   border-radius: var(--r-m);
   background: var(--md-surface-container-high);
@@ -2677,8 +2686,12 @@ table.board td > div > .tag {
     repeating-linear-gradient(90deg, var(--st) 0 8px, transparent 8px 14px) top / 100% 3px no-repeat,
     var(--md-surface-container-high);
 }
-/* 暖色の段は、直近に件数があるときだけ光らせる */
+/* 暖色の段は、その段の出来事が来てからしばらくだけ光らせる(ゆっくり消える) */
+.live-flow > li {
+  transition: box-shadow 2.5s ease-out;
+}
 .live-flow > li.hot {
+  transition: box-shadow 0.3s ease-out;
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--st) 55%, transparent),
     inset 0 3px 0 0 var(--st),
@@ -2703,29 +2716,39 @@ table.board td > div > .tag {
 .live-flow-name .live-dot {
   box-shadow: 0 0 8px var(--st);
 }
-/* 大きな数と、その単位を同じ行に(どの数の単位か、形で分かるように) */
-.live-flow-main {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0 8px;
-  min-width: 0;
-}
 .live-flow-count {
-  font-size: clamp(28px, 19cqi, 40px);
+  align-self: end;
+  font-size: clamp(26px, 20cqi, 40px);
   font-weight: 700;
   line-height: 1.1;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.live-flow-note {
+  margin: -6px 0 10px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-3);
+}
+/* 遅れ: 段の色の枠だけの小さな札(黄は検知の色なので塗らない) */
+.live-slow {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 0 8px;
+  border-radius: var(--r-s);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  color: var(--text);
+  box-shadow: inset 0 0 0 1.5px var(--st);
 }
 .live-flow-unit {
   font-size: 13px;
+  line-height: 1.3em;
   color: var(--text-2);
   white-space: nowrap;
-}
-.live-flow-unit.odd {
-  color: var(--text);
-  font-weight: 600;
 }
 .live-flow-sub,
 .live-flow-wait {
@@ -2800,14 +2823,20 @@ table.board td > div > .tag {
   display: grid;
   gap: 12px;
 }
-.live-paused {
+.live-log-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 8px 8px 16px;
+  height: 36px;
+  padding: 0 4px 0 8px;
   border-radius: var(--r-m);
+}
+.live-log-head.paused {
   background: var(--md-surface-container-highest);
+}
+.live-log-block.stale .live-lanes {
+  opacity: 0.55;
 }
 .live-lanes {
   display: grid;
@@ -2819,14 +2848,9 @@ table.board td > div > .tag {
   font-size: 14px;
   font-weight: 600;
 }
-.live-lane-body {
-  position: relative;
-}
 .live-empty {
-  position: absolute;
-  inset: 40% 0 auto;
-  margin: 0;
-  text-align: center;
+  margin: 0 0 8px;
+  padding: 0 8px;
   color: var(--text-3);
 }
 .live-log {
@@ -2837,7 +2861,8 @@ table.board td > div > .tag {
   margin: 0;
   padding: 0;
   list-style: none;
-  height: min(58vh, 600px);
+  /* 開いたまま見る画面なので、ページに収まる高さに(上の見出しと流れ図のぶんを引く) */
+  height: max(240px, calc(100vh - 600px));
   overflow-y: auto;
   font-size: 13.5px;
 }
@@ -2876,6 +2901,7 @@ table.board td > div > .tag {
   }
 }
 .live-log > li.st-alarm.loud {
+  background: color-mix(in srgb, var(--st) 8%, transparent);
   animation: live-in-alarm 1200ms ease-out;
 }
 @keyframes live-in-alarm {
@@ -2883,8 +2909,15 @@ table.board td > div > .tag {
     background: color-mix(in srgb, var(--st) 34%, transparent);
   }
   to {
-    background: transparent;
+    background: color-mix(in srgb, var(--st) 8%, transparent);
   }
+}
+/* インシデントの題は切らずに 2 行まで */
+.live-log > li.st-incident .live-subject {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 .live-time {
   color: var(--text-2);
@@ -2897,7 +2930,7 @@ table.board td > div > .tag {
   gap: 6px;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--text-2);
+  color: color-mix(in srgb, var(--st) 65%, var(--text));
   white-space: nowrap;
 }
 .live-stage .live-dot {
@@ -2922,13 +2955,17 @@ table.board td > div > .tag {
 .live-file {
   font-size: 12.5px;
 }
+/* 取り込みの列: 最後の段(Stored)だけ字を強く、途中の段は一段弱く */
+.live-lane-intake .live-log > li {
+  color: var(--text-2);
+}
+.live-lane-intake .live-log > li.st-stored {
+  color: var(--text);
+}
 .live-rejected {
-  margin-right: 10px;
-  padding: 1px 8px;
-  border-radius: var(--r-s);
-  font-size: 12px;
+  margin-right: 12px;
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px var(--md-outline);
+  color: var(--text);
 }
 @media (prefers-reduced-motion: reduce) {
   .live-log > li,
@@ -2944,29 +2981,17 @@ table.board td > div > .tag {
   .live-flow {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  /* 3 つずつ 2 行。2 行目は右から左へ折り返す(Stored の下に Detected)。管も流れの向きに合わせる */
-  .live-flow > li:nth-child(4) {
-    grid-column: 3;
-    grid-row: 2;
-  }
-  .live-flow > li:nth-child(5) {
-    grid-column: 2;
-    grid-row: 2;
-  }
-  .live-flow > li:nth-child(6) {
-    grid-column: 1;
-    grid-row: 2;
-  }
+  /* 3 つずつ 2 行、どちらも左から右へ。2 行目の頭には「上の行から続く」印 */
   .live-flow > li:nth-child(4) .live-pipe {
-    top: -17px;
-    left: calc(50% - 13px);
-    transform: rotate(90deg);
+    display: none;
   }
-  .live-flow > li:nth-child(5) .live-pipe,
-  .live-flow > li:nth-child(6) .live-pipe {
-    left: auto;
-    right: -26px;
-    animation-direction: reverse;
+  .live-flow > li:nth-child(4)::before {
+    content: '↳';
+    position: absolute;
+    left: -22px;
+    top: 10px;
+    color: var(--st);
+    font-size: 16px;
   }
   .live-lanes {
     grid-template-columns: minmax(0, 1fr);
