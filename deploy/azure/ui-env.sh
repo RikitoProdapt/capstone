@@ -31,8 +31,8 @@ STORE=examplestorage
 CONTAINER=ui-fixture
 PREVIEW_ORIGIN=https://examplefrontend.z00.web.core.windows.net   # 確認用の置き場(fe-preview.sh)。この環境の API を呼ぶ
 # 動かす部品。名前で起こすと、それが待つ部品(PostgreSQL、ClickHouse、保管庫の PostgreSQL)も起きる
-SERVICES="api console vault qdrant executor ocs"
-# 固定のデータに入る volume(compose の名前 racopilot_ を付けて置く)。ocs は入れない(戻すときに空にし、初期状態から起こす)
+SERVICES="api console vault qdrant executor ocs crm"   # ocs・crm は事業者側の代役(是正の実行と照合、苦情の更新の宛先)
+# 固定のデータに入る volume(compose の名前 racopilot_ を付けて置く)。ocs・crm は入れない(戻すときに空にし、初期状態から起こす)
 VOLUMES="pg vault_pg clickhouse keeper qdrant"
 P="/resourceGroups/$RG/providers"
 VM="$P/Microsoft.Compute/virtualMachines/$VM_NAME"
@@ -86,10 +86,17 @@ SH
 )
 clamp_mss() { printf '%s\n' "$CLAMP_MSS" | on_vm | grep -v '^\[std' || true; }
 
-# 合成データのデモ用の環境なので、パスワードなしで好きな利用者に入る口を開く(DEMO_LOGIN=on)。create の前に作った VM の
-# ~/capstone.env にも足す(何度流しても同じ)。計測の VM には書かないので、そちらでは口が閉じたまま
-DEMO_ON='f=/home/vmuser/capstone.env; grep -q "^DEMO_LOGIN=" "$f" || echo "DEMO_LOGIN=on" >> "$f"'
-demo_on() { printf '%s\n' "$DEMO_ON" | on_vm | grep -v '^\[std' || true; }
+# VM の ~/capstone.env を、ここの決まりにそろえる(create の後に増えた決まりも。何度流しても同じ)。
+# - SERVICES: 起こす部品。部品が増えたら、ここを直せば次の deploy から起きる
+# - DEMO_LOGIN=on: 合成データのデモ用の環境なので、パスワードなしで好きな利用者に入る口を開く。計測の VM には書かないので、
+#   そちらでは口が閉じたまま
+sync_env() {
+  on_vm <<SH | grep -v '^\[std' || true
+f=/home/vmuser/capstone.env
+sed -i '/^SERVICES=/d; /^DEMO_LOGIN=/d' "\$f"
+printf 'SERVICES="%s"\nDEMO_LOGIN=on\n' "$SERVICES" >> "\$f"
+SH
+}
 
 wait_ok() {   # <パス>: provisioningState が Succeeded になるまで待つ
   local s
@@ -182,7 +189,7 @@ deploy() {
   put_big "$f" "code/$sha.tar.gz"
   rm -f "$f"
   clamp_mss
-  demo_on
+  sync_env
   (cd "$ROOT" && AZ_VM=$VM_NAME CODE_URL="$B/code/$sha.tar.gz" "$HERE/deploy.sh" "$sha")
 }
 
@@ -223,7 +230,7 @@ T=\$(mktemp -d); trap 'rm -rf "\$T"' EXIT
 mi_get "$B/fixture/$name.tar" "\$T/fixture.tar"
 tar -C "\$T" -xf "\$T/fixture.tar"
 \$C --profile public --profile jobs down --remove-orphans
-for v in $VOLUMES ocs; do docker volume rm -f "racopilot_\$v" >/dev/null; done
+for v in $VOLUMES ocs crm; do docker volume rm -f "racopilot_\$v" >/dev/null; done
 for v in $VOLUMES; do
   docker volume create "racopilot_\$v" >/dev/null
   docker run --rm --entrypoint tar -v "racopilot_\$v:/v" -v "\$T/volumes:/in:ro" postgres:17 -C /v -xzf "/in/\$v.tar.gz"
