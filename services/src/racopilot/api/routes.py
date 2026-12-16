@@ -79,18 +79,14 @@ def build_router(deps: Deps) -> APIRouter:
         return {"access_token": token, "token_type": "Bearer", "expires_at": expires,
                 "user": auth_service.user_view(principal)}
 
-    # デモ用の環境だけ: パスワードなしで入る口。DEMO_LOGIN=on でなければ、口が無いのと同じ(404)
+    # デモ用: パスワードなしで入る口。データは合成なので、どの環境でも開いている(入ったことは監査記録に残る)
     @r.get("/auth/demo-users")
     def demo_users() -> dict[str, Any]:
-        if not deps.demo_login:
-            raise ApiError(404, "not_found", "この環境には無い")
         with deps.pool.connection() as conn:
             return {"users": auth_service.demo_users(conn)}
 
     @r.post("/auth/demo-login")
     def demo_login(request: Request, body: DemoLoginIn) -> dict[str, Any]:
-        if not deps.demo_login:
-            raise ApiError(404, "not_found", "この環境には無い")
         try:
             with deps.pool.connection() as conn:
                 token, expires, principal = auth_service.demo_login(conn, deps.jwt_key, body.user_id)

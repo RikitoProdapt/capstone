@@ -100,9 +100,8 @@
 ```
 失敗は 401 `invalid_credentials`(利用者がいないのか、パスワードが違うのかは区別しない)。
 
-### `GET /auth/demo-users`・`POST /auth/demo-login`(デモ用の環境だけ)
-API の環境変数 `DEMO_LOGIN=on` のときだけある(ほかの環境では 404)。合成データの画面の確かめ用の環境(`deploy/azure/ui-env.sh`)
-だけが on にし、計測の VM と本番は off のまま。
+### `GET /auth/demo-users`・`POST /auth/demo-login`(デモ用)
+データは合成なので、どの環境でも開いている(本物の加入者のデータを載せる環境では、この口を外す)。
 - `GET /auth/demo-users` → `{"users": [{"user_id", "display_name", "roles"}]}`(使える利用者)
 - `POST /auth/demo-login` `{"user_id": "analyst1"}` → `POST /auth/login` と同じ形。パスワードを見ずにセッションを作り、
   監査記録の `login` の `detail` に `{"method": "demo"}` を残す。

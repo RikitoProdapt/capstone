@@ -88,13 +88,11 @@ clamp_mss() { printf '%s\n' "$CLAMP_MSS" | on_vm | grep -v '^\[std' || true; }
 
 # VM の ~/capstone.env を、ここの決まりにそろえる(create の後に増えた決まりも。何度流しても同じ)。
 # - SERVICES: 起こす部品。部品が増えたら、ここを直せば次の deploy から起きる
-# - DEMO_LOGIN=on: 合成データのデモ用の環境なので、パスワードなしで好きな利用者に入る口を開く。計測の VM には書かないので、
-#   そちらでは口が閉じたまま
 sync_env() {
   on_vm <<SH | grep -v '^\[std' || true
 f=/home/vmuser/capstone.env
 sed -i '/^SERVICES=/d; /^DEMO_LOGIN=/d' "\$f"
-printf 'SERVICES="%s"\nDEMO_LOGIN=on\n' "$SERVICES" >> "\$f"
+printf 'SERVICES="%s"\n' "$SERVICES" >> "\$f"
 SH
 }
 
@@ -171,7 +169,6 @@ PUBLIC_HOST=$HOST
 CONSOLE_ORIGINS=http://localhost:8080,$PREVIEW_ORIGIN
 SERVICES="$SERVICES"
 ANALYTICS_RETENTION=off
-DEMO_LOGIN=on
 ENV
 chown vmuser: /home/vmuser/capstone.env
 docker --version; docker compose version

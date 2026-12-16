@@ -161,7 +161,6 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
     engine = CopilotEngine(pool, analytics, search, agents, guard, tracer)
     deps = Deps(pool=pool, pg_dsn=settings.pg_dsn, jwt_key=jwt_key or read_key(settings.jwt_key_file, "JWT"),
                 analytics=analytics, search=search, vault=vault, guard=guard, tracer=tracer, engine=engine,
-                demo_login=os.environ.get("DEMO_LOGIN", "off") == "on",
                 live=Hub(settings.kafka_bootstrap, pool) if live is _AUTO else live)
 
     @asynccontextmanager

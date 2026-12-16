@@ -674,7 +674,7 @@ export const fixtureTransport: Transport = async (url, init) => {
   const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
   await wait(fast ? 0 : 180);
 
-  // 合成データなので、デモのログインの口が開いている(本物の API では DEMO_LOGIN=on の環境だけ)
+  // 合成データなので、デモのログインの口が開いている(本物の API と同じ)
   if (path === '/auth/demo-users' && method === 'GET') {
     return json(200, { users: FIXTURE_USERS.map((u) => ({ user_id: u.user_id, display_name: u.display_name, roles: u.roles })) });
   }

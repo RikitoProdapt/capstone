@@ -6,7 +6,7 @@ import { InlineError } from '../components/bits';
 export function Login({ ctx, notice, onLogin }: { ctx: AppCtx; notice: string | null; onLogin: (me: Me) => void }) {
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
-  // デモ用の環境だけ、利用者を選ぶだけで入れる(サーバーが DEMO_LOGIN=on のときに一覧を返す。ほかの環境では出ない)
+  // デモ用: 利用者を選ぶだけで入れる(一覧が取れないときは出さない)
   const [demo, setDemo] = useState<DemoUser[] | null>(null);
   useEffect(() => {
     void ctx.api.demoUsers().then(setDemo);
