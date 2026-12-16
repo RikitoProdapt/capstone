@@ -346,7 +346,9 @@ export function LiveView() {
             {/* つながっているか。つなぎ直している間も、同じ場所で切り替える */}
             <span className={`live-status${connected ? (ago !== null && ago > 5 ? ' late' : '') : ' off'}`} role="status">
               <span className="live-status-dot" aria-hidden="true" />
-              {connected ? (ago === null ? 'Connecting…' : ago <= 5 ? 'Streaming' : `Streaming · updated ${ago}s ago`) : `Reconnecting…${ago === null ? '' : ` · last data ${ago}s ago`}`}
+              {connected
+                ? `${ago === null ? 'Connecting…' : ago <= 5 ? 'Streaming' : `Streaming · updated ${ago}s ago`}${paused ? ' · log paused' : ''}`
+                : `Reconnecting…${ago === null ? '' : ` · last data ${ago}s ago`}`}
             </span>
             {/* 同じ場所・同じ幅で、Pause log と Resume を切り替える(止めている間に届いた数も出す) */}
             <button type="button" className={`btn live-pause quiet${paused ? ' on' : ''}`} onClick={paused ? resume : () => setPaused(true)}>
@@ -408,12 +410,17 @@ function Flow({
   return (
     <section className={`block live-flow-block${stale ? ' stale' : ''}`} aria-label="Flow">
       <p className="live-flow-note">
-        <span>{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Files: rates over the last 60 s · Checks: open now · lines: last 2 min · times UTC'}</span>
+        <span>{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Lines and ticks: last 2 min · times UTC'}</span>
         {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので、隅に小さく(deploy/docker/Caddyfile の /carrier) */}
         <a className="live-foot" href="/carrier/" target="_blank" rel="noopener noreferrer">
           Test sender
         </a>
       </p>
+      {/* 量の種類ごとの見出し(取り込みは流量、検査はいまの未解決の数) */}
+      <div className="live-groups" aria-hidden="true">
+        <span className="live-group intake">Throughput · last 60 s</span>
+        <span className="live-group checks">Unresolved now</span>
+      </div>
       <ol className="live-flow">
         {STAGES.map((s, i) => {
           const st = summary?.stages[s.key];
@@ -471,9 +478,8 @@ function Flow({
                 )}
                 {s.lane === 'checks' && lastEventT[s.key] > 0 && (
                   <>
-                    <span className="live-long">Last event </span>
-                    <span className="live-short">Last </span>
-                    <span className="num">{clock(new Date(lastEventT[s.key]).toISOString())}</span>
+                    {/* 入らないときは言葉の側を切り、時刻は切らない */}
+                    <span className="live-last-label">Last event</span> <span className="num live-last-time">{clock(new Date(lastEventT[s.key]).toISOString())}</span>
                   </>
                 )}
               </span>
@@ -482,15 +488,13 @@ function Flow({
                 {/* 検査の段は、直近 2 分に新しく起きた数。取り込みの段は待ち(0 でも出す) */}
                 {s.lane === 'checks' && (
                   <>
-                    +{formatCount(recent)} new <span className="live-long">in the last 2 min</span>
-                    <span className="live-short">in 2 min</span>
+                    +{formatCount(recent)} new in 2 min
                   </>
                 )}
                 {/* 待ちは、その段の手前で待っているファイル(Received には手前の待ちが無い) */}
                 {st && s.key === 'arrived' && (
-                  <span className="live-hint">
-                    <span className="live-long">No queue before this</span>
-                    <span className="live-short">No queue</span>
+                  <span className="live-hint" title="Files are received here; there is no queue before this stage">
+                    No queue
                   </span>
                 )}
                 {st && s.lane === 'intake' && s.key !== 'arrived' && st.waiting === 0 && (
@@ -500,16 +504,11 @@ function Flow({
                   s.key !== 'arrived' &&
                   st.waiting > 0 &&
                   (() => {
-                    // 狭い箱では短い言い方に(意味は変えない)
+                    // 言い方はどの幅でも同じ。入らない幅では切れて、全文は title に
                     const w = (
-                      <>
-                        <span className="live-long" title={`${formatCount(st.waiting)} files waiting to ${WAIT_VERB[s.key]}; the oldest has waited ${formatCount(st.oldest_wait_s)} s`}>
-                          {formatCount(st.waiting)} waiting · oldest {formatCount(st.oldest_wait_s)} s
-                        </span>
-                        <span className="live-short" title={`oldest ${formatCount(st.oldest_wait_s)} s`}>
-                          {formatCount(st.waiting)} waiting
-                        </span>
-                      </>
+                      <span title={`${formatCount(st.waiting)} files waiting to ${WAIT_VERB[s.key]}; the oldest has waited ${formatCount(st.oldest_wait_s)} s`}>
+                        {formatCount(st.waiting)} waiting · oldest {formatCount(st.oldest_wait_s)} s
+                      </span>
                     );
                     return slow ? <strong>{w}</strong> : w;
                   })()}
@@ -616,8 +615,9 @@ function Cells({ t, stage, subject, count, state }: { t: string; stage: LiveStag
 function Collapsed({ n, stage, t }: { n: number; stage: LiveStage; t: string }) {
   // 表示を間引いただけ(処理はまとめていない)なので、そう読める言い方に
   // 件数は件数の列に、本文はそれが何かだけ(札と同じことを繰り返さない)
-  if (stage === 'arrived') return <Cells t={t} stage={stage} subject={<span className="live-batch">—</span>} count={`${formatCount(n)} ${plural(n, 'file')}`} />;
-  return <Cells t={t} stage={stage} subject={<span className="live-batch">not listed</span>} count={`+${formatCount(n)} ${BATCH_UNIT[stage]}`} />;
+  // まとめの行は本文に書く(件数の列は行数の列なので、ファイル数は入れない)
+  if (stage === 'arrived') return <Cells t={t} stage={stage} subject={<span className="live-batch">{`${formatCount(n)} ${plural(n, 'file')} arrived`}</span>} />;
+  return <Cells t={t} stage={stage} subject={<span className="live-batch">{`${formatCount(n)} more ${BATCH_UNIT[stage]}`}</span>} />;
 }
 
 function EventLine({ e }: { e: LiveEvent }) {
@@ -655,7 +655,11 @@ function EventLine({ e }: { e: LiveEvent }) {
               {file(e.file)}
               {(e.rejected ?? 0) > 0 && (
                 <span className="live-rejected" title={`${formatCount(e.rejected ?? 0)} ${plural(e.rejected ?? 0, 'row')} rejected`}>
-                  ⚠ {formatCount(e.rejected ?? 0)} rejected
+                  <svg className="live-warn-icon" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M8 1.5 15 14H1z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+                    <path d="M8 6v3.6M8 11.6v.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                  </svg>
+                  {formatCount(e.rejected ?? 0)} rejected
                 </span>
               )}
             </span>
