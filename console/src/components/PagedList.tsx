@@ -15,8 +15,11 @@ export function PagedList<T>({
   csv,
   filename,
   exportable = true,
+  exportLoad,
 }: {
   load: (after: string | null, limit: number, signal?: AbortSignal) => Promise<Page<T>>;
+  /** 書き出しは別の読み方でたどるとき(例: 画面は額の順、書き出しは抜けの出ないトークンの順)。 */
+  exportLoad?: (after: string | null, limit: number, signal?: AbortSignal) => Promise<Page<T>>;
   columns: { label: string; right?: boolean }[];
   row: (item: T) => ReactNode;
   /** CSV の見出しと1行。 */
@@ -65,7 +68,7 @@ export function PagedList<T>({
     setExporting(0);
     setError(null);
     try {
-      await exportCsv(load, csv, filename, setExporting);
+      await exportCsv(exportLoad ?? load, csv, filename, setExporting);
     } catch (e) {
       setError(e);
     } finally {

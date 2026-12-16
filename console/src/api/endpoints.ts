@@ -520,12 +520,20 @@ export function normalizeMetrics(v: unknown): OpsMetrics {
       degraded_turns_24h: num(llm.degraded_turns_24h),
     },
     revenue: {
-      revenue_at_risk: { undercharged: num(risk.undercharged), overcharged: num(risk.overcharged), total: num(risk.total), incidents: num(risk.incidents) },
+      revenue_at_risk: {
+        undercharged: num(risk.undercharged),
+        overcharged: num(risk.overcharged),
+        total: num(risk.total),
+        incidents: num(risk.incidents),
+        overcharged_outstanding: num(risk.overcharged_outstanding),
+      },
       leakage_recovered: {
         undercharge_stopped: num(rec.undercharge_stopped),
         incidents: num(rec.incidents),
         credits_refunded: num(rec.credits_refunded),
         credited_subscribers: num(rec.credited_subscribers),
+        credits_paid: num(rec.credits_paid),
+        paid_items: num(rec.paid_items),
       },
       incidents_open: num(rev.incidents_open),
       incidents_by_status: counts(rev.incidents_by_status),
@@ -759,17 +767,27 @@ export function makeApi(c: ApiClient) {
     async propose(p: AdjustmentProposal): Promise<Adjustment> {
       return normalizeAdjustment(await c.request('/adjustments', { method: 'POST', body: p }));
     },
-    /** 影響を受けた加入者の全員を、トークンの順にページ送りでたどる。 */
-    async incidentAffected(id: string, after: string | null, limit: number, signal?: AbortSignal): Promise<Page<AffectedSubscriber>> {
-      const o = obj(await c.request(`/incidents/${enc(id)}/affected`, { query: { after: after ?? undefined, limit }, signal }));
+    /**
+     * 影響を受けた加入者の全員を、ページ送りでたどる。order=amount は取りすぎの大きい順(画面で見る)、token はトークンの順(書き出し)。
+     * 額の順の続きは(額, トークン)の組なので、1つの文字列(`額|トークン`)にして返し、受け取ったら分けて送る。
+     */
+    async incidentAffected(id: string, after: string | null, limit: number, signal?: AbortSignal, order: 'amount' | 'token' = 'token'): Promise<Page<AffectedSubscriber>> {
+      const [afterAmount, afterToken] = order === 'amount' && after ? (after.split('|', 2) as [string, string]) : [undefined, after ?? undefined];
+      const o = obj(await c.request(`/incidents/${enc(id)}/affected`, { query: { after: afterToken, after_amount: afterAmount, limit, order }, signal }));
+      const next = strOrNull(o.next_after);
       return {
         total: num(o.total),
-        next_after: strOrNull(o.next_after),
+        next_after: next && order === 'amount' ? `${num(o.next_after_amount)}|${next}` : next,
         items: arr(o.items).map((x) => {
           const io = obj(x);
           return { sub_token: str(io.sub_token), circle: strOrNull(io.circle), amount_over: num(io.amount_over), amount_under: num(io.amount_under), findings: num(io.findings) };
         }),
       };
+    },
+    /** インシデントのアラームの全部を、アラーム ID の順にページ送りでたどる(詳細の alarms は 500 件まで)。 */
+    async incidentAlarms(id: string, after: string | null, limit: number, signal?: AbortSignal): Promise<Page<Alarm>> {
+      const o = obj(await c.request(`/incidents/${enc(id)}/alarms`, { query: { after: after ?? undefined, limit }, signal }));
+      return { total: num(o.total), next_after: strOrNull(o.next_after), items: arr(o.items).map(normalizeAlarm) };
     },
     /** 是正の対象の全員を、ページ送りでたどる。 */
     /** state を渡すと、その状態の対象だけ(例: failed)。total もその件数。 */

@@ -429,7 +429,7 @@ def test_api_ops_metrics(env):
     assert m["pipeline"][0]["component"] == "loader" and m["pipeline"][0]["lag_seconds"] == 90.0
     assert m["api"]["requests"] >= 2 and m["api"]["denied"] >= 1 and m["api"]["p95_ms"] is not None
     assert m["revenue"]["revenue_at_risk"] == {"undercharged": 0.0, "overcharged": 260.0, "total": 260.0,
-                                               "incidents": 1}
+                                               "incidents": 1, "overcharged_outstanding": 260.0}
     assert m["revenue"]["incidents_open"] == 1
     assert m["revenue"]["time_to_detect_seconds"]["median"] == 600.0
     assert m["security_24h"]["access_denied:denied"] >= 1

@@ -397,6 +397,12 @@ def lookup_tariff(ctx: ToolContext, a: TariffIn) -> dict[str, Any]:
     }
 
 
+def alarm_out(a: dict[str, Any]) -> dict[str, Any]:
+    """アラーム1件の返す形(数を数の型に)。詳細とアラームの一覧で同じ。"""
+    return {**a, "count": int(a["count"]), "amount_over": _num(a["amount_over"]),
+            "amount_under": _num(a["amount_under"]), "subscribers": int(a["subscribers"])}
+
+
 def incident_view(conn, principal: Principal, incident_id: str) -> dict[str, Any] | None:
     """インシデント1件。不正調査のメモは、権限のある人にだけ入れる(無い人には項目ごと無い)。"""
     row = conn.execute("SELECT * FROM incident WHERE incident_id=%s", (incident_id,)).fetchone()
@@ -415,9 +421,7 @@ def incident_view(conn, principal: Principal, incident_id: str) -> dict[str, Any
     out["closure"] = ({"closed_at": row["closed_at"], "closed_by": row["closed_by"],
                        "resolution": row["close_resolution"], "note": row["close_note"]}
                       if row["status"] == "closed" else None)
-    out["alarms"] = [{**a, "count": int(a["count"]), "amount_over": _num(a["amount_over"]),
-                      "amount_under": _num(a["amount_under"]), "subscribers": int(a["subscribers"])}
-                     for a in alarms]
+    out["alarms"] = [alarm_out(a) for a in alarms]
     out["adjustments"] = [{**a, "adjustment_id": str(a["adjustment_id"]),
                            "total_amount": _num(a["total_amount"])} for a in adjustments]
     if principal.has("incident.restricted_notes"):

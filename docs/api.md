@@ -283,8 +283,12 @@
 `live` と `top_subscribers` の中の項目は `AnalyticsStore.impact` / `affected_subscribers` の形のまま。
 `top_subscribers` は取りすぎの大きい順の上位だけ。全員は次の `/affected` でたどる。
 
-### `GET /incidents/{incident_id}/affected?after=&limit=500`(`impact.read`: 分析の役割と承認者)
-影響を受けた加入者の**全員**を、トークンの順にページ送りでたどる。`limit` 1〜5000。
+### `GET /incidents/{incident_id}/affected?after=&limit=500&order=token`(`impact.read`: 分析の役割と承認者)
+影響を受けた加入者の**全員**を、ページ送りでたどる。`limit` 1〜5000。並びは `order` で選ぶ。
+- `order=token`(既定): トークンの順。書き出し(全員を漏れなく)のための読み方。
+- `order=amount`: 取りすぎの大きい順(同じ額はトークンの順)。画面で大きい人から見るための読み方。続きは
+  `after` と `after_amount` の両方に、応答の `next_after` と `next_after_amount` を入れる(片方だけは 422 `invalid_cursor`)。
+  たどる間に額が変わった加入者は、抜けるか重なることがある(全員を確かに書き出すときは `token` を使う)。
 最初は `after` を付けずに呼び、応答の `next_after` を次の `after` に入れて、`next_after` が `null` になるまで繰り返す。
 ```json
 {"incident_id": "INC-0001", "status": "open", "total": 13,
@@ -298,6 +302,16 @@
 - 並びをトークンにするのは、たどっている間に額が変わっても、抜けも重なりも出さないため。たどる間に新しく増えた加入者は、
   まだ通っていない位置にあれば入る。
 - 件数がちょうど `limit` で割り切れるときは、最後に空の `items` と `next_after: null` が返る。
+
+### `GET /incidents/{incident_id}/alarms?after=&limit=200`(`incident.read`)
+インシデントのアラームの**全部**を、アラーム ID の順にページ送りでたどる。`limit` 1〜1000。
+詳細(`GET /incidents/{id}`)の `alarms` は時刻の順の 500 件までなので、それより多い件でもこちらで全部を見られる。
+```json
+{"incident_id": "INC-0001", "total": 164, "items": [{"alarm_id": "…", "control": "RATING_MISMATCH", "…": "…"}],
+ "next_after": "…"}
+```
+- `items` の1件は詳細の `alarms` と同じ形。`total` は開いたもの・消えたものを合わせた数。
+- 続きは `next_after` を次の `after` に入れて、`null` になるまで。
 - `after` は加入者のトークンの形でないと 422。インシデントが無ければ 404。
 
 ### `GET /degree/watches`(程度側。分析の役割)
@@ -745,9 +759,10 @@ executor が OCS に保留を解かせる(`POST /settlement-holds/{hold_ref}/rel
          "by_model": [{"model": "gpt-6.1-sol", "calls": 10, "input_tokens": 52000, "output_tokens": 4100,
                        "cost_usd": 0.29}],
          "copilot_turns_24h": 6, "degraded_turns_24h": 1},
- "revenue": {"revenue_at_risk": {"undercharged": 0.0, "overcharged": 260.0, "total": 260.0, "incidents": 1},
+ "revenue": {"revenue_at_risk": {"undercharged": 0.0, "overcharged": 260.0, "total": 260.0, "incidents": 1,
+                                 "overcharged_outstanding": 160.0},
              "leakage_recovered": {"undercharge_stopped": 0.0, "incidents": 0, "credits_refunded": 650.0,
-                                   "credited_subscribers": 13},
+                                   "credited_subscribers": 13, "credits_paid": 750.0, "paid_items": 14},
              "incidents_open": 1, "incidents_by_status": {"open": 1},
              "time_to_detect_seconds": {"incidents": 1, "median": 600.0, "p95": 600.0}},
  "adjustments": {"by_status": {"reconciled": 1}},
@@ -765,7 +780,11 @@ executor が OCS に保留を解かせる(`POST /settlement-holds/{hold_ref}/rel
   累計の `errors` は直った後も残るので、いま落ちているかは `failing` で見る。
 - `revenue_at_risk` `incidents_open`: 開いている(`open` `confirmed`)インシデントだけ。`cleared` と `merged` は入らない。
   `revenue_at_risk` は、その取り漏れと取りすぎの合計。
-- `leakage_recovered`: 手当ての済んだ(`mitigated` `closed`)インシデントの取り漏れと、突き合わせまで済んだ補償の額。
+- `revenue_at_risk.overcharged_outstanding`: 開いているインシデントの取りすぎのうち、まだ返していない額。インシデントごとに、
+  そのインシデントの補償で実行の済んだ対象の額を差し引き、0 で止めて足す。`overcharged` は差し引かない総額。
+- `leakage_recovered`: 手当ての済んだ(`mitigated` `closed`)インシデントの取り漏れと、突き合わせまで済んだ補償の額
+  (`credits_refunded`、`credited_subscribers`)。`credits_paid` `paid_items` は、突き合わせの前でも実行の済んだ補償の対象の
+  額と件数(止まった実行で済んだ分も入る)。
 - `time_to_detect_seconds`: アラームの最初の出来事の時刻から、インシデントを開くまで。`cleared` と `merged` のインシデントは
   母集団に入れない。
 - `complaints`: 取り込んだ苦情(`docintake` が入れた `document` の `complaint`)の量。苦情の受付と管理は既存の CRM の仕事で、

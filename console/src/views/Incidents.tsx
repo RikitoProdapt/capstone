@@ -137,6 +137,9 @@ export function Incidents() {
 
 function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
   const top = i.causes[0];
+  // 開いてから 24 時間を超えて、まだ手当てが終わっていない件。止まった是正があるか長く開いている件で担当が空なら、担当を決めるのが次の一手
+  const stale = Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && ['open', 'confirmed', 'mitigated'].includes(i.status);
+  const needsOwner = (stale || i.remediation?.top === 'needs_attention') && i.status !== 'closed' && i.status !== 'merged';
   return (
     <tr className={fresh ? 'sweep' : undefined}>
       <th scope="row">
@@ -177,7 +180,7 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
           )}
           <SigChips pairs={i.signature} />
           {/* 狭い幅では担当の列を外し、ここに出す */}
-          <span className="narrow-only small dim">{i.assigned_to ? <span className="mono">{i.assigned_to}</span> : 'Unassigned'}</span>
+          <span className={`narrow-only small ${!i.assigned_to && needsOwner ? 'warn-text' : 'dim'}`}>{i.assigned_to ? <span className="mono">{i.assigned_to}</span> : 'Unassigned'}</span>
         </div>
       </th>
       <td className="opt-narrow nowrap">
@@ -206,10 +209,15 @@ function Row({ i, fresh }: { i: Incident; fresh: boolean }) {
       </td>
       <td>{i.remediation ? <span className={`tag ${REMEDIATION[i.remediation.top].tone}`}>{REMEDIATION[i.remediation.top].text}</span> : <span className="faint">—</span>}</td>
       <td className="r num opt">{i.alarm_count ? formatCount(i.alarm_count) : <span className="faint">—</span>}</td>
-      <td className={`r num${Date.now() - Date.parse(i.first_alarm_at) > STALE_MS && ['open', 'confirmed', 'mitigated'].includes(i.status) ? ' aging' : ''}`}>
+      <td className="r num">
         {incidentEnd(i) ? openFor(i.first_alarm_at, incidentEnd(i)) : since(i.first_alarm_at)}
+        {stale && (
+          <div>
+            <span className="tag warn">Over 24h</span>
+          </div>
+        )}
       </td>
-      <td className="small opt-narrow">{i.assigned_to ? <span className="mono">{i.assigned_to}</span> : <span className="dim">Unassigned</span>}</td>
+      <td className="small opt-narrow">{i.assigned_to ? <span className="mono">{i.assigned_to}</span> : <span className={needsOwner ? 'warn-text' : 'dim'}>Unassigned</span>}</td>
     </tr>
   );
 }
