@@ -11,7 +11,6 @@ import { RankingView } from './views/Ranking';
 import { BillView } from './views/Bill';
 import { SearchView } from './views/Search';
 import { Approvals } from './views/Approvals';
-import { CopilotView } from './views/Copilot';
 import { Ops } from './views/Ops';
 import { TariffsView } from './views/Tariffs';
 import { TariffDocView } from './views/TariffDoc';
@@ -81,7 +80,6 @@ export function App({ ctx }: { ctx: AppCtx }) {
   else if (key === 'bill') body = <BillView token={route.parts[1] ?? ''} />;
   else if (key === 'search') body = <SearchView />;
   else if (key === 'approvals') body = <Approvals focus={route.query.get('id')} />;
-  else if (key === 'copilot') body = <CopilotView query={route.query} />;
   else if (key === 'audit') body = <AuditView />;
   else body = <Ops />;
 

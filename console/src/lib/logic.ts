@@ -165,7 +165,7 @@ export const roleLabel = (r: string): string =>
     .map((x) => ROLE_LABELS[x] ?? x)
     .join(' or ');
 
-export type ViewKey = 'incidents' | 'ranking' | 'bill' | 'search' | 'tariffs' | 'approvals' | 'copilot' | 'ops' | 'audit';
+export type ViewKey = 'incidents' | 'ranking' | 'bill' | 'search' | 'tariffs' | 'approvals' | 'ops' | 'audit';
 
 // サーバーの権限の表(racopilot.auth.policy.PERMISSIONS)に合わせてある。
 const VIEW_ROLES: Record<ViewKey, Role[]> = {
@@ -175,7 +175,6 @@ const VIEW_ROLES: Record<ViewKey, Role[]> = {
   search: ['ra_analyst', 'fraud_investigator', 'care_agent'], // search.read
   tariffs: ['ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance', 'care_agent'], // tariff.read
   approvals: ['ra_analyst', 'care_agent', 'fraud_investigator', 'approver_ops', 'approver_finance'], // adjustment.read
-  copilot: ['ra_analyst', 'care_agent', 'fraud_investigator', 'partner_agent', 'retail_agent'], // copilot.*
   ops: ['ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance', 'security_admin'], // ops.metrics
   audit: ['security_admin'], // audit.read
 };

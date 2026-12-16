@@ -962,9 +962,6 @@ table.board {
   display: grid;
   gap: 16px;
 }
-.copilot-page {
-  max-width: none;
-}
 .copilot-log {
   display: grid;
   gap: 18px;
@@ -1772,13 +1769,6 @@ tr.match > * {
 /* 苦情: 前の期間より大きく多い日 */
 .days span.high {
   background: var(--md-warning);
-}
-/* Copilot の単独画面にも AI の面(会話の部分だけ) */
-.copilot-page .copilot:not(.compact) {
-  margin-top: 12px;
-  background: color-mix(in srgb, var(--ai) 10%, var(--md-surface-container-high));
-  border-radius: var(--r-xl);
-  padding: 24px 28px;
 }
 
 

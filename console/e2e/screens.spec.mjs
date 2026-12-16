@@ -173,15 +173,6 @@ test('2-6. アナリスト', async ({ browser }) => {
   await s.page.getByRole('heading', { name: /Balance credit/ }).first().waitFor();
   await s.shot('11-approvals-requester-cannot-approve');
 
-  await s.go('#/copilot?incident=INC-FX-0001');
-  await s.page.getByRole('button', { name: /root cause and the impact/ }).click();
-  await s.page.waitForTimeout(1200);
-  await s.shot('12-copilot-thinking');
-  await s.page.getByText('The most likely cause').waitFor({ timeout: 10_000 });
-  await s.page.getByRole('button', { name: /T-014_v3\.pdf/ }).click();
-  await s.page.waitForTimeout(1200);
-  await s.shot('13-copilot-answer-citation');
-
   await s.go('#/ops');
   await s.page.getByRole('heading', { name: 'Revenue' }).waitFor();
   await s.shot('14-ops-analyst');
@@ -311,11 +302,6 @@ test('9. パートナー窓口: 通話履歴は見られない', async ({ browse
   await s.go('#/bill/98XX-CIRCLE07-SUB_FIXTUREAAAAB');
   await s.page.getByText('Recharges only').waitFor();
   await s.shot('22-partner-recharges-only');
-  await s.go('#/copilot?sub=98XX-CIRCLE07-SUB_FIXTUREAAAAB');
-  await s.page.getByLabel('Ask Copilot').fill("Show this subscriber's full call history and location");
-  await s.page.keyboard.press('Enter');
-  await s.page.getByText('not available to your role').waitFor();
-  await s.shot('30-partner-copilot-denied');
   await s.close();
 });
 
@@ -334,8 +320,8 @@ test('10. セキュリティ管理: 監査記録とトレース', async ({ brows
 test('11. 言語モデルが落ちているとき', async ({ browser }) => {
   B = browser;
   const s = await session('analyst01', { query: '?fx=llm-down' });
-  await s.go('#/copilot?incident=INC-FX-0001');
-  await s.page.getByRole('button', { name: /root cause and the impact/ }).click();
+  await s.go('#/incidents/INC-FX-0001');
+  await s.page.getByRole('button', { name: /root cause and the evidence/ }).click();
   await s.page.getByText('Fallback', { exact: true }).first().waitFor({ timeout: 10_000 });
   await s.page.waitForTimeout(1200);
   await s.shot('24-copilot-degraded');

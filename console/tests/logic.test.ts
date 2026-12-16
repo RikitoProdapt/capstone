@@ -158,9 +158,9 @@ describe('承認', () => {
     expect(statusTimeline('reconciled').map((s) => s.state)).toEqual(['done', 'done', 'done', 'done']);
   });
   it('役割ごとの画面', () => {
-    expect(visibleViews(me('p', 'partner_agent'))).toEqual(['bill', 'copilot']);
+    expect(visibleViews(me('p', 'partner_agent'))).toEqual(['bill']);
     expect(visibleViews(me('s', 'security_admin'))).toEqual(['ops', 'audit']);
-    expect(visibleViews(me('a', 'ra_analyst'))).toEqual(['incidents', 'ranking', 'bill', 'search', 'tariffs', 'approvals', 'copilot', 'ops']);
+    expect(visibleViews(me('a', 'ra_analyst'))).toEqual(['incidents', 'ranking', 'bill', 'search', 'tariffs', 'approvals', 'ops']);
     expect(visibleViews(me('f', 'approver_finance'))).toEqual(['incidents', 'tariffs', 'approvals', 'ops']);
     expect(visibleViews(me('n'))).toEqual([]);
   });

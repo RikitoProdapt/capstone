@@ -163,12 +163,7 @@ function Body({ inc, reload }: { inc: IncidentDetail; reload: () => void }) {
       </div>
       <aside className="split-side" aria-label="Copilot for this incident">
         <h2>Copilot</h2>
-        <CopilotPanel
-          compact
-          scopeType="incident"
-          scopeId={inc.incident_id}
-          suggestions={suggestionsFor(inc)}
-        />
+        <CopilotPanel incidentId={inc.incident_id} suggestions={suggestionsFor(inc)} />
       </aside>
     </div>
   );

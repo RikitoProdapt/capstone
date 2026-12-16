@@ -10,7 +10,6 @@ const LABEL: Record<ViewKey, string> = {
   bill: 'Bills',
   search: 'Search',
   approvals: 'Approvals',
-  copilot: 'Copilot',
   ops: 'Operations',
   audit: 'Audit',
 };

@@ -1,33 +1,15 @@
-// copilot の会話。インシデントか加入者の案件に結び付く。
+// copilot の会話。Incident detail の横に置き、そのインシデントに結び付く(加入者の案件は Bills の Explain)。
 // energy を出すのは「考えている間の入力欄の縁」だけ。答えが出たら引く。
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../api/client';
 import type { CopilotReply } from '../api/types';
-import { useApi, useSession } from '../lib/app';
-import { hasRole } from '../lib/logic';
+import { useApi } from '../lib/app';
 import { Answer, Degraded, ErrorState } from './bits';
 
 type Turn = { role: 'user'; content: string } | { role: 'assistant'; reply: CopilotReply } | { role: 'error'; error: unknown };
 
-export function CopilotPanel({
-  scopeType,
-  scopeId,
-  suggestions = [],
-  compact = false,
-}: {
-  scopeType: 'incident' | 'subscriber';
-  scopeId: string;
-  suggestions?: string[];
-  compact?: boolean;
-}) {
+export function CopilotPanel({ incidentId, suggestions = [] }: { incidentId: string; suggestions?: string[] }) {
   const api = useApi();
-  const { me } = useSession();
-  // 拒否されたときに添える事実(相手先・販売店の窓口は、チャージの状況だけを聞ける)
-  const deniedHint = hasRole(me, 'partner_agent', 'retail_agent') ? (
-    <>
-      Usage history and location are not available to your role. Recharge status is in <a href="#/bill">Bills</a>.
-    </>
-  ) : undefined;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState('');
   const [thinking, setThinking] = useState(false);
@@ -45,7 +27,7 @@ export function CopilotPanel({
 
   const logRef = useRef<HTMLDivElement>(null);
   const scopeRef = useRef('');
-  scopeRef.current = `${scopeType}:${scopeId}`;
+  scopeRef.current = incidentId;
 
   // 案件が変われば会話も変える(記憶は案件ごと)。
   useEffect(() => {
@@ -53,7 +35,7 @@ export function CopilotPanel({
     setTurns([]);
     setThinking(false);
     setLlmDown(false);
-  }, [scopeType, scopeId]);
+  }, [incidentId]);
 
   useEffect(() => {
     const el = logRef.current;
@@ -66,10 +48,10 @@ export function CopilotPanel({
     setText('');
     setTurns((t) => [...t, { role: 'user', content: q }]);
     setThinking(true);
-    const scope = `${scopeType}:${scopeId}`;
+    const scope = incidentId;
     try {
       if (!sessionId.current) {
-        const sess = await api.openCopilot(scopeType, scopeId);
+        const sess = await api.openCopilot('incident', incidentId);
         sessionId.current = sess.session_id;
         setLlmDown(!sess.llm_available);
       }
@@ -94,7 +76,7 @@ export function CopilotPanel({
   const degraded = llmDown || turns.some((t) => t.role === 'assistant' && t.reply.degraded);
 
   return (
-    <section className={`copilot${compact ? ' compact' : ''}`} aria-label="Copilot">
+    <section className="copilot compact" aria-label="Copilot">
       {degraded && <Degraded />}
       <div className="copilot-log" ref={logRef} aria-live="polite">
         {turns.length === 0 && !thinking && suggestions.length > 0 && (
@@ -114,7 +96,7 @@ export function CopilotPanel({
           ) : t.role === 'error' ? (
             // 拒否と失敗は、ほかの画面と同じエラーのまとまり(理由と trace)で
             <div key={i} className="turn">
-              <ErrorState error={t.error} hint={deniedHint} />
+              <ErrorState error={t.error} />
             </div>
           ) : (
             <Answer key={i} reply={t.reply} />
@@ -128,14 +110,14 @@ export function CopilotPanel({
       </div>
       <form onSubmit={onSubmit} className={`ask${thinking && !llmDown ? ' thinking' : ''}${receding && !llmDown ? ' receding' : ''}`}>
         <div className="ask-inner">
-        <label className="sr-only" htmlFor={`ask-${scopeId}`}>
+        <label className="sr-only" htmlFor={`ask-${incidentId}`}>
           Ask Copilot
         </label>
         <textarea
-          id={`ask-${scopeId}`}
-          rows={compact ? 1 : 2}
+          id={`ask-${incidentId}`}
+          rows={1}
           value={text}
-          placeholder={hasRole(me, 'partner_agent', 'retail_agent') ? 'Ask about recharges' : scopeType === 'incident' ? 'Ask about this incident' : 'Ask about this subscriber'}
+          placeholder="Ask about this incident"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
