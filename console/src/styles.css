@@ -2486,3 +2486,13 @@ table.board td > div > .tag {
 .complaint-links .tag {
   margin-left: 0;
 }
+.answer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 0;
+  margin-top: 8px;
+}
+.answer-meta > span + span::before {
+  content: ' · ';
+  white-space: pre;
+}
