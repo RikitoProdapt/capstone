@@ -306,6 +306,25 @@ class SubscriberChecksTest {
     }
 
     @Test
+    void chargeOnALineWeRejectedCountsTowardsTheBalance() throws Exception {
+        // 事業者は課金したが、こちらは取り込みで退けた行(量が N/A)。拾えた加入者・時刻・課金額で台帳に入れ、残高は合う
+        tariff(Fixtures.t100());
+        in(recharge("RC1", "2026-12-11T09:00:00Z", "100.00", "0.00", "100.00"));
+        in(ev(voice("R1", "2026-12-11T09:10:00Z", "125", "1.50")));
+        Model.Reject r = new Model.Reject();
+        r.source = "usage.csv";
+        r.reason = "BAD_QUANTITY";
+        r.recordId = "R2";
+        r.subToken = voice("R1", "2026-12-11T09:10:00Z", "125", "1.50").subToken;
+        r.eventMs = java.time.Instant.parse("2026-12-11T09:20:00Z").toEpochMilli();
+        r.ratedAmount = bd("8.50");
+        in(Model.SubEvent.unreadableOf(r));
+        in(Model.SubEvent.unreadableOf(r));      // 同じ行の再送は一度だけ
+        in(recharge("RC2", "2026-12-11T10:00:00Z", "50.00", "90.00", "140.00"));
+        assertEquals(List.of(), fresh());
+    }
+
+    @Test
     void usageArrivingAfterTheRechargeRevisesThenResolvesTheFinding() throws Exception {
         tariff(Fixtures.t100());
         in(recharge("RC1", "2026-12-11T09:00:00Z", "100.00", "0.00", "100.00"));

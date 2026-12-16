@@ -159,6 +159,9 @@ public final class SmallChecks {
             public long partnerCount;
             public BigDecimal partnerAmount = BigDecimal.ZERO;
             public String sourceFile;
+            /** こちらが退けた相手先の記録(取り込みで読めなかった行)の件数と、読めた課金額の合計。 */
+            public long rejectedCount;
+            public BigDecimal rejectedAmount = BigDecimal.ZERO;
             /** 足し込んだ行(ファイル名 # 行番号)。再送を除くため。 */
             public List<String> lines = new ArrayList<>();
             /** いま finding を出しているか、そのときの差。 */
@@ -213,6 +216,30 @@ public final class SmallChecks {
             if (t == null) {
                 t = new Totals();
             }
+            if (e.rejected != null) {
+                Model.Reject r = e.rejected;
+                String rejectId = r.sourceFile == null || r.lineNo == null ? null : "reject:" + r.sourceFile + "#" + r.lineNo;
+                if (rejectId != null && t.lines.contains(rejectId)) {
+                    return; // 同じ行の再送
+                }
+                if (rejectId != null) {
+                    t.lines.add(rejectId);
+                }
+                t.rejectedCount++;
+                t.rejectedAmount = t.rejectedAmount.add(Records.zeroIfNull(r.ratedAmount));
+                if (t.partnerId == null) {
+                    t.partnerId = r.partnerId;
+                    t.usageDate = r.usageDate;
+                    t.service = r.service;
+                    t.ratingGroup = r.ratingGroup;
+                }
+                String closed = closedBy.value();
+                if (t.hasLine || closed != null) {
+                    evaluate(t, ctx.getCurrentKey() + "|" + group, closed, out);
+                }
+                totals.put(group, t);
+                return;
+            }
             if (e.usage != null) {
                 t.count++;
                 t.amount = t.amount.add(Records.zeroIfNull(e.usage.ratedAmount));
@@ -253,11 +280,24 @@ public final class SmallChecks {
             totals.put(group, t);
         }
 
+        /**
+         * 額の許容幅: 相手先の額の 0.5%(端数の 1 銭は常に許す)。ローミングの精算は相手先の通貨(SDR)で計算して換算するので、
+         * 為替と端数で額が日ごとにずれる(事業者の代わりでは ±0.4%)。件数が合っていて額の差がこの中なら、取り漏れではない。
+         * 0.5% は仮の値。本番では相手先との取り決め(精算の契約の許容幅)で決める(docs/to-confirm.md)。
+         */
+        static final BigDecimal AMOUNT_TOLERANCE = new BigDecimal("0.005");
+
+        static BigDecimal amountTolerance(BigDecimal partnerAmount) {
+            return partnerAmount.abs().multiply(AMOUNT_TOLERANCE).max(new BigDecimal("0.01"));
+        }
+
         private void evaluate(Totals t, String ref, String closedFile, Collector<FindingUpdate> out) {
             // 差 = こちらの合計 − 相手の合計。負は、相手のほうが多い(こちらの取り漏れ)。
-            BigDecimal delta = Findings.money(t.amount.subtract(t.partnerAmount));
-            long countDiff = t.count - t.partnerCount;
-            boolean mismatch = delta.signum() != 0 || countDiff != 0;
+            // こちらが退けた相手先の記録も数に入れる(相手先は退けた行も精算に数える)。退けた行は PARSE_REJECT の側で見える
+            BigDecimal delta = Findings.money(t.amount.add(t.rejectedAmount).subtract(t.partnerAmount));
+            long countDiff = t.count + t.rejectedCount - t.partnerCount;
+            // 件数は 1 件でも違えば不一致。額は、相手先の通貨(SDR)から換算した為替と端数のずれを許す(AMOUNT_TOLERANCE)
+            boolean mismatch = countDiff != 0 || delta.abs().compareTo(amountTolerance(t.partnerAmount)) > 0;
             boolean same = mismatch == t.reported
                     && (!mismatch || (delta.compareTo(t.reportedDelta) == 0 && countDiff == t.reportedCountDiff));
             if (same) {
@@ -277,6 +317,10 @@ public final class SmallChecks {
             f.detail.put("partner_count", Long.toString(t.partnerCount));
             f.detail.put("our_amount", t.amount.toPlainString());
             f.detail.put("partner_amount", t.partnerAmount.toPlainString());
+            if (t.rejectedCount > 0) {
+                f.detail.put("rejected_count", Long.toString(t.rejectedCount));
+                f.detail.put("rejected_amount", t.rejectedAmount.toPlainString());
+            }
             if (!t.hasLine) {
                 f.detail.put("reason", "NO_SETTLEMENT_LINE");
             }

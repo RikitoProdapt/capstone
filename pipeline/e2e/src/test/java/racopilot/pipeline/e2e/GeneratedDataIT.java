@@ -348,9 +348,12 @@ class GeneratedDataIT {
         o.perControl.forEach((k, c) -> assertEquals(0, c[2], k + " が印の無い記録に出ている"));
         assertEquals(incident.get("INC-GT-4").get("expected_controls").get("SETTLEMENT_MISMATCH").asLong(),
                 o.count("SETTLEMENT_MISMATCH"));
-        for (String control : List.of("RECHARGE_ARITHMETIC", "BALANCE_CONTINUITY", "PARSE_REJECT")) {
+        for (String control : List.of("RECHARGE_ARITHMETIC", "BALANCE_CONTINUITY")) {
             assertEquals(0, o.count(control), control + " は正解に無い");
         }
+        // 送り手が混ぜた壊れた行は、1 行ずつ PARSE_REJECT になる(数は manifest の usage_bad_lines)
+        long badLines = Json.MAPPER.readTree(data.resolve("manifest.json").toFile()).get("counts").get("usage_bad_lines").asLong();
+        assertEquals(badLines, o.count("PARSE_REJECT"), "PARSE_REJECT は壊れた行の数");
         // 開いているアラームの件数の合計は、開いている finding の数と同じ(消えたものが残っていない)
         o.perControl.forEach((k, c) -> assertEquals(c[0], o.openAlarmCounts.getOrDefault(k, 0L), k + " のアラームの件数"));
         assertEquals(o.perControl.keySet(), o.openAlarmCounts.keySet());

@@ -269,6 +269,52 @@ class OtherChecksTest {
     }
 
     @Test
+    void settlementAmountWithinTheExchangeToleranceIsNotAMismatch() throws Exception {
+        // 相手先の額は為替と端数でずれる。件数が合っていて差が相手先の額の 0.5% 以内なら不一致にしない
+        var h = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
+        h.processElement(roam("R1", "2026-12-11T01:00:00Z", "500.00"), 0);
+        h.processElement(roam("R2", "2026-12-11T02:00:00Z", "500.00"), 0);
+        h.processElement(line(2, 2, "1004.00"), 0);       // +0.4%
+        assertEquals(List.of(), h.extractOutputValues());
+        h.close();
+
+        var h2 = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
+        h2.processElement(roam("R1", "2026-12-11T01:00:00Z", "500.00"), 0);
+        h2.processElement(roam("R2", "2026-12-11T02:00:00Z", "500.00"), 0);
+        h2.processElement(line(2, 2, "1006.00"), 0);      // +0.6%: 許容幅の外
+        List<FindingUpdate> out = h2.extractOutputValues();
+        assertEquals(List.of("SETTLEMENT_MISMATCH:open"), controls(out));
+        assertEquals(bd("-6.00"), out.get(0).finding.delta);
+        h2.close();
+    }
+
+    @Test
+    void settlementCountsTheRecordsWeRejectedForThatPartner() throws Exception {
+        // 相手先は 3 件を精算に数えたが、こちらは 1 件を取り込みで退けた(時刻の形が違う)。差はこちらの退けた分で、相手先との不一致ではない
+        var h = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
+        h.processElement(roam("R1", "2026-12-11T01:00:00Z", "5.00"), 0);
+        h.processElement(roam("R2", "2026-12-11T02:00:00Z", "5.00"), 0);
+        h.processElement(line(3, 3, "15.00"), 0);
+        assertEquals(List.of("SETTLEMENT_MISMATCH:open"), controls(h.extractOutputValues()));
+        Model.Reject r = new Model.Reject();
+        r.source = "usage.csv";
+        r.sourceFile = "USG_med-roam-01_20261211_000001.csv";
+        r.lineNo = 7L;
+        r.reason = "BAD_START_TIME";
+        r.partnerId = "P01";
+        r.usageDate = "2026-12-11";
+        r.service = "roaming";
+        r.ratingGroup = "roam-voice";
+        r.ratedAmount = bd("5.00");
+        h.processElement(SettleEvent.rejectedOf(r), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("SETTLEMENT_MISMATCH:open", "SETTLEMENT_MISMATCH:resolved"), controls(out));
+        h.processElement(SettleEvent.rejectedOf(r), 0);    // 同じ行の再送は数えない
+        assertEquals(2, h.extractOutputValues().size());
+        h.close();
+    }
+
+    @Test
     void settlementCountDiffersButAmountEqual() throws Exception {
         var h = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
         h.processElement(roam("R1", "2026-12-11T01:00:00Z", "10.00"), 0);

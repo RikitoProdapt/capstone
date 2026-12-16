@@ -61,6 +61,8 @@ public final class Model {
         public Recharge recharge;
         /** 料金表の新しい版のために流し直した利用(ra.rerate)。料金の判定だけをし直す。 */
         public boolean rerate;
+        /** 取り込みが退けた行の課金(record_id・加入者・時刻・課金額だけ)。残高の台帳にだけ入れる。 */
+        public boolean unreadable;
 
         public SubEvent() {}
 
@@ -73,6 +75,24 @@ public final class Model {
         public static SubEvent of(Usage u) {
             SubEvent e = new SubEvent();
             e.usage = u;
+            return e;
+        }
+
+        /**
+         * 退けた行から加入者・時刻・課金額が拾えたなら、その課金を残高の台帳に入れる。事業者の課金システムは退けた行も課金して
+         * いるので、入れないと残高が合わないように見える。拾えなければ null。
+         */
+        public static SubEvent unreadableOf(Reject r) {
+            if (r.subToken == null || r.recordId == null || r.eventMs == null || r.ratedAmount == null) {
+                return null;
+            }
+            Usage u = new Usage();
+            u.recordId = r.recordId;
+            u.subToken = r.subToken;
+            u.startMs = r.eventMs;
+            u.ratedAmount = r.ratedAmount;
+            SubEvent e = of(u);
+            e.unreadable = true;
             return e;
         }
 
@@ -139,6 +159,8 @@ public final class Model {
     public static class SettleEvent {
         public Usage usage;
         public SettlementLine line;
+        /** こちらが退けた相手先の記録(取り込みで読めなかった行)。 */
+        public Reject rejected;
         /** 精算ファイルを読み終えたマーカー。相手と日(YYYY-MM-DD)。 */
         public String closedPartner;
         public String closedDate;
@@ -181,6 +203,16 @@ public final class Model {
             return e;
         }
 
+        /** 相手先の欄が拾えた退けた行なら、精算の突き合わせに入れる。そうでなければ null。 */
+        public static SettleEvent rejectedOf(Reject r) {
+            if (r.partnerId == null || r.usageDate == null || r.service == null || r.ratingGroup == null) {
+                return null;
+            }
+            SettleEvent e = new SettleEvent();
+            e.rejected = r;
+            return e;
+        }
+
         /** 突き合わせの単位: 相手・日。 */
         public String key() {
             if (closedPartner != null) {
@@ -189,12 +221,21 @@ public final class Model {
             if (line != null) {
                 return line.partnerId + "|" + line.usageDate;
             }
+            if (rejected != null) {
+                return rejected.partnerId + "|" + rejected.usageDate;
+            }
             return usage.partnerId + "|" + usage.startTime.substring(0, 10);
         }
 
         /** その中の1行: サービス・rating_group。 */
         public String group() {
-            return line != null ? line.service + "|" + line.ratingGroup : usage.service + "|" + usage.ratingGroup;
+            if (line != null) {
+                return line.service + "|" + line.ratingGroup;
+            }
+            if (rejected != null) {
+                return rejected.service + "|" + rejected.ratingGroup;
+            }
+            return usage.service + "|" + usage.ratingGroup;
         }
     }
 
@@ -205,6 +246,15 @@ public final class Model {
         public Long lineNo;
         public String reason;
         public long arrivedMs;
+        /** 取り込みが退けた行から拾えた欄(無ければ null)。残高と精算の突き合わせに使う。 */
+        public String recordId;
+        public String subToken;
+        public Long eventMs;
+        public String partnerId;
+        public String usageDate;
+        public String service;
+        public String ratingGroup;
+        public BigDecimal ratedAmount;
 
         public Reject() {}
     }

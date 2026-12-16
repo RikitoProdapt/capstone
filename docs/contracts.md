@@ -203,6 +203,10 @@ partner_id(null 可), ne_token, source_file, file_seq, line_no, format("csv"|"fw
 
 **`ra.reject`**(キーは入力の種類)
 `source, source_file, line_no, reason, arrived_at`。行の中身は載せない。
+退けた利用の行から読める欄があれば足す(どれも無ければ null): `record_id, sub_token`(番号はトークンにする)`, event_time,
+partner_id, usage_date, service, rating_group, rated_amount`。事業者の課金システムは退けた行も課金し、相手先は精算に数えるので、
+検査はこれを残高の台帳と精算の突き合わせに入れる(入れないと、こちらが退けただけの差が、残高や精算の不一致に見える)。
+端末・IMSI・セルの欄は読まない。欄の数(固定長は長さ)が合わない行は、欄の位置が分からないので何も足さない。
 
 **`eval.label`** 評価だけが読む。検知の側は読まない。2種類の書き手がいる。
 - 取り込み(キー `record_id`): `record_id, gt_incident_id`。ラベルの付いた記録1件ごと。

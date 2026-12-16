@@ -397,6 +397,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         long arrived = ts != null ? ts : now;
         if (e.rerate) {
             onRerate(e.usage, m, now, ctx, out);
+        } else if (e.unreadable) {
+            onUnreadable(e.usage, m, arrived, now, ctx, out);
         } else if (e.usage != null) {
             onUsage(e.usage, m, arrived, now, ctx, out);
         } else if (e.recharge != null) {
@@ -449,7 +451,39 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             ctx.output(PARTNER_USAGE, u);
         }
 
-        // 残高の台帳
+        addCharge(u, m, arrived, now, out);
+
+        // 料金。正常なら中身は持たない(料金表が後から届いたら、流し直しで判定し直す)。
+        UsageEntry entry = new UsageEntry();
+        entry.usage = u;
+        transition(entry, Rating.judge(u, ctx.getBroadcastState(TARIFFS).get(u.tariffId)), now, out);
+        if (entry.control != null) {
+            entry.usage = forState(u);
+            flagged.put(u.recordId, entry);
+        }
+        prune(m, ctx.currentWatermark());
+    }
+
+    /**
+     * 取り込みが退けた行の課金。事業者の課金システムは退けた行も課金しているので、残高の台帳にだけ入れる(料金や重複の判定は
+     * できない。退けたことは PARSE_REJECT の側で見える)。同じ行の再送は、record_id で一度だけ入れる。
+     */
+    private void onUnreadable(Usage u, SubMeta m, long arrived, long now, ReadOnlyContext ctx,
+            Collector<FindingUpdate> out) throws Exception {
+        long idKey = hash64("unreadable:" + u.recordId);
+        if (seenRecharges.contains(idKey)) {     // 届いた ID の窓(チャージと同じ入れ物、同じ TTL)
+            resent.inc();
+            return;
+        }
+        seenRecharges.put(idKey, arrived);
+        m.oldestSeenMs = Math.min(m.oldestSeenMs, now);
+        addCharge(u, m, arrived, now, out);
+        prune(m, ctx.currentWatermark());
+    }
+
+    /** 残高の台帳に課金を足す。 */
+    private void addCharge(Usage u, SubMeta m, long arrived, long now, Collector<FindingUpdate> out)
+            throws Exception {
         if (u.ratedAmount != null && u.ratedAmount.signum() != 0) {
             if (u.startMs <= m.frozenUntilMs && lowerPoint(m, u.startMs * SLOTS) == null) {
                 // 窓より遅れて届いた課金で、入る区間はもう畳んである。判定には使えない。
@@ -473,16 +507,6 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 }
             }
         }
-
-        // 料金。正常なら中身は持たない(料金表が後から届いたら、流し直しで判定し直す)。
-        UsageEntry entry = new UsageEntry();
-        entry.usage = u;
-        transition(entry, Rating.judge(u, ctx.getBroadcastState(TARIFFS).get(u.tariffId)), now, out);
-        if (entry.control != null) {
-            entry.usage = forState(u);
-            flagged.put(u.recordId, entry);
-        }
-        prune(m, ctx.currentWatermark());
     }
 
     /**
