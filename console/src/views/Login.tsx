@@ -3,12 +3,21 @@ import type { Me } from '../api/types';
 import { useAction, type AppCtx } from '../lib/app';
 import { InlineError } from '../components/bits';
 
+const PASSPHRASE_KEY = 'ra.demo-passphrase';
+
 export function Login({ ctx, notice, onLogin }: { ctx: AppCtx; notice: string | null; onLogin: (me: Me) => void }) {
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
   // クイックログイン: 全員共通の合言葉を1回入れて、利用者を選ぶだけで入る(合言葉の無い環境では一覧が空で、出さない)
   const [demo, setDemo] = useState<DemoUser[] | null>(null);
-  const [passphrase, setPassphrase] = useState('');
+  // 一度通った合言葉は、このブラウザに覚えておき、次から最初から入れておく(デモの合言葉。利用者のパスワードは覚えない)
+  const [passphrase, setPassphrase] = useState(() => {
+    try {
+      return localStorage.getItem(PASSPHRASE_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
   // 誤りは、押した側(パスワードの欄か、クイックログインか)の近くに出す
   const [via, setVia] = useState<'password' | 'quick'>('password');
   useEffect(() => {
@@ -17,6 +26,13 @@ export function Login({ ctx, notice, onLogin }: { ctx: AppCtx; notice: string | 
   const login = useAction(async (u: string, p: string | null) => {
     setVia(p === null ? 'quick' : 'password');
     const r = p === null ? await ctx.api.demoLogin(u, passphrase) : await ctx.api.login(u, p);
+    if (p === null) {
+      try {
+        localStorage.setItem(PASSPHRASE_KEY, passphrase);
+      } catch {
+        // 覚えられない(プライベートウィンドウなど)ときは、次に入れ直すだけ
+      }
+    }
     // 上限(limits)は /me にだけある。読めなければ、ログインの応答の利用者で入る
     onLogin(await ctx.api.me().catch(() => r.user));
   });
