@@ -121,6 +121,7 @@ public final class SmallChecks {
                     + (r.lineNo != null ? Long.toString(r.lineNo) : "@" + r.arrivedMs);
             Finding f = Findings.create(Findings.PARSE_REJECT, refType, ref, r.arrivedMs, clock.nowMs());
             f.sourceFile = r.sourceFile;
+            f.neToken = r.neToken;
             f.stream = r.source;
             f.detail.put("source", r.source);
             f.detail.put("reason", String.valueOf(r.reason));

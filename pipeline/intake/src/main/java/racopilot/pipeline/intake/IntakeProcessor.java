@@ -143,7 +143,7 @@ public final class IntakeProcessor {
             }
             // 退けた行が相手先の記録なら、精算の突き合わせに要る欄を付ける(相手先は退けた行も精算に数えるため)
             out.add(reject(source, ctx != null ? ctx.sourceFile : fileFromKey(key), lineNo, e.reason(), arrivedAt,
-                    dataLine ? UsageParsers.rejectHint(value, csv) : null));
+                    dataLine ? UsageParsers.rejectHint(value, csv) : null, ctx != null ? ctx.neToken : null));
             return;
         }
         if (parsed instanceof UsageHeader) {
@@ -480,7 +480,7 @@ public final class IntakeProcessor {
     // --- 共通 ---
 
     private OutRecord reject(String source, String sourceFile, Long lineNo, String reason, String arrivedAt) {
-        return reject(source, sourceFile, lineNo, reason, arrivedAt, null);
+        return reject(source, sourceFile, lineNo, reason, arrivedAt, null, null);
     }
 
     /**
@@ -488,13 +488,14 @@ public final class IntakeProcessor {
      * (docs/contracts.md の ra.reject)。番号はトークンにして出す。
      */
     private OutRecord reject(String source, String sourceFile, Long lineNo, String reason, String arrivedAt,
-            UsageParsers.RejectHint hint) {
+            UsageParsers.RejectHint hint, String neToken) {
         ObjectNode n = Json.object();
         n.put("source", source);
         n.put("source_file", sourceFile != null && masker.isOpaqueId(sourceFile) ? sourceFile : null);
         putLong(n, "line_no", lineNo);
         n.put("reason", reason);
         n.put("arrived_at", arrivedAt);
+        n.put("ne_token", neToken);     // ファイルを出した装置(トークン)。アラームは装置ごとにまとめる
         if (hint != null) {
             if (hint.recordId() != null && masker.isOpaqueId(hint.recordId())) {
                 n.put("record_id", hint.recordId());

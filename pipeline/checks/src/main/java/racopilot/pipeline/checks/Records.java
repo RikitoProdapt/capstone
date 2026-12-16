@@ -158,6 +158,7 @@ public final class Records {
         r.sourceFile = Json.text(n, "source_file");
         r.lineNo = Json.integer(n, "line_no");
         r.reason = Json.text(n, "reason");
+        r.neToken = Json.text(n, "ne_token");
         r.recordId = Json.text(n, "record_id");
         r.subToken = Json.text(n, "sub_token");
         r.eventMs = Json.instantMs(Json.text(n, "event_time"));

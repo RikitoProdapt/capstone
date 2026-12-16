@@ -246,6 +246,8 @@ public final class Model {
         public Long lineNo;
         public String reason;
         public long arrivedMs;
+        /** ファイルを出した装置(トークン)。無ければ null。 */
+        public String neToken;
         /** 取り込みが退けた行から拾えた欄(無ければ null)。残高と精算の突き合わせに使う。 */
         public String recordId;
         public String subToken;
