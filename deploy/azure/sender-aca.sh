@@ -8,6 +8,8 @@
 #   deploy/azure/sender-aca.sh upload <手元> </data/… | /state/…>   # 共有にファイル(ディレクトリなら中身ごと)を置く
 #   deploy/azure/sender-aca.sh up <タグ> [追加の引数…]  # 送り手(アプリ opsim-sender、1台)を起こす・入れ替える
 #   deploy/azure/sender-aca.sh down                    # 送り手を止める(止めている間は費用が出ない)
+#   deploy/azure/sender-aca.sh operator <タグ>          # 通信会社の側の操作ページ(障害、流量)を起こす。外からは受ける側の
+#                                                     # https://<VM>/carrier/(合言葉は金庫の opsim-operator-password)
 #   deploy/azure/sender-aca.sh job <タグ> <コマンド…>   # 過去の分を作って流すジョブ opsim-history を1回走らせる
 #                                                     # (例: python -m opsim.generate …。コマンドはそのまま)
 #   deploy/azure/sender-aca.sh inject start GT5 | stop all | list | report   # 障害(opsim.inject。送り手の状態 /state に書く)
@@ -393,6 +395,64 @@ PY
 import json, sys
 p = json.load(sys.stdin)["properties"]
 print("起こした:", p["latestRevisionName"], p.get("runningStatus"), p["template"]["containers"][0]["image"])'
+  ;;
+operator)   # 通信会社の側の操作ページ(障害を起こす・止める、流量を変える。opsim.operator)を起こす・入れ替える
+  [ -n "${2:-}" ] || { echo "使い方: $0 operator <イメージのタグ>" >&2; exit 2; }
+  # 合言葉: 無ければ作って金庫へ(出さない)。読むのは Azure portal の金庫の opsim-operator-password
+  KV_URL=$KV_URL KV_TOKEN=$("$ARM" token https://vault.azure.net/.default) python3 - <<'PY'
+import os, secrets, time, requests
+h = {"Authorization": "Bearer " + os.environ["KV_TOKEN"]}
+u = os.environ["KV_URL"] + "/secrets/opsim-operator-password?api-version=7.4"
+if requests.get(u, headers=h, timeout=30).status_code == 404:
+    for _ in range(30):
+        r = requests.put(u, json={"value": secrets.token_urlsafe(18)}, headers=h, timeout=30)
+        if r.status_code != 403: break
+        time.sleep(10)
+    r.raise_for_status()
+    print("合言葉を作った(金庫 opsim-operator-password。表示しない)")
+PY
+  OPAPP="$RG/providers/Microsoft.App/containerApps/opsim-operator"
+  BODY=$(IMAGE="$ACR_NAME.azurecr.io/opsim-simulator:$2" KV_URL=$KV_URL python3 - "$LOC" "/subscriptions/$SUB$ENV" "/subscriptions/$SUB$MI" <<'PY'
+import json, os, sys
+loc, env, mi = sys.argv[1:4]
+img = os.environ["IMAGE"]
+print(json.dumps({
+    "location": loc,
+    "identity": {"type": "UserAssigned", "userAssignedIdentities": {mi: {}}},
+    "properties": {
+        "environmentId": env, "workloadProfileName": "Consumption",
+        "configuration": {
+            "activeRevisionsMode": "Single",
+            "registries": [{"server": img.split("/")[0], "identity": mi}],
+            "secrets": [{"name": "operator-password", "keyVaultUrl": os.environ["KV_URL"] + "/secrets/opsim-operator-password", "identity": mi}],
+            # 環境は VNet の中だけ。受ける側の VM の caddy が /carrier/ をここへ渡す(VNet の中の HTTP)
+            "ingress": {"external": True, "targetPort": 8000, "transport": "http", "allowInsecure": True},
+        },
+        "template": {
+            "containers": [{
+                "name": "operator", "image": img,
+                "command": ["uvicorn"], "args": ["opsim.operator:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"],
+                "env": [{"name": "OPSIM_LIVE_STATE", "value": "/state"},
+                        {"name": "OPSIM_OPERATOR_PASSWORD_FILE", "value": "/secrets/operator-password"}],
+                "resources": {"cpu": 0.25, "memory": "0.5Gi"},
+                "volumeMounts": [{"volumeName": "state", "mountPath": "/state"}, {"volumeName": "secrets", "mountPath": "/secrets"}],
+                "probes": [{"type": "Readiness", "httpGet": {"path": "/carrier/health", "port": 8000}}],
+            }],
+            "volumes": [{"name": "state", "storageType": "AzureFile", "storageName": "opsim-state"},
+                        {"name": "secrets", "storageType": "Secret", "secrets": [{"secretRef": "operator-password", "path": "operator-password"}]}],
+            "scale": {"minReplicas": 1, "maxReplicas": 1},
+        },
+    },
+}))
+PY
+)
+  "$ARM" PUT "$OPAPP?$APPV" "$BODY" >/dev/null
+  wait_ok "$OPAPP" "$APPV"
+  "$ARM" GET "$OPAPP?$APPV" | python3 -c '
+import json, sys
+p = json.load(sys.stdin)["properties"]
+print("起こした:", p["latestRevisionName"], p.get("runningStatus"), p["template"]["containers"][0]["image"])
+print("VNet の中の名前:", p["configuration"]["ingress"]["fqdn"])'
   ;;
 down)
   "$ARM" POST "$APP/stop?$APPV" >/dev/null

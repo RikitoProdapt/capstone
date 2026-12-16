@@ -498,6 +498,7 @@ fn live(a: &HashMap<String, String>) {
     let t_start = now_f();
     let (mut last_report, mut last_records, mut last_msgs) = (t_start, 0u64, 0u64);
     let (mut last_state, mut last_ctl, mut last_ocs) = (0.0, 0.0, 0.0);
+    let mut last_flow = 0u64;
     let mut ctl_mtime: i128 = 0;
     loop {
         if STOP.load(Ordering::SeqCst) {
@@ -528,6 +529,12 @@ fn live(a: &HashMap<String, String>) {
             e.deliver_complaints(e.now, l.as_mut(), msgs.as_mut());
         }
         if now - last_state >= 10.0 {
+            // 流れの様子(操作ページが読む): 設定の山の件数、平らか、いまの割合、この 10 秒の実際の毎秒の件数
+            let dt = (now - last_state).max(1.0);
+            let flow = json!({"at": ts(now as i64), "peak_rate": e.peak_rate, "flat": e.flat, "level": e.level(now as i64),
+                              "records_per_s": ((e.records - last_flow) as f64 / dt * 10.0).round() / 10.0, "behind_s": (now - e.gen_until.unwrap_or(now)).round()});
+            last_flow = e.records;
+            inject::atomic_write(&state_dir.join("flow.json"), flow.to_string().as_bytes());
             last_state = now;
             save(&e, &state_dir);
         }

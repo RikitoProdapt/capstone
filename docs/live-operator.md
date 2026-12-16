@@ -124,6 +124,13 @@ $I stop INJ-0003                     # 止める(all で全部)
 $I report                            # 起こしてから何分で見つかったか
 ```
 
+デモでは、ブラウザの操作ページ(`https://<受ける側の名前>/carrier/`)から起こす・止める・流量を変えることもできる。
+押すとその場で起き、選んだ分(10・30・60 分、止めるまで)で自動で止まる。流量は山の毎秒の件数と、1日の波か平らかを、
+送り手を止めずに変える(`opsim.inject rate <件数> [--flat]` と同じ)。ページは製品(console)ではなく、送り手と同じ
+Container Apps の環境にいる `opsim.operator`(`deploy/azure/sender-aca.sh operator <タグ>`)で、受ける側の caddy が
+`/carrier/` を VNet の中で渡す。合言葉(HTTP の Basic 認証。名前は何でもよい)は金庫の `opsim-operator-password`
+(Azure portal で読む。チャットや記録には出さない)。CLI から起こしたものも、同じ一覧に並ぶ。
+
 指示は送り手の状態の共有(`/state/injections.json`)に書く(短いジョブが `opsim.inject` を流す。返ってくるまで 1 分ほど)。
 送り手は1秒ごとに指示を読み、何に当たったか(装置、タリフ、相手先、回線の数)を `status.json` に書く。起こした時刻は
 送り手が当てた時刻なので、ジョブの待ち時間は「何分で見つかったか」に入らない。

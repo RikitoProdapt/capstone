@@ -391,6 +391,15 @@ impl Engine {
         }
         let Ok(doc) = std::fs::read(&p).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ())) else { return };
         *last_mtime = m;
+        // 流量(操作ページか opsim.inject rate が書く): 山の毎秒の件数と、1日の波を使うか。止めずにその場で変える
+        if let Some(r) = doc["rate"].as_object() {
+            if let Some(p) = r.get("peak_rate").and_then(|v| v.as_f64()) {
+                self.peak_rate = p.max(0.0) / self.shards as f64;
+            }
+            if let Some(f) = r.get("flat").and_then(|v| v.as_bool()) {
+                self.flat = f;
+            }
+        }
         for item in doc["items"].as_array().cloned().unwrap_or_default() {
             let id = item["id"].as_str().unwrap_or("").to_string();
             let stop_req = !item["stop_requested_at"].is_null();

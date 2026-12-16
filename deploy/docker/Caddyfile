@@ -1,5 +1,6 @@
 # 外からの入り口。HTTPS を終えて console に渡す。/grafana/ だけは取り込みの進み具合の画面(Grafana、自前のログイン)に渡す。
-# ほかのコンポーネントには届かない(ネットワーク edge には console と grafana しかいない)。
+# ほかのコンポーネントには届かない(ネットワーク edge には console と grafana しかいない)。/carrier/ だけは
+# VNet の中の送り手の側(Container Apps)の操作ページに渡す。
 # 証明書は Let's Encrypt から自動で取り、更新する。NSG で開けているのは 443 だけなので、取得は TLS-ALPN-01 で行う。
 {
 	admin off
@@ -20,6 +21,13 @@
 	# アクセスログは書かない(クエリ文字列にトークンが入りうる。記録は API が自前で書く)
 	handle /grafana* {
 		reverse_proxy grafana:3000
+	}
+	# 通信会社の側の操作ページ(障害を起こす・止める、流量。carrier-simulator の opsim.operator、合言葉つき)。
+	# 製品ではなく、送り手と同じ Container Apps の環境(VNet の中だけ)にいる。VNet の中を HTTP で渡す
+	handle /carrier* {
+		reverse_proxy {$CARRIER_UPSTREAM} {
+			header_up Host {$CARRIER_HOST}
+		}
 	}
 	handle {
 		reverse_proxy console:8080

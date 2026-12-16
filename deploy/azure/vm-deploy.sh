@@ -88,6 +88,9 @@ echo "VNET_IP=$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)" > dep
 echo "CONSOLE_ORIGINS=$CONSOLE_ORIGINS" >> deploy/.env
 echo "ANALYTICS_RETENTION=$ANALYTICS_RETENTION" >> deploy/.env   # 同じ理由で、古い記録を消す決まりも
 echo "GRAFANA_ROOT_URL=https://$PUBLIC_HOST/grafana/" >> deploy/.env   # 進み具合の画面(Grafana)の外からの名前
+# 通信会社の側の操作ページ(Container Apps の環境 opsim-env の中。sender-aca.sh operator)。環境を作り直したら変わる
+echo "CARRIER_UPSTREAM=${CARRIER_UPSTREAM:-10.0.2.75:80}" >> deploy/.env
+echo "CARRIER_HOST=${CARRIER_HOST:-opsim-operator.example-env.exampleregion.azurecontainerapps.io}" >> deploy/.env
 # コンテナが書く場所は、先に vmuser で作っておく(無いと Docker が root で作り、次にデプロイする時に移せない)
 mkdir -p data/runtime/inbox data/runtime/rejected data/generated data/landing/ref
 # 作るのは、1回流すコンポーネント(profile jobs: seed、docintake)のイメージも含めて全部(SERVICES があれば、その部品と seed)。

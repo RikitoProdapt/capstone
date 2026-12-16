@@ -523,6 +523,9 @@ services:
     ports: ["443:443"]
     environment:
       PUBLIC_HOST: ${PUBLIC_HOST:-}   # profile public を起こさないときは使わない(手元では空のまま)
+      # 通信会社の側の操作ページ(sender-aca.sh operator)。無い所では /carrier/ は 502 になるだけ
+      CARRIER_UPSTREAM: ${CARRIER_UPSTREAM:-127.0.0.1:9}
+      CARRIER_HOST: ${CARRIER_HOST:-localhost}
     volumes: [caddy:/data]
 
   # ---------- 取り込みの進み具合を眺める(読むだけ。profile observe、VM では起こす) ----------
