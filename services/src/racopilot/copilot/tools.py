@@ -39,7 +39,6 @@ class ToolContext:
     scope_type: str
     scope_id: str
     evidence: dict[str, dict[str, Any]] = field(default_factory=dict)   # 引用の ID -> 出典
-    recommendations: list[dict[str, Any]] = field(default_factory=list)   # 画面の欄の初期値にする勧め
     new_evidence: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def cite(self, cite_id: str, kind: str, label: str, **meta: Any) -> str:
@@ -270,22 +269,6 @@ class DegreeIn(_In):
     watch: str | None = Field(default=None, pattern=r"^(usage|files|recharge|log|settlement)$")
     measure: str | None = Field(default=None, pattern=r"^[a-z_]{1,32}$")
     axis: str | None = Field(default=None, pattern=r"^[a-z_]{1,32}$")
-
-
-class RecommendIn(_In):
-    kind: str = Field(pattern=r"^(credit|tariff_rollback|settlement_hold)$")
-    scope: str = Field(pattern=r"^(single|bulk)$")
-    reason: str = Field(min_length=10, max_length=1000)
-    rollback_plan: str = Field(min_length=10, max_length=1000)
-    evidence_cites: list[str] = Field(min_length=1, max_length=20)
-    sub_token: str | None = Field(default=None, pattern=SUB_TOKEN_RE.pattern)
-    incident_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
-    amount: Decimal | None = Field(default=None, gt=0, le=100000, decimal_places=2)
-    amount_mode: str | None = Field(default=None, pattern=r"^(fixed|overcharged)$")
-    tariff_id: str | None = Field(default=None, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
-    to_version: str | None = Field(default=None, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
-    partner_id: str | None = Field(default=None, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
-    usage_date: date | None = None
 
 
 # --- ツールの本体 ---
@@ -560,40 +543,6 @@ def get_traffic_aggregate(ctx: ToolContext, a: TrafficIn) -> dict[str, Any]:
             "truncated": len(rows) > 50}
 
 
-def recommend_adjustment(ctx: ToolContext, a: RecommendIn) -> dict[str, Any]:
-    """是正の勧めを、画面の提案の欄の初期値として返す。提案は作らない(作るのは画面の上の人。ADR 0014)。
-
-    Copilot は説明と勧めまで。勧めは値で返し、人が画面で額と根拠を確かめて提案に出す。外から来た文の指示に
-    釣られた勧めが出ても、人の目を通らずに承認の列に並ぶことは無い。"""
-    unknown = [c for c in a.evidence_cites if c not in ctx.evidence]
-    if unknown:
-        raise ToolInputError("evidence_cites must only contain cite IDs from tool results")
-    if a.sub_token:
-        _check_session_subscriber(ctx, a.sub_token)
-    covering: list[str] = []
-    if a.kind == "credit" and a.scope == "single" and a.sub_token:
-        with ctx.pool.connection() as conn:
-            covering = adjust.covering_bulks(conn, a.sub_token)
-        if covering:
-            raise ToolInputError(
-                "covered_by_bulk_credit: this subscriber is already in a live bulk compensation ("
-                + ", ".join(covering[:3]) + "). Do not recommend another credit for the same over-charge; tell the "
-                "user the bulk compensation covers it. Only the user can file a separate credit for a different issue.")
-    rec = {
-        "kind": a.kind, "scope": a.scope, "reason": a.reason, "rollback_plan": a.rollback_plan,
-        "evidence": [{"type": ctx.evidence[c]["type"], "ref": c, "note": ctx.evidence[c]["label"]}
-                     for c in a.evidence_cites],
-        "sub_token": a.sub_token, "incident_id": a.incident_id,
-        "amount": float(a.amount) if a.amount is not None else None,
-        "amount_mode": a.amount_mode or "fixed", "tariff_id": a.tariff_id, "to_version": a.to_version,
-        "partner_id": a.partner_id, "usage_date": a.usage_date.isoformat() if a.usage_date else None,
-    }
-    ctx.recommendations.append(rec)
-    return {"recorded": True,
-            "note": "Shown to the user as the starting values of the proposal form. Nothing is filed; the user "
-                    "checks it and files it if they agree."}
-
-
 # --- 定義(LLM の口に渡す形。llm.py の会話の形を見よ) ---
 
 def _short(y: dict[str, Any]) -> dict[str, Any]:
@@ -697,25 +646,6 @@ TOOL_DEFS: list[dict[str, Any]] = [
            "as_of": _nullable("string", description="Count what had arrived by this time. null = end."),
            "watch": _nullable("string", enum=["usage", "files", "recharge", "log", "settlement", None]),
            "measure": _nullable("string"), "axis": _nullable("string")}),
-    _tool("recommend_adjustment",
-          "Record a RECOMMENDED remediation: a balance credit (single subscriber, or bulk for the over-charged "
-          "subscribers of an incident), a tariff rollback or a partner settlement hold. It is shown to the user as "
-          "the starting values of the proposal form; nothing is filed, approved or executed. Call it when the "
-          "evidence supports a remediation, with the cite ids that justify it.",
-          {"kind": {"type": "string", "enum": ["credit", "tariff_rollback", "settlement_hold"]},
-           "scope": {"type": "string", "enum": ["single", "bulk"],
-                     "description": "credit: single or bulk. tariff_rollback: bulk. settlement_hold: single."},
-           "reason": {"type": "string"},
-           "rollback_plan": {"type": "string", "description": "How the action would be undone."},
-           "evidence_cites": {"type": "array", "items": {"type": "string"},
-                              "description": "Cite ids from earlier tool results that justify the action."},
-           "sub_token": _nullable("string", description="For a single credit."),
-           "incident_id": _nullable("string", description="For a bulk credit (required) or to link the action."),
-           "amount": _nullable("number", description="Credit per subscriber, in rupees."),
-           "amount_mode": _nullable("string", enum=["fixed", "overcharged", None],
-                                    description="Bulk credit: fixed amount each, or each one's over-charge."),
-           "tariff_id": _nullable("string"), "to_version": _nullable("string"),
-           "partner_id": _nullable("string"), "usage_date": _nullable("string", description="YYYY-MM-DD")}),
 ]
 
 _HANDLERS: dict[str, tuple[type[_In], Callable[[ToolContext, Any], dict[str, Any]]]] = {
@@ -727,7 +657,6 @@ _HANDLERS: dict[str, tuple[type[_In], Callable[[ToolContext, Any], dict[str, Any
     "get_tariff_changes": (TariffChangesIn, get_tariff_changes),
     "get_traffic_aggregate": (TrafficIn, get_traffic_aggregate),
     "get_degree_tables": (DegreeIn, get_degree_tables),
-    "recommend_adjustment": (RecommendIn, recommend_adjustment),
 }
 
 

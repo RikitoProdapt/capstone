@@ -490,7 +490,6 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
                 "source_ref": "PP199_v2.pdf p.2 §3", "doc_id": "tariff:PP199:v2:c3"}],
  "degraded": false, "degraded_reason": null, "abstained": false, "blocked": false,
  "tool_calls": [{"name": "get_usage_summary", "status": "ok"}],
- "recommendations": [],
  "agent": "billing_inquiry", "model": "gpt-6-luna", "escalated": false}
 ```
 - `agent` `model`: 答えたエージェントと、最後に呼んだ LLM のモデル(縮退の答えでは、その前に呼んだもの。呼ばなかったら `null`)。
@@ -509,10 +508,8 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 - `tool_calls[].status`: `ok|denied|invalid_input|error`。ツールの権限は、利用者の役割でサーバが判定する。
   `tool_calls[].opening: true` は、LLM に聞く前にサーバが動かした、会話の範囲の中心のツール(インシデントなら状況、
   加入者なら利用の集計とチャージの履歴)。利用者の役割で権限のあるものだけを動かす。
-- `recommendations`: copilot が勧めた是正(ADR 0014)。copilot は説明と勧めまでで、提案も承認も実行もしない。画面は、これを
-  提案の欄の初期値に使い、人が確かめて `POST /adjustments` で出す。形は `POST /adjustments` の本文と同じ
-  (`kind` `scope` `reason` `rollback_plan` `evidence` `sub_token` `incident_id` `amount` `amount_mode` `tariff_id` `to_version`
-  `partner_id` `usage_date`)。会話の記録の答えにも残る。
+- 是正: copilot は説明と勧めまでで、勧めは答えの文に書く。提案も承認も実行もしない(ADR 0014)。提案は画面の欄から人が
+  `POST /adjustments` で出す。
 - 外から来た文: ツールの結果の文字列のうち、この仕組みのコードが書いたもの以外の全部(苦情・過去のインシデント・調査メモの
   本文、タリフの条項と名前、変更の出どころと詳細、インシデントの題、原因の根拠の文、確認された原因など)は、
   `<untrusted_data>` で包んで渡し、中の指示に従わないよう指示する。ID・区分の語・日時・数字(空白を含まない 64 文字までの並び)

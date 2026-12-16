@@ -72,8 +72,6 @@ class TurnResult:
     abstained: bool = False
     blocked: bool = False
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
-    # 是正の勧め(画面の提案の欄の初期値)。Copilot は提案を作らない(ADR 0014)
-    recommendations: list[dict[str, Any]] = field(default_factory=list)
     message_id: int | None = None
     agent: str | None = None
     model: str | None = None              # 最後に答えた LLM のモデル(縮退なら、その前に呼んだもの)
@@ -86,7 +84,6 @@ class TurnResult:
         return {"session_id": self.session_id, "message_id": self.message_id, "answer": self.answer,
                 "citations": self.citations, "degraded": self.degraded, "degraded_reason": self.degraded_reason,
                 "abstained": self.abstained, "blocked": self.blocked, "tool_calls": self.tool_calls,
-                "recommendations": self.recommendations,
                 "agent": self.agent, "model": self.model, "escalated": self.escalated}
 
 
@@ -407,8 +404,7 @@ class CopilotEngine:
         return self._finish(ctx, result)
 
     def _finish(self, ctx: T.ToolContext, result: TurnResult) -> TurnResult:
-        # 止めた回(識別子らしいものがあった)は、勧めも渡そうとした中身も残さない
-        result.recommendations = [] if result.blocked else ctx.recommendations
+        # 止めた回(識別子らしいものがあった)は、渡そうとした中身を残さない
         context = [] if result.blocked else result.context
         if ctx.new_evidence or context:
             self._save(result.session_id, "tool", {"evidence": ctx.new_evidence, "tools": result.tool_calls,
@@ -416,7 +412,6 @@ class CopilotEngine:
         result.message_id = self._save(result.session_id, "assistant", {
             "text": result.answer, "citations": result.citations, "degraded": result.degraded,
             "degraded_reason": result.degraded_reason, "abstained": result.abstained, "blocked": result.blocked,
-            "recommendations": result.recommendations,
             "agent": result.agent, "model": result.model, "escalated": result.escalated})
         self._compact(result.session_id)
         return result

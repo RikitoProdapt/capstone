@@ -613,7 +613,7 @@ def build_router(deps: Deps) -> APIRouter:
             question = (
                 f"Explain the charges of subscriber {sub_token} from {start.date()} to {last_day}: what was "
                 "charged for which usage under which tariff, the recharges, and anything the reconciliation "
-                "controls flagged. Cite the tariff document clauses and the record ids. Recommend a resolution "
+                "controls flagged. Cite the tariff (its rate card or clauses) and the record ids. Recommend a resolution "
                 "if something was charged wrongly.")
             if body.question:
                 question += "\nThe agent's question: " + body.question
