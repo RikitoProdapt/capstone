@@ -9,7 +9,7 @@
 //   重さの順に暖かくなる)。段は名前と一緒に出す。遅れは色でなく破線と文で出す(黄は検知の色なので)。
 // - 溜めない: 列ごとに最新 500 行まで。出来事は 1 秒 20 行までにならし、2 秒ぶんを超えたら段ごとに1行へ畳む。
 //   止めている間は表示を動かさず、届いた分は別に持って再開したときに足す。API の側も最新 2,000 件しか持たない。
-// - 利用者が下へ読みに行ったら自動で止め、ログの上に「止めている」の帯と「Jump to latest」を出す。
+// - 利用者が下へ読みに行ったら自動で止め、ログの上の1行に「止めている」と届いた出来事の数を出す(見出しの Resume で戻す)。
 // - 開いたままにする画面なので、切れたら続きからつなぎ直し、黙って止まった(流れ図が来ない)ときも見切ってつなぎ直す。
 // - 動きを減らす設定では、粒・光・行の入りを動かさず、行は 1 秒ごとにまとめて足す。読み上げは 10 秒ごとに要約だけ。
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -25,7 +25,7 @@ const STAGES: { key: LiveStage; label: string; unit: string; lane: Lane; files?:
   { key: 'masked', label: 'Masked', unit: 'file', lane: 'intake', files: true },
   { key: 'stored', label: 'Stored', unit: 'file', lane: 'intake', files: true },
   { key: 'detected', label: 'Detected', unit: 'finding', lane: 'checks' },
-  { key: 'alarm', label: 'Alarms opened', unit: 'alarm', lane: 'checks' },
+  { key: 'alarm', label: 'Alarms', unit: 'alarm', lane: 'checks' },
   { key: 'incident', label: 'Incidents', unit: 'incident', lane: 'checks' },
 ];
 const plural = (n: number, unit: string) => (n === 1 ? unit : `${unit}s`);
@@ -174,7 +174,9 @@ export function LiveView() {
       if (pausedRef.current) {
         // 止めている間は、読んでいる行を動かさない(古い行を消すと、読んでいる所がずれる)
         for (const l of LANES) if (added[l]) held.current[l] = [...added[l]!, ...held.current[l]].slice(0, KEEP);
-        setUnseen((u) => u + n);
+        // 数えるのは出来事の数(畳んだ行はその中の数)
+        const events = LANES.reduce((t, l) => t + (added[l] ?? []).reduce((s, x) => s + ('collapsed' in x ? x.collapsed : 1), 0), 0);
+        setUnseen((u) => u + events);
         return;
       }
       setRows((r) => ({
@@ -238,10 +240,7 @@ export function LiveView() {
   const list = (lane: Lane, title: string, empty: string, aside?: ReactNode) => (
     <section className={`live-lane live-lane-${lane}`} aria-label={title}>
       <div className="live-lane-head">
-        <h2 className="live-lane-title">
-          {title}
-          {paused && <span className="live-paused-tag">Paused</span>}
-        </h2>
+        <h2 className="live-lane-title">{title}</h2>
         {aside}
       </div>
       <div className="live-lane-body">
@@ -291,22 +290,28 @@ export function LiveView() {
       />
       <Flow summary={summary} hist={hist} pulse={pulse} stale={!connected} lastAt={lastAt} ticks={ticks} now={now} />
       <section className={`block live-log-block${connected ? '' : ' stale'}`} aria-label="Events">
-        <div className="live-lanes">
-          {list('checks', 'Findings, alarms and incidents', 'No findings yet')}
-          {list(
-            'intake',
-            'Files',
-            'Waiting for the first files…',
-            <span className="live-lane-note">
-              Newest first · times in UTC ·{' '}
-              {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので目立たせない(deploy/docker/Caddyfile の /carrier) */}
-              <a href="/carrier/" target="_blank" rel="noopener noreferrer">
-                Test sender
-              </a>
-            </span>,
+        {/* ログの上の1行(いつも同じ高さ): ふだんは並びと時刻の注。止めている間は、止めていることと届いた数 */}
+        <div className={`live-log-head${paused ? ' paused' : ''}`} role="status">
+          {paused ? (
+            <span>
+              <strong>Log paused</strong>
+              {unseen > 0 && ` — ${formatCount(unseen)} new ${plural(unseen, 'event')} since`} · Resume at the top right
+            </span>
+          ) : (
+            <span>Newest first · times in UTC</span>
           )}
         </div>
+        <div className="live-lanes">
+          {list('checks', 'Findings, alarms and incidents', 'No findings yet')}
+          {list('intake', 'Files', 'Waiting for the first files…')}
+        </div>
       </section>
+      {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので、いちばん下に小さく(deploy/docker/Caddyfile の /carrier) */}
+      <p className="live-foot">
+        <a href="/carrier/" target="_blank" rel="noopener noreferrer">
+          Test sender
+        </a>
+      </p>
       <p className="sr-only" aria-live="polite">
         {spoken}
       </p>
@@ -347,7 +352,9 @@ function Flow({
 }) {
   return (
     <section className={`block live-flow-block${stale ? ' stale' : ''}`} aria-label="Flow">
-      <p className="live-flow-note">{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Last 60 s'}</p>
+      <p className="live-flow-note">
+        {stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Rates over the last 60 s · lines show the last 2 min · times UTC'}
+      </p>
       <ol className="live-flow">
         {STAGES.map((s, i) => {
           const st = summary?.stages[s.key];
@@ -371,11 +378,10 @@ function Flow({
                 {s.label}
               </span>
               {slow && <span className="live-slow">Slow</span>}
-              <span className="num live-flow-count" title={main ? `${formatCount(main.value)} ${main.unit}` : undefined}>
+              <span className={`num live-flow-count${noRows ? ' other' : ''}`} title={main ? `${formatCount(main.value)} ${main.unit}` : undefined}>
                 {main ? bigNumber(main.value) : '—'}
               </span>
-              {/* Received だけ物差しが違う(ファイル数)ので、単位を強く */}
-              <span className={`live-flow-unit${noRows ? ' odd' : ''}`}>{main?.unit ?? `${s.unit}s / min`}</span>
+              <span className="live-flow-unit">{main?.unit ?? `${s.unit}s / min`}</span>
               {/* 無いときも行を空けておく(箱の高さと線の位置を揃える) */}
               <span className="live-flow-sub">
                 {sub !== null && (
@@ -383,8 +389,8 @@ function Flow({
                     <span className="num">{formatCount(sub)}</span> {plural(sub, 'file')} / min
                   </>
                 )}
-                {noRows && 'Rows → Masked'}
-                {s.lane === 'checks' && lastAt[s.key] > 0 && `Last ${clock(new Date(lastAt[s.key]).toISOString())}`}
+                {noRows && <span className="dim">Rows from Masked</span>}
+                {s.lane === 'checks' && lastAt[s.key] > 0 && `Last event ${clock(new Date(lastAt[s.key]).toISOString())}`}
               </span>
               {s.lane === 'checks' ? <Ticks at={ticks[s.key]} now={now} /> : <Spark values={hist[s.key]} />}
               <span className="live-flow-wait">
@@ -477,7 +483,7 @@ export const clock = (t: string, now = new Date()) => {
   return iso.slice(0, 10) === now.toISOString().slice(0, 10) ? time : `${iso.slice(5, 10)} ${time}`;
 };
 
-/** ログの1行: 時刻 / 段 / 対象 / 件数(右寄せ) / 状態(検査の列だけ)。列は全部の行で揃える */
+/** ログの1行: 時刻 / 段 / 対象 / 件数か状態(右寄せ)。列は全部の行で揃える */
 function Cells({ t, stage, subject, count, state }: { t: string; stage: LiveStage; subject: ReactNode; count?: ReactNode; state?: string }) {
   return (
     <>
@@ -487,8 +493,7 @@ function Cells({ t, stage, subject, count, state }: { t: string; stage: LiveStag
         {TAG[stage]}
       </span>
       <span className="live-subject">{subject}</span>
-      <span className="num live-count">{count}</span>
-      {DEF[stage].lane === 'checks' && <span className="live-state">{state && <span className="live-state-tag">{state}</span>}</span>}
+      <span className="num live-count">{state ? <span className="live-state-tag">{state}</span> : count}</span>
     </>
   );
 }
@@ -557,7 +562,7 @@ function EventLine({ e }: { e: LiveEvent }) {
         />
       );
     case 'alarm':
-      return <Cells t={e.t} stage={e.stage} subject={controlLabel(e.control ?? '')} state={e.state === 'cleared' ? 'Cleared' : 'Opened'} />;
+      return <Cells t={e.t} stage={e.stage} subject={controlLabel(e.control ?? '')} state={e.state === 'cleared' ? 'Cleared' : undefined} />;
     case 'incident':
       return (
         <Cells
@@ -573,7 +578,6 @@ function EventLine({ e }: { e: LiveEvent }) {
               {e.title && <span className="live-title"> {e.title}</span>}
             </>
           }
-          state="Opened"
         />
       );
   }
