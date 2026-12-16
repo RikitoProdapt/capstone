@@ -1224,6 +1224,8 @@ export const fixtureTransport: Transport = async (url, init) => {
 // ストアへは途切れず、検知・アラーム・インシデントは検査のチェックポイント(60 秒)ごとの塊。要約は 2 秒ごと。
 // seq は流れ全体で増える番号(本物と同じく、つなぎ直しても続きから)
 let liveSeq = 1000;
+// 今日の累計の作り物: 朝からずっと流れていた体で始める(開くたびに 0 から始まらない)
+const liveTotals = { files: 48_211, rows: 240_917_334, findings: 18_402, alarms: 233, incidents: 9 };
 
 function liveStream(signal?: AbortSignal): Response {
   const enc = new TextEncoder();
@@ -1240,14 +1242,21 @@ function liveStream(signal?: AbortSignal): Response {
         if (!silent) controller.enqueue(enc.encode(`${JSON.stringify(o)}\n`));
       };
       // per_min は、本物と同じく直近 60 秒に出した出来事から数える(検知は件数)
-      const recent: { stage: string; at: number; w: number }[] = [];
+      const recent: { stage: string; at: number; w: number; rows: number }[] = [];
       const ev = (o: Record<string, unknown>) => {
-        recent.push({ stage: String(o.stage), at: Date.now(), w: o.stage === 'detected' ? Number(o.count ?? 0) : 1 });
+        recent.push({ stage: String(o.stage), at: Date.now(), w: o.stage === 'detected' ? Number(o.count ?? 0) : 1, rows: Number(o.count ?? 0) });
+        // 今日の累計(本物はサーバーが業務の DB に持つ。どの画面にも同じ数)
+        if (o.stage === 'stored') {
+          liveTotals.files += 1;
+          liveTotals.rows += Number(o.count ?? 0);
+        } else if (o.stage === 'detected') liveTotals.findings += Number(o.count ?? 0);
+        else if (o.stage === 'alarm' && o.state === 'opened') liveTotals.alarms += 1;
+        else if (o.stage === 'incident') liveTotals.incidents += 1;
         send({ type: 'event', seq: liveSeq++, t: new Date().toISOString(), ...o });
       };
-      const perMin = (stage: string) => {
+      const perMin = (stage: string, key: 'w' | 'rows' = 'w') => {
         while (recent.length && Date.now() - recent[0]!.at > 60_000) recent.shift();
-        return recent.filter((x) => x.stage === stage).reduce((t, x) => t + x.w, 0);
+        return recent.filter((x) => x.stage === stage).reduce((t, x) => t + x[key], 0);
       };
       const intakeBatch = () => {
         for (let i = 0; i < 40; i++) {
@@ -1274,12 +1283,13 @@ function liveStream(signal?: AbortSignal): Response {
           t: new Date().toISOString(),
           stages: {
             arrived: { per_min: perMin('arrived'), waiting: 0, oldest_wait_s: 0 },
-            masked: { per_min: perMin('masked'), waiting: 0, oldest_wait_s: 0 },
-            stored: { per_min: perMin('stored'), waiting: pendingStore.length, oldest_wait_s: pendingStore.length ? 4 : 0 },
+            masked: { per_min: perMin('masked'), waiting: 0, oldest_wait_s: 0, rows_per_min: perMin('masked', 'rows') },
+            stored: { per_min: perMin('stored'), waiting: pendingStore.length, oldest_wait_s: pendingStore.length ? 4 : 0, rows_per_min: perMin('stored', 'rows') },
             detected: { per_min: perMin('detected'), waiting: 0, oldest_wait_s: 0 },
             alarm: { per_min: perMin('alarm'), waiting: 0, oldest_wait_s: 0 },
             incident: { per_min: perMin('incident'), waiting: 0, oldest_wait_s: 0 },
           },
+          totals: { since: `${new Date().toISOString().slice(0, 10)}T00:00:00Z`, ...liveTotals },
         });
       // つないだ直後に、直近の分を少し流す(画面が空で始まらないように)
       summary();

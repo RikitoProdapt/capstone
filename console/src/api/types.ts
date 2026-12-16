@@ -673,5 +673,17 @@ export interface LiveEvent {
 export interface LiveSummary {
   type: 'summary';
   t: string;
-  stages: Record<LiveStage, { per_min: number; waiting: number; oldest_wait_s: number }>;
+  /** rows_per_min は masked と stored だけ(直近 1 分の行数) */
+  stages: Record<LiveStage, { per_min: number; waiting: number; oldest_wait_s: number; rows_per_min?: number }>;
+  /** サーバーが持つ今日(UTC の 0 時から)の累計。誰が開いても同じ数(docs/contracts.md 8.1) */
+  totals?: LiveTotals;
+}
+
+export interface LiveTotals {
+  since: string;
+  files: number;
+  rows: number;
+  findings: number;
+  alarms: number;
+  incidents: number;
 }

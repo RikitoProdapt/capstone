@@ -14,7 +14,7 @@
 // - 色: 6段は主役の青1色の濃淡(先へ行くほど明るく、インシデントがいちばん光る)。黄と赤は段に塗らず、
 //   待ちが延びた段の縁(注意)と、アラームが開いた瞬間の行のひと光り(要対応)だけに使う(DESIGN.md)。
 // - 段のあいだの管に、流れている量に応じた速さで粒が流れる。段に行が足されると、その段が光る。
-//   流れ図には直近 2 分の流量の線(2 秒ごと)と、開いてからの合計。動きを減らす設定では動かさない。
+//   流れ図には直近 2 分の流量の線(2 秒ごと)。上には今日の累計(サーバーが持つ数)。動きを減らす設定では動かさない。
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { LiveEvent, LiveStage, LiveSummary } from '../api/types';
 import { href, useApi } from '../lib/app';
@@ -32,8 +32,6 @@ const STAGES: { key: LiveStage; label: string; unit: string }[] = [
 const LABEL = Object.fromEntries(STAGES.map((s) => [s.key, s.label])) as Record<LiveStage, string>;
 // 遅れの目安(この秒数を超えて待っているファイルがあれば、その段を注意の色に)
 const SLOW_S: Partial<Record<LiveStage, number>> = { masked: 30, stored: 30 };
-type RowStage = 'masked' | 'stored';
-const sumRows = (w: { stage: RowStage; n: number }[], st: RowStage) => w.reduce((t, x) => (x.stage === st ? t + x.n : t), 0);
 const KEEP = 500;
 // 流れ図の線に残す数(2 秒ごとに来るので 2 分)
 const HISTORY = 60;
@@ -55,14 +53,6 @@ export function LiveView() {
   const [spoken, setSpoken] = useState('');
   // 流れ図の線(段ごとの per_min を 2 秒ごとに、直近 HISTORY 個)
   const [hist, setHist] = useState<Record<LiveStage, number[]>>(() => emptyBy(() => []));
-  // 開いてからの合計(受けた時点で数え、流れ図が来るたびに画面へ)。検知は件数で数える
-  const totals = useRef<Record<LiveStage, number>>(emptyBy(() => 0));
-  const [shownTotals, setShownTotals] = useState<Record<LiveStage, number>>(() => emptyBy(() => 0));
-  // 行数(ファイルの中の記録の数)。隠した・ストアに入った出来事の件数から数える(届いた時点では件数が分からない)
-  const rowTotals = useRef<Record<RowStage, number>>({ masked: 0, stored: 0 });
-  const rowWindow = useRef<{ at: number; stage: RowStage; n: number }[]>([]);
-  const [rows60, setRows60] = useState<Record<RowStage, number>>({ masked: 0, stored: 0 });
-  const [shownRows, setShownRows] = useState<Record<RowStage, number>>({ masked: 0, stored: 0 });
   // 段ごとに、行を足した回数(光らせる合図)
   const [pulse, setPulse] = useState<Record<LiveStage, number>>(() => emptyBy(() => 0));
   const queue = useRef<LiveEvent[]>([]);
@@ -99,22 +89,11 @@ export function LiveView() {
             if (o.type === 'summary') {
               setSummary(o);
               setHist((h) => mapStages((k) => [...h[k], o.stages[k]?.per_min ?? 0].slice(-HISTORY)));
-              setShownTotals({ ...totals.current });
-              const now = Date.now();
-              const w = rowWindow.current;
-              while (w.length && now - w[0]!.at > 60_000) w.shift();
-              setRows60({ masked: sumRows(w, 'masked'), stored: sumRows(w, 'stored') });
-              setShownRows({ ...rowTotals.current });
             }
             // つなぎ直しや二重のつなぎで同じ出来事が来ても、seq で1回だけにする
             else if (o.type === 'event' && (lastSeq.current === null || o.seq > lastSeq.current)) {
               lastSeq.current = o.seq;
               queue.current.push(o);
-              if (!(o.stage === 'alarm' && o.state === 'cleared')) totals.current[o.stage] += o.stage === 'detected' ? (o.count ?? 0) : 1;
-              if ((o.stage === 'masked' || o.stage === 'stored') && o.count) {
-                rowTotals.current[o.stage] += o.count;
-                rowWindow.current.push({ at: Date.now(), stage: o.stage, n: o.count });
-              }
             }
           }, ctl.signal);
         } catch {
@@ -228,8 +207,8 @@ export function LiveView() {
           </div>
         }
       />
-      <Hero rows={shownRows.stored} rowsPerMin={rows60.stored} files={shownTotals.stored} findings={shownTotals.detected} alarms={shownTotals.alarm} />
-      <Flow summary={summary} hist={hist} totals={shownTotals} pulse={pulse} rows60={rows60} />
+      <Hero summary={summary} />
+      <Flow summary={summary} hist={hist} pulse={pulse} />
       <section className="block live-log-block" aria-label="Events">
         <ol
           className="live-log"
@@ -262,15 +241,11 @@ export function LiveView() {
 function Flow({
   summary,
   hist,
-  totals,
   pulse,
-  rows60,
 }: {
   summary: LiveSummary | null;
   hist: Record<LiveStage, number[]>;
-  totals: Record<LiveStage, number>;
   pulse: Record<LiveStage, number>;
-  rows60: Record<RowStage, number>;
 }) {
   return (
     <section className="block live-flow-block" aria-label="Flow">
@@ -290,15 +265,12 @@ function Flow({
               </span>
               <span className="num live-flow-count">{st ? formatCount(st.per_min) : '—'}</span>
               <span className="dim small">{s.unit} / min</span>
-              {(s.key === 'masked' || s.key === 'stored') && (
+              {st?.rows_per_min !== undefined && (
                 <span className="small live-rows">
-                  <span className="num">{formatCount(rows60[s.key])}</span> <span className="dim">rows / min</span>
+                  <span className="num">{formatCount(st.rows_per_min)}</span> <span className="dim">rows / min</span>
                 </span>
               )}
               <Spark values={hist[s.key]} />
-              <span className="small live-total">
-                <span className="dim">Since opened</span> <span className="num">{formatCount(totals[s.key])}</span>
-              </span>
               {st && st.waiting > 0 && (
                 <span className={`small ${slow ? 'warn-text' : 'dim'}`}>
                   {formatCount(st.waiting)} waiting · oldest {formatCount(st.oldest_wait_s)}s
@@ -313,35 +285,32 @@ function Flow({
 }
 
 /**
- * いちばん上の大きな数: 開いてから処理した行数(ストアに入った記録)が、数を刻みながら増えていく。
- * 数は 2 秒ごとに届くので、その間を 1.8 秒かけて数え上げる(動きを減らす設定では、すぐその数にする)。
+ * いちばん上の大きな数: 今日(UTC の 0 時から)処理した行数。数はサーバーが持つ累計なので、誰がいつ開いても同じ。
+ * 数は数秒ごとに届くので、その間を 1.8 秒かけて数え上げる(動きを減らす設定では、すぐその数にする)。
  */
-function Hero({ rows, rowsPerMin, files, findings, alarms }: { rows: number; rowsPerMin: number; files: number; findings: number; alarms: number }) {
-  const shown = useTicker(rows);
+function Hero({ summary }: { summary: LiveSummary | null }) {
+  const t = summary?.totals;
+  const shown = useTicker(t?.rows ?? 0);
+  const perSec = (summary?.stages.stored?.rows_per_min ?? 0) / 60;
+  const stat = (label: string, v: number | undefined) => (
+    <div>
+      <dt>{label}</dt>
+      <dd className="num">{v === undefined ? '—' : formatCount(Math.round(v))}</dd>
+    </div>
+  );
   return (
-    <section className="block live-hero" aria-label="Since opened">
+    <section className="block live-hero" aria-label="Today">
       <div className="live-hero-main">
-        <span className="live-hero-label">Records processed</span>
-        <span className="num live-hero-count">{formatCount(Math.round(shown))}</span>
-        <span className="dim small">since this page was opened</span>
+        <span className="live-hero-label">Records processed today</span>
+        <span className="num live-hero-count">{t ? formatCount(Math.round(shown)) : '—'}</span>
+        <span className="dim small">{t ? `since ${t.since.slice(0, 16).replace('T', ' ')} UTC` : 'waiting for the server'}</span>
       </div>
       <dl className="live-hero-stats">
-        <div>
-          <dt>Records / s</dt>
-          <dd className="num">{formatCount(Math.round(rowsPerMin / 60))}</dd>
-        </div>
-        <div>
-          <dt>Files</dt>
-          <dd className="num">{formatCount(files)}</dd>
-        </div>
-        <div>
-          <dt>Findings</dt>
-          <dd className="num">{formatCount(findings)}</dd>
-        </div>
-        <div>
-          <dt>Alarms</dt>
-          <dd className="num">{formatCount(alarms)}</dd>
-        </div>
+        {stat('Records / s', summary?.stages.stored?.rows_per_min !== undefined ? perSec : undefined)}
+        {stat('Files', t?.files)}
+        {stat('Findings', t?.findings)}
+        {stat('Alarms', t?.alarms)}
+        {stat('Incidents', t?.incidents)}
       </dl>
     </section>
   );
