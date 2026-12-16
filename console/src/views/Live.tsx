@@ -409,13 +409,6 @@ function Flow({
 }) {
   return (
     <section className={`block live-flow-block${stale ? ' stale' : ''}`} aria-label="Flow">
-      <p className="live-flow-note">
-        <span>{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Lines and ticks: last 2 min · times UTC'}</span>
-        {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので、隅に小さく(deploy/docker/Caddyfile の /carrier) */}
-        <a className="live-foot" href="/carrier/" target="_blank" rel="noopener noreferrer">
-          Test sender
-        </a>
-      </p>
       {/* 量の種類ごとの見出し(取り込みは流量、検査はいまの未解決の数) */}
       <div className="live-groups" aria-hidden="true">
         <span className="live-group intake">Throughput · last 60 s</span>
@@ -478,8 +471,8 @@ function Flow({
                 )}
                 {s.lane === 'checks' && lastEventT[s.key] > 0 && (
                   <>
-                    {/* 入らないときは言葉の側を切り、時刻は切らない */}
-                    <span className="live-last-label">Last event</span> <span className="num live-last-time">{clock(new Date(lastEventT[s.key]).toISOString())}</span>
+                    {/* いちばん狭い幅でも入る言い方に(箱の中では語の途中で切らない) */}
+                    Latest <span className="num">{clock(new Date(lastEventT[s.key]).toISOString())}</span>
                   </>
                 )}
               </span>
@@ -504,10 +497,11 @@ function Flow({
                   s.key !== 'arrived' &&
                   st.waiting > 0 &&
                   (() => {
-                    // 言い方はどの幅でも同じ。入らない幅では切れて、全文は title に
+                    // 言い方はどの幅でも同じで、切らない: 件数と、右寄せのいちばん古い待ち(説明は title)
                     const w = (
-                      <span title={`${formatCount(st.waiting)} files waiting to ${WAIT_VERB[s.key]}; the oldest has waited ${formatCount(st.oldest_wait_s)} s`}>
-                        {formatCount(st.waiting)} waiting · oldest {formatCount(st.oldest_wait_s)} s
+                      <span className="live-wait" title={`${formatCount(st.waiting)} files waiting to ${WAIT_VERB[s.key]}; the oldest has waited ${formatCount(st.oldest_wait_s)} s`}>
+                        <span>{formatCount(st.waiting)} waiting</span>
+                        <span className="live-wait-age">≤{formatCount(st.oldest_wait_s)} s</span>
                       </span>
                     );
                     return slow ? <strong>{w}</strong> : w;
@@ -517,6 +511,14 @@ function Flow({
           );
         })}
       </ol>
+      {/* 補足は箱の下に弱く(見出しより先に目に入らないように) */}
+      <p className="live-flow-note">
+        <span>{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Lines and ticks: last 2 min · times UTC'}</span>
+        {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので、隅に小さく(deploy/docker/Caddyfile の /carrier) */}
+        <a className="live-foot" href="/carrier/" target="_blank" rel="noopener noreferrer">
+          Test sender
+        </a>
+      </p>
     </section>
   );
 }

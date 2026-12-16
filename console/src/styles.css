@@ -2600,6 +2600,20 @@ table.board td > div > .tag {
 /* ライブ: 流れ図(6 段を左から右へ)と、下から流れる出来事の行 */
 /* ===== ライブ ===== */
 /* 開いたまま見る画面なので、1 画面に収める: 見出しと流れ図の残りを、ログが埋める */
+.live-page > .page-head {
+  /* 見出しの面は薄く(縦の場所はログに回す) */
+  padding-top: 14px;
+  padding-bottom: 14px;
+  align-items: center;
+}
+.live-wait {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.live-wait-age {
+  color: var(--text-3);
+}
 main:has(.live-page) {
   padding-bottom: 24px;
   /* 壁に映す画面なので、横幅の上限を外して画面いっぱいに使う */
@@ -2776,9 +2790,9 @@ main:has(.live-page) {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  margin: -6px 0 10px;
-  font-size: 13px;
-  color: var(--text-2);
+  margin: 10px 0 -6px;
+  font-size: 12.5px;
+  color: var(--text-3);
 }
 /* 遅れ: 段の色の枠だけの小さな札(黄は検知の色なので塗らない)。名前の行の右に */
 .live-slow {
@@ -2829,15 +2843,6 @@ main:has(.live-page) {
 }
 .live-flow-sub .num {
   color: var(--text);
-}
-.live-last-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.live-last-time {
-  flex: none;
 }
 .live-flow-wait strong {
   color: var(--text);
@@ -2962,10 +2967,9 @@ main:has(.live-page) {
 .live-group {
   padding-bottom: 4px;
   border-bottom: 1px solid var(--md-outline-variant);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 700;
   letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--text-2);
 }
 .live-group.intake {
@@ -2988,7 +2992,7 @@ main:has(.live-page) {
 }
 /* 件数の列は固定の幅(中身で列が動かないように)。日付はどの行も同じなので出さない */
 .live-lane-intake .live-log {
-  grid-template-columns: max-content max-content minmax(0, 40rem) 9.5rem;
+  grid-template-columns: max-content max-content minmax(0, 28rem) 9.5rem 1fr;
 }
 .live-file-date {
   display: none;
@@ -3050,8 +3054,8 @@ main:has(.live-page) {
 }
 .live-log {
   display: grid;
-  /* 時刻 / 段 / 対象 / 件数。行は subgrid で、全部の行の列を揃える。本文は 40rem までにして、件数を本文のそばに置く */
-  grid-template-columns: max-content max-content minmax(0, 40rem) max-content;
+  /* 時刻 / 段 / 対象 / 件数 / 余り。行は subgrid で、全部の行の列を揃える。本文は 28rem までにして、件数を本文のすぐ右に置く */
+  grid-template-columns: max-content max-content minmax(0, 28rem) max-content 1fr;
   align-content: start;
   margin: 0;
   padding: 0;
