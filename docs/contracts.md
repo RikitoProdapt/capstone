@@ -393,7 +393,13 @@ source_file, count(このバッチでストアに入れた、そのファイル�
 ```
 {"type":"summary","t":"…","stages":{"arrived":{"per_min":240,"waiting":0,"oldest_wait_s":0},"masked":{…},…}}
 ```
-`per_min` は直近1分の数(`detected` は検知の数、ほかは出来事の数)。`waiting` と `oldest_wait_s` は、前の段まで来てこの段にまだ来ていない
+`per_min` は直近1分の数(`detected` は検知の数、ほかは出来事の数)。`masked` と `stored` には `rows_per_min`(直近1分の行数)もある。
+`per_min` と `rows_per_min` は API が起きてからの分なので、起こし直した直後の1分は少なく出る。
+
+`totals` は今日(UTC の 0 時から)の累計で、誰が開いても、API を起こし直しても同じ数(業務のストアから5秒ごとに数える)。
+`{"since":"2026-12-16T00:00:00Z","files":…,"rows":…,"findings":…,"alarms":…,"incidents":…}`。files・rows・findings は、
+store-loader がストアに入れるのと同じ取引で足す日ごとの表(`pipeline_daily`、V11)から: ファイルの終わりの印(TRAILER)の数、
+その読んだ行(はじいた行を含む)、新しく開いた検知(status open)。alarms と incidents は、業務のストアに作った時刻(created_at)が今日のもの。`waiting` と `oldest_wait_s` は、前の段まで来てこの段にまだ来ていない
 ファイルの数と、そのうち最も古いものの待ち秒数(`masked` と `stored` だけ。ほかは 0)。
 
 取り込みはチェックポイント(10 秒)ごと、検査は(60 秒)ごとに結果を確定させるので、`arrived`・`masked` は 10 秒ごと、

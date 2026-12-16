@@ -20,7 +20,7 @@ import time
 import uuid
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -35,7 +35,9 @@ MASK_HOLD_S = 2.0      # ファイルの終わり(TRAILER)を見てから、は�
 WINDOW_S = 60.0        # 流れ図の per_min の幅
 KEEP_EVENTS = 2000     # つなぎ直したときに続きから送れる数
 KEEP_FILES = 5000      # 追っているファイルの数の上限(古いものから忘れる)
-KEEP_IDS = 50000       # 出したアラームの ID を覚えておく数
+KEEP_IDS = 50000       # 出したアラーム・インシデントの ID を覚えておく数
+TOTALS_S = 5.0         # 今日の累計を数え直す間隔
+INCIDENT_LAG_S = 60.0  # インシデントの created_at(取引を始めた時刻)を遡って読む幅
 
 
 def iso(ts: float) -> str:
@@ -66,7 +68,8 @@ class Feed:
         self.seq = 0
         self.events: deque[dict[str, Any]] = deque(maxlen=KEEP_EVENTS)
         self.files: OrderedDict[str, dict[str, Any]] = OrderedDict()
-        self.recent: dict[str, deque[tuple[float, int]]] = {s: deque() for s in STAGES}
+        self.recent: dict[str, deque[tuple[float, int, int]]] = {s: deque() for s in STAGES}   # (時刻, 数, 行)
+        self.totals: dict[str, Any] | None = None      # 今日の累計(Hub が業務のストアから数えて入れる)
         self.findings: dict[tuple[str, str | None], int] = {}
         self.opened = _Bounded(KEEP_IDS)
         self.cleared = _Bounded(KEEP_IDS)
@@ -148,7 +151,8 @@ class Feed:
         self.seq += 1
         self.events.append({"type": "event", "seq": self.seq, "t": t, "stage": stage, **fields})
         weight = fields.get("count") if stage == "detected" else 1
-        self.recent[stage].append((self.clock(), int(weight or 0)))
+        rows = fields.get("count") if stage in ("masked", "stored") else 0
+        self.recent[stage].append((self.clock(), int(weight or 0), int(rows or 0)))
         self.cond.notify_all()
 
     # --- 時間で進める(裏の糸が 1 秒ごとに呼ぶ) ---
@@ -182,9 +186,18 @@ class Feed:
             stages = {}
             for s in STAGES:
                 since = waiting.get(s, [])
-                stages[s] = {"per_min": sum(w for _, w in self.recent[s]), "waiting": len(since),
+                stages[s] = {"per_min": sum(w for _, w, _ in self.recent[s]), "waiting": len(since),
                              "oldest_wait_s": round(now - min(since), 1) if since else 0}
-            return {"type": "summary", "t": iso(now), "stages": stages}
+                if s in ("masked", "stored"):
+                    stages[s]["rows_per_min"] = sum(r for _, _, r in self.recent[s])
+            out = {"type": "summary", "t": iso(now), "stages": stages}
+            if self.totals is not None:
+                out["totals"] = self.totals
+            return out
+
+    def set_totals(self, totals: dict[str, Any]) -> None:
+        with self.cond:
+            self.totals = totals
 
     # --- 画面に送る ---
 
@@ -265,11 +278,11 @@ class Hub:
             "isolation.level": "read_committed", "enable.auto.commit": False, "auto.offset.reset": "latest",
         })
         consumer.subscribe(list(TOPICS))
-        known = self._incident_ids()
         consumer.list_topics(timeout=10)          # Kafka に届かなければここで例外(届くまで読み直す)
         on_ok()
-        since = datetime.now(UTC)
-        next_tick = next_poll = time.monotonic()
+        started = since = datetime.now(UTC)
+        seen = _Bounded(KEEP_IDS)
+        next_tick = next_poll = next_totals = time.monotonic()
         try:
             while True:
                 for m in consumer.consume(num_messages=1000, timeout=0.5):
@@ -287,22 +300,34 @@ class Hub:
                     self.feed.tick()
                 if now >= next_poll:
                     next_poll = now + 2.0
-                    since = self._new_incidents(known, since)
+                    since = self._new_incidents(seen, since, started)
+                if now >= next_totals:
+                    next_totals = now + TOTALS_S
+                    self.feed.set_totals(self._totals())
         finally:
             consumer.close()
 
-    def _incident_ids(self) -> set[str]:
+    def _new_incidents(self, seen: _Bounded, since: datetime, started: datetime) -> datetime:
+        """作られたインシデント(V8 の created_at)を出す。created_at は取引を始めた時刻なので、長い取引で作られたものは
+        少し前の時刻で後から見える。INCIDENT_LAG_S 遡って読み、出した ID は除く。起きる前に作られたものは出さない。"""
+        now = datetime.now(UTC)
         with self.pool.connection() as conn:
-            return {r["incident_id"] for r in conn.execute("SELECT incident_id FROM incident").fetchall()}
-
-    def _new_incidents(self, known: set[str], since: datetime) -> datetime:
-        """前に見た後に変わったインシデントのうち、初めて見る ID を「作った」として出す(表に作った時刻が無いため)。"""
-        with self.pool.connection() as conn:
-            rows = conn.execute("SELECT incident_id, title, updated_at FROM incident WHERE updated_at > %s "
-                                "ORDER BY updated_at", (since,)).fetchall()
+            rows = conn.execute("SELECT incident_id, title FROM incident WHERE created_at >= %s AND created_at > %s "
+                                "ORDER BY created_at", (started, since - timedelta(seconds=INCIDENT_LAG_S))).fetchall()
         for r in rows:          # 業務のストアの接続は、行を名前で返す(racopilot.db)
-            since = max(since, r["updated_at"])
-            if r["incident_id"] not in known:
-                known.add(r["incident_id"])
+            if seen.add(r["incident_id"]):
                 self.feed.on_incident(r["incident_id"], r["title"])
-        return since
+        return now
+
+    def _totals(self) -> dict[str, Any]:
+        """今日(UTC)の累計。ファイル・行・検知は loader が足す日ごとの表(V11)、アラームとインシデントは作った時刻で数える。"""
+        with self.pool.connection() as conn:
+            day = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+            start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+            totals = {"files": 0, "rows": 0, "findings": 0}
+            for r in conn.execute("SELECT item, n FROM pipeline_daily WHERE day = %s", (day,)).fetchall():
+                totals[r["item"]] = int(r["n"])
+            for table in ("alarm", "incident"):
+                totals[table + "s"] = conn.execute(f"SELECT count(*) AS n FROM {table} WHERE created_at >= %s",
+                                                   (start,)).fetchone()["n"]
+        return {"since": iso(start.timestamp()).replace(".000Z", "Z"), **totals}

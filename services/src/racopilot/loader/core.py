@@ -68,6 +68,7 @@ class BatchResult:
     alarm_ids: list[str] = field(default_factory=list)
     tariff_changes: int = 0
     files: dict[str, int] = field(default_factory=dict)         # ファイル -> ストアに入れた記録(利用と精算。ライブの画面の「ストアへ」)
+    daily: dict[str, int] = field(default_factory=dict)         # 今日の件数に足す分(pipeline_daily。files、rows、findings)
 
 
 def _decode(value: Any) -> dict[str, Any] | None:
@@ -233,6 +234,9 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
         for row in rows[topic]:
             if row.get("source_file"):
                 result.files[row["source_file"]] = result.files.get(row["source_file"], 0) + 1
+    trailers = [r for r in rows["ra.file"] if r.get("kind") == "TRAILER"]
+    result.daily = {"files": len(trailers), "rows": sum(int(r.get("arrived_count") or 0) for r in trailers),
+                    "findings": sum(1 for r in rows["ra.finding"] if (r.get("detail") or {}).get("status") == "open")}
     if result.inserted:
         WRITE_SECONDS.labels("analytics-store").observe(time.perf_counter() - started)
 
@@ -265,6 +269,10 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
                 "errors = pipeline_progress.errors + EXCLUDED.errors, updated_at = now(), "
                 "last_error_at = COALESCE(EXCLUDED.last_error_at, pipeline_progress.last_error_at)",
                 {"c": f"loader:{topic}", "e": event_time, "a": arrived_at, "n": new, "x": result.errors.get(topic, 0)})
+        for item, n in result.daily.items():
+            if n:
+                cur.execute("INSERT INTO pipeline_daily (day, item, n) VALUES ((now() AT TIME ZONE 'UTC')::date, %s, %s) "
+                            "ON CONFLICT (day, item) DO UPDATE SET n = pipeline_daily.n + EXCLUDED.n", (item, n))
     WRITE_SECONDS.labels("case-db").observe(time.perf_counter() - started)
     for topic, received in result.received.items():
         bad = result.errors.get(topic, 0)

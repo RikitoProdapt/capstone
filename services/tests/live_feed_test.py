@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from racopilot.api.live import MASK_HOLD_S, Feed, Hub
+from racopilot.api.live import MASK_HOLD_S, Feed, Hub, _Bounded
 
 F = "USG_med-gw-01_20261216_000341.csv"
 T0 = 1797400000.0
@@ -79,7 +79,7 @@ def test_short_file_stays_waiting_and_is_never_called_incomplete():
     f.tick()
     assert stages(f)[-1] == ("stored", "B.csv")
     assert all(e["stage"] != "stored" or e["file"] != "A.csv" for e in f.since(0))
-    assert f.summary()["stages"]["stored"] == {"per_min": 0, "waiting": 1, "oldest_wait_s": 602.0}
+    assert f.summary()["stages"]["stored"] == {"per_min": 0, "waiting": 1, "oldest_wait_s": 602.0, "rows_per_min": 0}
 
 
 def test_file_seen_from_its_trailer_is_not_counted_as_waiting():
@@ -150,34 +150,69 @@ def test_hub_backs_off_and_logs_once_while_kafka_is_missing(caplog):
     assert [r.levelname for r in caplog.records] == ["ERROR"]
 
 
-def test_hub_reports_only_incidents_it_has_not_seen(pg_dsn):
-    """業務のストアを実物で読む: 起きたときにあったインシデントは出さず、後から現れたものだけを「作った」として出す。"""
+def _incident(conn, incident_id, created_at):
+    from psycopg.types.json import Jsonb
+
+    conn.execute("INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at, "
+                 "created_at) VALUES (%s, 'open', %s, %s, %s, %s, %s, %s)",
+                 (incident_id, Jsonb([]), f"title {incident_id}", created_at, created_at, created_at, created_at))
+
+
+def test_hub_reports_incidents_created_after_it_started(pg_dsn):
+    """業務のストアを実物で読む: 起きる前に作られたものは出さない。作った時刻(取引の始まり)が少し前でも拾い、2回は出さない。"""
+    from datetime import UTC, datetime, timedelta
+
+    from racopilot import db
+
+    started = datetime.now(UTC)
+    pool = db.open_pool(pg_dsn, min_size=1, max_size=2)
+    try:
+        with pool.connection() as conn:
+            _incident(conn, "I-old", started - timedelta(minutes=5))
+            _incident(conn, "I-new", started + timedelta(seconds=1))
+        hub = Hub("kafka:9092", pool)
+        seen = _Bounded(10)
+        since = hub._new_incidents(seen, started, started)
+        with pool.connection() as conn:          # 前の読みより前の時刻で、後から見えたもの(長い取引)
+            _incident(conn, "I-late", started)                      # 起きた時刻と同じ(前の読みの時刻より前)
+        hub._new_incidents(seen, since, started)
+        got = [(e["stage"], e["incident_id"], e["title"]) for e in hub.feed.since(0)]
+        assert got == [("incident", "I-new", "title I-new"), ("incident", "I-late", "title I-late")]
+    finally:
+        pool.close()
+
+
+def test_hub_totals_for_today_come_from_the_case_db(pg_dsn):
+    """今日の累計: ファイル・行・検知は loader が足す日ごとの表、アラームとインシデントは作った時刻。昨日の分は入れない。"""
     from datetime import UTC, datetime, timedelta
 
     from psycopg.types.json import Jsonb
 
     from racopilot import db
 
-    def add(conn, incident_id, updated_at):
-        conn.execute("INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at) "
-                     "VALUES (%s, 'open', %s, %s, %s, %s, %s)",
-                     (incident_id, Jsonb([]), f"title {incident_id}", updated_at, updated_at, updated_at))
-
-    now = datetime.now(UTC)
     pool = db.open_pool(pg_dsn, min_size=1, max_size=2)
+    now = datetime.now(UTC)
     try:
         with pool.connection() as conn:
-            add(conn, "I-old", now - timedelta(hours=1))
-        hub = Hub("kafka:9092", pool)
-        known = hub._incident_ids()
-        assert known == {"I-old"}
-        with pool.connection() as conn:
-            add(conn, "I-new", now + timedelta(seconds=1))
-            conn.execute("UPDATE incident SET updated_at = %s WHERE incident_id = 'I-old'", (now + timedelta(seconds=1),))
-        since = hub._new_incidents(known, now)
-        got = [(e["stage"], e["incident_id"], e["title"]) for e in hub.feed.since(0)]
-        assert got == [("incident", "I-new", "title I-new")]            # 前からあったものが更新されても出さない
-        assert since == now + timedelta(seconds=1)
-        assert hub._new_incidents(known, since) == since and len(hub.feed.since(0)) == 1
+            conn.execute("INSERT INTO pipeline_daily (day, item, n) VALUES (%s, 'files', 3), (%s, 'rows', 600), "
+                         "(%s, 'files', 99)", (now.date(), now.date(), now.date() - timedelta(days=1)))
+            for i, at in enumerate([now, now - timedelta(days=1)]):
+                conn.execute("INSERT INTO alarm (alarm_id, control, dims, bucket_start, count, first_detected_at, updated_at, status, "
+                             "created_at) VALUES (%s, 'RATING_MISMATCH', %s, %s, 1, %s, %s, 'open', %s)",
+                             (f"A{i}", Jsonb({}), at, at, at, at))
+            _incident(conn, "I1", now)
+        totals = Hub("kafka:9092", pool)._totals()
+        assert totals == {"since": now.strftime("%Y-%m-%dT00:00:00Z"), "files": 3, "rows": 600, "findings": 0,
+                          "alarms": 1, "incidents": 1}
     finally:
         pool.close()
+
+
+def test_summary_carries_rows_per_minute_and_totals():
+    f, clock = feed()
+    masked_file(f, clock, "A.csv", 200)
+    f.on_record("ra.loaded", {"source_file": "A.csv", "count": 200})
+    f.set_totals({"since": "2026-12-16T00:00:00Z", "files": 1})
+    s = f.summary()
+    assert s["stages"]["masked"]["rows_per_min"] == 200 and s["stages"]["stored"]["rows_per_min"] == 200
+    assert s["totals"] == {"since": "2026-12-16T00:00:00Z", "files": 1}
