@@ -7,7 +7,7 @@ from datetime import timedelta
 import psycopg
 import pytest
 
-from api_support import (FRAUD_SECRET, INCIDENT, MASKER, MSISDN_7A, S3A, S7A, S7B, T0, env, make_env)  # noqa: F401
+from api_support import (DEMO_PASSPHRASE, FRAUD_SECRET, INCIDENT, MASKER, MSISDN_7A, S3A, S7A, S7B, T0, env, make_env)  # noqa: F401
 from racopilot import audit
 from racopilot.api.ports import search_for
 from racopilot.auth.policy import Principal
@@ -599,16 +599,53 @@ def test_api_incident_list_shows_open_work_by_impact(env):
     assert detect["incidents"] == 1 and detect["median"] == 600.0
 
 
-# --- デモ用の、パスワードなしのログイン ---
+# --- クイックログイン(利用者を選び、全員共通の合言葉で入る) ---
+
+def quick(e, user_id, passphrase=DEMO_PASSPHRASE):
+    return e.client.post("/api/v1/auth/demo-login", json={"user_id": user_id, "passphrase": passphrase})
+
 
 def test_demo_login_opens_a_session_and_is_audited(env):
     e = env
     users = e.client.get("/api/v1/auth/demo-users").json()["users"]
     assert {"user_id": "analyst1"}.items() <= next(u for u in users if u["user_id"] == "analyst1").items()
     assert "ra_analyst" in next(u for u in users if u["user_id"] == "analyst1")["roles"]
-    r = e.client.post("/api/v1/auth/demo-login", json={"user_id": "analyst1"})
+    r = quick(e, "analyst1")
     assert r.status_code == 200 and r.json()["user"]["user_id"] == "analyst1"
     me = e.client.get("/api/v1/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"})
     assert me.status_code == 200
     assert e.audit("login", "allowed", "analyst1")[-1]["detail"] == {"method": "demo"}
-    assert e.client.post("/api/v1/auth/demo-login", json={"user_id": "nobody"}).status_code == 401
+    assert quick(e, "nobody").status_code == 401
+    assert e.client.post("/api/v1/auth/demo-login", json={"user_id": "analyst1"}).status_code == 422   # 合言葉なし
+
+
+def test_demo_login_needs_the_passphrase_and_stops_guessing(env):
+    """合言葉は数文字なので、送り元ごとに 5 回間違えたら、正しくても 10 分は入れない。"""
+    e = env
+    for _ in range(5):
+        r = quick(e, "analyst1", "wrong1")
+        assert r.status_code == 401 and r.json()["error"]["code"] == "invalid_credentials"
+    assert quick(e, "analyst1").status_code == 429
+    reasons = [a["detail"]["reason"] for a in e.audit("login", "denied", "analyst1")]
+    assert "bad_passphrase" in reasons and "too_many_attempts" in reasons
+
+
+def test_attempt_limiter_is_per_source_and_window(monkeypatch):
+    from racopilot.api import core
+
+    now = [1000.0]
+    monkeypatch.setattr(core.time, "monotonic", lambda: now[0])
+    limiter = core.AttemptLimiter(failures=2, window_s=600)
+    limiter.failed("a")
+    assert not limiter.blocked("a")
+    limiter.failed("a")
+    assert limiter.blocked("a") and not limiter.blocked("b")      # ほかの送り元は止めない
+    now[0] += 601
+    assert not limiter.blocked("a")                                # 窓が過ぎれば、また試せる
+
+
+def test_demo_login_is_closed_without_a_passphrase(env):
+    e = env
+    e.app.state.deps.demo_passphrase = None
+    assert e.client.get("/api/v1/auth/demo-users").json() == {"users": []}
+    assert quick(e, "analyst1").status_code == 404

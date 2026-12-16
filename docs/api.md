@@ -100,11 +100,15 @@
 ```
 失敗は 401 `invalid_credentials`(利用者がいないのか、パスワードが違うのかは区別しない)。
 
-### `GET /auth/demo-users`・`POST /auth/demo-login`(デモ用)
-データは合成なので、どの環境でも開いている(本物の加入者のデータを載せる環境では、この口を外す)。
-- `GET /auth/demo-users` → `{"users": [{"user_id", "display_name", "roles"}]}`(使える利用者)
-- `POST /auth/demo-login` `{"user_id": "analyst1"}` → `POST /auth/login` と同じ形。パスワードを見ずにセッションを作り、
-  監査記録の `login` の `detail` に `{"method": "demo"}` を残す。
+### `GET /auth/demo-users`・`POST /auth/demo-login`(クイックログイン)
+
+利用者を選び、全員共通の合言葉で入る口。データは合成で、本番の水準の認証ではない(2026-12-16、本人の判断)。
+合言葉は数文字で、`.secrets/demo.passphrase`(`deploy/secrets.sh` が作る。api には `DEMO_PASSPHRASE_FILE`)。無い環境では閉じる。
+
+- `GET /auth/demo-users` → `{"users": [{"user_id", "display_name", "roles"}]}`(使える利用者。閉じていれば空)
+- `POST /auth/demo-login` `{"user_id": "analyst1", "passphrase": "…"}` → `POST /auth/login` と同じ形。監査記録の `login` の
+  `detail` に `{"method": "demo"}` を残す。合言葉が違えば 401(`invalid_credentials`、監査の理由 `bad_passphrase`)。
+  送り元ごとに 10 分で 5 回間違えたら、その間は正しくても 429(`too_many_attempts`)。閉じていれば 404。
 
 ### `POST /auth/logout`
 本文なし。200 `{"ok": true}`。そのセッションは以後 401 になる。

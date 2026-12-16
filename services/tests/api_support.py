@@ -39,6 +39,7 @@ if str(_SIM_SRC) not in sys.path:
 from opsim.ocs import create_app as create_ocs_app  # noqa: E402
 
 MASK_KEY = b"test-key-not-for-production"
+DEMO_PASSPHRASE = "ab12cd"   # クイックログインの全員共通の合言葉(テスト用)
 MASKER = Masker(MASK_KEY, number_series={"9820": "CIRCLE07", "9811": "CIRCLE03"})
 T0 = datetime(2026, 12, 12, 6, 0, tzinfo=timezone.utc)
 
@@ -343,7 +344,7 @@ def make_env(pg_dsn, vault_dsn, analytics, tmp_path):
         settings = Settings(kafka_bootstrap="", pg_dsn=pg_dsn, vault_pg_dsn=vault_dsn, analytics_url="",
                             qdrant_url="local:///:memory:", mask_key_file=None, vault_key_file=None,
                             jwt_key_file=str(key_file), landing_dir="", ref_dir="", openai_api_key=None,
-                            ocs_url="")
+                            ocs_url="", demo_passphrase=DEMO_PASSPHRASE)
         search = open_search(pg_dsn, "local:///:memory:", HashingEmbedder())
         app = create_app(settings, analytics=analytics, search=search, vault=vault, llm=llm,
                          guard=OutboundGuard(extra_values=SEEDED_CLEAR))

@@ -22,6 +22,7 @@ class Body(BaseModel):
 
 class DemoLoginIn(Body):
     user_id: str = Field(pattern=USER_PATTERN)
+    passphrase: str = Field(min_length=1, max_length=64)   # 全員共通の合言葉(Settings.demo_passphrase)
 
 
 class LoginIn(Body):

@@ -46,6 +46,7 @@ secrets:
   pg_password: { file: ../.secrets/pg.password }
   vault_pg_password: { file: ../.secrets/vault-pg.password }
   grafana_password: { file: ../.secrets/grafana.password }
+  demo_passphrase: { file: ../.secrets/demo.passphrase }   # クイックログインの全員共通の合言葉(deploy/secrets.sh)
 
 networks:
   clear:
@@ -463,7 +464,7 @@ services:
       migrate: { condition: service_completed_successfully }
       clickhouse: { condition: service_healthy }
     command: python -m racopilot.api
-    secrets: [jwt_key, pg_password, vault_service_token]
+    secrets: [jwt_key, pg_password, vault_service_token, demo_passphrase]
     environment:
       API_HOST: 0.0.0.0
       PG_HOST: postgres
@@ -472,6 +473,7 @@ services:
       ANALYTICS_RETENTION: ${ANALYTICS_RETENTION:-on}   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる。日付の決まったデータを置く所(画面の確かめ用の環境)は off
       QDRANT_URL: http://qdrant:6333
       JWT_KEY_FILE: /run/secrets/jwt_key
+      DEMO_PASSPHRASE_FILE: /run/secrets/demo_passphrase
       VAULT_URL: http://vault:8091
       VAULT_SERVICE_TOKEN_FILE: /run/secrets/vault_service_token
       FORWARDED_ALLOW_IPS: 172.16.0.0/12,10.0.0.0/8,192.168.0.0/16   # console(nginx)の付けた送り元を信用する。api には Docker の中からしか届かない
