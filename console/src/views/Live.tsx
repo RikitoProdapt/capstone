@@ -38,6 +38,8 @@ const DEF = Object.fromEntries(STAGES.map((s) => [s.key, s])) as Record<LiveStag
 const TAG: Record<LiveStage, string> = { arrived: 'Received', masked: 'Masked', stored: 'Stored', detected: 'Finding', alarm: 'Alarm', incident: 'Incident' };
 // 届いたファイルは1件ずつ出さず、この間隔で「N files received」の1行にまとめる(行の右はいつも空で、量が増えるだけなので)
 const ARRIVED_EVERY_MS = 2000;
+// 箱の待ちの行の言い方(その段の手前で待っている)
+const WAIT_VERB: Partial<Record<LiveStage, string>> = { masked: 'mask', stored: 'store' };
 // 畳んだ行の単位
 const BATCH_UNIT: Record<LiveStage, string> = { arrived: 'files', masked: 'files', stored: 'files', detected: 'detections', alarm: 'alarms', incident: 'incidents' };
 // 遅れの目安(この秒数を超えて待っているファイルがあれば、その段を遅れとして出す)
@@ -220,6 +222,25 @@ export function LiveView() {
     return () => clearInterval(id);
   }, []);
 
+  // 中身が見える範囲より長いときだけ、下の端を薄れさせる(短いときに最後の行が消えかけて見えないように)
+  const [overflow, setOverflow] = useState<Record<Lane, boolean>>(() => byLane(() => false));
+  useEffect(() => {
+    const check = () =>
+      setOverflow((o) => {
+        const n = byLane(() => false);
+        for (const l of LANES) {
+          const el = logRefs.current[l];
+          n[l] = !!el && el.scrollHeight > el.clientHeight + 1;
+        }
+        return n.intake === o.intake && n.checks === o.checks ? o : n;
+      });
+    check();
+    if (typeof ResizeObserver !== 'function') return;
+    const ro = new ResizeObserver(check);
+    for (const l of LANES) if (logRefs.current[l]) ro.observe(logRefs.current[l]!);
+    return () => ro.disconnect();
+  }, [rows]);
+
   // 止めていなければ、いちばん上(最新)に付いていく
   useEffect(() => {
     if (paused) return;
@@ -274,7 +295,7 @@ export function LiveView() {
     paused ? (
       <span className="live-lane-note paused" role="status">
         <strong>Paused</strong>
-        {unseen[lane] > 0 && ` · ${formatCount(unseen[lane])} new`}
+        {` · ${formatCount(unseen[lane])} new`}
       </span>
     ) : (
       <span className="live-lane-note">Newest first</span>
@@ -289,7 +310,7 @@ export function LiveView() {
       <div className="live-lane-body">
         {rows[lane].length === 0 && <p className="live-empty">{empty}</p>}
         <ol
-          className="live-log"
+          className={`live-log${overflow[lane] && !paused ? ' overflowing' : ''}`}
           ref={(el) => {
             logRefs.current[lane] = el;
           }}
@@ -304,7 +325,7 @@ export function LiveView() {
           onMouseLeave={release}
         >
           {rows[lane].map((r, i) => (
-            <li key={r.key} className={`${rowClass(r)}${i > 0 && rowTime(rows[lane][i - 1]!) !== rowTime(r) ? ' new-time' : ''}`}>
+            <li key={r.key} className={`${rowClass(r)}${i === 0 ? '' : rowTime(rows[lane][i - 1]!) !== rowTime(r) ? ' new-time' : ' same-time'}`}>
               {'collapsed' in r ? <Collapsed n={r.collapsed} stage={r.stage} t={r.t} /> : <EventLine e={r.event} />}
             </li>
           ))}
@@ -413,11 +434,10 @@ function Flow({
                 <span className="live-flow-label">{s.label}</span>
                 {slow && <span className="live-slow">Slow</span>}
               </span>
-              <span className={`num live-flow-count${noRows ? ' other' : ''}`} title={main ? `${formatCount(main.value)} ${main.unit}` : undefined}>
+              <span className="num live-flow-count" title={main ? `${formatCount(main.value)} ${main.unit}` : undefined}>
                 {main ? bigNumber(main.value) : '—'}
               </span>
-              {/* Received だけ物差しがファイル数なので、単位を太く(ほかの箱の rows と見分ける) */}
-              {/* Received だけ物差しがファイル数(行数は Masked から)。単位を太く、数を一段弱く */}
+              {/* Received だけ物差しがファイル数(行数は Masked から)。単位の字で見分ける */}
               <span className={`live-flow-unit${noRows ? ' odd' : ''}`}>{main?.unit ?? (s.files && s.key !== 'arrived' ? 'rows / min' : `${s.unit}s / min`)}</span>
               {/* 無いときも行を空けておく(箱の高さと線の位置を揃える) */}
               <span className="live-flow-sub">
@@ -428,7 +448,7 @@ function Flow({
                 )}
                 {noRows && (
                   <span className="live-hint" title="Row counts start at Masked (the row count is not known when a file arrives)">
-                    No row count yet
+                    Rows at Masked
                   </span>
                 )}
                 {s.lane === 'checks' && lastEventT[s.key] > 0 && (
@@ -447,23 +467,31 @@ function Flow({
                     const n = ticks[s.key].filter((x) => serverNow - x.t < WINDOW_MS).reduce((a, x) => a + x.n, 0);
                     return (
                       <>
-                        {formatCount(n)} <span className="live-long">in the last 2 min</span>
+                        {formatCount(n)} <span className="live-long">{plural(n, s.unit)} in 2 min</span>
                         <span className="live-short">in 2 min</span>
                       </>
                     );
                   })()}
-                {st && s.lane === 'intake' && st.waiting === 0 && '0 queued'}
+                {/* 待ちは、その段の手前で待っているファイル(Received には手前の待ちが無い) */}
+                {st && s.key === 'arrived' && (
+                  <span className="live-hint">
+                    <span className="live-long">No queue before this</span>
+                    <span className="live-short">No queue</span>
+                  </span>
+                )}
+                {st && s.lane === 'intake' && s.key !== 'arrived' && st.waiting === 0 && `0 waiting to ${WAIT_VERB[s.key]}`}
                 {st &&
+                  s.key !== 'arrived' &&
                   st.waiting > 0 &&
                   (() => {
                     // 狭い箱では短い言い方に(意味は変えない)
                     const w = (
                       <>
-                        <span className="live-long">
-                          {formatCount(st.waiting)} queued · oldest {formatCount(st.oldest_wait_s)}s
+                        <span className="live-long" title={`${formatCount(st.waiting)} files waiting to ${WAIT_VERB[s.key]}; the oldest has waited ${formatCount(st.oldest_wait_s)} s`}>
+                          {formatCount(st.waiting)} waiting to {WAIT_VERB[s.key]} · {formatCount(st.oldest_wait_s)}s
                         </span>
                         <span className="live-short">
-                          {formatCount(st.waiting)} queued · {formatCount(st.oldest_wait_s)}s old
+                          {formatCount(st.waiting)} waiting · {formatCount(st.oldest_wait_s)}s
                         </span>
                       </>
                     );
@@ -611,10 +639,12 @@ function EventLine({ e }: { e: LiveEvent }) {
               {(e.rejected ?? 0) > 0 && (
                 <span className="live-rejected" title={`${formatCount(e.rejected ?? 0)} ${plural(e.rejected ?? 0, 'row')} rejected`}>
                   ⚠ {formatCount(e.rejected ?? 0)}
-                  <span className="sr-only"> rejected</span>
+                  <span className="live-long"> rejected</span>
                 </span>
               )}
-              {formatCount(e.count ?? 0)} {plural(e.count ?? 0, 'row')}
+              <span className="live-dim">
+                {formatCount(e.count ?? 0)} {plural(e.count ?? 0, 'row')}
+              </span>
             </>
           }
         />
@@ -632,7 +662,9 @@ function EventLine({ e }: { e: LiveEvent }) {
                 {formatCount(e.count ?? 0)} of {formatCount(e.expected)} rows
               </strong>
             ) : (
-              `${formatCount(e.count ?? 0)} ${plural(e.count ?? 0, 'row')}`
+              <span className="live-dim">
+                {formatCount(e.count ?? 0)} {plural(e.count ?? 0, 'row')}
+              </span>
             )
           }
         />
@@ -656,7 +688,7 @@ function EventLine({ e }: { e: LiveEvent }) {
           stage={e.stage}
           subject={
             // ID と題を2段に(題は1行で切る。途中のハイフンで折り返さない)
-            <span className="live-incident">
+            <span className="live-incident" title={[e.incident_id, e.title].filter(Boolean).join(' · ')}>
               {e.incident_id && (
                 <a className="mono" href={href('incidents', e.incident_id)}>
                   {e.incident_id}

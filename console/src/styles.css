@@ -2762,7 +2762,7 @@ main:has(.live-page) {
 }
 .live-flow-unit.odd {
   color: var(--text);
-  font-weight: 700;
+  font-weight: 600;
 }
 .live-short {
   display: none;
@@ -3006,7 +3006,10 @@ main:has(.live-page) {
   /* 中の読み上げ用の隠し文字(position: absolute)が、スクロールの外へ出てページを伸ばさないように */
   position: relative;
   font-size: 13.5px;
-  /* 下の端は切らずに薄れさせる */
+
+}
+.live-log.overflowing {
+  /* はみ出しているときだけ、下の端を切らずに薄れさせる */
   mask-image: linear-gradient(to bottom, #000 calc(100% - 34px), transparent);
 }
 .live-log > li {
@@ -3122,9 +3125,25 @@ main:has(.live-page) {
   font-style: italic;
   color: var(--text-3);
 }
-.live-log > li.batch .live-stage,
 .live-log > li.batch .live-time {
   opacity: 0.6;
+}
+/* 同じ秒の 2 行目からは時刻を出さない(幅は残す)。秒の区切りが目で追える */
+.live-log > li.same-time .live-time {
+  color: transparent;
+}
+/* 当たり前の行数は弱く、例外(足りない、はじいた)だけ強く */
+.live-dim {
+  color: var(--text-3);
+}
+/* 取り込みの札: 最後の段(Stored)だけ点を塗り、途中の段は輪 */
+.live-log > li.st-arrived .live-stage .live-dot,
+.live-log > li.st-masked .live-stage .live-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--st);
+}
+.live-log > li.st-arrived .live-stage {
+  color: color-mix(in srgb, var(--st) 55%, #fff);
 }
 .live-log a {
   color: inherit;
@@ -3140,12 +3159,8 @@ main:has(.live-page) {
 }
 .live-rejected {
   margin-right: 10px;
-  padding: 0 6px;
-  border-radius: var(--r-s);
-  font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--md-outline);
 }
 .live-state-tag {
   padding: 1px 8px;
@@ -3189,13 +3204,6 @@ main:has(.live-page) {
   }
   .live-short {
     display: inline;
-  }
-  /* 1024 では検査の列を広く(題が読めることを優先)。インシデントは ID の下に題を 2 行まで */
-  .live-incident {
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
   }
   .live-flow-count {
     font-size: clamp(26px, 22cqi, 36px);
