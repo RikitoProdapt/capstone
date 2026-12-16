@@ -61,6 +61,31 @@ put_big() {   # <ファイル> <置き場の名前>。64MB ずつ(1回の PUT �
 VM_GET='mi_get() { local t; t=$(curl -sSf -H Metadata:true "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://storage.azure.com/" | python3 -c "import json,sys; print(json.load(sys.stdin)[\"access_token\"])"); curl -sSf -H "Authorization: Bearer $t" -H "x-ms-version: 2023-11-03" -o "$2" "$1"; }'
 on_vm() { AZ_VM=$VM_NAME "$HERE/run.sh" "$@"; }
 
+# コンテナを通る TCP の MSS を抑える(VM の上で流すスクリプト)。この VM では、コンテナから外への接続のうち大きいパケットが
+# 届かず、TLS の握手の途中で止まる(2026-12-16: pypi.org への uv sync がビルドの中だけで止まり、ネットワークの MTU を 1400 に
+# すると通った。VM 自身の接続は通る)。経路の MTU を当てにせず、転送する TCP の SYN で MSS を 1360 にする。
+# 起動のたびに掛かるよう systemd に置く(動いているコンテナが言語モデルを呼ぶ接続にも効く)。何度流しても同じ。
+CLAMP_MSS=$(cat <<'SH'
+cat > /etc/systemd/system/clamp-mss.service <<'UNIT'
+[Unit]
+Description=Clamp TCP MSS for forwarded (container) traffic
+After=docker.service
+Wants=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'iptables -t mangle -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1360 2>/dev/null || iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1360'
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now clamp-mss.service >/dev/null 2>&1
+systemctl restart clamp-mss.service
+iptables -t mangle -S FORWARD | grep -q 'set-mss 1360' && echo "MSS を 1360 に抑えた"
+SH
+)
+clamp_mss() { printf '%s\n' "$CLAMP_MSS" | on_vm | grep -v '^\[std' || true; }
+
 wait_ok() {   # <パス>: provisioningState が Succeeded になるまで待つ
   local s
   for _ in $(seq 120); do
@@ -138,6 +163,7 @@ ENV
 chown vmuser: /home/vmuser/capstone.env
 docker --version; docker compose version
 SH
+  clamp_mss
   echo "作った: $VM_NAME($SIZE)、https://$HOST"
 }
 
@@ -149,6 +175,7 @@ deploy() {
   git -C "$ROOT" archive --format=tar.gz "$sha" > "$f"
   put_big "$f" "code/$sha.tar.gz"
   rm -f "$f"
+  clamp_mss
   (cd "$ROOT" && AZ_VM=$VM_NAME CODE_URL="$B/code/$sha.tar.gz" "$HERE/deploy.sh" "$sha")
 }
 
