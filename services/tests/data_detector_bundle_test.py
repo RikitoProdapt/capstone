@@ -589,3 +589,33 @@ def test_incidents_become_searchable_past_incidents(analytics, pg):
     # 平文の識別子は入らない(中身は検知のマスク済みの値だけ)
     from racopilot.copilot.guard import passes
     assert passes(hit["title"]) and passes(hit["body"])
+
+
+def test_analyst_can_confirm_while_bundling_is_computing_and_is_not_overwritten(analytics, pg):
+    """まとめ直しが ClickHouse に問い合わせている間は、インシデントの行をロックしない(確定が待たされない)。
+    その間に人が状態を変えたら、計算をやり直し、人の変更を上書きしない。"""
+    alarms, findings = tariff_case()
+    (incident_id,) = send(analytics, pg, alarms[:6], findings)
+    apply_batch([Message("ra.alarm", a) for a in alarms[6:9]], analytics, pg)
+
+    class ConfirmWhileComputing:
+        """1回目の計算の途中で、分析担当が別の接続から確定する(ロックを持っていれば、ここで待たされて試験が止まる)。"""
+        def __init__(self, inner):
+            self.inner, self.done = inner, False
+
+        def first_arrival(self, scopes):
+            if not self.done:
+                self.done = True
+                with psycopg.connect(pg, options="-c lock_timeout=2000") as conn:
+                    conn.execute("UPDATE incident SET status = 'confirmed', confirmed_cause = 'tariff', "
+                                 "confirmed_by = 'analyst1' WHERE incident_id = %s", (incident_id,))
+            return self.inner.first_arrival(scopes)
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+    store = ConfirmWhileComputing(analytics)
+    on_alarms_changed(store, pg, now=WALL)
+    assert store.done
+    (inc,) = incidents(pg)
+    assert (inc["status"], inc["confirmed_cause"], inc["alarm_count"]) == ("confirmed", "tariff", 9)
