@@ -19,10 +19,12 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import traceback
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable
 
@@ -158,6 +160,31 @@ class Timing:
         self.started, self.seconds, self.records = time.perf_counter(), {}, 0
 
 
+class LoadedOut:
+    """ストアに入れ終えたファイルごとの件数を `ra.loaded` に出す(ライブの画面の「ストアへ」。docs/contracts.md)。
+
+    入れ終えてオフセットを進めた後に出す。出せなくても取り込みは止めない(画面の印が遅れるか欠けるだけ)。
+    落ちて同じバッチを読み直すと、同じ件数をもう一度出す(読む側は、ファイルの件数を上限にして数える)。
+    """
+
+    TOPIC = "ra.loaded"
+
+    def __init__(self, bootstrap: str):
+        from confluent_kafka import Producer
+
+        self.producer = Producer({"bootstrap.servers": bootstrap, "linger.ms": 50, "client.id": "racopilot-loader"})
+
+    def send(self, files: dict[str, int]) -> None:
+        now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        for name, count in files.items():
+            try:
+                self.producer.produce(self.TOPIC, key=name.encode(),
+                                      value=json.dumps({"source_file": name, "count": count, "loaded_at": now}).encode())
+            except BufferError:
+                log.warning("loader: ra.loaded の送り待ちが一杯。%s の件数を出さなかった", name)
+        self.producer.poll(0)
+
+
 def run(bootstrap: str, store: AnalyticsStore, pg_dsn: str, *, group_id: str = "racopilot-loader",
         on_alarms: Hook | None = None, stop: threading.Event | None = None,
         max_batch: int = 20_000) -> None:
@@ -172,6 +199,7 @@ def run(bootstrap: str, store: AnalyticsStore, pg_dsn: str, *, group_id: str = "
         "enable.auto.commit": False, "auto.offset.reset": "earliest",
     })
     consumer.subscribe(list(TOPICS))
+    loaded = LoadedOut(bootstrap)
     stop = stop or threading.Event()
     detection = Detection(store, pg_dsn, on_alarms)
     timing = Timing()
@@ -188,6 +216,8 @@ def run(bootstrap: str, store: AnalyticsStore, pg_dsn: str, *, group_id: str = "
                 t = timing.add("store", t)
                 consumer.commit(asynchronous=False)
                 t = timing.add("commit", t)
+                if result.files:
+                    loaded.send(result.files)
                 detection.note(result, t - started)
                 timing.records += len(batch)
             if detection.due(caught_up=len(polled) < max_batch):
@@ -196,6 +226,7 @@ def run(bootstrap: str, store: AnalyticsStore, pg_dsn: str, *, group_id: str = "
             timing.maybe_log()
     finally:
         consumer.close()
+        loaded.producer.flush(5)
 
 
 def main() -> None:

@@ -21,13 +21,13 @@
 | | `remediation-executor` | 承認された是正(残高の調整、料金設定の巻き戻し、精算の保留)と、承認された取り消し(精算の保留を解くを含む)を課金システムに実行する。苦情の状態の更新を CRM に送る | `executor` |
 | Masked zone(隠した後) | `masked-queue` | 隠した後の記録の列(Kafka の `ra.*`) | `kafka` |
 | | `revenue-assurance-checks` | 二重課金・料金の誤り・残高・連番の抜け・件数の差・精算などを検査する(Flink) | `checks-jobmanager`、`checks-taskmanager` |
-| | `store-loader` | 記録と検査の結果を `analytics-store` と `case-db` に入れ、入れ終わるたびに `incident-builder` を呼ぶ | `loader` |
+| | `store-loader` | 記録と検査の結果を `analytics-store` と `case-db` に入れ、入れ終わるたびに `incident-builder` を呼ぶ。ファイルごとに入れた件数を `ra.loaded` に出す | `loader` |
 | | `incident-builder` | アラームをインシデントにまとめ、原因の順位と影響を出す。人がまとめた・分けた決まりを守る | (`loader` の中。人がまとめる・分けるときは `api` の中) |
 | | `analytics-store` | 記録と検査の結果(ClickHouse) | `clickhouse`、`clickhouse-keeper` |
 | | `case-db` | インシデント・承認・監査・台帳・苦情(PostgreSQL) | `postgres`(形は `migrate` が当てる。`store/postgres/README.md`) |
 | | `document-search` | タリフや苦情の文書を探す(Qdrant) | `qdrant` |
 | | `baseline-deviation-aggregator` | ふだんとの差を集計する(程度側) | `degree-refresh` |
-| | `analyst-api` | 画面の裏の API | `api` |
+| | `analyst-api` | 画面の裏の API。ライブの画面には、隠した後の列を読んで出来事を流す(`GET /live/stream`) | `api` |
 | | `billing-inquiry-agent` | 加入者の案件(請求の説明と問い合わせ)に根拠つきで答える。速いモデルで答え、引用の確かめに落ちたら強いモデルで答え直す(ADR 0013。`analyst-api` と同じプロセス) | (`api` の中) |
 | | `revenue-assurance-agent` | インシデントの調査(原因・影響・打ち手)に根拠つきで答える。強いモデル(ADR 0013。`analyst-api` と同じプロセス) | (`api` の中) |
 | | `dispute-triage-agent` | 原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する。確定のあとに届いた苦情も候補に足す(ADR 0012) | `disputes` |
@@ -109,6 +109,8 @@ flowchart LR
   api --- dagent
   dagent -. masked text only .-> llm
   api --> ui
+  loader -- ra.loaded --> mq
+  mq -. live feed .-> api
   agent -. masked text only .-> llm
   api -. approved fixes .-> exec
   exec -. look up numbers .-> vault

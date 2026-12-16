@@ -238,6 +238,12 @@ first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 `alarm_id` は `control + dims + bucket_start(1時間)` のハッシュ。同じ場所・同じ時間帯の finding は1つのアラームに足し込む。
 アラームを作るのは確定側(Flink)だけ。程度側はアラームを作らない(5.2)。
 
+**`ra.loaded`**(キー `source_file`。store-loader が、ストアに入れてオフセットを進めた後に出す)
+```
+source_file, count(このバッチでストアに入れた、そのファイルの利用・精算の記録), loaded_at
+```
+ライブの画面の「ストアへ」に使う。落ちて同じバッチを読み直すと同じ件数がもう一度出るので、読む側はファイルの件数で抑える。
+
 ### 5.1 確定側の検査(control)
 
 | control | きっかけ | 判定 |
@@ -359,3 +365,36 @@ first_detected_at, updated_at, status("open"|"cleared"), sample_refs[5件まで]
 | `POST /copilot/sessions` `POST /copilot/sessions/{id}/messages` | インシデントか加入者の案件に結び付く |
 | `GET /audit` | |
 | `GET /ops/metrics` | 遅れ、エラー率、トークン数と費用、金額の指標 |
+| `GET /live/stream?after=<seq>` | ライブの画面の出来事(下の 8.1)。権限は `ops.metrics` と同じ |
+
+### 8.1 ライブの画面の出来事(`GET /live/stream`)
+
+`application/x-ndjson`(1行1 JSON)。鍵はほかの API と同じくヘッダーで送るので、画面は EventSource でなく fetch のストリームで読む。
+読むのは隠した後の列(`ra.file` `ra.reject` `ra.loaded` `ra.finding` `ra.alarm`)と業務のストアのインシデントだけ。
+出すのはファイル名・件数・検査の名前・ID だけ。API が起きた後の分だけを出す(画面に出すのは「いま」)。
+
+最初に流れ図を1行、`after` があればその続き(API は直近 2,000 件を持つ。それより古ければ今から)、あとは出来事が来るたびに1行。
+流れ図は2秒ごとに混ぜる(つながりの生存確認も兼ねる)。
+
+出来事:
+```
+{"type":"event","seq":1234,"t":"2026-12-16T10:00:03.200Z","stage":"arrived","file":"USG_..._000341.csv","count":null}
+```
+| stage | 欄 | いつ |
+|---|---|---|
+| `arrived` | `file` | 取り込みがファイルの先頭の印(`ra.file` HEADER)を出した。`t` はファイルが inbox に置かれた時刻 |
+| `masked` | `file`, `count`(読んだデータ行), `rejected`(はじいた行) | ファイルの終わりの印(TRAILER)。はじいた行を2秒待ってから出す |
+| `stored` | `file`, `count`, `expected`(= count − rejected)。足りなければ `incomplete: true` | `ra.loaded` の合計が `expected` に届いた。または、後から隠したファイル(10 秒の塊が後のもの)がストアに入り終えた(loader がそこを過ぎた)のに足りない。待つ時間だけでは決めない(loader が溜まった分を読んでいる間は、取りこぼしが無くても長く待つ)。API が起きたときにファイルの途中だったものは、起きる前の分を数えていないので、足りなくても出さない |
+| `detected` | `control`, `count`, `file`(ファイル由来でなければ null) | 新しい検知(`ra.finding` の status open)を1秒ごとに、検査とファイルでまとめる |
+| `alarm` | `alarm_id`, `control`, `state`(`opened`/`cleared`) | アラームが開いた最初の1回と、消えた1回 |
+| `incident` | `incident_id`, `title` | 初めて見るインシデント |
+
+流れ図:
+```
+{"type":"summary","t":"…","stages":{"arrived":{"per_min":240,"waiting":0,"oldest_wait_s":0},"masked":{…},…}}
+```
+`per_min` は直近1分の数(`detected` は検知の数、ほかは出来事の数)。`waiting` と `oldest_wait_s` は、前の段まで来てこの段にまだ来ていない
+ファイルの数と、そのうち最も古いものの待ち秒数(`masked` と `stored` だけ。ほかは 0)。
+
+取り込みはチェックポイント(10 秒)ごと、検査は(60 秒)ごとに結果を確定させるので、`arrived`・`masked` は 10 秒ごと、
+`detected`・`alarm`・`incident` は 60 秒ごとに塊で届く。

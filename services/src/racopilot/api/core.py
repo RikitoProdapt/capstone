@@ -100,6 +100,8 @@ class Deps:
     denials: DenialLimiter = field(default_factory=lambda: DenialLimiter())
     # パスワードなしで好きな利用者に入る口(合成データのデモ用の環境だけ。API の環境変数 DEMO_LOGIN=on)
     demo_login: bool = False
+    # ライブの画面の出来事(racopilot.api.live.Hub)。無ければ /live/stream は 503
+    live: Any = None
 
 
 class ApiError(Exception):

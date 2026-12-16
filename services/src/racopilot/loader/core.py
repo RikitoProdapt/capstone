@@ -67,6 +67,7 @@ class BatchResult:
     errors: dict[str, int] = field(default_factory=dict)        # 流れ -> 読めなかった件数
     alarm_ids: list[str] = field(default_factory=list)
     tariff_changes: int = 0
+    files: dict[str, int] = field(default_factory=dict)         # ファイル -> ストアに入れた記録(利用と精算。ライブの画面の「ストアへ」)
 
 
 def _decode(value: Any) -> dict[str, Any] | None:
@@ -228,6 +229,10 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
     for topic, table in TOPIC_TABLE.items():
         if rows[topic]:
             result.inserted[table] = store.insert(table, rows[topic])
+    for topic in ("ra.usage", "ra.settlement"):
+        for row in rows[topic]:
+            if row.get("source_file"):
+                result.files[row["source_file"]] = result.files.get(row["source_file"], 0) + 1
     if result.inserted:
         WRITE_SECONDS.labels("analytics-store").observe(time.perf_counter() - started)
 

@@ -25,6 +25,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from racopilot import db, tracing
 from racopilot.api.core import (EXPLAINED_DENIALS, FORBIDDEN_MESSAGE, ApiError, BodyTooLarge, Deps, audit_denied,
                                 error_response)
+from racopilot.api.live import Hub
 from racopilot.api.routes import build_router
 from racopilot.auth.policy import Denied
 from racopilot.config import Settings, read_key
@@ -136,11 +137,12 @@ def _default_vault(settings: Settings) -> Any | None:
 
 def create_app(settings: Settings, *, analytics: Any = None, search: Any = None, vault: Any = _AUTO,
                llm: Any = _AUTO, guard: OutboundGuard | None = None,
-               jwt_key: bytes | None = None, cors_origins: list[str] | None = None) -> FastAPI:
+               jwt_key: bytes | None = None, cors_origins: list[str] | None = None, live: Any = _AUTO) -> FastAPI:
     """`settings` からコンポーネントを開く。引数で渡したコンポーネントは、それを使う(テストや、別の組み立て用)。
 
     - `llm`: 渡さなければ OPENAI_API_KEY から作る。鍵が無ければ copilot は縮退モード。
     - `vault`: 渡さなければ `_default_vault`(VAULT_URL のサービスを HTTP で呼ぶ)。
+    - `live`: 渡さなければ、KAFKA_BOOTSTRAP の Kafka を読むライブの出来事(最初に画面がつないだときに読み始める)。
 
     是正の実行は API の中では動かさない。承認がそろうとストアが通知(NOTIFY)を出し、
     別プロセスの executor(`python -m racopilot.executor`)が実行する。
@@ -159,7 +161,8 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
     engine = CopilotEngine(pool, analytics, search, agents, guard, tracer)
     deps = Deps(pool=pool, pg_dsn=settings.pg_dsn, jwt_key=jwt_key or read_key(settings.jwt_key_file, "JWT"),
                 analytics=analytics, search=search, vault=vault, guard=guard, tracer=tracer, engine=engine,
-                demo_login=os.environ.get("DEMO_LOGIN", "off") == "on")
+                demo_login=os.environ.get("DEMO_LOGIN", "off") == "on",
+                live=Hub(settings.kafka_bootstrap, pool) if live is _AUTO else live)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):

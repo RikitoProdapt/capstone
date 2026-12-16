@@ -113,7 +113,7 @@ services:
   # - 検知・アラーム(ra.finding, ra.alarm): 1区画 3GB + 256MB → 2トピックで 約26GB。本番相当の量でそれぞれ毎秒 約2,000 件
   #   出る(2026-12-15、VM)。64MB では数分の遅れで、store-loader が読む前に消えた
   # - チャージ・ログ・はじいた記録・流し直し(ra.rerate): 1区画 384MB + 64MB → 6トピックで 約11GB
-  # - ファイル・精算・評価の的: 1区画 64MB + 16MB → 4トピックで 約1.3GB
+  # - ファイル・精算・評価の的・ストアに入れた件数(ra.loaded): 1区画 64MB + 16MB → 5トピックで 約1.6GB
   # - ra.tariff は消さない(検査は起きるたびに先頭から読み、料金表を作る。消えると全部が料金表なしになる)
   kafka-topics:
     logging: *logging
@@ -134,7 +134,7 @@ services:
         G=1073741824; M=1048576
         for t in op.usage.csv op.usage.fw ra.usage ra.finding ra.alarm; do topic $$t $$((3*G)) $$((256*M)); done
         for t in op.recharge ra.recharge op.log ra.log ra.reject ra.rerate; do topic $$t $$((384*M)) $$((64*M)); done
-        for t in op.settlement ra.settlement ra.file eval.label; do topic $$t $$((64*M)) $$((16*M)); done
+        for t in op.settlement ra.settlement ra.file eval.label ra.loaded; do topic $$t $$((64*M)) $$((16*M)); done
         topic ra.tariff -1 $$((16*M))
 
   # ---------- 取り込み(clear)と検査(masked)。ジョブごとに JobManager と TaskManager を1台ずつ ----------
@@ -480,6 +480,7 @@ services:
       INQUIRY_AGENT_MODEL: ${INQUIRY_AGENT_MODEL:-}   # 請求の問い合わせの担当(加入者の案件)のモデル。空なら gpt-6-luna(copilot/agents.py)
       RA_AGENT_MODEL: ${RA_AGENT_MODEL:-}             # 収益保証の担当(インシデント)と答え直しのモデル。空なら gpt-6.1-sol
       DEMO_LOGIN: ${DEMO_LOGIN:-off}   # パスワードなしで好きな利用者に入る口。合成データのデモ用の環境(画面の確かめ用の環境)だけ on
+      KAFKA_BOOTSTRAP: kafka:9092                  # ライブの画面の出来事(隠した後の列だけを読む。racopilot.api.live)
       CONSOLE_ORIGINS: ${CONSOLE_ORIGINS:-http://localhost:8080}   # 別のオリジンから API を呼ぶ画面(VM では確認用の置き場も。vm-deploy.sh)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]

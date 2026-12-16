@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 
 import anyio
 from fastapi import APIRouter, Depends, Path, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg.types.json import Jsonb
 
 from racopilot import audit
@@ -960,6 +960,17 @@ def build_router(deps: Deps) -> APIRouter:
         as_of = max(T.reference_time(deps.analytics), datetime.now(timezone.utc))
         with deps.pool.connection() as conn:
             return metrics.collect(conn, complaint_days=complaint_days, as_of=as_of)
+
+    @r.get("/live/stream")
+    def live_stream(p: P, after: int | None = Query(None, ge=0)) -> StreamingResponse:
+        """ライブの画面の出来事(1行1 JSON。racopilot.api.live、docs/contracts.md)。`after`: つなぎ直したときの続きの番号。"""
+        enforce(p, "ops.metrics")
+        if deps.live is None:
+            raise ApiError(503, "live_unavailable", "ライブの出来事を読めない")
+        feed = deps.live.start()
+        # 途中の中継(nginx、caddy)に溜めさせない
+        return StreamingResponse(feed.stream(after), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     @r.get("/ops/traces/{trace_id}")
     def ops_trace(p: P, trace_id: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]) -> dict[str, Any]:

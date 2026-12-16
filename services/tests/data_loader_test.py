@@ -74,6 +74,8 @@ def test_batch_lands_in_both_stores(analytics, pg_dsn):
                                  "log_event": 2}
     assert result.inserted["usage"] == 10 and result.errors == {"ra.usage": 2, "ra.alarm": 1}
     assert result.alarm_ids == ["A1"] and result.tariff_changes == 1
+    # ファイルごとにストアに入れた件数(ra.loaded に出す)。バッチの中の重複も数える(読む側がファイルの件数で抑える)
+    assert result.files == {"USG_a_20261210_000001.csv": 11, "STL_PRT01_20261209.csv": 1}
     with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
         a = conn.execute("SELECT * FROM alarm").fetchall()
         assert len(a) == 1 and a[0]["count"] == 3 and float(a[0]["amount_over"]) == 4.5

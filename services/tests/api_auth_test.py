@@ -441,6 +441,12 @@ def test_api_ops_metrics(env):
     assert env.get("care07", "/ops/metrics").status_code == 403
 
 
+def test_api_live_stream_needs_ops_metrics(env):
+    """ライブの画面の出来事は、運用の指標と同じ役割だけが見られる(流れる本体は live_feed_test)。"""
+    assert env.get("care07", "/live/stream").status_code == 403
+    assert env.get("ops1", "/live/stream", after=-1).status_code == 422
+
+
 # --- 独立レビューで見つかった穴 ---
 
 def test_api_audit_head_is_anchored_outside_the_table(env, monkeypatch, caplog):
