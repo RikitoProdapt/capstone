@@ -893,7 +893,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         for (Map.Entry<Long, RechargePoint> e : openBreaks.entries()) {
             any = true;
             RechargePoint q = e.getValue();
-            if (q.reportedDelta != null && q.prevTsMs < u.startMs && u.startMs <= q.tsMs && (hit == null || e.getKey() < hit)) {
+            // 前の版で出した finding は比べた相手を覚えていないので、区間が分からず直さない
+            if (q.reportedDelta != null && q.prevRechargeId != null && q.prevTsMs < u.startMs && u.startMs <= q.tsMs && (hit == null || e.getKey() < hit)) {
                 hit = e.getKey();
                 s = q;
             }
