@@ -31,11 +31,10 @@ class ClickHouseStore(SqlAnalyticsStore):
             # 一時表や SET などセッションに頼るものは使っていないので、セッションを持たない
             autogenerate_session_id=False,
             # 共通の問い合わせは別名に列と同じ名前を付ける(coalesce(circle, '') AS circle)。ClickHouse は既定で
-            # WHERE の中の名前も別名の側に読むので、集計の別名が WHERE に入って通らない。列の名前を先に読ませる
-            # インシデントの範囲はアラームごとの条件の OR で、数百件のアラームなら既定の上限(文の長さ 256KB、
-            # 構文木 5 万要素)を超える
-            settings={"prefer_column_name_to_alias": 1, "max_query_size": 16 * 1024 * 1024,
-                      "max_ast_elements": 2_000_000, "max_expanded_ast_elements": 2_000_000})
+            # WHERE の中の名前も別名の側に読むので、集計の別名が WHERE に入って通らない。列の名前を先に読ませる。
+            # インシデントの範囲(アラームの一覧)は文に書かず外部データで渡すので(SqlAnalyticsStore._scope_sql)、
+            # 文の長さの上限は既定のままでよい
+            settings={"prefer_column_name_to_alias": 1})
 
     def close(self) -> None:
         self._client.close()
@@ -78,12 +77,13 @@ class ClickHouseStore(SqlAnalyticsStore):
     def _table_as(self, name: str, alias: str) -> str:
         return f"{name} AS {alias} FINAL"
 
-    def _run(self, sql: str, params: Sequence[Any] = ()) -> list[Row]:
+    def _run(self, sql: str, params: Sequence[Any] = (), scopes: Sequence[tuple] | None = None) -> list[Row]:
         parts = sql.split("?")
         if len(parts) - 1 != len(params):
             raise ValueError("引数の数が合わない")
+        external = self._scopes_data(scopes) if scopes else None
         if not params:
-            return self._rows(self._client.query(sql))
+            return self._rows(self._client.query(sql, external_data=external))
         # clickhouse-connect は引数を % で埋め込むので、SQL の中の % (剰余) は %% にしておく
         parts = [part.replace("%", "%%") for part in parts]
         values: dict[str, Any] = {}
@@ -98,7 +98,22 @@ class ClickHouseStore(SqlAnalyticsStore):
             else:
                 text += f"%(p{i})s" + part
             values[f"p{i}"] = value
-        return self._rows(self._client.query(text, parameters=values))
+        return self._rows(self._client.query(text, parameters=values, external_data=external))
+
+    def _scopes_data(self, scopes: Sequence[tuple]) -> Any:
+        """範囲の表を、問い合わせに添える外部データ `scopes` にする(TSV)。"""
+        from clickhouse_connect.driver.external import ExternalData
+
+        def cell(v: Any) -> str:
+            if isinstance(v, datetime):
+                if v.tzinfo is not None:
+                    v = v.astimezone(timezone.utc).replace(tzinfo=None)
+                return v.strftime("%Y-%m-%d %H:%M:%S.%f")[:23]
+            return str(v).replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
+
+        body = "".join("\t".join(cell(v) for v in row) + "\n" for row in scopes)
+        return ExternalData(file_name="scopes", data=body.encode("utf-8"), fmt="TabSeparated",
+                            structure=self.SCOPE_STRUCTURE)
 
     @staticmethod
     def _rows(result: Any) -> list[Row]:
