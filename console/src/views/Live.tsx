@@ -310,7 +310,7 @@ export function LiveView() {
       <div className="live-lane-body">
         {rows[lane].length === 0 && <p className="live-empty">{empty}</p>}
         <ol
-          className={`live-log${overflow[lane] && !paused ? ' overflowing' : ''}`}
+          className={`live-log${overflow[lane] ? ' overflowing' : ''}`}
           ref={(el) => {
             logRefs.current[lane] = el;
           }}
@@ -341,12 +341,12 @@ export function LiveView() {
         right={
           <div className="head-actions">
             {/* つながっているか。つなぎ直している間も、同じ場所で切り替える */}
-            <span className={`live-status${connected ? '' : ' off'}`} role="status">
+            <span className={`live-status${connected ? (ago !== null && ago > 5 ? ' late' : '') : ' off'}`} role="status">
               <span className="live-status-dot" aria-hidden="true" />
               {connected ? (ago === null ? 'Connecting…' : ago <= 5 ? 'Streaming' : `Streaming · updated ${ago}s ago`) : `Reconnecting…${ago === null ? '' : ` · last data ${ago}s ago`}`}
             </span>
             {/* 同じ場所・同じ幅で、Pause log と Resume を切り替える(止めている間に届いた数も出す) */}
-            <button type="button" className={`btn live-pause${paused ? ' primary' : ' quiet'}`} onClick={paused ? resume : () => setPaused(true)}>
+            <button type="button" className={`btn live-pause quiet${paused ? ' on' : ''}`} onClick={paused ? resume : () => setPaused(true)}>
               {paused ? `Resume${unseenAll > 0 ? ` · ${formatCount(unseenAll)} new` : ''}` : 'Pause log'}
             </button>
           </div>
@@ -376,9 +376,9 @@ function primary(summary: LiveSummary | null, key: LiveStage): { value: number; 
   return { value: st.per_min, unit: `${plural(st.per_min, def.unit)} / min` };
 }
 
-/** 大きな数: 10 万から上は短く(1.2M)。正確な値は title に */
+/** 大きな数: 1 万から上は短く(1.2M)。正確な値は title に(立ち上がりで書き方が跳ねないよう境目は低めに) */
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-export const bigNumber = (v: number) => (v >= 100_000 ? compact.format(v) : formatCount(v));
+export const bigNumber = (v: number) => (v >= 10_000 ? compact.format(v) : formatCount(v));
 
 /** 6 段の流れ図: 毎分の量、直近 2 分の線、待っているファイル */
 function Flow({
@@ -425,20 +425,36 @@ function Flow({
           const hot = s.lane === 'checks' && now - lastAt[s.key] < HOT_MS;
           // ファイルの段で行数が無い(Received。届いた時点の行数は API に無い)ときは、なぜ行数でないかを小さく書く
           const noRows = !!s.files && !!st && !rows;
+          // 検査の段は、線と同じ直近 2 分の件数を大きな数にする(物差しを 1 つに。毎分の率は数件だと重く読める)
+          const recent = s.lane === 'checks' ? ticks[s.key].filter((x) => serverNow - x.t < WINDOW_MS).reduce((a, x) => a + x.n, 0) : 0;
+          const big = s.lane === 'checks' ? (st ? { value: recent, unit: `${plural(recent, s.unit)} in 2 min` } : null) : main;
+          // 管の粒は、流れてくるもの(手前の段)の色で
+          const from = i > 0 ? STAGES[i - 1]!.key : s.key;
           return (
             <li key={s.key} className={`st-${s.key}${slow ? ' slow' : ''}${hot ? ' hot' : ''}`}>
-              {i > 0 && <span className={`live-pipe${feed > 0 ? ' on' : ''}`} style={{ '--dur': `${pipeSeconds(feed)}s` } as CSSProperties} aria-hidden="true" />}
+              {i > 0 && (
+                <span className={`live-pipe st-${from}${feed > 0 ? ' on' : ''}`} style={{ '--dur': `${pipeSeconds(feed)}s` } as CSSProperties} aria-hidden="true" />
+              )}
               {pulse[s.key] > 0 && <span key={pulse[s.key]} className="live-pulse" aria-hidden="true" />}
               <span className="live-flow-name">
                 <span className="live-dot" aria-hidden="true" />
                 <span className="live-flow-label">{s.label}</span>
                 {slow && <span className="live-slow">Slow</span>}
               </span>
-              <span className="num live-flow-count" title={main ? `${formatCount(main.value)} ${main.unit}` : undefined}>
-                {main ? bigNumber(main.value) : '—'}
+              <span className="num live-flow-count" title={big ? `${formatCount(big.value)} ${big.unit}` : undefined}>
+                {big ? bigNumber(big.value) : '—'}
               </span>
               {/* Received だけ物差しがファイル数(行数は Masked から)。単位の字で見分ける */}
-              <span className={`live-flow-unit${noRows ? ' odd' : ''}`}>{main?.unit ?? (s.files && s.key !== 'arrived' ? 'rows / min' : `${s.unit}s / min`)}</span>
+              <span className="live-flow-unit">
+                {s.lane === 'checks' ? (
+                  <>
+                    <span className="live-long">{plural(recent, s.unit)} in 2 min</span>
+                    <span className="live-short">in the last 2 min</span>
+                  </>
+                ) : (
+                  (big?.unit ?? (s.files && s.key !== 'arrived' ? 'rows / min' : `${s.unit}s / min`))
+                )}
+              </span>
               {/* 無いときも行を空けておく(箱の高さと線の位置を揃える) */}
               <span className="live-flow-sub">
                 {sub !== null && (
@@ -461,17 +477,7 @@ function Flow({
               </span>
               {s.lane === 'checks' ? <Ticks at={ticks[s.key]} now={serverNow} /> : <Spark values={hist[s.key]} />}
               <span className="live-flow-wait">
-                {/* 待ちは取り込みの段でいつも出す(0 でも)。検査の段は、線と同じ直近 2 分の件数 */}
-                {s.lane === 'checks' &&
-                  (() => {
-                    const n = ticks[s.key].filter((x) => serverNow - x.t < WINDOW_MS).reduce((a, x) => a + x.n, 0);
-                    return (
-                      <>
-                        {formatCount(n)} <span className="live-long">{plural(n, s.unit)} in 2 min</span>
-                        <span className="live-short">in 2 min</span>
-                      </>
-                    );
-                  })()}
+                {/* 待ちは取り込みの段でいつも出す(0 でも)。検査の段には待ちが無い */}
                 {/* 待ちは、その段の手前で待っているファイル(Received には手前の待ちが無い) */}
                 {st && s.key === 'arrived' && (
                   <span className="live-hint">
@@ -479,7 +485,9 @@ function Flow({
                     <span className="live-short">No queue</span>
                   </span>
                 )}
-                {st && s.lane === 'intake' && s.key !== 'arrived' && st.waiting === 0 && `0 waiting to ${WAIT_VERB[s.key]}`}
+                {st && s.lane === 'intake' && s.key !== 'arrived' && st.waiting === 0 && (
+                  <span title={`No files waiting to ${WAIT_VERB[s.key]}`}>0 waiting</span>
+                )}
                 {st &&
                   s.key !== 'arrived' &&
                   st.waiting > 0 &&
@@ -488,10 +496,10 @@ function Flow({
                     const w = (
                       <>
                         <span className="live-long" title={`${formatCount(st.waiting)} files waiting to ${WAIT_VERB[s.key]}; the oldest has waited ${formatCount(st.oldest_wait_s)} s`}>
-                          {formatCount(st.waiting)} waiting to {WAIT_VERB[s.key]} · {formatCount(st.oldest_wait_s)}s
+                          {formatCount(st.waiting)} waiting · oldest {formatCount(st.oldest_wait_s)} s
                         </span>
-                        <span className="live-short">
-                          {formatCount(st.waiting)} waiting · {formatCount(st.oldest_wait_s)}s
+                        <span className="live-short" title={`oldest ${formatCount(st.oldest_wait_s)} s`}>
+                          {formatCount(st.waiting)} waiting
                         </span>
                       </>
                     );
@@ -599,8 +607,9 @@ function Cells({ t, stage, subject, count, state }: { t: string; stage: LiveStag
 
 function Collapsed({ n, stage, t }: { n: number; stage: LiveStage; t: string }) {
   // 表示を間引いただけ(処理はまとめていない)なので、そう読める言い方に
-  if (stage === 'arrived') return <Cells t={t} stage={stage} subject={<span className="live-batch">{`${formatCount(n)} ${plural(n, 'file')} received`}</span>} />;
-  return <Cells t={t} stage={stage} subject={<span className="live-batch">{`${formatCount(n)} more ${BATCH_UNIT[stage]} not listed`}</span>} />;
+  // 件数は件数の列に、本文はそれが何かだけ(札と同じことを繰り返さない)
+  if (stage === 'arrived') return <Cells t={t} stage={stage} subject={<span className="live-batch">—</span>} count={`${formatCount(n)} ${plural(n, 'file')}`} />;
+  return <Cells t={t} stage={stage} subject={<span className="live-batch">not listed</span>} count={`+${formatCount(n)} ${BATCH_UNIT[stage]}`} />;
 }
 
 function EventLine({ e }: { e: LiveEvent }) {
@@ -633,19 +642,20 @@ function EventLine({ e }: { e: LiveEvent }) {
         <Cells
           t={e.t}
           stage={e.stage}
-          subject={file(e.file)}
-          count={
-            <>
+          subject={
+            <span className="live-subject-row">
+              {file(e.file)}
               {(e.rejected ?? 0) > 0 && (
                 <span className="live-rejected" title={`${formatCount(e.rejected ?? 0)} ${plural(e.rejected ?? 0, 'row')} rejected`}>
-                  ⚠ {formatCount(e.rejected ?? 0)}
-                  <span className="live-long"> rejected</span>
+                  ⚠ {formatCount(e.rejected ?? 0)} rejected
                 </span>
               )}
-              <span className="live-dim">
-                {formatCount(e.count ?? 0)} {plural(e.count ?? 0, 'row')}
-              </span>
-            </>
+            </span>
+          }
+          count={
+            <span className="live-dim">
+              {formatCount(e.count ?? 0)} {plural(e.count ?? 0, 'row')}
+            </span>
           }
         />
       );

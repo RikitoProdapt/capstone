@@ -2805,10 +2805,13 @@ main:has(.live-page) {
   text-overflow: ellipsis;
 }
 .live-flow-unit {
+  min-width: 0;
   font-size: 14.5px;
   line-height: 1.3em;
   color: color-mix(in srgb, var(--text) 80%, transparent);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .live-flow-wait {
   align-self: center;
@@ -2940,16 +2943,31 @@ main:has(.live-page) {
   color: var(--text);
 }
 /* 止めている間は、ログの縁を破線に(静かな目印) */
-.live-lanes.paused .live-log {
+.live-lanes.paused .live-lane-body {
   outline: 1px dashed var(--md-outline);
-  outline-offset: -1px;
+  outline-offset: 2px;
   border-radius: var(--r-s);
+}
+/* 件数の列は固定の幅(中身で列が動かないように)。日付はどの行も同じなので出さない */
+.live-lane-intake .live-log {
+  grid-template-columns: max-content max-content minmax(0, 1fr) 9.5rem;
+}
+.live-file-date {
+  display: none;
 }
 .live-subject-row {
   display: flex;
   align-items: baseline;
   gap: 10px;
   min-width: 0;
+}
+.live-pause.quiet.on {
+  color: var(--text);
+  box-shadow: inset 0 0 0 1.5px var(--text);
+}
+.live-status.late .live-status-dot {
+  background: var(--text-3);
+  animation: none;
 }
 .live-incident {
   display: block;
@@ -3122,8 +3140,7 @@ main:has(.live-page) {
   color: var(--text-3);
 }
 .live-batch {
-  font-style: italic;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .live-log > li.batch .live-time {
   opacity: 0.6;
@@ -3208,6 +3225,9 @@ main:has(.live-page) {
   .live-flow-count {
     font-size: clamp(26px, 22cqi, 36px);
   }
+  .live-flow-unit {
+    font-size: 13px;
+  }
   /* ログは縦に積む(検査の列は数行ぶん、残りを取り込みに) */
   .live-lanes {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
@@ -3220,9 +3240,28 @@ main:has(.live-page) {
   .live-lane-intake .live-time {
     display: none;
   }
-  .live-file-date,
   .live-file-ext {
     display: none;
+  }
+  .live-lane-intake .live-log {
+    grid-template-columns: max-content minmax(0, 1fr) 7.5rem;
+  }
+  /* 時刻を外した列では、秒の区切りの線も普通の線に */
+  .live-lane-intake .live-log > li.new-time {
+    border-top-color: var(--md-outline-variant);
+  }
+  /* インシデントは ID の下に題(題は 1 行で切る) */
+  .live-incident {
+    white-space: normal;
+  }
+  .live-incident .live-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .live-incident .live-title::before {
+    content: none;
   }
   .live-flow-sub,
   .live-flow-wait {
