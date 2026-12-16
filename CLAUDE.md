@@ -13,6 +13,8 @@ CLAUDE.md は、本人の承認なしに書き換えない。変える前に、�
 
 ## 返答
 返答は常に日本語で書く。途中で英語に切り替えない。
+- 文は日本語で書くが、専門用語は無理に日本語にしない(component、agent、model、process、incident、Copilot など)。
+- 名前が決まっているものは、その名前で呼ぶ。コンポーネントは `docs/architecture.md` の名前(`remediation-executor`、`dispute-triage-agent` など)、画面は画面の表記(Incidents、Approvals、Bills など)、API はパス(`PUT /incidents/{id}/confirm` など)。
 
 ## 並行して作業するとき
 - コンテナの中で枝を切って作業する。枝は push しない。終わったら `develop` に取り込んで push する(push の前に `git pull --rebase origin develop`)。`develop` を force push しない。
