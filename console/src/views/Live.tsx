@@ -32,6 +32,8 @@ const STAGES: { key: LiveStage; label: string; unit: string }[] = [
 const LABEL = Object.fromEntries(STAGES.map((s) => [s.key, s.label])) as Record<LiveStage, string>;
 // 遅れの目安(この秒数を超えて待っているファイルがあれば、その段を注意の色に)
 const SLOW_S: Partial<Record<LiveStage, number>> = { masked: 30, stored: 30 };
+type RowStage = 'masked' | 'stored';
+const sumRows = (w: { stage: RowStage; n: number }[], st: RowStage) => w.reduce((t, x) => (x.stage === st ? t + x.n : t), 0);
 const KEEP = 500;
 // 流れ図の線に残す数(2 秒ごとに来るので 2 分)
 const HISTORY = 60;
@@ -56,6 +58,11 @@ export function LiveView() {
   // 開いてからの合計(受けた時点で数え、流れ図が来るたびに画面へ)。検知は件数で数える
   const totals = useRef<Record<LiveStage, number>>(emptyBy(() => 0));
   const [shownTotals, setShownTotals] = useState<Record<LiveStage, number>>(() => emptyBy(() => 0));
+  // 行数(ファイルの中の記録の数)。隠した・ストアに入った出来事の件数から数える(届いた時点では件数が分からない)
+  const rowTotals = useRef<Record<RowStage, number>>({ masked: 0, stored: 0 });
+  const rowWindow = useRef<{ at: number; stage: RowStage; n: number }[]>([]);
+  const [rows60, setRows60] = useState<Record<RowStage, number>>({ masked: 0, stored: 0 });
+  const [shownRows, setShownRows] = useState<Record<RowStage, number>>({ masked: 0, stored: 0 });
   // 段ごとに、行を足した回数(光らせる合図)
   const [pulse, setPulse] = useState<Record<LiveStage, number>>(() => emptyBy(() => 0));
   const queue = useRef<LiveEvent[]>([]);
@@ -93,12 +100,21 @@ export function LiveView() {
               setSummary(o);
               setHist((h) => mapStages((k) => [...h[k], o.stages[k]?.per_min ?? 0].slice(-HISTORY)));
               setShownTotals({ ...totals.current });
+              const now = Date.now();
+              const w = rowWindow.current;
+              while (w.length && now - w[0]!.at > 60_000) w.shift();
+              setRows60({ masked: sumRows(w, 'masked'), stored: sumRows(w, 'stored') });
+              setShownRows({ ...rowTotals.current });
             }
             // つなぎ直しや二重のつなぎで同じ出来事が来ても、seq で1回だけにする
             else if (o.type === 'event' && (lastSeq.current === null || o.seq > lastSeq.current)) {
               lastSeq.current = o.seq;
               queue.current.push(o);
               if (!(o.stage === 'alarm' && o.state === 'cleared')) totals.current[o.stage] += o.stage === 'detected' ? (o.count ?? 0) : 1;
+              if ((o.stage === 'masked' || o.stage === 'stored') && o.count) {
+                rowTotals.current[o.stage] += o.count;
+                rowWindow.current.push({ at: Date.now(), stage: o.stage, n: o.count });
+              }
             }
           }, ctl.signal);
         } catch {
@@ -208,7 +224,8 @@ export function LiveView() {
           </div>
         }
       />
-      <Flow summary={summary} hist={hist} totals={shownTotals} pulse={pulse} />
+      <Hero rows={shownRows.stored} rowsPerMin={rows60.stored} files={shownTotals.stored} findings={shownTotals.detected} alarms={shownTotals.alarm} />
+      <Flow summary={summary} hist={hist} totals={shownTotals} pulse={pulse} rows60={rows60} />
       <section className="block live-log-block" aria-label="Events">
         <ol
           className="live-log"
@@ -243,11 +260,13 @@ function Flow({
   hist,
   totals,
   pulse,
+  rows60,
 }: {
   summary: LiveSummary | null;
   hist: Record<LiveStage, number[]>;
   totals: Record<LiveStage, number>;
   pulse: Record<LiveStage, number>;
+  rows60: Record<RowStage, number>;
 }) {
   return (
     <section className="block live-flow-block" aria-label="Flow">
@@ -267,6 +286,11 @@ function Flow({
               </span>
               <span className="num live-flow-count">{st ? formatCount(st.per_min) : '—'}</span>
               <span className="dim small">{s.unit} / min</span>
+              {(s.key === 'masked' || s.key === 'stored') && (
+                <span className="small live-rows">
+                  <span className="num">{formatCount(rows60[s.key])}</span> <span className="dim">rows / min</span>
+                </span>
+              )}
               <Spark values={hist[s.key]} />
               <span className="small live-total">
                 <span className="dim">Since opened</span> <span className="num">{formatCount(totals[s.key])}</span>
@@ -282,6 +306,66 @@ function Flow({
       </ol>
     </section>
   );
+}
+
+/**
+ * いちばん上の大きな数: 開いてから処理した行数(ストアに入った記録)が、数を刻みながら増えていく。
+ * 数は 2 秒ごとに届くので、その間を 1.8 秒かけて数え上げる(動きを減らす設定では、すぐその数にする)。
+ */
+function Hero({ rows, rowsPerMin, files, findings, alarms }: { rows: number; rowsPerMin: number; files: number; findings: number; alarms: number }) {
+  const shown = useTicker(rows);
+  return (
+    <section className="block live-hero" aria-label="Since opened">
+      <div className="live-hero-main">
+        <span className="live-hero-label">Records processed</span>
+        <span className="num live-hero-count">{formatCount(Math.round(shown))}</span>
+        <span className="dim small">since this page was opened</span>
+      </div>
+      <dl className="live-hero-stats">
+        <div>
+          <dt>Records / s</dt>
+          <dd className="num">{formatCount(Math.round(rowsPerMin / 60))}</dd>
+        </div>
+        <div>
+          <dt>Files</dt>
+          <dd className="num">{formatCount(files)}</dd>
+        </div>
+        <div className="st-detected">
+          <dt>Findings</dt>
+          <dd className="num">{formatCount(findings)}</dd>
+        </div>
+        <div className="st-alarm">
+          <dt>Alarms</dt>
+          <dd className="num">{formatCount(alarms)}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+function useTicker(target: number): number {
+  const [value, setValue] = useState(target);
+  const from = useRef(target);
+  const shown = useRef(target);
+  shown.current = value;
+  useEffect(() => {
+    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce || typeof requestAnimationFrame !== 'function') {
+      setValue(target);
+      return;
+    }
+    from.current = shown.current;
+    const start = performance.now();
+    let id = 0;
+    const step = (now: number) => {
+      const k = Math.min(1, (now - start) / 1800);
+      setValue(from.current + (target - from.current) * k);
+      if (k < 1) id = requestAnimationFrame(step);
+    };
+    id = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(id);
+  }, [target]);
+  return value;
 }
 
 /** 直近 2 分の流量の線(数は横の大きな数字で読む。線は動きの形だけ) */
