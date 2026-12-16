@@ -1,7 +1,7 @@
 // 小さなコンポーネント。画面の文は英語。補足の説明文は置かず、見た目と並びで分かるようにする(DESIGN.md)。
 import { useId, useState, type ReactNode } from 'react';
 import { ApiError, messageFor } from '../api/client';
-import type { Citation, CopilotReply, DimPair } from '../api/types';
+import type { Citation, CopilotAgent, CopilotReply, DimPair } from '../api/types';
 import { adjustmentTargetParts, causeLabel, columnLabel, formatAmount, kindLabel } from '../lib/format';
 import { useSession, type AsyncState } from '../lib/app';
 import { Drafts } from './Drafts';
@@ -314,7 +314,7 @@ export function Answer({ reply }: { reply: CopilotReply }) {
       ))}
       <Drafts drafts={reply.proposal_drafts} />
       {!reply.blocked && <Citations items={cites} />}
-      {seesTrace && reply.trace_id && <p className="mono trace-id">trace {reply.trace_id}</p>}
+      <AnswerMeta reply={reply} seesTrace={seesTrace} />
     </div>
   );
 }
@@ -349,5 +349,23 @@ export function Target({ a }: { a: { kind: string; scope: string; params: Record
     </>
   ) : (
     <>{text}</>
+  );
+}
+
+const AGENT_LABEL: Record<CopilotAgent, string> = { billing_dispute: 'Billing dispute agent', revenue_assurance: 'Revenue assurance agent' };
+
+/** どの担当が答えたか。モデル・答え直し・trace は、それで調べる役割(分析とセキュリティ管理)にだけ出す。 */
+function AnswerMeta({ reply, seesTrace }: { reply: CopilotReply; seesTrace: boolean }) {
+  return (
+    <>
+      {reply.agent && (
+        <p className="answer-meta small dim">
+          <span>{AGENT_LABEL[reply.agent]}</span>
+          {seesTrace && reply.model && <span className="mono">{reply.model}</span>}
+          {seesTrace && reply.escalated && <span>re-answered by the stronger model</span>}
+        </p>
+      )}
+      {seesTrace && reply.trace_id && <p className="mono trace-id">trace {reply.trace_id}</p>}
+    </>
   );
 }

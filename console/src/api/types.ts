@@ -427,7 +427,15 @@ export interface CopilotReply {
   /** 外から来た文(苦情など)を読んだ後の提案は、ここに下書きとして返る。人が確かめて出す。 */
   proposal_drafts: ProposalDraft[];
   trace_id: string | null;
+  /** 答えたエージェント(ADR 0013): 加入者は請求の争い、インシデントは収益保証。 */
+  agent: CopilotAgent | null;
+  /** 答えた LLM のモデル。呼ばなかったら null。 */
+  model: string | null;
+  /** 速いモデルが引用の確かめに落ちたので、強いモデルで答え直した。 */
+  escalated: boolean;
 }
+
+export type CopilotAgent = 'billing_dispute' | 'revenue_assurance';
 
 export interface UnmaskResult {
   kind: string | null;

@@ -603,6 +603,10 @@ const turn = (answer: string, cites: unknown[], tools: string[], degraded = fals
   tool_calls: tools.map((name) => ({ name, status: 'ok' })),
   proposals: [],
   proposal_drafts: [],
+  // 答えたエージェントとモデル(ADR 0013)。インシデントの案件は収益保証の担当(強いモデル)
+  agent: 'revenue_assurance',
+  model: degraded ? null : 'gpt-6.1-sol',
+  escalated: false,
 });
 
 let traceSeq = 100;
@@ -889,6 +893,7 @@ export const fixtureTransport: Transport = async (url, init) => {
     if (llmDown)
       return json(200, {
         ...turn('[Fallback] The language model is unavailable. Key facts from the records:\n• 1 duplicate charge finding (+₹199.00)\n• 2 usage records with the same start time and volume', citations.slice(1), ['get_subscriber_usage'], true),
+        agent: 'billing_dispute',
         ...extra,
       });
     return json(200, {
@@ -901,6 +906,10 @@ export const fixtureTransport: Transport = async (url, init) => {
         ['get_subscriber_usage', 'get_recharge_history', 'lookup_tariff'],
       ),
       proposal_drafts: drafts,
+      // 加入者の案件は請求の争いの担当(速いモデル)。払い済みの人の答えは、引用の確かめに落ちて強いモデルで答え直した例
+      agent: 'billing_dispute',
+      model: covered ? 'gpt-6.1-sol' : 'gpt-6-luna',
+      escalated: covered,
       ...extra,
     });
   }
@@ -1155,6 +1164,8 @@ export const fixtureTransport: Transport = async (url, init) => {
     if (is('partner_agent', 'retail_agent'))
       return json(200, {
         ...turn('Usage history and location are not available to your role. I can only check recharges for this subscriber.', [], []),
+        agent: 'billing_dispute',
+        model: 'gpt-6-luna',
         tool_calls: [{ name: 'get_usage_summary', status: 'denied' }, { name: 'get_recharge_history', status: 'ok' }],
       });
     if (llmDown)
