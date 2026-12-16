@@ -1273,7 +1273,8 @@ function liveStream(signal?: AbortSignal): Response {
           type: 'summary',
           t: new Date().toISOString(),
           stages: {
-            arrived: { per_min: perMin('arrived'), waiting: 0, oldest_wait_s: 0 },
+            // 届いた行数は、送り手がファイルの終わりの印に書いた件数(本物は TRAILER の declared_count)
+            arrived: { per_min: perMin('arrived'), waiting: 0, oldest_wait_s: 0, rows_per_min: perMin('arrived') * 5000 },
             masked: { per_min: perMin('masked'), waiting: 0, oldest_wait_s: 0, rows_per_min: perMin('masked', 'rows') },
             stored: { per_min: perMin('stored'), waiting: pendingStore.length, oldest_wait_s: pendingStore.length ? 4 : 0, rows_per_min: perMin('stored', 'rows') },
             detected: { per_min: perMin('detected'), waiting: 0, oldest_wait_s: 0 },
