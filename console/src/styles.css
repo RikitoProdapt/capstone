@@ -2640,13 +2640,15 @@ main:has(.live-page) {
 
 /* 見出しの右: つながりの札(同じ場所で Live と Reconnecting を切り替える) */
 .live-pause {
-  min-width: 17ch;
+  width: 19ch;
+  justify-content: center;
 }
 .live-status {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   height: 40px;
+  min-width: 13ch;
   padding: 0 14px;
   border-radius: 999px;
   font-size: 13.5px;
@@ -2750,7 +2752,15 @@ main:has(.live-page) {
   box-shadow: 0 0 8px var(--st);
 }
 .live-hint {
-  color: var(--text-3);
+  color: var(--text-2);
+}
+.live-flow-unit.odd {
+  color: var(--text);
+  font-weight: 700;
+}
+.live-last-short,
+.live-wait-short {
+  display: none;
 }
 .live-flow-count {
   align-self: end;
@@ -2762,22 +2772,29 @@ main:has(.live-page) {
   white-space: nowrap;
 }
 .live-flow-note {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
   margin: -6px 0 10px;
   font-size: 13px;
   color: var(--text-2);
 }
-/* 遅れ: 段の色の枠だけの小さな札(黄は検知の色なので塗らない) */
+/* 遅れ: 段の色の枠だけの小さな札(黄は検知の色なので塗らない)。名前の行の右に */
 .live-slow {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  padding: 0 8px;
+  flex: none;
+  margin-left: auto;
+  padding: 0 7px;
   border-radius: var(--r-s);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
-  line-height: 20px;
+  line-height: 18px;
   color: var(--text);
   box-shadow: inset 0 0 0 1.5px var(--st);
+}
+.live-flow-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .live-flow-unit {
   font-size: 14.5px;
@@ -2897,23 +2914,25 @@ main:has(.live-page) {
   flex-direction: column;
   min-height: 0;
 }
-.live-log-head {
-  flex: none;
+.live-paused {
+  position: absolute;
+  z-index: 2;
+  top: 20px;
+  left: 28px;
+  right: 28px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  height: 32px;
-  margin-bottom: 8px;
-  padding: 0;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
   border-radius: var(--r-s);
+  font-size: 13px;
+  background: var(--md-surface-container-highest);
+  box-shadow: 0 0 0 6px var(--md-surface-container);
+}
+.live-lane-note {
   font-size: 12.5px;
   color: var(--text-3);
-}
-.live-log-head.paused {
-  padding: 0 4px 0 12px;
-  background: var(--md-surface-container-highest);
-  color: var(--text);
 }
 .live-foot {
   font-size: 12px;
@@ -2955,7 +2974,7 @@ main:has(.live-page) {
   overflow-y: auto;
   font-size: 13.5px;
   /* 下の端は切らずに薄れさせる */
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
 }
 .live-log > li {
   display: grid;
@@ -2995,6 +3014,7 @@ main:has(.live-page) {
   }
 }
 .live-log > li.st-alarm.loud {
+  background: color-mix(in srgb, var(--st) 6%, transparent);
   animation: live-in-alarm 1200ms ease-out;
 }
 @keyframes live-in-alarm {
@@ -3002,7 +3022,7 @@ main:has(.live-page) {
     background: color-mix(in srgb, var(--st) 30%, transparent);
   }
   to {
-    background: transparent;
+    background: color-mix(in srgb, var(--st) 6%, transparent);
   }
 }
 /* インシデントの題は切らずに 2 行まで */
@@ -3018,6 +3038,7 @@ main:has(.live-page) {
   font-size: 12.5px;
 }
 .live-stage {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -3039,6 +3060,9 @@ main:has(.live-page) {
 }
 .live-title {
   color: var(--text-2);
+}
+.live-log > li.st-incident .live-title {
+  color: var(--text);
 }
 .live-count {
   justify-self: end;
@@ -3128,19 +3152,25 @@ main:has(.live-page) {
   .live-last-label {
     display: none;
   }
+  .live-last-short,
+  .live-wait-short {
+    display: inline;
+  }
+  /* 取り込みの列の札は点だけ(名前は title と読み上げに残す) */
+  .live-lane-intake .live-stage-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
   .live-flow-count {
     font-size: clamp(26px, 22cqi, 36px);
   }
   /* ログは縦に積む(検査の列は数行ぶん、残りを取り込みに) */
   .live-lanes {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
     gap: 16px;
-  }
-  .live-lane-checks .live-log {
-    height: auto;
-    min-height: 72px;
-    max-height: 150px;
   }
 }
 @media (max-width: 900px) {
@@ -3149,5 +3179,13 @@ main:has(.live-page) {
   }
   .live-flow > li:nth-child(4) .live-pipe {
     display: none;
+  }
+  .live-lanes {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .live-lane-checks .live-log {
+    height: auto;
+    max-height: 150px;
   }
 }
