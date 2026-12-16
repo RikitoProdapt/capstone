@@ -64,6 +64,9 @@ deploy/azure/deploy.sh <コミット> prometheus grafana   # 数え方を変え�
 - 置き場所: 別の地域(`exampleregion`)。the region は、このサブスクリプションでは小さな大きさが作れない
   (2026-12-15、全部 `NotAvailableForSubscription`。B シリーズの割り当ては残っているが在庫が無い)。
   本番の VNet とは別の VNet(`example-ui-vnet`)に置き、本番の VM の Kafka・OCS の口には届かない。NSG(`example-ui-nsg`)は 443 だけ。
+- この VM では、コンテナから外への接続の大きいパケットが届かない(2026-12-16、ビルドの中の `uv sync` が pypi.org との TLS の
+  握手で止まった。VM 自身の接続は通り、コンテナのネットワークの MTU を 1400 にすると通る)。`ui-env.sh` の `create` と `deploy` が、
+  転送する TCP の MSS を 1360 に抑える決まりを systemd(`clamp-mss.service`)に置き、起動のたびに掛ける。
 - Copilot は計測の VM と同じ OpenAI の鍵を使う(Key Vault の `openai-api-key` の読み取りを、この VM の ID にもその秘密だけ与えた)。
 - 確認用の置き場(`fe-preview.sh`)は、この環境の API を呼ぶ。push 前の画面はそこで、push 済みの画面はこの環境の画面で確かめる。
 
