@@ -24,7 +24,7 @@ const STAGES: { key: LiveStage; label: string; unit: string; lane: Lane; files?:
   { key: 'arrived', label: 'Received', unit: 'file', lane: 'intake', files: true },
   { key: 'masked', label: 'Masked', unit: 'file', lane: 'intake', files: true },
   { key: 'stored', label: 'Stored', unit: 'file', lane: 'intake', files: true },
-  { key: 'detected', label: 'Detected', unit: 'finding', lane: 'checks' },
+  { key: 'detected', label: 'Findings', unit: 'finding', lane: 'checks' },
   { key: 'alarm', label: 'Alarms', unit: 'alarm', lane: 'checks' },
   { key: 'incident', label: 'Incidents', unit: 'incident', lane: 'checks' },
 ];
@@ -35,9 +35,7 @@ const HOT_MS = 10_000;
 const WINDOW_MS = 120_000;
 const DEF = Object.fromEntries(STAGES.map((s) => [s.key, s])) as Record<LiveStage, (typeof STAGES)[number]>;
 // ログの札は短く
-const TAG: Record<LiveStage, string> = { arrived: 'Received', masked: 'Masked', stored: 'Stored', detected: 'Detected', alarm: 'Alarm', incident: 'Incident' };
-// 狭い幅での札(取り込みの列)
-const TAG_SHORT: Partial<Record<LiveStage, string>> = { arrived: 'Recv', masked: 'Mask', stored: 'Store' };
+const TAG: Record<LiveStage, string> = { arrived: 'Received', masked: 'Masked', stored: 'Stored', detected: 'Finding', alarm: 'Alarm', incident: 'Incident' };
 // 届いたファイルは1件ずつ出さず、この間隔で「N files received」の1行にまとめる(行の右はいつも空で、量が増えるだけなので)
 const ARRIVED_EVERY_MS = 2000;
 // 畳んだ行の単位
@@ -415,11 +413,12 @@ function Flow({
                 <span className="live-flow-label">{s.label}</span>
                 {slow && <span className="live-slow">Slow</span>}
               </span>
-              <span className="num live-flow-count" title={main ? `${formatCount(main.value)} ${main.unit}` : undefined}>
+              <span className={`num live-flow-count${noRows ? ' other' : ''}`} title={main ? `${formatCount(main.value)} ${main.unit}` : undefined}>
                 {main ? bigNumber(main.value) : '—'}
               </span>
               {/* Received だけ物差しがファイル数なので、単位を太く(ほかの箱の rows と見分ける) */}
-              <span className="live-flow-unit">{main?.unit ?? (s.files && s.key !== 'arrived' ? 'rows / min' : `${s.unit}s / min`)}</span>
+              {/* Received だけ物差しがファイル数(行数は Masked から)。単位を太く、数を一段弱く */}
+              <span className={`live-flow-unit${noRows ? ' odd' : ''}`}>{main?.unit ?? (s.files && s.key !== 'arrived' ? 'rows / min' : `${s.unit}s / min`)}</span>
               {/* 無いときも行を空けておく(箱の高さと線の位置を揃える) */}
               <span className="live-flow-sub">
                 {sub !== null && (
@@ -429,8 +428,7 @@ function Flow({
                 )}
                 {noRows && (
                   <span className="live-hint" title="Row counts start at Masked (the row count is not known when a file arrives)">
-                    <span className="live-long">Rows from Masked</span>
-                    <span className="live-short">Rows: Masked</span>
+                    No row count yet
                   </span>
                 )}
                 {s.lane === 'checks' && lastEventT[s.key] > 0 && (
@@ -443,7 +441,17 @@ function Flow({
               </span>
               {s.lane === 'checks' ? <Ticks at={ticks[s.key]} now={serverNow} /> : <Spark values={hist[s.key]} />}
               <span className="live-flow-wait">
-                {/* 待ちは取り込みの段でいつも出す(0 でも)。検査の段には待ちが無い */}
+                {/* 待ちは取り込みの段でいつも出す(0 でも)。検査の段は、線と同じ直近 2 分の件数 */}
+                {s.lane === 'checks' &&
+                  (() => {
+                    const n = ticks[s.key].filter((x) => serverNow - x.t < WINDOW_MS).reduce((a, x) => a + x.n, 0);
+                    return (
+                      <>
+                        {formatCount(n)} <span className="live-long">in the last 2 min</span>
+                        <span className="live-short">in 2 min</span>
+                      </>
+                    );
+                  })()}
                 {st && s.lane === 'intake' && st.waiting === 0 && '0 queued'}
                 {st &&
                   st.waiting > 0 &&
@@ -455,7 +463,7 @@ function Flow({
                           {formatCount(st.waiting)} queued · oldest {formatCount(st.oldest_wait_s)}s
                         </span>
                         <span className="live-short">
-                          {formatCount(st.waiting)} queued · {formatCount(st.oldest_wait_s)}s
+                          {formatCount(st.waiting)} queued · {formatCount(st.oldest_wait_s)}s old
                         </span>
                       </>
                     );
@@ -497,6 +505,7 @@ function Spark({ values }: { values: number[] }) {
         </linearGradient>
       </defs>
       {base}
+      <line className="grid" x1={W / 2} y1={4} x2={W / 2} y2={H - 1} />
       <polygon points={`${x(0).toFixed(1)},${H} ${pts.join(' ')} ${W},${H}`} fill={`url(#${id})`} />
       <polyline className="line" points={pts.join(' ')} />
     </svg>
@@ -553,7 +562,6 @@ function Cells({ t, stage, subject, count, state }: { t: string; stage: LiveStag
       <span className="live-stage" title={TAG[stage]}>
         <span className="live-dot" aria-hidden="true" />
         <span className="live-stage-text">{TAG[stage]}</span>
-        {TAG_SHORT[stage] && <span className="live-stage-short">{TAG_SHORT[stage]}</span>}
       </span>
       <span className="live-subject">{subject}</span>
       <span className="num live-count">{state ? <span className="live-state-tag">{state}</span> : count}</span>
@@ -572,14 +580,16 @@ function EventLine({ e }: { e: LiveEvent }) {
   const file = (f: string | null | undefined) => {
     if (!f) return null;
     const short = f.replace(/^USG_med-/, '');
-    const m = /^(.*?_)(\d{8})(_.*)$/.exec(short);
+    // 装置 _ 日付 _ 通し番号 .拡張子。狭い幅では日付と拡張子を外す(どの行もほぼ同じなので)
+    const m = /^(.*?)_(\d{8})_(.*?)(\.[a-z]+)?$/.exec(short);
     return (
       <span className="mono live-file" title={f}>
         {m ? (
           <>
             <span className="live-file-tail">{m[1]}</span>
-            <span className="live-file-head">{m[2]}</span>
-            <span className="live-file-tail">{m[3]}</span>
+            <span className="live-file-head live-file-date">_{m[2]}</span>
+            <span className="live-file-tail">_{m[3]}</span>
+            {m[4] && <span className="live-file-tail live-file-ext">{m[4]}</span>}
           </>
         ) : (
           <span className="live-file-head">{short}</span>
@@ -595,13 +605,18 @@ function EventLine({ e }: { e: LiveEvent }) {
         <Cells
           t={e.t}
           stage={e.stage}
-          subject={
-            <span className="live-subject-row">
-              {file(e.file)}
-              {(e.rejected ?? 0) > 0 && <span className="live-rejected">⚠ {formatCount(e.rejected ?? 0)} rejected</span>}
-            </span>
+          subject={file(e.file)}
+          count={
+            <>
+              {(e.rejected ?? 0) > 0 && (
+                <span className="live-rejected" title={`${formatCount(e.rejected ?? 0)} ${plural(e.rejected ?? 0, 'row')} rejected`}>
+                  ⚠ {formatCount(e.rejected ?? 0)}
+                  <span className="sr-only"> rejected</span>
+                </span>
+              )}
+              {formatCount(e.count ?? 0)} {plural(e.count ?? 0, 'row')}
+            </>
           }
-          count={`${formatCount(e.count ?? 0)} ${plural(e.count ?? 0, 'row')}`}
         />
       );
     case 'stored':

@@ -2641,6 +2641,8 @@ main:has(.live-page) {
 /* 見出しの右: つながりの札(同じ場所で Live と Reconnecting を切り替える) */
 .live-pause {
   width: 19ch;
+  height: 40px;
+  padding: 0 18px;
   justify-content: center;
 }
 .live-pause.quiet {
@@ -2762,9 +2764,11 @@ main:has(.live-page) {
   color: var(--text);
   font-weight: 700;
 }
-.live-short,
-.live-stage-short {
+.live-short {
   display: none;
+}
+.live-flow-count.other {
+  color: var(--text-2);
 }
 .live-flow-count {
   align-self: end;
@@ -2941,9 +2945,6 @@ main:has(.live-page) {
   outline-offset: -1px;
   border-radius: var(--r-s);
 }
-.live-lane-intake .live-log {
-  grid-template-columns: max-content max-content minmax(0, 1fr) 11ch;
-}
 .live-subject-row {
   display: flex;
   align-items: baseline;
@@ -2951,13 +2952,15 @@ main:has(.live-page) {
   min-width: 0;
 }
 .live-incident {
-  display: grid;
+  display: block;
   min-width: 0;
-}
-.live-incident .live-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.live-incident .live-title::before {
+  content: ' · ';
+  color: var(--text-3);
 }
 .live-foot {
   font-size: 12px;
@@ -2967,6 +2970,8 @@ main:has(.live-page) {
   position: relative;
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .live-lane-head {
   display: flex;
@@ -2995,8 +3000,11 @@ main:has(.live-page) {
   margin: 0;
   padding: 0;
   list-style: none;
-  height: 100%;
+  flex: 0 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  /* 中の読み上げ用の隠し文字(position: absolute)が、スクロールの外へ出てページを伸ばさないように */
+  position: relative;
   font-size: 13.5px;
   /* 下の端は切らずに薄れさせる */
   mask-image: linear-gradient(to bottom, #000 calc(100% - 34px), transparent);
@@ -3131,8 +3139,8 @@ main:has(.live-page) {
   color: var(--text);
 }
 .live-rejected {
-  flex: none;
-  padding: 0 7px;
+  margin-right: 10px;
+  padding: 0 6px;
   border-radius: var(--r-s);
   font-size: 12px;
   font-weight: 600;
@@ -3182,20 +3190,35 @@ main:has(.live-page) {
   .live-short {
     display: inline;
   }
-  /* 取り込みの列の札は短く */
-  .live-lane-intake .live-stage-text {
-    display: none;
-  }
-  .live-lane-intake .live-stage-short {
-    display: inline;
+  /* 1024 では検査の列を広く(題が読めることを優先)。インシデントは ID の下に題を 2 行まで */
+  .live-incident {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
   .live-flow-count {
     font-size: clamp(26px, 22cqi, 36px);
   }
   /* ログは縦に積む(検査の列は数行ぶん、残りを取り込みに) */
   .live-lanes {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     gap: 16px;
+  }
+  /* ファイルの列は時刻を外して、名前に幅を回す(時刻は検査の列で読める) */
+  .live-lane-intake .live-log {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+  .live-lane-intake .live-time {
+    display: none;
+  }
+  .live-file-date,
+  .live-file-ext {
+    display: none;
+  }
+  .live-flow-sub,
+  .live-flow-wait {
+    font-size: 11.5px;
   }
 }
 @media (max-width: 900px) {
