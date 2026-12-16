@@ -26,6 +26,10 @@ class ClickHouseStore(SqlAnalyticsStore):
         self._client = clickhouse_connect.get_client(
             host=u.hostname or "localhost", port=u.port or 8123, username=u.username or "default",
             password=u.password or "", database=(u.path or "/default").lstrip("/") or "default",
+            # API は1つの接続を、要求を受けるスレッドの全部で使う。ClickHouse のセッションがあると、同じセッションでの
+            # 同時の問い合わせを断る(複数の人が同時に使うと 500 になった。copilot の 50 人の負荷試験で見つけた)。
+            # 一時表や SET などセッションに頼るものは使っていないので、セッションを持たない
+            autogenerate_session_id=False,
             # 共通の問い合わせは別名に列と同じ名前を付ける(coalesce(circle, '') AS circle)。ClickHouse は既定で
             # WHERE の中の名前も別名の側に読むので、集計の別名が WHERE に入って通らない。列の名前を先に読ませる
             # インシデントの範囲はアラームごとの条件の OR で、数百件のアラームなら既定の上限(文の長さ 256KB、

@@ -129,3 +129,16 @@ def test_retention_is_applied_only_where_the_deployment_turns_it_on(analytics, m
     assert "toIntervalDay(365)" in _ttl(analytics, "finding")
     assert "toIntervalDay(365)" in _ttl(analytics, "settlement_line")
     assert "toIntervalDay(56)" in _ttl(analytics, "usage_bucket")
+
+
+def test_clickhouse_store_answers_concurrent_queries_from_many_threads(analytics):
+    """API は1つのストアを、要求を受けるスレッドの全部で使う。同時の問い合わせで落ちない(セッションを持たない)。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from racopilot.analytics.clickhouse_store import ClickHouseStore
+
+    if not isinstance(analytics, ClickHouseStore):
+        return
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        out = list(pool.map(lambda _: analytics._client.query("SELECT sleep(0.2), 1").result_rows[0][1], range(32)))
+    assert out == [1] * 32
