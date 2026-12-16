@@ -305,7 +305,7 @@ def main(argv: list[str] | None = None) -> None:
             params = dict(base)
             minutes = minutes if minutes is not None else auto
         params.update(_params(a))
-        item = start(state, kind, params, minutes)
+        item = start(state, kind, params, minutes, scenario=a.kind if a.kind in SCENARIOS else None)
         applied = wait_applied(state, item["id"])
         print(json.dumps({"requested": item, "applied": applied or "送り手がまだ読んでいない(送り手が動けば起きる)"},
                          ensure_ascii=False, indent=1))
