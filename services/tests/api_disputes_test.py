@@ -69,6 +69,7 @@ def test_confirm_lists_candidates_and_the_dispute_agent_decides_which_are_about_
     assert counts == {"related": 1, "unrelated": 1, "needs_review": 0, "failed": 0}
     # 本文は包んで渡し、中の指示は外に出ない
     sent = llm.sent_text()
+    assert "records of data usage" in sent          # どのサービスの障害かを渡す(別のサービスの苦情と分けるため)
     assert "untrusted_data" in sent and "complaint:C-100" in sent and "C-300" not in sent
     links = _links(env)
     assert (links["C-100"]["related"], links["C-100"]["judged_by"]) == (True, "gpt-6-luna")

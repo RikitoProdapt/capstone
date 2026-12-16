@@ -118,7 +118,8 @@ def incident_brief(conn: Any, incident_id: str) -> dict[str, Any] | None:
             return None
         controls = cur.execute(
             """SELECT control, sum(count) AS records, sum(amount_over) AS over, sum(amount_under) AS under,
-                      min(first_event_time) AS first_event, max(last_event_time) AS last_event
+                      min(first_event_time) AS first_event, max(last_event_time) AS last_event,
+                      array_remove(array_agg(DISTINCT dims->>'service'), NULL) AS services
                FROM alarm WHERE incident_id = %s GROUP BY control ORDER BY sum(count) DESC""",
             (incident_id,)).fetchall()
     return {**inc, "controls": controls}

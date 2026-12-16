@@ -54,7 +54,8 @@ def _brief(inc: dict[str, Any]) -> str:
             effect.append(f"customers over-charged Rs {float(c['over']):,.2f}")
         if c["under"]:
             effect.append(f"charges missing or too low Rs {float(c['under']):,.2f}")
-        lines.append(f"- check {c['control']} flagged {int(c['records'] or 0):,} records from "
+        services = f" of {'/'.join(sorted(c['services']))} usage" if c.get("services") else ""
+        lines.append(f"- check {c['control']} flagged {int(c['records'] or 0):,} records{services} from "
                      f"{c['first_event']:%Y-%m-%d %H:%M} to {c['last_event']:%Y-%m-%d %H:%M} UTC"
                      + (f" ({'; '.join(effect)})" if effect else ""))
     return "\n".join(lines)
