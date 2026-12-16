@@ -128,6 +128,31 @@ class OtherChecksTest {
     }
 
     @Test
+    void sequenceGapsEndTheSameForManyRandomOrders() throws Exception {
+        // 4 つのパーティションから好きな速さで読まれるのと同じく、届く順は大きく入れ替わる。どの順でも、最後に開いている
+        // 抜けは本当に届かなかった番号だけで、アラームに足した数の合計は抜けた番号の続きの数(VM で抜けが開いたまま残った件の確かめ)
+        List<Integer> present = new ArrayList<>();
+        for (int i = 1; i <= 60; i++) {
+            if (i != 17 && i != 31 && i != 32 && i != 50) {
+                present.add(i);
+            }
+        }
+        java.util.Random rnd = new java.util.Random(7);
+        for (int run = 0; run < 300; run++) {
+            List<Integer> order = new ArrayList<>(present);
+            java.util.Collections.shuffle(order, rnd);
+            var h = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
+            for (int seq : order) {
+                h.processElement(header("f" + seq + ".csv", seq, "2026-12-11T10:00:00Z"), 0);
+            }
+            List<FindingUpdate> out = h.extractOutputValues();
+            assertEquals(List.of("f18.csv:17-17", "f33.csv:31-32", "f51.csv:50-50"), openGaps(out), "届いた順 " + order);
+            assertEquals(3, out.stream().mapToInt(u -> u.countDelta).sum(), "アラームに足した数の合計 " + order);
+            h.close();
+        }
+    }
+
+    @Test
     void sequenceIsTrackedPerElementAndStream() throws Exception {
         var h = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
         h.processElement(header("a1.csv", 10, "2026-12-11T10:00:00Z"), 0);
