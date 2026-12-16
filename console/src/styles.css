@@ -2473,3 +2473,16 @@ table.board td > div > .tag {
     display: none;
   }
 }
+/* 原因の節の下: 結び付いた苦情の数 */
+.complaint-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--md-outline-variant);
+}
+.complaint-links .tag {
+  margin-left: 0;
+}

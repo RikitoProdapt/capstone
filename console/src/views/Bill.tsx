@@ -2,9 +2,9 @@
 // 並び: 加入者(見出し、解除・補償の操作) → 期間の合計 → 説明(主役) → 利用の内訳 → 記録の時系列。
 // 加入者はトークンで引く。平文は、権限のある人が理由を添えて解除したときだけ、30 秒だけ見える。
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import type { Bill, BillCredit, CopilotReply } from '../api/types';
+import type { Bill, BillComplaint, BillCredit, CopilotReply } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
-import { controlLabel, formatAmount, formatCount, formatQuantity, formatSignedAmount, formatTime, statusLabel, statusTag } from '../lib/format';
+import { causeLabel, controlLabel, formatAmount, formatCount, formatQuantity, formatSignedAmount, formatTime, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, seesFullBill, visibleViews } from '../lib/logic';
 import { Answer, Async, InlineError, PageHead } from '../components/bits';
 import { CoveredNotice, CoveringCredits } from '../components/Drafts';
@@ -185,6 +185,7 @@ function BillBody({ token }: { token: string }) {
                 </dl>
               </section>
             )}
+            {b.complaints.length > 0 && <Complaints complaints={b.complaints} />}
             {b.credits && b.credits.length > 0 && <Credits credits={b.credits} />}
             {crediting && <SingleCredit bill={b} onClose={() => setCrediting(false)} />}
             {!b.recharges_only && (
@@ -477,6 +478,52 @@ function owed(bill: Bill): number {
 /** 一括の補償で、取りすぎの分を返す(返した)もの。単発で返すと二重になる。 */
 export function coveringBulk(bill: Bill): BillCredit[] {
   return (bill.credits ?? []).filter((c) => c.live && c.scope === 'bulk');
+}
+
+// 苦情の状態(ADR 0012)。お客様対応が「原因は確定した / 補償は済んだ」と答える材料。CRM にも同じ状態を送っている
+const COMPLAINT_STATE: Record<BillComplaint['status'], { text: string; tone: string }> = {
+  cause_confirmed: { text: 'Cause confirmed', tone: ' active' },
+  credited: { text: 'Credited', tone: ' ok' },
+  withdrawn: { text: 'Cause withdrawn', tone: ' warn' },
+};
+
+function Complaints({ complaints }: { complaints: BillComplaint[] }) {
+  const { me } = useSession();
+  const readsIncidents = visibleViews(me).includes('incidents');
+  return (
+    <section className="block" aria-labelledby="h-complaints">
+      <h2 id="h-complaints">Complaints linked to a known issue</h2>
+      <table className="rows">
+        <thead>
+          <tr>
+            <th scope="col">Complaint</th>
+            <th scope="col">Incident · cause</th>
+            <th scope="col">Status</th>
+            <th scope="col">Why it is linked</th>
+          </tr>
+        </thead>
+        <tbody>
+          {complaints.map((c) => (
+            <tr key={c.complaint_id + c.incident_id}>
+              <th scope="row">
+                <span className="mono">{c.complaint_id}</span>
+                {c.received_on && <div className="dim small num">received {c.received_on}</div>}
+              </th>
+              <td>
+                {readsIncidents ? <a className="mono" href={href(`#/incidents/${encodeURIComponent(c.incident_id)}`)}>{c.incident_id}</a> : <span className="mono">{c.incident_id}</span>}
+                <div className="small">{causeLabel(c.cause)}</div>
+              </td>
+              <td>
+                {/* 判定待ちは、この障害の苦情かどうかをまだ読んでいる(数十秒で決まる) */}
+                {c.related === null ? <span className="tag">Being checked</span> : <span className={`tag${COMPLAINT_STATE[c.status].tone}`}>{COMPLAINT_STATE[c.status].text}</span>}
+              </td>
+              <td className="dim small">{c.related_reason ?? '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
 }
 
 function Credits({ credits }: { credits: BillCredit[] }) {

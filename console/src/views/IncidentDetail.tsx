@@ -1,7 +1,7 @@
 // インシデントの詳細。分析担当が「原因はこれか・影響はいくらか・何をするか」を決める画面。
 // 並び: 見出し(主な操作) → 要約(最有力の原因と影響額) → 原因の順位と根拠 → 影響の内訳 → 是正 → 根拠の表(畳む)。
 import { useRef, useState, type FormEvent } from 'react';
-import type { Adjustment, AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
+import type { ComplaintCounts, Adjustment, AdjustmentKind, Alarm, Evidence, ImpactView, Incident, IncidentDetail } from '../api/types';
 import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/app';
 import { adjustmentState, incidentEnd, incidentPhase, openFor, causeLabel, columnLabel, controlLabel, formatAmount, formatCount, formatScore, formatTime, kindLabel, since, statusLabel } from '../lib/format';
 import { canUnmask, hasRole, myLimit, requiredApprovals, roleLabel } from '../lib/logic';
@@ -505,6 +505,30 @@ function Summary({ inc, im, credited }: { inc: IncidentDetail; im: IncidentDetai
   );
 }
 
+const complaintTotal = (c: ComplaintCounts) => c.related + c.pending + c.unrelated + c.needs_review;
+
+/** 原因の確定で結び付けた苦情(ADR 0012)。合うと判定した苦情には、CRM に同じ状態を送っている。判定待ちは数十秒で決まる(画面は 20 秒ごとに読み直す)。 */
+function LinkedComplaints({ c }: { c: ComplaintCounts }) {
+  const { cause_confirmed, credited, withdrawn } = c.by_status;
+  return (
+    <div className="complaint-links" aria-label="Linked complaints">
+      <span className="dim small">Linked complaints</span>
+      {complaintTotal(c) === 0 ? (
+        <span className="dim small">none</span>
+      ) : (
+        <>
+          {cause_confirmed > 0 && <span className="tag active">Cause confirmed {formatCount(cause_confirmed)}</span>}
+          {credited > 0 && <span className="tag ok">Credited {formatCount(credited)}</span>}
+          {withdrawn > 0 && <span className="tag warn">Cause withdrawn {formatCount(withdrawn)}</span>}
+          {c.pending > 0 && <span className="tag">Being checked {formatCount(c.pending)}</span>}
+          {c.needs_review > 0 && <span className="tag warn">Needs review {formatCount(c.needs_review)}</span>}
+          {c.unrelated > 0 && <span className="dim small">{formatCount(c.unrelated)} on other topics, not linked</span>}
+        </>
+      )}
+    </div>
+  );
+}
+
 function Causes({
   inc,
   fulls,
@@ -584,6 +608,8 @@ function Causes({
           })}
         </ol>
       )}
+      {/* 確定の操作のそばに、確定で結び付いた苦情 */}
+      {(inc.confirmed_cause || complaintTotal(inc.complaints) > 0) && <LinkedComplaints c={inc.complaints} />}
       {withdrawing && (
         <form
           className="form wide sub-block"
@@ -608,6 +634,11 @@ function Causes({
                   );
                 })}
               </span>
+              {inc.complaints.related > 0 && (
+                <span>
+                  {formatCount(inc.complaints.related)} linked complaint{inc.complaints.related > 1 ? 's are' : ' is'} sent “cause withdrawn” in the CRM.
+                </span>
+              )}
               <label className="check">
                 <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
                 Withdraw anyway

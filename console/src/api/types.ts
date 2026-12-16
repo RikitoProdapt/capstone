@@ -139,6 +139,33 @@ export interface IncidentDetail extends Incident {
   adjustments: LinkedAdjustment[];
   /** 不正調査のメモ。権限のない人には項目ごと無い(undefined)。 */
   restricted_notes?: string | null;
+  /** 原因の確定で結び付けた苦情の数(ADR 0012)。 */
+  complaints: ComplaintCounts;
+}
+
+/** インシデントに結び付いた苦情の数。related は争いのエージェントがこの障害の苦情と判定したもの(状態ごとの内訳つき)。 */
+export interface ComplaintCounts {
+  related: number;
+  by_status: { cause_confirmed: number; credited: number; withdrawn: number };
+  /** 判定待ち(確定の直後に増え、数十秒で related か unrelated に移る)。 */
+  pending: number;
+  /** 同じ加入者の、別の用件の苦情。 */
+  unrelated: number;
+  /** 本文に外に出せない値があり、人が見るもの。 */
+  needs_review: number;
+}
+
+/** 加入者の苦情のうち、確定した原因のインシデントに結び付いたもの。別の用件と判定したものは入らない。 */
+export interface BillComplaint {
+  complaint_id: string;
+  incident_id: string;
+  cause: string;
+  status: 'cause_confirmed' | 'credited' | 'withdrawn';
+  /** true: この障害の苦情、null: 判定待ち。 */
+  related: boolean | null;
+  related_reason: string | null;
+  updated_at: string;
+  received_on: string | null;
 }
 
 export interface AffectedSubscriber {
@@ -286,6 +313,8 @@ export interface Bill {
   recharges_only: boolean;
   /** この加入者への補償(単発も一括も、新しい順)。チャージだけの窓口には無い。 */
   credits?: BillCredit[];
+  /** この加入者の苦情のうち、原因の確定したインシデントに結び付いたもの。 */
+  complaints: BillComplaint[];
 }
 
 /** 請求の credits の1行。理由や根拠は入らない(お客様対応はインシデントを読めない)。 */
