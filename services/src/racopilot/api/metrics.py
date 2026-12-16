@@ -128,6 +128,14 @@ def collect(conn, *, complaint_days: int = 7, as_of: datetime | None = None) -> 
                WHERE a.first_event_time IS NOT NULL AND i.status NOT IN ('merged','cleared') GROUP BY i.incident_id, i.opened_at)
            SELECT count(*) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY s) AS median,
                   percentile_cont(0.95) WITHIN GROUP (ORDER BY s) AS p95 FROM d""").fetchone()
+    # 最初のアラームを検知してから、インシデントの行ができるまで(要件: 5 分以内)。どちらも壁の時計
+    to_incident = conn.execute(
+        """WITH d AS (
+               SELECT EXTRACT(EPOCH FROM (i.created_at - min(a.first_detected_at))) AS s
+               FROM incident i JOIN alarm a ON a.incident_id = i.incident_id
+               WHERE i.status NOT IN ('merged','cleared') GROUP BY i.incident_id, i.created_at)
+           SELECT count(*) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY s) AS median,
+                  percentile_cont(0.95) WITHIN GROUP (ORDER BY s) AS p95, max(s) AS max FROM d""").fetchone()
     adj = {r["status"]: r["n"] for r in conn.execute("SELECT status, count(*) AS n FROM adjustment GROUP BY status")}
     security = {r["event"]: r["n"] for r in conn.execute(
         """SELECT event || CASE WHEN outcome = 'allowed' THEN '' ELSE ':' || outcome END AS event, count(*) AS n
@@ -163,6 +171,9 @@ def collect(conn, *, complaint_days: int = 7, as_of: datetime | None = None) -> 
             # 最初の出来事の時刻から、インシデントを開くまで
             "time_to_detect_seconds": {"incidents": detect["n"], "median": _f(detect["median"]),
                                        "p95": _f(detect["p95"])},
+            # 最初のアラームを検知してから、インシデントの行ができるまで
+            "alarm_to_incident_seconds": {"incidents": to_incident["n"], "median": _f(to_incident["median"]),
+                                          "p95": _f(to_incident["p95"]), "max": _f(to_incident["max"])},
         },
         "adjustments": {"by_status": adj},
         "security_24h": security,
