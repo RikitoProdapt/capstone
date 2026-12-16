@@ -13,7 +13,7 @@
 | 収益保証の検査: 料金の突き合わせ、未課金、重複、ゼロレーティング、残高、チャージ、連番、件数、精算 | 作った | functional(`pipeline/checks` の試験) | 既存の 150 以上のアラームの取り込み(ADR 0008) |
 | 検知: アラームのまとめ、原因の順位(料金・仲介・相手先・不正)と根拠、影響 | 作った | functional(`data_detector_bundle_test`)、`ci/truth_check.py` | — |
 | 検索: 料金表・過去のインシデント・苦情を語と意味で、絞り込みつき | 作った | functional(`data_search_test`) | — |
-| copilot: 請求の説明と引用、インシデントの調査、是正の提案、縮退モード。案件の種類で2つのエージェント(請求の問い合わせ・収益保証、ADR 0013) | 作った | functional(`api_copilot_test`、`api_agents_test`)、評価 `racopilot.evalset` | 請求の問い合わせの 8 秒(P95)はわずかに未達(10.2 秒。3章) |
+| copilot: 請求の説明と引用、インシデントの調査、是正の勧め(提案は画面から人が出す。ADR 0014)、縮退モード。案件の種類で2つのエージェント(請求の問い合わせ・収益保証、ADR 0013) | 作った | functional(`api_copilot_test`、`api_agents_test`)、評価 `racopilot.evalset` | 請求の問い合わせの 8 秒(P95)はわずかに未達(10.2 秒。3章) |
 | 苦情への連絡: 原因の確定で候補を出し、dispute-triage-agentが本文で判定して CRM に送る(ADR 0012) | 作った | functional(`api_disputes_test`、`test_crm`)、`evidence/disputes/` | 判定し直す口(人が変える)は無い |
 | 是正: 単発・一括の補償、料金の巻き戻し、精算の保留、承認、上限、取り消し、冪等、監査 | 作った | functional(`api_adjust_test`)、復旧の訓練 | 本物の課金システムとの接続 |
 | 画面: インシデント、影響、請求の説明、承認、copilot、運用、検索 | 作った | functional(画面の型と試験)、`ci/stack_up.sh` で動かして見る | — |

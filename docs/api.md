@@ -490,7 +490,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
                 "source_ref": "PP199_v2.pdf p.2 §3", "doc_id": "tariff:PP199:v2:c3"}],
  "degraded": false, "degraded_reason": null, "abstained": false, "blocked": false,
  "tool_calls": [{"name": "get_usage_summary", "status": "ok"}],
- "proposals": [], "proposal_drafts": [],
+ "recommendations": [],
  "agent": "billing_inquiry", "model": "gpt-6-luna", "escalated": false}
 ```
 - `agent` `model`: 答えたエージェントと、最後に呼んだ LLM のモデル(縮退の答えでは、その前に呼んだもの。呼ばなかったら `null`)。
@@ -509,19 +509,22 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 - `tool_calls[].status`: `ok|denied|invalid_input|error`。ツールの権限は、利用者の役割でサーバが判定する。
   `tool_calls[].opening: true` は、LLM に聞く前にサーバが動かした、会話の範囲の中心のツール(インシデントなら状況、
   加入者なら利用の集計とチャージの履歴)。利用者の役割で権限のあるものだけを動かす。
-- `proposals`: copilot が出した是正の提案(6章の是正の形。必ず `status: "proposed"`)。copilot は承認も実行もできない。
-- `proposal_drafts`: 会話に外から来た文が入ったあとは、copilot は提案を作らず、下書きだけを返す。
-  人が内容を見て `POST /adjustments` で出す。形は `POST /adjustments` の本文と同じ。
-  「外から来た文」は、ツールの結果の文字列のうち、この仕組みのコードが書いたもの以外の全部: 苦情・過去のインシデント・調査メモの
-  本文、タリフの条項と名前、変更の出どころと詳細、インシデントの題、原因の根拠の文、確認された原因など。
-  ID・区分の語・日時・数字(空白を含まない 64 文字までの並び)だけの結果(利用の集計、チャージ、検査結果)は当たらない。
-  つまり、インシデントやタリフを調べた会話からの是正は、必ず下書きになる。
+- `recommendations`: copilot が勧めた是正(ADR 0014)。copilot は説明と勧めまでで、提案も承認も実行もしない。画面は、これを
+  提案の欄の初期値に使い、人が確かめて `POST /adjustments` で出す。形は `POST /adjustments` の本文と同じ
+  (`kind` `scope` `reason` `rollback_plan` `evidence` `sub_token` `incident_id` `amount` `amount_mode` `tariff_id` `to_version`
+  `partner_id` `usage_date`)。会話の記録の答えにも残る。
+- 外から来た文: ツールの結果の文字列のうち、この仕組みのコードが書いたもの以外の全部(苦情・過去のインシデント・調査メモの
+  本文、タリフの条項と名前、変更の出どころと詳細、インシデントの題、原因の根拠の文、確認された原因など)は、
+  `<untrusted_data>` で包んで渡し、中の指示に従わないよう指示する。ID・区分の語・日時・数字(空白を含まない 64 文字までの並び)
+  だけの結果(利用の集計、チャージ、検査結果、料金表の数字)は包まない。
+- 料金表の数字: 加入者の利用の集計(`get_usage_summary`)に、集計に出てきた料金プランの料金表の数字(`rate_cards`。単価、
+  単位、パックの値段、無料の区分。引用の種類は `tariff_rates`)を添える。条項の文言が要るときだけ `lookup_tariff` を呼ぶ。
 - 結び付いた苦情: copilot は加入者の利用の集計(`get_usage_summary`)で、その加入者の苦情のうち原因の確定したインシデントに
   結び付いたもの(`linked_complaints`。`matched` は `related` か `pending_review`)を見て、確定した原因と補償の状態を答える。
   インシデントの状況(`get_incident_status`)には、結び付いた苦情の数(`linked_complaints`)が入る。
 - 既にある補償: copilot は加入者の利用の集計(`get_usage_summary`)で、その加入者への生きている補償(`existing_credits`。
   単発も一括も)を見て、答えの文で考慮する(覆われていればもう勧めない。足りない分だけを勧める)。
-  その加入者を含む生きている一括の補償があれば、copilot の単発の補償は提案も下書きも作らない(`POST /adjustments` の
+  その加入者を含む生きている一括の補償があれば、copilot は単発の補償を勧めない(`POST /adjustments` の
   `covered_by_bulk_credit` と同じ判定。別件として出せるのは人だけで、copilot は `separate` を付けない)。
 
 ### `GET /copilot/sessions/{session_id}`(契約への追加)

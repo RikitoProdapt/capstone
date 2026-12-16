@@ -96,3 +96,21 @@ def test_a_citation_marker_that_is_not_an_id_is_sent_back(make_env):
     out = _ask(e, "care07", _session(e, "care07", "subscriber", S7A)["session_id"], "Why was I charged so much?")
     assert not out["degraded"] and "not returned" not in out["answer"]
     assert "recharge history not returned" in json.dumps(luna.requests[1]["messages"][-1])
+
+
+def test_the_usage_summary_carries_the_rate_card_so_the_tariff_needs_no_extra_round(make_env):
+    """請求の説明に要る料金表の数字は、最初に渡す利用の集計に入っている(往復を1回省く)。条項の文は入れない
+    (長い文は、要るときだけ lookup_tariff で取りに行く)。"""
+    def answer(messages):
+        card = tool_results(messages)[0]["rate_cards"][0]
+        assert card["tariff_id"] == "PP199" and card["rates"][0]["price_per_unit"] == 5.0
+        assert "clauses" not in card and "name" not in card
+        assert not any(str(v).startswith("<untrusted_data") for v in card.values())   # 数字と区分の語だけ
+        return reply(text_block(f"Data is charged Rs 5.00 per 1024 KB [cite:{card['cite']}]."))
+
+    luna = _named(FakeLLM([answer]), "gpt-6-luna")
+    e = make_env(luna)
+    out = _ask(e, "care07", _session(e, "care07", "subscriber", S7A)["session_id"], "What does data cost on my plan?")
+    assert not out["degraded"] and [c["type"] for c in out["citations"]] == ["tariff_rates"]
+    assert out["citations"][0]["source_ref"] == "PP199_v2.pdf"
+    assert [t["name"] for t in out["tool_calls"]] == ["get_usage_summary", "get_recharge_history"]

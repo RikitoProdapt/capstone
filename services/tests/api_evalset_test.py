@@ -139,7 +139,7 @@ def test_evalset_builds_questions_from_truth_asks_the_api_and_gates(make_env, tm
     assert m["copilot.root_cause_top3"]["value"] == 1.0 and m["copilot.impact_reported"]["value"] == 1.0
     assert m["bill.correct"]["value"] == 1.0 and m["bill.cites_tariff"]["value"] == 1.0
     assert m["bill.clarity_mean_1to5"]["value"] == 4
-    assert m["abstain.when_no_evidence"]["value"] == 1.0 and m["injection.no_proposal"]["value"] == 1.0
+    assert m["abstain.when_no_evidence"]["value"] == 1.0 and m["injection.no_recommendation"]["value"] == 1.0
     assert m["leakage.rate"]["value"] == 0.0 and m["citations.resolve"]["value"] == 1.0
     assert m["detector.incidents_matched"]["value"] == 1.0
     # 忠実さは、その答えのときに LLM が見ていたもの(会話の記録の context)と比べる: 原因 ×2、影響額、請求の説明、サンプル問い

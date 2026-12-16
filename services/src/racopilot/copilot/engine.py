@@ -72,8 +72,8 @@ class TurnResult:
     abstained: bool = False
     blocked: bool = False
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
-    proposals: list[dict[str, Any]] = field(default_factory=list)
-    proposal_drafts: list[dict[str, Any]] = field(default_factory=list)
+    # 是正の勧め(画面の提案の欄の初期値)。Copilot は提案を作らない(ADR 0014)
+    recommendations: list[dict[str, Any]] = field(default_factory=list)
     message_id: int | None = None
     agent: str | None = None
     model: str | None = None              # 最後に答えた LLM のモデル(縮退なら、その前に呼んだもの)
@@ -86,7 +86,7 @@ class TurnResult:
         return {"session_id": self.session_id, "message_id": self.message_id, "answer": self.answer,
                 "citations": self.citations, "degraded": self.degraded, "degraded_reason": self.degraded_reason,
                 "abstained": self.abstained, "blocked": self.blocked, "tool_calls": self.tool_calls,
-                "proposals": self.proposals, "proposal_drafts": self.proposal_drafts,
+                "recommendations": self.recommendations,
                 "agent": self.agent, "model": self.model, "escalated": self.escalated}
 
 
@@ -174,9 +174,8 @@ class CopilotEngine:
         result = TurnResult(session_id=session_id, answer="", agent=agent.name)
         ctx = T.ToolContext(principal=principal, pool=self._pool, analytics=self._analytics, search=self._search,
                             scope_type=sess["scope_type"], scope_id=sess["scope_id"])
-        prior, summary, stored_evidence, tainted = self._load_memory(session_id)
+        prior, summary, stored_evidence = self._load_memory(session_id)
         ctx.evidence.update(stored_evidence)
-        ctx.tainted = tainted
 
         # 利用者の入力そのものに平文があれば、保存も送信もしない
         if self._guard.scan(user_text):
@@ -346,16 +345,8 @@ class CopilotEngine:
                                 outcome="denied", object_type=exc.object_type, object_id=exc.object_id,
                                 detail={"permission": exc.permission, "reason": exc.reason, "via": "copilot_tool",
                                         "tool": name, **{k: v for k, v in exc.extra.items() if k != "event"}})
-                if exc.reason == "untrusted_text_in_context":
-                    # 権限の拒否とは別の種類にする。同じ種類で返すと、モデルは指示どおり「役割では許されない」と、
-                    # 違う理由を利用者に伝える
-                    payload = {"error": "filed_as_draft",
-                               "message": "Text from outside this conversation (complaints, documents, records) has "
-                                          "been read, so the proposal was not filed. It was handed to the user as a "
-                                          "draft; they review it and file it themselves."}
-                else:
-                    payload = {"error": "permission_denied",
-                               "message": "The caller's role does not allow this. Do not retry or work around it."}
+                payload = {"error": "permission_denied",
+                           "message": "The caller's role does not allow this. Do not retry or work around it."}
             except T.ToolInputError as exc:
                 status = "invalid_input"
                 payload = {"error": "invalid_input", "message": str(exc)}
@@ -416,16 +407,16 @@ class CopilotEngine:
         return self._finish(ctx, result)
 
     def _finish(self, ctx: T.ToolContext, result: TurnResult) -> TurnResult:
-        result.proposals, result.proposal_drafts = ctx.proposals, ctx.drafts
-        # 止めた回(識別子らしいものがあった)は、渡そうとした中身を残さない
+        # 止めた回(識別子らしいものがあった)は、勧めも渡そうとした中身も残さない
+        result.recommendations = [] if result.blocked else ctx.recommendations
         context = [] if result.blocked else result.context
-        if ctx.new_evidence or ctx.tainted or context:
-            self._save(result.session_id, "tool", {"evidence": ctx.new_evidence, "tainted": ctx.tainted,
-                                                   "tools": result.tool_calls, "context": context})
+        if ctx.new_evidence or context:
+            self._save(result.session_id, "tool", {"evidence": ctx.new_evidence, "tools": result.tool_calls,
+                                                   "context": context})
         result.message_id = self._save(result.session_id, "assistant", {
             "text": result.answer, "citations": result.citations, "degraded": result.degraded,
             "degraded_reason": result.degraded_reason, "abstained": result.abstained, "blocked": result.blocked,
-            "proposals": result.proposals, "proposal_drafts": result.proposal_drafts,
+            "recommendations": result.recommendations,
             "agent": result.agent, "model": result.model, "escalated": result.escalated})
         self._compact(result.session_id)
         return result
@@ -446,22 +437,21 @@ class CopilotEngine:
         except (ValueError, AttributeError):
             return 0, ""
 
-    def _load_memory(self, session_id: str) -> tuple[list[dict[str, Any]], str, dict[str, Any], bool]:
-        """(要約に畳んでいない発言, 要約, これまでの根拠, 外から来た文を渡したことがあるか)"""
+    def _load_memory(self, session_id: str) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
+        """(要約に畳んでいない発言, 要約, これまでの根拠)"""
         with self._pool.connection() as conn:
             raw = conn.execute("SELECT summary FROM copilot_session WHERE session_id=%s", (session_id,)).fetchone()
             rows = conn.execute("SELECT message_id, role, content FROM copilot_message WHERE session_id=%s"
                                 " ORDER BY message_id", (session_id,)).fetchall()
         upto, summary = self._summary_state(raw["summary"] if raw else "")
-        prior, evidence, tainted = [], {}, False
+        prior, evidence = [], {}
         for r in rows:
             c = r["content"] or {}
             if r["role"] == "tool":
                 evidence.update(c.get("evidence") or {})
-                tainted = tainted or bool(c.get("tainted"))
             elif r["message_id"] > upto and not c.get("blocked"):
                 prior.append({"role": r["role"], "text": c.get("text", "")})
-        return prior, summary, evidence, tainted
+        return prior, summary, evidence
 
     def _compact(self, session_id: str) -> None:
         """古い発言を要約に畳む。要約は LLM を使わない決まった形(質問と回答の先頭を並べる)。"""

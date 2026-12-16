@@ -39,9 +39,7 @@ class ToolContext:
     scope_type: str
     scope_id: str
     evidence: dict[str, dict[str, Any]] = field(default_factory=dict)   # 引用の ID -> 出典
-    tainted: bool = False            # 外から来た文をモデルに渡したか
-    proposals: list[dict[str, Any]] = field(default_factory=list)
-    drafts: list[dict[str, Any]] = field(default_factory=list)
+    recommendations: list[dict[str, Any]] = field(default_factory=list)   # 画面の欄の初期値にする勧め
     new_evidence: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def cite(self, cite_id: str, kind: str, label: str, **meta: Any) -> str:
@@ -110,7 +108,7 @@ _ID_SHAPE = re.compile(r"^[A-Za-z0-9_.:+\-|/]{0,64}$")
 
 
 def seal(ctx: "ToolContext", value: Any, source: str, key: str = "") -> Any:
-    """ツールの結果の文字列を、既定で「外から来た文」として包み、会話にマーカー(tainted)を付ける。
+    """ツールの結果の文字列を、既定で「外から来た文」として包む(中の指示に従わせないため)。
 
     包まないのは、(1) `SYSTEM_TEXT_FIELDS` の項目、(2) ID の形の短い並び、(3) 既に包んである文、だけ。
     タリフの条項、タリフの名前、変更の出どころ、インシデントの題、原因の根拠の文、確認された原因なども、
@@ -121,14 +119,12 @@ def seal(ctx: "ToolContext", value: Any, source: str, key: str = "") -> Any:
     if isinstance(value, str):
         if key in SYSTEM_TEXT_FIELDS or _ID_SHAPE.match(value):
             return value
-        ctx.tainted = True
         return wrap_untrusted(value, f"{source}:{key}" if key else source)
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
             name = str(k)
-            if not _ID_SHAPE.match(name):          # 外から来た JSON の項目名に文が入っている。名前はつぶし、印を付ける
-                ctx.tainted = True
+            if not _ID_SHAPE.match(name):          # 外から来た JSON の項目名に文が入っている。名前はつぶす
                 name = re.sub(r"[^A-Za-z0-9_.:+\-|/]", "_", name)[:64]
             out[name] = seal(ctx, v, source, name)
         return out
@@ -276,7 +272,7 @@ class DegreeIn(_In):
     axis: str | None = Field(default=None, pattern=r"^[a-z_]{1,32}$")
 
 
-class ProposeIn(_In):
+class RecommendIn(_In):
     kind: str = Field(pattern=r"^(credit|tariff_rollback|settlement_hold)$")
     scope: str = Field(pattern=r"^(single|bulk)$")
     reason: str = Field(min_length=10, max_length=1000)
@@ -326,6 +322,8 @@ def get_usage_summary(ctx: ToolContext, a: SubscriberPeriodIn) -> dict[str, Any]
     with ctx.pool.connection() as conn:
         live = [c for c in adjust.credits_of(conn, a.sub_token) if c["live"]]
         links = disputes.for_subscriber(conn, a.sub_token)[:10]
+        plans = list(dict.fromkeys(g["tariff_id"] for g in facts["usage_summary"] if g.get("tariff_id")))[:3]
+        facts["rate_cards"] = [rc for rc in (rate_card(ctx, conn, t) for t in plans) if rc]
     facts["existing_credits"] = [
         {"cite": ctx.cite(f"adjustment:{c['adjustment_id']}", "adjustment",
                           f"{'Bulk' if c['scope'] == 'bulk' else 'Single'} credit ({c['status']})",
@@ -376,6 +374,27 @@ def recharge_facts(ctx: ToolContext, sub_token: str, start: datetime, end: datet
                                  ref_id=f["ref_id"], sub_token=sub_token)
         out["findings"] = findings
     return out
+
+
+def rate_card(ctx: ToolContext, conn: Any, tariff_id: str) -> dict[str, Any] | None:
+    """料金プランの料金表の数字だけ(単価、単位、パックの値段、無料の区分)。利用の集計に添える。
+
+    請求の説明はほぼ必ず料金表を見る。条項の文は外から来た文で、読むと会話が「外の文を読んだ」になり、提案が下書きに
+    なる。数字と区分の語だけなら外の文に当たらないので、先に渡して往復を1回省く(ADR 0013)。条項の文言は lookup_tariff。"""
+    if not ctx.principal.has("tariff.read"):
+        return None
+    row = conn.execute(
+        """SELECT tariff_id, doc_version, effective_from, pack_price, rates, zero_rated_groups, source_doc FROM tariff
+           WHERE tariff_id=%s ORDER BY effective_from DESC, doc_version DESC LIMIT 1""", (tariff_id,)).fetchone()
+    if row is None:
+        return None
+    return {"cite": ctx.cite(f"tariff-rates:{row['tariff_id']}:v{row['doc_version']}", "tariff_rates",
+                             f"Rate card {row['tariff_id']} v{row['doc_version']}", source_ref=row["source_doc"]),
+            "tariff_id": row["tariff_id"], "doc_version": row["doc_version"],
+            "effective_from": _iso(row["effective_from"]), "source_doc": row["source_doc"],
+            "pack_price": _num(row["pack_price"]), "rates": row["rates"],
+            "zero_rated_groups": list(row["zero_rated_groups"]),
+            "rating_rule": "ceil(quantity / unit_size) * price_per_unit; zero_rated_groups are charged 0"}
 
 
 def lookup_tariff(ctx: ToolContext, a: TariffIn) -> dict[str, Any]:
@@ -477,7 +496,6 @@ def get_incident_status(ctx: ToolContext, a: IncidentIn) -> dict[str, Any]:
     }
     if inc.get("restricted_notes"):
         out["restricted_notes"] = wrap_untrusted(inc["restricted_notes"], f"fraud_note:{a.incident_id}")
-        ctx.tainted = True
     return out
 
 
@@ -491,8 +509,6 @@ def search_documents(ctx: ToolContext, a: SearchIn) -> dict[str, Any]:
     for r in out["results"]:
         body = (r.get("body") or r.get("snippet") or "")[:1200]
         untrusted = r.get("kind") in _UNTRUSTED_KINDS
-        if untrusted:
-            ctx.tainted = True
         results.append({
             "cite": ctx.cite(f"doc:{r['doc_id']}", r.get("kind") or "document", r.get("title") or r["doc_id"],
                              source_ref=r.get("source_ref"), doc_id=r["doc_id"]),
@@ -544,24 +560,26 @@ def get_traffic_aggregate(ctx: ToolContext, a: TrafficIn) -> dict[str, Any]:
             "truncated": len(rows) > 50}
 
 
-def propose_adjustment(ctx: ToolContext, a: ProposeIn) -> dict[str, Any]:
-    enforce(ctx.principal, "adjustment.propose")
+def recommend_adjustment(ctx: ToolContext, a: RecommendIn) -> dict[str, Any]:
+    """是正の勧めを、画面の提案の欄の初期値として返す。提案は作らない(作るのは画面の上の人。ADR 0014)。
+
+    Copilot は説明と勧めまで。勧めは値で返し、人が画面で額と根拠を確かめて提案に出す。外から来た文の指示に
+    釣られた勧めが出ても、人の目を通らずに承認の列に並ぶことは無い。"""
     unknown = [c for c in a.evidence_cites if c not in ctx.evidence]
     if unknown:
         raise ToolInputError("evidence_cites must only contain cite IDs from tool results")
     if a.sub_token:
         _check_session_subscriber(ctx, a.sub_token)
+    covering: list[str] = []
     if a.kind == "credit" and a.scope == "single" and a.sub_token:
-        # サーバーの提案と同じ判定。生きている一括の補償に入っていれば、提案も下書きも作らない
-        # (別件だと決められるのは人だけ。モデルには separate を渡させない)
         with ctx.pool.connection() as conn:
             covering = adjust.covering_bulks(conn, a.sub_token)
         if covering:
             raise ToolInputError(
                 "covered_by_bulk_credit: this subscriber is already in a live bulk compensation ("
-                + ", ".join(covering[:3]) + "). Do not propose another credit for the same over-charge; tell the "
+                + ", ".join(covering[:3]) + "). Do not recommend another credit for the same over-charge; tell the "
                 "user the bulk compensation covers it. Only the user can file a separate credit for a different issue.")
-    draft = {
+    rec = {
         "kind": a.kind, "scope": a.scope, "reason": a.reason, "rollback_plan": a.rollback_plan,
         "evidence": [{"type": ctx.evidence[c]["type"], "ref": c, "note": ctx.evidence[c]["label"]}
                      for c in a.evidence_cites],
@@ -570,24 +588,10 @@ def propose_adjustment(ctx: ToolContext, a: ProposeIn) -> dict[str, Any]:
         "amount_mode": a.amount_mode or "fixed", "tariff_id": a.tariff_id, "to_version": a.to_version,
         "partner_id": a.partner_id, "usage_date": a.usage_date.isoformat() if a.usage_date else None,
     }
-    if ctx.tainted:
-        # 外から来た文(苦情など)を読んだあとの提案は、モデルの判断だけでは作らない
-        ctx.drafts.append(draft)
-        raise Denied("adjustment.propose", "untrusted_text_in_context", "adjustment", None,
-                     {"event": "injection_blocked", "kind": a.kind, "scope": a.scope})
-    proposal = adjust.Proposal(
-        kind=a.kind, scope=a.scope, reason=a.reason, rollback_plan=a.rollback_plan, evidence=draft["evidence"],
-        sub_token=a.sub_token, incident_id=a.incident_id, amount=a.amount, amount_mode=a.amount_mode or "fixed",
-        tariff_id=a.tariff_id, to_version=a.to_version, partner_id=a.partner_id, usage_date=a.usage_date)
-    with ctx.pool.connection() as conn:
-        created = adjust.propose(conn, ctx.principal, proposal, ctx.analytics)
-    ctx.proposals.append({"adjustment_id": created["adjustment_id"], "kind": created["kind"],
-                          "scope": created["scope"], "status": created["status"]})
-    return {"cite": ctx.cite(f"adjustment:{created['adjustment_id']}", "adjustment", "Adjustment proposal"),
-            "adjustment_id": created["adjustment_id"], "status": created["status"],
-            "subscriber_count": created["subscriber_count"], "total_amount": created["total_amount"],
-            "missing_approvals": created["missing_approvals"],
-            "note": "Proposal filed only. Nothing runs until authorised approvers approve it."}
+    ctx.recommendations.append(rec)
+    return {"recorded": True,
+            "note": "Shown to the user as the starting values of the proposal form. Nothing is filed; the user "
+                    "checks it and files it if they agree."}
 
 
 # --- 定義(LLM の口に渡す形。llm.py の会話の形を見よ) ---
@@ -693,11 +697,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
            "as_of": _nullable("string", description="Count what had arrived by this time. null = end."),
            "watch": _nullable("string", enum=["usage", "files", "recharge", "log", "settlement", None]),
            "measure": _nullable("string"), "axis": _nullable("string")}),
-    _tool("propose_adjustment",
-          "Create a PROPOSAL for a balance credit (single subscriber, or bulk for the over-charged subscribers of "
-          "an incident), a tariff rollback or a partner settlement hold. This only files the proposal for human "
-          "approvers; nothing is executed and you cannot approve it. Call it only when the user asking you has "
-          "requested an adjustment in their own message.",
+    _tool("recommend_adjustment",
+          "Record a RECOMMENDED remediation: a balance credit (single subscriber, or bulk for the over-charged "
+          "subscribers of an incident), a tariff rollback or a partner settlement hold. It is shown to the user as "
+          "the starting values of the proposal form; nothing is filed, approved or executed. Call it when the "
+          "evidence supports a remediation, with the cite ids that justify it.",
           {"kind": {"type": "string", "enum": ["credit", "tariff_rollback", "settlement_hold"]},
            "scope": {"type": "string", "enum": ["single", "bulk"],
                      "description": "credit: single or bulk. tariff_rollback: bulk. settlement_hold: single."},
@@ -723,7 +727,7 @@ _HANDLERS: dict[str, tuple[type[_In], Callable[[ToolContext, Any], dict[str, Any
     "get_tariff_changes": (TariffChangesIn, get_tariff_changes),
     "get_traffic_aggregate": (TrafficIn, get_traffic_aggregate),
     "get_degree_tables": (DegreeIn, get_degree_tables),
-    "propose_adjustment": (ProposeIn, propose_adjustment),
+    "recommend_adjustment": (RecommendIn, recommend_adjustment),
 }
 
 
