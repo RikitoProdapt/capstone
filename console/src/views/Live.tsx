@@ -155,7 +155,8 @@ export function LiveView() {
       if (lit.size) {
         const t = Date.now();
         if ([...lit].some((k) => DEF[k].lane === 'checks')) setLastAt((a) => mapStages((k) => (lit.has(k) && DEF[k].lane === 'checks' ? t : a[k])));
-        const fire = [...lit].filter((k) => t - pulsedAt.current[k] >= PULSE_MS);
+        // 光の合図は暖色の段だけ(取り込みは管の粒と線で動きが見える。光らせると選んだ枠に見える)
+        const fire = [...lit].filter((k) => DEF[k].lane === 'checks' && t - pulsedAt.current[k] >= PULSE_MS);
         if (fire.length) {
           for (const k of fire) pulsedAt.current[k] = t;
           setPulse((p) => mapStages((k) => (fire.includes(k) ? p[k] + 1 : p[k])));
@@ -227,9 +228,12 @@ export function LiveView() {
   }
 
   const ago = lastSummaryAt === null ? null : Math.max(0, Math.round((now - lastSummaryAt) / 1000));
-  const list = (lane: Lane, title: string, empty: string) => (
+  const list = (lane: Lane, title: string, empty: string, aside?: ReactNode) => (
     <section className={`live-lane live-lane-${lane}`} aria-label={title}>
-      <h2 className="live-lane-title">{title}</h2>
+      <div className="live-lane-head">
+        <h2 className="live-lane-title">{title}</h2>
+        {aside}
+      </div>
       {rows[lane].length === 0 && <p className="live-empty">{empty}</p>}
       <div className="live-lane-body">
         <ol
@@ -263,43 +267,46 @@ export function LiveView() {
         title="Live"
         right={
           <div className="head-actions">
-            {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので目立たせない(deploy/docker/Caddyfile の /carrier) */}
-            <a className="small dim live-carrier" href="/carrier/" target="_blank" rel="noopener noreferrer">
-              Test sender
-            </a>
             {/* つながっているか。つなぎ直している間も、同じ場所で切り替える */}
             <span className={`live-status${connected ? '' : ' off'}`} role="status">
               <span className="live-status-dot" aria-hidden="true" />
-              {connected ? (ago === null ? 'Connecting…' : `Live · updated ${ago}s ago`) : `Reconnecting…${ago === null ? '' : ` · last data ${ago}s ago`}`}
+              {connected ? (ago === null ? 'Connecting…' : ago <= 5 ? 'Live' : `Live · updated ${ago}s ago`) : `Reconnecting…${ago === null ? '' : ` · last data ${ago}s ago`}`}
             </span>
-            {/* 押しても形が変わらないよう、ボタンは置いたまま文言だけ切り替える */}
-            <button type="button" className="btn live-pause" onClick={paused ? resume : () => setPaused(true)}>
-              {paused ? 'Resume' : 'Pause log'}
+            {/* 止めている間は、ログの上の帯の Jump to latest で戻す。ボタンの場所は空けたまま(形を変えない) */}
+            <button type="button" className={`btn live-pause${paused ? ' gone' : ''}`} onClick={() => setPaused(true)} disabled={paused} aria-hidden={paused}>
+              Pause log
             </button>
           </div>
         }
       />
       <Flow summary={summary} hist={hist} pulse={pulse} stale={!connected} lastAt={lastAt} now={now} />
       <section className={`block live-log-block${connected ? '' : ' stale'}`} aria-label="Events">
-        {/* ログの上の1行: いつも同じ高さ。止めている間だけ、ここに「止めている」と Jump to latest が出る */}
-        <div className={`live-log-head${paused ? ' paused' : ''}`} role="status">
-          {paused ? (
-            <>
-              <span>
-                <strong>Log paused</strong>
-                {unseen > 0 && <span className="dim"> · {formatCount(unseen)} new</span>}
-              </span>
-              <button type="button" className="btn primary small-btn" onClick={resume}>
-                Jump to latest
-              </button>
-            </>
-          ) : (
-            <span className="dim small">Newest at the top · times in UTC</span>
-          )}
-        </div>
+        {/* 止めている間だけ、列の見出しの上に重ねて帯を出す(下のログは動かさない) */}
+        {paused && (
+          <div className="live-paused" role="status">
+            <span>
+              <strong>Log paused</strong>
+              {unseen > 0 && <span className="dim"> · {formatCount(unseen)} new</span>}
+            </span>
+            <button type="button" className="btn small-btn" onClick={resume}>
+              Jump to latest
+            </button>
+          </div>
+        )}
         <div className="live-lanes">
           {list('checks', 'Findings, alarms and incidents', 'No findings yet')}
-          {list('intake', 'Files', 'Waiting for the first files…')}
+          {list(
+            'intake',
+            'Files',
+            'Waiting for the first files…',
+            <span className="live-lane-note">
+              Newest first · times in UTC ·{' '}
+              {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので目立たせない(deploy/docker/Caddyfile の /carrier) */}
+              <a href="/carrier/" target="_blank" rel="noopener noreferrer">
+                Test sender
+              </a>
+            </span>,
+          )}
         </div>
       </section>
       <p className="sr-only" aria-live="polite">
@@ -340,7 +347,7 @@ function Flow({
 }) {
   return (
     <section className={`block live-flow-block${stale ? ' stale' : ''}`} aria-label="Flow">
-      <p className="live-flow-note">Per minute · rolling 60 s</p>
+      <p className="live-flow-note">{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Rates per minute, over the last 60 s'}</p>
       <ol className="live-flow">
         {STAGES.map((s, i) => {
           const st = summary?.stages[s.key];
@@ -358,7 +365,7 @@ function Flow({
           return (
             <li key={s.key} className={`st-${s.key}${slow ? ' slow' : ''}${hot ? ' hot' : ''}`}>
               {i > 0 && <span className={`live-pipe${feed > 0 ? ' on' : ''}`} style={{ '--dur': `${pipeSeconds(feed)}s` } as CSSProperties} aria-hidden="true" />}
-              <span key={pulse[s.key]} className={pulse[s.key] ? 'live-pulse' : undefined} aria-hidden="true" />
+              {pulse[s.key] > 0 && <span key={pulse[s.key]} className="live-pulse" aria-hidden="true" />}
               <span className="live-flow-name">
                 <span className="live-dot" aria-hidden="true" />
                 {s.label}
@@ -375,7 +382,7 @@ function Flow({
                     <span className="num">{formatCount(sub)}</span> {plural(sub, 'file')} / min
                   </>
                 )}
-                {noRows && 'row count after masking'}
+                {noRows && 'rows: see Masked'}
               </span>
               <Spark values={hist[s.key]} />
               <span className="live-flow-wait">
@@ -402,20 +409,29 @@ function Spark({ values }: { values: number[] }) {
   const id = useId();
   const W = 120;
   const H = 28;
-  if (values.length < 2) return <svg className="live-spark" viewBox={`0 0 ${W} ${H}`} aria-hidden="true" />;
+  // 底の線は幅いっぱいにいつも引く(開いた直後で点が少なくても、箱が欠けて見えないように)
+  const base = <line className="base" x1="0" y1={H - 1} x2={W} y2={H - 1} />;
+  if (values.length < 2)
+    return (
+      <svg className="live-spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+        {base}
+      </svg>
+    );
   const max = Math.max(...values, 1);
-  // 開いた直後で点が少なくても、幅いっぱいに描く
-  const x = (i: number) => (i / (values.length - 1)) * W;
+  // 横軸は 2 分ぶんで固定。新しい点が右から入り、足りない左側は描かない
+  const step = W / (HISTORY - 1);
+  const x = (i: number) => W - (values.length - 1 - i) * step;
   const pts = values.map((v, i) => `${x(i).toFixed(1)},${(H - 2 - (v / max) * (H - 4)).toFixed(1)}`);
   return (
     <svg className="live-spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="var(--st)" stopOpacity="0.35" />
+          <stop offset="0" stopColor="var(--st)" stopOpacity="0.2" />
           <stop offset="1" stopColor="var(--st)" stopOpacity="0" />
         </linearGradient>
       </defs>
-      <polygon points={`0,${H} ${pts.join(' ')} ${W},${H}`} fill={`url(#${id})`} />
+      {base}
+      <polygon points={`${x(0).toFixed(1)},${H} ${pts.join(' ')} ${W},${H}`} fill={`url(#${id})`} />
       <polyline className="line" points={pts.join(' ')} />
     </svg>
   );
@@ -455,19 +471,26 @@ function Cells({ t, stage, subject, count }: { t: string; stage: LiveStage; subj
 }
 
 function Collapsed({ n, stage, t }: { n: number; stage: LiveStage; t: string }) {
-  return <Cells t={t} stage={stage} subject={<span className="dim">batched to keep up</span>} count={`+${formatCount(n)} ${BATCH_UNIT[stage]}`} />;
+  // 表示を間引いただけ(処理はまとめていない)なので、そう読める言い方に
+  return <Cells t={t} stage={stage} subject={<span className="live-batch">{`${formatCount(n)} more ${BATCH_UNIT[stage]} not listed`}</span>} />;
 }
 
 function EventLine({ e }: { e: LiveEvent }) {
-  const file = (f: string | null | undefined) =>
-    f ? (
+  // ファイル名: どの行にも同じ頭(USG_med-)は外し、足りなければ中ほどを省く(区別に要る通し番号と拡張子は残す)。
+  // 元の名前は title に
+  const file = (f: string | null | undefined) => {
+    if (!f) return null;
+    const short = f.replace(/^USG_med-/, '');
+    return (
       <span className="mono live-file" title={f}>
-        {f}
+        <span className="live-file-head">{short.slice(0, -14)}</span>
+        <span className="live-file-tail">{short.slice(-14)}</span>
       </span>
-    ) : null;
+    );
+  };
   switch (e.stage) {
     case 'arrived':
-      return <Cells t={e.t} stage={e.stage} subject={file(e.file)} />;
+      return <Cells t={e.t} stage={e.stage} subject={file(e.file)} count={<span className="live-none">—</span>} />;
     case 'masked':
       return (
         <Cells
@@ -476,10 +499,11 @@ function EventLine({ e }: { e: LiveEvent }) {
           subject={file(e.file)}
           count={
             <>
+              {/* はじいた行は短い印に(件数の列を広げて、ファイル名の幅を奪わないように)。詳しくは title と読み上げで */}
               {(e.rejected ?? 0) > 0 && (
-                <span className="live-rejected">
-                  <span aria-hidden="true">⚠ </span>
-                  {formatCount(e.rejected ?? 0)} {plural(e.rejected ?? 0, 'row')} rejected
+                <span className="live-rejected" title={`${formatCount(e.rejected ?? 0)} ${plural(e.rejected ?? 0, 'row')} rejected`}>
+                  <span aria-hidden="true">⚠ {formatCount(e.rejected ?? 0)}</span>
+                  <span className="sr-only">{`${formatCount(e.rejected ?? 0)} ${plural(e.rejected ?? 0, 'row')} rejected`}</span>
                 </span>
               )}
               {formatCount(e.count ?? 0)} {plural(e.count ?? 0, 'row')}
