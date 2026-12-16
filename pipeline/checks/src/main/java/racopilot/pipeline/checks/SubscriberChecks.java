@@ -276,6 +276,12 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public BigDecimal tailSum;
         /** tailSum に入っている課金の、最も後の時刻。 */
         public long tailMaxMs = Long.MIN_VALUE;
+        /**
+         * 区間の合計(between と tailSum)を台帳から作り直す要がある。遅れたチャージ(後ろにもう課金かチャージがある)が届くと立つ。
+         * その場で台帳を読まず、判定の前(onTimer)に 1 回だけ作り直す。同じ加入者に遅れたチャージがまとめて届いても、
+         * 台帳を読むのはタイマーごとに 1 回になる(1 件ごとに読むと、まとめて送り直されたときに検査が止まった。2026-12-15)。
+         */
+        public boolean betweenStale;
 
         public SubMeta() {}
     }
@@ -499,8 +505,10 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 if (next != null) {
                     next.point.between = next.point.between.add(u.ratedAmount);
                     recharges.put(next.key, next.point);
-                    // 判定を待っているチャージなら、待ちが明けたときにまとめて判定する
-                    evaluateBalance(m, next.key, next.point, now, out);
+                    // 判定を待っているチャージなら、待ちが明けたときにまとめて判定する。区間を作り直す前は判定しない
+                    if (!m.betweenStale) {
+                        evaluateBalance(m, next.key, next.point, now, out);
+                    }
                 } else {
                     m.tailSum = m.tailSum.add(u.ratedAmount);
                     m.tailMaxMs = Math.max(m.tailMaxMs, u.startMs);
@@ -735,25 +743,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 m.tailSum = BigDecimal.ZERO;
                 m.tailMaxMs = Long.MIN_VALUE;
             } else {
-                long fromMs = prev == null ? Long.MIN_VALUE : Math.floorDiv(prev.key, SLOTS);
-                long toMs = next == null ? Long.MAX_VALUE : Math.floorDiv(next.key, SLOTS);
-                BigDecimal after = BigDecimal.ZERO;
-                long afterMaxMs = Long.MIN_VALUE;
-                for (LedgerRow e : rows()) {
-                    if (e.startMs > fromMs && e.startMs <= r.tsMs) {
-                        interval = interval.add(e.amount);
-                    } else if (e.startMs > r.tsMs && e.startMs <= toMs) {
-                        after = after.add(e.amount);
-                        afterMaxMs = Math.max(afterMaxMs, e.startMs);
-                    }
-                }
-                if (next != null) {
-                    next.point.between = after;
-                    recharges.put(next.key, next.point);
-                } else {
-                    m.tailSum = after;
-                    m.tailMaxMs = afterMaxMs;
-                }
+                // 遅れて届いたチャージ。区間の分け直しは、判定の前に台帳から 1 回だけ作り直す(betweenStale)
+                m.betweenStale = true;
             }
         }
         sameTime.add(p);
@@ -877,6 +868,9 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         long now = clock.nowMs();
         fillPendingArrived(m);
         fillRechargeTimes(m);
+        if (m.betweenStale) {
+            rebuildBetween(m, m.rechargeKeys, rows());
+        }
         if (m.timerMs <= timestamp) {
             m.timerMs = Long.MIN_VALUE; // いま鳴ったもの(前の版で立てた、チャージごとのタイマーのこともある)
         }
@@ -1155,7 +1149,19 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
      * チャージのキーの一覧を作り直し、各チャージの区間の合計(between)と、最後のチャージより後の課金の合計を
      * 台帳から数え直す。前の版の状態を読んだときと、台帳を畳んだあとに使う。
      */
-    private void rebuildBetween(SubMeta m, long[] sorted, List<LedgerRow> rows) throws Exception {
+    private void rebuildBetween(SubMeta m, long[] keys, List<LedgerRow> rows) throws Exception {
+        // TTL で消えていたチャージは一覧から外す
+        List<RechargePoint> points = new ArrayList<>();
+        long[] found = new long[keys.length];
+        int n = 0;
+        for (long k : keys) {
+            RechargePoint p = recharges.get(k);
+            if (p != null) {
+                points.add(p);
+                found[n++] = k;
+            }
+        }
+        long[] sorted = Arrays.copyOf(found, n);
         BigDecimal[] sums = new BigDecimal[sorted.length];
         Arrays.fill(sums, BigDecimal.ZERO);
         BigDecimal tail = BigDecimal.ZERO;
@@ -1174,7 +1180,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         long[] arrived = new long[sorted.length];
         long[] seen = new long[sorted.length];
         for (int i = 0; i < sorted.length; i++) {
-            RechargePoint p = recharges.get(sorted[i]);
+            RechargePoint p = points.get(i);
             p.between = sums[i];
             recharges.put(sorted[i], p);
             arrived[i] = p.arrivedMs;
@@ -1185,6 +1191,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         m.rechargeSeen = seen;
         m.tailSum = tail;
         m.tailMaxMs = tailMax;
+        m.betweenStale = false;
     }
 
     // --- 掃除 ---
