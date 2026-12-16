@@ -190,6 +190,10 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public long arrivedMs;
         /** このジョブが処理した時刻(実時間)。TTL の判定に使う。 */
         public long seenMs;
+        /** いま出している BALANCE_CONTINUITY の比べた相手(直前のチャージ)の時刻と ID と、区間の課金の合計。出していなければ使わない。 */
+        public long prevTsMs;
+        public String prevRechargeId;
+        public BigDecimal usageSum;
 
         public RechargePoint() {}
     }
@@ -235,6 +239,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         public long lastPruneMs = Long.MIN_VALUE;
         /** ここまで(記録の時刻)の台帳は畳んである。 */
         public long frozenUntilMs = Long.MIN_VALUE;
+        /** 畳んだ範囲に、BALANCE_CONTINUITY を出したままのチャージがある(openBreaks が空でない)。 */
+        public boolean foldedBreaks;
         /**
          * 残高の台帳にある項目(課金の合計、基準以外のチャージ)のうち、最も前にこのジョブが処理したものの時刻(実時間)。
          * Kafka の時刻ではない: 古い記録をまとめて読み直すときに、読んだばかりの状態を捨てないため。
@@ -289,6 +295,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     }
 
     private final long windowMs;
+    private final long retentionMs;
     private final long stateTtlMs;
     private final Clock clock;
 
@@ -299,6 +306,11 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
     /** 重複課金の fingerprint の hash → 元の記録。窓の間だけ。 */
     private transient MapState<Long, FpEntry> fingerprints;
     private transient MapState<Long, RechargePoint> recharges;
+    /**
+     * 畳んだ範囲にあって、BALANCE_CONTINUITY を出したままのチャージ(キーは recharges と同じ)。窓より遅れて届いた課金は
+     * 台帳に入れられないが、その課金が入る区間のチャージの差額は、課金の分だけ正しく直せる(直さないと、誤った finding が残る)。
+     */
+    private transient MapState<Long, RechargePoint> openBreaks;
     private transient ListState<LedgerRow> ledger;
     /** 前の版の台帳。移し替えにだけ使う。 */
     private transient MapState<Long, LedgerEntry> oldLedger;
@@ -313,6 +325,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
 
     public SubscriberChecks(ChecksSettings settings, Clock clock) {
         this.windowMs = settings.subscriberWindowMs();
+        this.retentionMs = settings.retentionMs();
         this.stateTtlMs = settings.stateTtlMs();
         this.clock = clock;
     }
@@ -333,6 +346,8 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
                 new MapStateDescriptor<>("fingerprint-entries", Types.LONG, TypeInformation.of(FpEntry.class));
         MapStateDescriptor<Long, RechargePoint> rcD =
                 new MapStateDescriptor<>("recharges", Types.LONG, TypeInformation.of(RechargePoint.class));
+        MapStateDescriptor<Long, RechargePoint> breaksD =
+                new MapStateDescriptor<>("folded-open-breaks", Types.LONG, TypeInformation.of(RechargePoint.class));
         ListStateDescriptor<LedgerRow> ledgerD =
                 new ListStateDescriptor<>("usage-ledger-rows", TypeInformation.of(LedgerRow.class));
         MapStateDescriptor<Long, LedgerEntry> oldLedgerD =
@@ -342,6 +357,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         flaggedDescriptor.enableTimeToLive(ttl);
         fpD.enableTimeToLive(windowTtl);
         rcD.enableTimeToLive(ttl);
+        breaksD.enableTimeToLive(ttl);
         ledgerD.enableTimeToLive(ttl);
         oldLedgerD.enableTimeToLive(ttl);
         metaD.enableTimeToLive(ttl);
@@ -349,6 +365,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
         flagged = getRuntimeContext().getMapState(flaggedDescriptor);
         fingerprints = getRuntimeContext().getMapState(fpD);
         recharges = getRuntimeContext().getMapState(rcD);
+        openBreaks = getRuntimeContext().getMapState(breaksD);
         ledger = getRuntimeContext().getListState(ledgerD);
         oldLedger = getRuntimeContext().getMapState(oldLedgerD);
         meta = getRuntimeContext().getState(metaD);
@@ -372,6 +389,7 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             flagged.clear();
             fingerprints.clear();
             recharges.clear();
+            openBreaks.clear();
             ledger.clear();
             oldLedger.clear();
             m = newMeta();
@@ -494,8 +512,10 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             throws Exception {
         if (u.ratedAmount != null && u.ratedAmount.signum() != 0) {
             if (u.startMs <= m.frozenUntilMs && lowerPoint(m, u.startMs * SLOTS) == null) {
-                // 窓より遅れて届いた課金で、入る区間はもう畳んである。判定には使えない。
+                // 窓より遅れて届いた課金で、入る区間はもう畳んである。台帳には入れられない。
+                // その区間のチャージに出したままの BALANCE_CONTINUITY があれば、差額をこの課金の分だけ直す。
                 lateUsage.inc();
+                correctFoldedBreak(m, u, arrived, now, out);
             } else {
                 ledger.add(LedgerRow.of(u.startMs, u.ratedAmount, arrived, now));
                 if (m.ledgerOldestArrived != Long.MIN_VALUE) {
@@ -848,7 +868,68 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             out.collect(Findings.resolved(f, s.reportedDelta));
         }
         s.reportedDelta = target;
+        s.prevTsMs = p.tsMs;
+        s.prevRechargeId = p.rechargeId;
+        s.usageSum = usageSum;
         recharges.put(key, s);
+        if (m.foldedBreaks) {
+            openBreaks.remove(key); // 畳んだときの写しは古い。いまの判定はここで出した
+        }
+    }
+
+    /**
+     * 畳んだ範囲に窓より遅れて届いた課金 u を、その課金が入る区間 (直前のチャージ, チャージ] のチャージに出したままの
+     * BALANCE_CONTINUITY に足す。差額は「本来の残高 - 記録の残高」で、区間の課金が増えた分だけ小さくなる。
+     * 保持期間を過ぎてから届いた課金では直さない(その頃の記録はもう揃わないので、黙って解消しない)。
+     */
+    private void correctFoldedBreak(SubMeta m, Usage u, long arrived, long now, Collector<FindingUpdate> out)
+            throws Exception {
+        if (!m.foldedBreaks || arrived - u.startMs > retentionMs) {
+            return;
+        }
+        Long hit = null;
+        RechargePoint s = null;
+        boolean any = false;
+        for (Map.Entry<Long, RechargePoint> e : openBreaks.entries()) {
+            any = true;
+            RechargePoint q = e.getValue();
+            if (q.reportedDelta != null && q.prevTsMs < u.startMs && u.startMs <= q.tsMs && (hit == null || e.getKey() < hit)) {
+                hit = e.getKey();
+                s = q;
+            }
+        }
+        if (!any) {
+            m.foldedBreaks = false; // TTL で消えていた
+            return;
+        }
+        if (s == null) {
+            return;
+        }
+        BigDecimal usageSum = s.usageSum == null ? null : s.usageSum.add(u.ratedAmount);
+        BigDecimal d = s.reportedDelta.subtract(u.ratedAmount);
+        BigDecimal target = d.signum() == 0 ? null : Findings.money(d);
+        Finding f = rechargeFinding(Findings.BALANCE_CONTINUITY, s.rechargeId, s.tsMs, s.circle, s.channel, now);
+        f.actual = Findings.money(s.before);
+        f.expected = Findings.money(s.before.add(d));
+        f.detail.put("previous_recharge_id", s.prevRechargeId);
+        if (usageSum != null) {
+            f.detail.put("usage_sum", usageSum.toPlainString());
+        }
+        f.delta = target == null ? BigDecimal.ZERO.setScale(2) : target;
+        out.collect(target == null ? Findings.resolved(f, s.reportedDelta) : Findings.revised(f, s.reportedDelta));
+        s.reportedDelta = target;
+        s.usageSum = usageSum;
+        if (target == null) {
+            openBreaks.remove(hit);
+        } else {
+            openBreaks.put(hit, s);
+        }
+        RechargePoint kept = recharges.get(hit); // 基準のチャージは畳んだあとも残っている。同じ値にそろえる
+        if (kept != null) {
+            kept.reportedDelta = target;
+            kept.usageSum = usageSum;
+            recharges.put(hit, kept);
+        }
     }
 
     /**
@@ -1302,6 +1383,14 @@ public class SubscriberChecks extends KeyedBroadcastProcessFunction<String, SubE
             RechargePoint basePoint = base == null ? null : recharges.get(base);
             if (base != null) {
                 for (long k : keys) {
+                    if (k <= base) {
+                        // 畳む範囲のチャージで finding を出したままのものは、遅れて届く課金で直せるように写しを残す
+                        RechargePoint q = k == base ? basePoint : recharges.get(k);
+                        if (q != null && q.reportedDelta != null) {
+                            openBreaks.put(k, q);
+                            m.foldedBreaks = true;
+                        }
+                    }
                     if (k < base) {
                         recharges.remove(k);
                         dropKey(m, k);
