@@ -1556,19 +1556,6 @@ tr.picked td {
   flex-basis: 100%;
 }
 
-/* Copilot の下書き */
-.drafts {
-  display: grid;
-  gap: 10px;
-}
-.draft {
-  display: grid;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--r-m);
-  background: color-mix(in srgb, var(--ai) 10%, var(--md-surface-container-highest));
-}
-
 /* トレースの滝 */
 .lane {
   position: relative;

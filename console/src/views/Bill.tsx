@@ -7,7 +7,6 @@ import { href, navigate, useAction, useApi, useAsync, useSession } from '../lib/
 import { causeLabel, controlLabel, formatAmount, formatCount, formatQuantity, formatSignedAmount, formatTime, statusLabel, statusTag } from '../lib/format';
 import { canUnmask, hasRole, myLimit, seesFullBill, visibleViews } from '../lib/logic';
 import { Answer, Async, InlineError, PageHead } from '../components/bits';
-import { CoveredNotice, CoveringCredits } from '../components/Drafts';
 
 export function BillView({ token }: { token: string }) {
   const [input, setInput] = useState(token);
@@ -189,9 +188,7 @@ function BillBody({ token }: { token: string }) {
             {b.credits && b.credits.length > 0 && <Credits credits={b.credits} />}
             {crediting && <SingleCredit bill={b} onClose={() => setCrediting(false)} />}
             {!b.recharges_only && (
-              <CoveringCredits.Provider value={coveringBulk(b)}>
-                <Explain token={b.sub_token} />
-              </CoveringCredits.Provider>
+              <Explain token={b.sub_token} />
             )}
             {b.usage_summary.length > 0 && (
               <section className="block" aria-labelledby="h-usage">
@@ -569,5 +566,21 @@ function Credits({ credits }: { credits: BillCredit[] }) {
         </tbody>
       </table>
     </section>
+  );
+}
+
+const PAID: Record<BillCredit['state'], string> = { pending: 'Not paid yet', done: 'Paid', failed: 'Failed', held: 'Held', reversed: 'Reversed' };
+
+/** 一括の補償が覆っている加入者への単発: 別件と印を付けたときだけ出せる(サーバーの separate)。 */
+export function CoveredNotice({ covering, separate, setSeparate }: { covering: BillCredit[]; separate: boolean; setSeparate: (v: boolean) => void }) {
+  return (
+    <div className="notice warn" role="note">
+      <strong>Already covered by a bulk credit</strong>
+      <span>{covering.map((c) => `${c.incident_id ?? 'Bulk'} · ${formatAmount(c.amount)} · ${PAID[c.state]}`).join(', ')}</span>
+      <label className="check">
+        <input type="checkbox" checked={separate} onChange={(e) => setSeparate(e.target.checked)} />
+        This is a separate issue
+      </label>
+    </div>
   );
 }

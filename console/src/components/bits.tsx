@@ -2,9 +2,8 @@
 import { useId, useState, type ReactNode } from 'react';
 import { ApiError, messageFor } from '../api/client';
 import type { Citation, CopilotAgent, CopilotReply, DimPair } from '../api/types';
-import { adjustmentTargetParts, causeLabel, columnLabel, formatAmount, kindLabel } from '../lib/format';
+import { adjustmentTargetParts, causeLabel, columnLabel, formatAmount } from '../lib/format';
 import { href, useSession, type AsyncState } from '../lib/app';
-import { Drafts } from './Drafts';
 import { tariffDocHref } from '../lib/links';
 
 export function Loading({ label = 'Loading' }: { label?: string }) {
@@ -306,13 +305,6 @@ export function Answer({ reply }: { reply: CopilotReply }) {
           ),
         )}
       </p>
-      {reply.proposals.map((p, i) => (
-        <p key={i} className="small">
-          <span className="tag active">Proposed</span> {kindLabel(p.kind) || 'Adjustment'}{' '}
-          {p.adjustment_id && <a href={`#/approvals?id=${encodeURIComponent(p.adjustment_id)}`}>Open in approvals</a>}
-        </p>
-      ))}
-      <Drafts drafts={reply.proposal_drafts} />
       {!reply.blocked && <Citations items={cites} />}
       <AnswerMeta reply={reply} seesTrace={seesTrace} />
     </div>

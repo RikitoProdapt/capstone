@@ -352,23 +352,6 @@ export interface ToolNote {
   status: string;
 }
 
-/** Copilot が作った是正の下書き(services の copilot.tools.propose_adjustment の draft と同じ形)。 */
-export interface ProposalDraft {
-  kind: AdjustmentKind;
-  scope: 'single' | 'bulk';
-  reason: string;
-  rollback_plan: string;
-  evidence: EvidenceIn[];
-  sub_token: string | null;
-  incident_id: string | null;
-  amount: number | null;
-  amount_mode: 'fixed' | 'overcharged';
-  tariff_id: string | null;
-  to_version: string | null;
-  partner_id: string | null;
-  usage_date: string | null;
-}
-
 /** GET /ops/traces/{trace_id} の区間。 */
 export interface TraceSpan {
   span_id: string;
@@ -400,15 +383,6 @@ export interface AffectedSubscriber {
   findings: number;
 }
 
-export interface ProposalNote {
-  adjustment_id: string | null;
-  kind: string;
-  scope: string;
-  status: string | null;
-  subscriber_count: number | null;
-  total_amount: number | null;
-}
-
 /** copilot の1回の答え(POST …/messages と POST …/explain で同じ形)。 */
 export interface CopilotReply {
   session_id: string | null;
@@ -421,11 +395,6 @@ export interface CopilotReply {
   abstained: boolean;
   /** 出力の検査で止めた。 */
   blocked: boolean;
-  /** copilot が出した是正の提案(承認待ちに入っている)。 */
-  proposals: ProposalNote[];
-  /** 提案にしなかった下書き(外から来た文を読んだ後など)。 */
-  /** 外から来た文(苦情など)を読んだ後の提案は、ここに下書きとして返る。人が確かめて出す。 */
-  proposal_drafts: ProposalDraft[];
   trace_id: string | null;
   /** 答えたエージェント(ADR 0013): 加入者は請求の問い合わせ、インシデントは収益保証。 */
   agent: CopilotAgent | null;

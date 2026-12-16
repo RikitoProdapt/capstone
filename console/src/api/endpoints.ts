@@ -27,7 +27,6 @@ import type {
   LoginResponse,
   Me,
   OpsMetrics,
-  ProposalNote,
   DegreeQuery,
   DegreeTables,
   DegreeYardstick,
@@ -38,7 +37,6 @@ import type {
   TariffChange,
   UnmaskResult,
   Reversal,
-  ProposalDraft,
   TraceView,
   Page,
   AffectedSubscriber,
@@ -320,41 +318,6 @@ function normalizeMe(v: unknown): Me {
   };
 }
 
-function normalizeDraft(v: unknown): ProposalDraft {
-  const o = obj(v);
-  const kind = str(o.kind, 'credit');
-  return {
-    kind: (['credit', 'tariff_rollback', 'settlement_hold'].includes(kind) ? kind : 'credit') as ProposalDraft['kind'],
-    scope: o.scope === 'bulk' ? 'bulk' : 'single',
-    reason: str(o.reason),
-    rollback_plan: str(o.rollback_plan),
-    evidence: arr(o.evidence).map((e) => {
-      const eo = obj(e);
-      return { type: str(eo.type, 'record'), ref: str(eo.ref), note: str(eo.note) || undefined };
-    }),
-    sub_token: strOrNull(o.sub_token),
-    incident_id: strOrNull(o.incident_id),
-    amount: numOrNull(o.amount),
-    amount_mode: o.amount_mode === 'overcharged' ? 'overcharged' : 'fixed',
-    tariff_id: strOrNull(o.tariff_id),
-    to_version: strOrNull(o.to_version),
-    partner_id: strOrNull(o.partner_id),
-    usage_date: strOrNull(o.usage_date),
-  };
-}
-
-function normalizeProposalNote(v: unknown): ProposalNote {
-  const o = obj(v);
-  return {
-    adjustment_id: strOrNull(o.adjustment_id),
-    kind: str(o.kind),
-    scope: str(o.scope),
-    status: strOrNull(o.status),
-    subscriber_count: numOrNull(o.subscriber_count),
-    total_amount: numOrNull(o.total_amount),
-  };
-}
-
 /** TurnResult.as_dict()。trace id は応答のヘッダから取る。 */
 export function normalizeReply(v: unknown, traceId: string | null = null): CopilotReply {
   const o = obj(v);
@@ -367,8 +330,6 @@ export function normalizeReply(v: unknown, traceId: string | null = null): Copil
     degraded_reason: strOrNull(o.degraded_reason),
     abstained: o.abstained === true,
     blocked: o.blocked === true,
-    proposals: arr(o.proposals).map(normalizeProposalNote),
-    proposal_drafts: arr(o.proposal_drafts).map(normalizeDraft),
     trace_id: traceId,
     agent: o.agent === 'billing_inquiry' || o.agent === 'revenue_assurance' ? o.agent : null,
     model: strOrNull(o.model),

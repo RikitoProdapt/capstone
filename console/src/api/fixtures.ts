@@ -601,8 +601,6 @@ const turn = (answer: string, cites: unknown[], tools: string[], degraded = fals
   abstained: false,
   blocked: false,
   tool_calls: tools.map((name) => ({ name, status: 'ok' })),
-  proposals: [],
-  proposal_drafts: [],
   // 答えたエージェントとモデル(ADR 0013)。インシデントの案件は収益保証の担当(強いモデル)
   agent: 'revenue_assurance',
   model: degraded ? null : 'gpt-6.1-sol',
@@ -882,19 +880,8 @@ export const fixtureTransport: Transport = async (url, init) => {
     await wait(fast ? 0 : 1200);
     const bill = billFor(token);
     const extra = { bill: { period: bill.period, totals: bill.totals, usage_summary: bill.usage_summary, findings: bill.findings } };
-    // お客様の申し出(外から来た文)を読んだ答えでは、補償は下書きとして返る(サーバーの copilot と同じ)。
-    // 一括の補償が覆っている加入者には、勧めも下書きも出さない(サーバーの提案の道具と同じ判定)
+    // 一括の補償が覆っている加入者には、単発の補償を勧めない(サーバーの指示と同じ)
     const covered = (bill.credits ?? []).some((c) => c.live && c.scope === 'bulk');
-    const drafts = String(body.question ?? '').trim() && !covered
-      ? [
-          {
-            kind: 'credit', scope: 'single', reason: 'Refund the duplicate ₹199 data pack charge from yesterday.',
-            rollback_plan: 'Reverse the same amount in the OCS.',
-            evidence: [{ type: 'finding', ref: 'finding:FXFND-0031', note: 'Finding DUPLICATE_CHARGE' }],
-            sub_token: token, incident_id: null, amount: 199, amount_mode: 'fixed', tariff_id: null, to_version: null, partner_id: null, usage_date: null,
-          },
-        ]
-      : [];
     if (llmDown)
       return json(200, {
         ...turn('[Fallback] The language model is unavailable. Key facts from the records:\n• 1 duplicate charge finding (+₹199.00)\n• 2 usage records with the same start time and volume', citations.slice(1), ['get_subscriber_usage'], true),
@@ -906,11 +893,10 @@ export const fixtureTransport: Transport = async (url, init) => {
         'Yesterday the 2GB data pack (₹199) was charged twice. Two usage records have the same start time and volume and differ only in record_id [cite:usage:FXREC-000184] [cite:usage:FXREC-000185]. The tariff charges this pack once per purchase [cite:doc:T-007_v4:3.1]. The second charge was also flagged as a duplicate [cite:finding:FXFND-0031].\n\n' +
           (covered
             ? 'The ₹199.00 has already been refunded by the bulk credit for INC-FX-0003 (paid). No new credit is needed.'
-            : 'Suggested action: propose a single ₹199.00 credit for the second charge (needs approval).'),
+            : 'Suggested action: a single ₹199.00 credit for the second charge. Propose it with Propose credit on this bill (needs approval).'),
         citations,
         ['get_subscriber_usage', 'get_recharge_history', 'lookup_tariff'],
       ),
-      proposal_drafts: drafts,
       // 加入者の案件は請求の問い合わせの担当(速いモデル)。払い済みの人の答えは、引用の確かめに落ちて強いモデルで答え直した例
       agent: 'billing_inquiry',
       model: covered ? 'gpt-6.1-sol' : 'gpt-6-luna',
