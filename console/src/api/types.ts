@@ -675,5 +675,7 @@ export interface LiveSummary {
   t: string;
   /** rows_per_min は masked と stored だけ(直近 1 分の行数) */
   stages: Record<LiveStage, { per_min: number; waiting: number; oldest_wait_s: number; rows_per_min?: number }>;
+  /** いま解決していない数(サーバーが持つ。誰が開いても同じ): 開いているアラームの中の検知、開いているアラーム、開いているインシデント */
+  open?: { findings: number; alarms: number; incidents: number };
 }
 

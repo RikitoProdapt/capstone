@@ -1224,6 +1224,8 @@ export const fixtureTransport: Transport = async (url, init) => {
 // ストアへは途切れず、検知・アラーム・インシデントは検査のチェックポイント(60 秒)ごとの塊。要約は 2 秒ごと。
 // seq は流れ全体で増える番号(本物と同じく、つなぎ直しても続きから)
 let liveSeq = 1000;
+// いま解決していない数の作り物(本物はサーバーが業務の DB から数える)。出来事に合わせて増える
+const liveOpen = { findings: 1_284, alarms: 37, incidents: 6 };
 
 function liveStream(signal?: AbortSignal): Response {
   const enc = new TextEncoder();
@@ -1243,6 +1245,9 @@ function liveStream(signal?: AbortSignal): Response {
       const recent: { stage: string; at: number; w: number; rows: number }[] = [];
       const ev = (o: Record<string, unknown>) => {
         recent.push({ stage: String(o.stage), at: Date.now(), w: o.stage === 'detected' ? Number(o.count ?? 0) : 1, rows: Number(o.count ?? 0) });
+        if (o.stage === 'detected') liveOpen.findings += Number(o.count ?? 0);
+        else if (o.stage === 'alarm' && o.state === 'opened') liveOpen.alarms += 1;
+        else if (o.stage === 'incident') liveOpen.incidents += 1;
         send({ type: 'event', seq: liveSeq++, t: new Date().toISOString(), ...o });
       };
       const perMin = (stage: string, key: 'w' | 'rows' = 'w') => {
@@ -1281,6 +1286,7 @@ function liveStream(signal?: AbortSignal): Response {
             alarm: { per_min: perMin('alarm'), waiting: 0, oldest_wait_s: 0 },
             incident: { per_min: perMin('incident'), waiting: 0, oldest_wait_s: 0 },
           },
+          open: { ...liveOpen },
         });
       // つないだ直後に、直近の分を少し流す(画面が空で始まらないように)
       summary();
