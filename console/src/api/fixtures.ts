@@ -293,6 +293,12 @@ function alarmsFor(id: string): unknown[] {
   ];
 }
 
+// 原因の確定で結び付けた苦情の数(ADR 0012)。確定した件だけにある
+function complaintsFor(id: string): unknown {
+  if (id === 'INC-FX-0003') return { related: 37, by_status: { cause_confirmed: 37 }, pending: 0, unrelated: 21, needs_review: 2 };
+  return { related: 0, by_status: {}, pending: 0, unrelated: 0, needs_review: 0 };
+}
+
 const yard = (past: number[], now: number) => {
   const sorted = [...past].sort((x, y) => x - y);
   const median = sorted[Math.floor(sorted.length / 2)]!;
@@ -371,6 +377,12 @@ function billFor(token: string) {
     ],
     usage,
     usage_truncated: false,
+    // この加入者の ₹199 の二重課金の苦情は、INC-FX-0003 の原因の確定で結び付き、争いのエージェントが合うと判定した
+    complaints: token === sub(1)
+      ? [{ complaint_id: 'FXCMP-0398', incident_id: 'INC-FX-0003', cause: 'mediation', status: 'cause_confirmed', related: true, related_reason: 'Says the ₹199 pack was taken twice on 13 Dec; matches the duplicate charge.', updated_at: ago(380), received_on: ago(60 * 26).slice(0, 10) }]
+      : token === sub(2)
+        ? [{ complaint_id: 'FXCMP-0421', incident_id: 'INC-FX-0003', cause: 'mediation', status: 'cause_confirmed', related: null, related_reason: null, updated_at: ago(1), received_on: ago(30).slice(0, 10) }]
+        : [],
     // この加入者の ₹199 の二重課金は、INC-FX-0003 の一括の補償で返し終えている
     credits: token === sub(1)
       ? [{ adjustment_id: 'a1f1c0de-0000-4000-8000-00000000f005', scope: 'bulk', incident_id: 'INC-FX-0003', status: 'executed', created_at: ago(400), amount: 199.0, netted: 0, state: 'done', separate: false, live: true }]
@@ -757,6 +769,7 @@ export const fixtureTransport: Transport = async (url, init) => {
         .filter((a) => a.incident_id === inc.incident_id)
         .map((a) => ({ adjustment_id: a.adjustment_id, kind: a.kind, scope: a.scope, status: a.status, subscriber_count: a.subscriber_count, total_amount: a.total_amount, requested_by: a.requested_by, created_at: a.created_at })),
       ...(is('fraud_investigator') ? { restricted_notes: null } : {}),
+      complaints: complaintsFor(String(inc.incident_id)),
     });
   }
   if ((m = /^\/incidents\/([^/]+)\/impact$/.exec(path))) {

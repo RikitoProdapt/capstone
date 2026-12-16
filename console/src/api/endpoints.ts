@@ -3,6 +3,7 @@
 // 応答は normalize* を通して、欠けた値を既定で埋める(画面側で undefined を踏まないため)。
 import { ApiClient } from './client';
 import type {
+  ComplaintCounts,
   CreditPreview,
   RemediationState,
   TariffDocument,
@@ -157,6 +158,7 @@ function normalizeIncidentDetail(v: unknown): IncidentDetail {
   const detail: IncidentDetail = {
     ...normalizeIncident(r),
     alarms: arr(r.alarms).map(normalizeAlarm),
+    complaints: normalizeComplaintCounts(r.complaints),
     adjustments: arr(r.adjustments).map((a) => {
       const ao = obj(a);
       return {
@@ -173,6 +175,18 @@ function normalizeIncidentDetail(v: unknown): IncidentDetail {
   };
   if ('restricted_notes' in r) detail.restricted_notes = strOrNull(r.restricted_notes);
   return detail;
+}
+
+export function normalizeComplaintCounts(v: unknown): ComplaintCounts {
+  const o = obj(v);
+  const by = obj(o.by_status);
+  return {
+    related: num(o.related),
+    by_status: { cause_confirmed: num(by.cause_confirmed), credited: num(by.credited), withdrawn: num(by.withdrawn) },
+    pending: num(o.pending),
+    unrelated: num(o.unrelated),
+    needs_review: num(o.needs_review),
+  };
 }
 
 /** {id, type, label, source_ref?, doc_id?, ref_id?}。id は "usage:REC…" のように種類が頭に付く。 */
@@ -432,6 +446,20 @@ export function normalizeBill(v: unknown, subToken: string, rechargesOnly = fals
     recharges: arr(o.recharges).map(normalizeRecharge),
     findings: arr(o.findings).map(normalizeFinding),
     recharges_only: rechargesOnly,
+    complaints: arr(o.complaints).map((c) => {
+      const co = obj(c);
+      const st = str(co.status);
+      return {
+        complaint_id: str(co.complaint_id),
+        incident_id: str(co.incident_id),
+        cause: str(co.cause),
+        status: st === 'credited' || st === 'withdrawn' ? st : 'cause_confirmed',
+        related: co.related === true ? true : null,
+        related_reason: strOrNull(co.related_reason),
+        updated_at: str(co.updated_at),
+        received_on: strOrNull(co.received_on),
+      };
+    }),
     credits: arr(o.credits).map((c) => {
       const co = obj(c);
       return {
