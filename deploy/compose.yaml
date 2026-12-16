@@ -68,9 +68,15 @@ volumes:
   grafana: {}
   caddy: {}   # 証明書と ACME のアカウント(作り直しのたびに取り直すと Let's Encrypt の回数の上限に当たる)
 
+# コンテナのログは 1 つ 50MB × 3 本まで(上限が無いと、動かし続けるとディスクを食い続ける)
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "50m", max-file: "3" }
+
 services:
   # ---------- 運ぶ ----------
   kafka:
+    logging: *logging
     image: apache/kafka:4.4.0
     restart: unless-stopped
     networks: [clear, masked]
@@ -110,6 +116,7 @@ services:
   # - ファイル・精算・評価の的: 1区画 64MB + 16MB → 4トピックで 約1.3GB
   # - ra.tariff は消さない(検査は起きるたびに先頭から読み、料金表を作る。消えると全部が料金表なしになる)
   kafka-topics:
+    logging: *logging
     image: apache/kafka:4.4.0
     networks: [clear]
     depends_on: { kafka: { condition: service_healthy } }
@@ -132,6 +139,7 @@ services:
 
   # ---------- 取り込み(clear)と検査(masked)。ジョブごとに JobManager と TaskManager を1台ずつ ----------
   intake-jobmanager:
+    logging: *logging
     <<: *flink
     build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: intake } }
     networks: [clear]
@@ -142,6 +150,9 @@ services:
       <<: *flink-env
       MASK_KEY_FILE: /run/secrets/mask_key
       REF_DIR: /ref
+      # 作り直したら、置き場にある最新のチェックポイントから続ける(無ければ先頭から)。読みかけのファイルの件数
+      # (ヘッダからの数え)を状態に持つので、状態なしで始めると件数の差の誤検知になる
+      INTAKE_RESTORE_PATH: latest
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: intake-jobmanager
         metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
@@ -149,6 +160,7 @@ services:
         execution.checkpointing.dir: file:///checkpoints
     volumes: [ckpt_intake:/checkpoints, ../data/landing/ref:/ref:ro]
   intake-taskmanager:
+    logging: *logging
     <<: *flink
     build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: intake } }
     networks: [clear]
@@ -168,6 +180,7 @@ services:
     volumes: [ckpt_intake:/checkpoints, ../data/landing/ref:/ref:ro]
 
   checks-jobmanager:
+    logging: *logging
     <<: *flink
     build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: checks } }
     networks: [masked]
@@ -192,6 +205,7 @@ services:
         execution.checkpointing.dir: file:///checkpoints
     volumes: [ckpt_checks:/checkpoints]
   checks-taskmanager:
+    logging: *logging
     <<: *flink
     build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: checks } }
     networks: [masked]
@@ -224,6 +238,7 @@ services:
 
   # ---------- ストア ----------
   postgres:
+    logging: *logging
     image: postgres:17
     restart: unless-stopped
     networks: [masked, clear]   # clear からは、文書の取り込みと是正の実行だけが書く
@@ -233,6 +248,7 @@ services:
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U ra -d ra"], interval: 5s, timeout: 5s, retries: 20 }
 
   migrate:   # 業務のストアの形を、まだ当たっていない版まで当てる
+    logging: *logging
     <<: *migrate
     networks: [masked]
     depends_on: { postgres: { condition: service_healthy } }
@@ -244,6 +260,7 @@ services:
       FLYWAY_LOCATIONS: filesystem:/flyway/migrations/ra
 
   vault-postgres:
+    logging: *logging
     image: postgres:17
     restart: unless-stopped
     networks: [clear]
@@ -253,6 +270,7 @@ services:
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U vault -d vault"], interval: 5s, timeout: 5s, retries: 20 }
 
   vault-migrate:   # 保管庫の形を、まだ当たっていない版まで当てる
+    logging: *logging
     <<: *migrate
     networks: [clear]
     depends_on: { vault-postgres: { condition: service_healthy } }
@@ -267,6 +285,7 @@ services:
   # コードのフォルダを置き換えるので、bind だと、作り直されなかったコンテナは古いフォルダの設定を読み続ける
   # (設定を変えても効かず、フォルダは次の次に載せると消える)。焼けば、中身が変わったときだけ作り直される
   clickhouse-keeper:
+    logging: *logging
     build:
       context: ./clickhouse
       dockerfile_inline: "FROM clickhouse/clickhouse-keeper:26.9.55\nCOPY keeper-server.xml /etc/clickhouse-keeper/keeper_config.d/keeper.xml\n"
@@ -275,6 +294,7 @@ services:
     volumes: [keeper:/var/lib/clickhouse]
 
   clickhouse:
+    logging: *logging
     build:
       context: ./clickhouse
       dockerfile_inline: "FROM clickhouse/clickhouse-server:26.9.55\nCOPY keeper.xml system-logs.xml /etc/clickhouse-server/config.d/\n"
@@ -287,6 +307,7 @@ services:
     healthcheck: { test: ["CMD-SHELL", "clickhouse-client -q 'select 1' >/dev/null 2>&1"], interval: 5s, timeout: 5s, retries: 30 }
 
   qdrant:
+    logging: *logging
     image: qdrant/qdrant:v1.19.2
     restart: unless-stopped
     networks: [masked, clear]   # clear からは、文書の取り込みがマスク済みの本文を索引に入れる
@@ -294,6 +315,7 @@ services:
 
   # ---------- 平文のゾーンのコンポーネント ----------
   vault:
+    logging: *logging
     <<: *services
     networks: [clear, masked]   # masked からは API だけが呼ぶ(サービス用のトークンが要る)
     depends_on: { vault-migrate: { condition: service_completed_successfully } }
@@ -307,6 +329,7 @@ services:
       VAULT_HOST: 0.0.0.0
 
   docintake:   # 1回流して終わる。何度流しても同じ結果になる
+    logging: *logging
     <<: *services
     profiles: [jobs]
     restart: "no"
@@ -331,6 +354,7 @@ services:
     volumes: [../data/landing:/landing:ro]
 
   complaint-intake:   # 苦情の置き場(landing/complaints)を見張り、流し続けの送り手が新しく置いた苦情を取り込み続ける
+    logging: *logging
     <<: *services
     restart: unless-stopped
     networks: [clear]
@@ -353,6 +377,7 @@ services:
     volumes: [../data/landing:/landing:ro]
 
   collector:   # collector。通信会社が inbox(data/runtime/inbox。SFTP の inbox に当たる場所)に置いた利用記録と精算の
+    logging: *logging
                # ファイルを、届いた順に拾って op.* に入れる。Kafka に入れたものは消す。名前の分からないものは data/runtime/rejected に残す
     <<: *services
     networks: [clear]
@@ -366,6 +391,7 @@ services:
     volumes: [../data/runtime/inbox:/inbox, ../data/runtime/rejected:/rejected]
 
   sftp:   # 受け口(inbox)の SFTP。Container Apps の送り手(sender-aca.sh)が、利用記録と精算のファイルを置く。VM のプライベート IP にだけ開き、
+    logging: *logging
           # 入れるのは鍵(data/runtime/sftp/authorized_keys)を置いた送り手だけ。置いたものは collector が拾う
     image: atmoz/sftp:alpine
     restart: unless-stopped
@@ -379,6 +405,7 @@ services:
     profiles: [sender]
 
   executor:   # 承認された是正だけを実行する。平文の電話番号を保管庫から引いて、課金システムを呼ぶ
+    logging: *logging
     <<: *services
     networks: [clear]
     depends_on:
@@ -397,6 +424,7 @@ services:
 
   # ---------- マスク済みのゾーンのコンポーネント ----------
   loader:   # ra.* をストアに入れ、入れ終わるたびに検知を呼ぶ(時計では動かない)
+    logging: *logging
     <<: *services
     # 1 プロセスでは毎秒約 1.4 万件で 1 コアを使い切った(2026-12-15、VM)。同じ consumer group で 4 つ動かし、
     # パーティション(4)を分けて読む。ID で重複を除くので並べても結果は同じ。「まとめる」はロックで 1 つずつ動く。
@@ -416,6 +444,7 @@ services:
       ANALYTICS_RETENTION: ${ANALYTICS_RETENTION:-on}   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる。日付の決まったデータを置く所(画面の確かめ用の環境)は off
 
   degree-refresh:   # 程度側のキャッシュのリフレッシュ。取り込みとは別に、新しく入った行の区切りを作り直す
+    logging: *logging
     <<: *services
     networks: [masked]
     depends_on:
@@ -427,6 +456,7 @@ services:
       DEGREE_REFRESH_SECONDS: "60"
 
   api:
+    logging: *logging
     <<: *services
     networks: [masked]
     depends_on:
@@ -458,6 +488,7 @@ services:
       retries: 12
 
   disputes:   # dispute-triage-agent。原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する(合うものを CRM へ)
+    logging: *logging
     <<: *services
     networks: [masked]
     depends_on:
@@ -473,6 +504,7 @@ services:
       INQUIRY_AGENT_MODEL: ${INQUIRY_AGENT_MODEL:-}   # 請求の問い合わせの担当と同じ。空なら gpt-6-luna(本文を読んで分けるだけ)
 
   console:
+    logging: *logging
     build: { context: .., dockerfile: deploy/docker/console.Dockerfile }
     restart: unless-stopped
     networks: [masked, edge]
@@ -480,6 +512,7 @@ services:
     ports: ["127.0.0.1:8080:8080"]   # 手元(と SSH のトンネル)から見る口。外からは caddy を通す。ほかのコンポーネントはポートを公開しない
 
   caddy:   # 外からの入り口。HTTPS を終えて console に渡す。PUBLIC_HOST(公開する名前)が要るので、VM でだけ起こす
+    logging: *logging
     build: { context: ./docker, dockerfile_inline: "FROM caddy:2.11.9-alpine\nCOPY Caddyfile /etc/caddy/Caddyfile\n" }
     profiles: [public]
     restart: unless-stopped
@@ -493,6 +526,7 @@ services:
   # ---------- 取り込みの進み具合を眺める(読むだけ。profile observe、VM では起こす) ----------
   # Kafka の列の末尾と、係が読み終えた位置を数える。画面は Grafana(https://<名前>/grafana/、deploy/observe/)
   kafka-exporter:
+    logging: *logging
     image: danielqsj/kafka-exporter:v1.9.0
     profiles: [observe]
     restart: unless-stopped
@@ -502,6 +536,7 @@ services:
 
   # コンテナごとの CPU とメモリ
   cadvisor:
+    logging: *logging
     image: gcr.io/cadvisor/cadvisor:v0.55.1
     profiles: [observe]
     restart: unless-stopped
@@ -514,6 +549,7 @@ services:
     volumes: [/:/rootfs:ro, /var/run:/var/run:ro, /sys:/sys:ro, /var/lib/docker/:/var/lib/docker:ro, /dev/disk/:/dev/disk:ro]
 
   prometheus:   # 設定とダッシュボードはイメージに焼く(clickhouse-keeper の上の説明)
+    logging: *logging
     build: { context: ./observe, dockerfile_inline: "FROM prom/prometheus:v3.8.1\nCOPY prometheus.yml /etc/prometheus/prometheus.yml\n" }
     profiles: [observe]
     restart: unless-stopped
@@ -523,6 +559,7 @@ services:
     volumes: [prometheus:/prometheus]
 
   grafana:
+    logging: *logging
     build:
       context: ./observe/grafana
       dockerfile_inline: "FROM grafana/grafana:12.3.1\nCOPY provisioning /etc/grafana/provisioning\nCOPY dashboards /etc/grafana/dashboards\n"
@@ -546,6 +583,7 @@ services:
       - grafana:/var/lib/grafana
 
   seed:   # 利用者と承認の上限の初期値。パスワードは .secrets/demo-users.json に書き、表示しない
+    logging: *logging
     <<: *services
     profiles: [jobs]
     restart: "no"
@@ -559,6 +597,7 @@ services:
 
   # ---------- 事業者側の代役(本番には無い) ----------
   ocs:
+    logging: *logging
     build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
     restart: unless-stopped
     networks: [clear]
@@ -568,6 +607,7 @@ services:
     volumes: [../data/generated:/generated:ro, ocs:/state]
 
   crm:   # 窓口の CRM(苦情の正本)の代役。実行役から苦情の状態の更新を受ける
+    logging: *logging
     build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
     restart: unless-stopped
     networks: [clear]
