@@ -36,7 +36,6 @@ WINDOW_S = 60.0        # 流れ図の per_min の幅
 KEEP_EVENTS = 2000     # つなぎ直したときに続きから送れる数
 KEEP_FILES = 5000      # 追っているファイルの数の上限(古いものから忘れる)
 KEEP_IDS = 50000       # 出したアラーム・インシデントの ID を覚えておく数
-TOTALS_S = 5.0         # 今日の累計を数え直す間隔
 INCIDENT_LAG_S = 60.0  # インシデントの created_at(取引を始めた時刻)を遡って読む幅
 
 
@@ -69,7 +68,6 @@ class Feed:
         self.events: deque[dict[str, Any]] = deque(maxlen=KEEP_EVENTS)
         self.files: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.recent: dict[str, deque[tuple[float, int, int]]] = {s: deque() for s in STAGES}   # (時刻, 数, 行)
-        self.totals: dict[str, Any] | None = None      # 今日の累計(Hub が業務のストアから数えて入れる)
         self.findings: dict[tuple[str, str | None], int] = {}
         self.opened = _Bounded(KEEP_IDS)
         self.cleared = _Bounded(KEEP_IDS)
@@ -127,6 +125,10 @@ class Feed:
         if kind == "TRAILER" and "trailer" not in f:
             f["trailer"] = now
             f["count"] = int(rec.get("arrived_count") or 0)
+            # 届いた行: 送り手がファイルの終わりに書いた件数(declared_count)。届いた時点では分からないので、終わりの印で数える。
+            # masked の行(実際に読めた行)との差が、送ったはずで届かなかった行
+            declared = rec.get("declared_count")
+            self.recent["arrived"].append((now, 0, int(declared if declared is not None else f["count"])))
 
     def _alarm(self, rec: dict[str, Any]) -> None:
         alarm_id, status = rec.get("alarm_id"), rec.get("status")
@@ -188,16 +190,9 @@ class Feed:
                 since = waiting.get(s, [])
                 stages[s] = {"per_min": sum(w for _, w, _ in self.recent[s]), "waiting": len(since),
                              "oldest_wait_s": round(now - min(since), 1) if since else 0}
-                if s in ("masked", "stored"):
+                if s in ("arrived", "masked", "stored"):
                     stages[s]["rows_per_min"] = sum(r for _, _, r in self.recent[s])
-            out = {"type": "summary", "t": iso(now), "stages": stages}
-            if self.totals is not None:
-                out["totals"] = self.totals
-            return out
-
-    def set_totals(self, totals: dict[str, Any]) -> None:
-        with self.cond:
-            self.totals = totals
+            return {"type": "summary", "t": iso(now), "stages": stages}
 
     # --- 画面に送る ---
 
@@ -282,7 +277,7 @@ class Hub:
         on_ok()
         started = since = datetime.now(UTC)
         seen = _Bounded(KEEP_IDS)
-        next_tick = next_poll = next_totals = time.monotonic()
+        next_tick = next_poll = time.monotonic()
         try:
             while True:
                 for m in consumer.consume(num_messages=1000, timeout=0.5):
@@ -301,9 +296,6 @@ class Hub:
                 if now >= next_poll:
                     next_poll = now + 2.0
                     since = self._new_incidents(seen, since, started)
-                if now >= next_totals:
-                    next_totals = now + TOTALS_S
-                    self.feed.set_totals(self._totals())
         finally:
             consumer.close()
 
@@ -318,16 +310,3 @@ class Hub:
             if seen.add(r["incident_id"]):
                 self.feed.on_incident(r["incident_id"], r["title"])
         return now
-
-    def _totals(self) -> dict[str, Any]:
-        """今日(UTC)の累計。ファイル・行・検知は loader が足す日ごとの表(V11)、アラームとインシデントは作った時刻で数える。"""
-        with self.pool.connection() as conn:
-            day = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
-            start = datetime(day.year, day.month, day.day, tzinfo=UTC)
-            totals = {"files": 0, "rows": 0, "findings": 0}
-            for r in conn.execute("SELECT item, n FROM pipeline_daily WHERE day = %s", (day,)).fetchall():
-                totals[r["item"]] = int(r["n"])
-            for table in ("alarm", "incident"):
-                totals[table + "s"] = conn.execute(f"SELECT count(*) AS n FROM {table} WHERE created_at >= %s",
-                                                   (start,)).fetchone()["n"]
-        return {"since": iso(start.timestamp()).replace(".000Z", "Z"), **totals}

@@ -182,37 +182,15 @@ def test_hub_reports_incidents_created_after_it_started(pg_dsn):
         pool.close()
 
 
-def test_hub_totals_for_today_come_from_the_case_db(pg_dsn):
-    """今日の累計: ファイル・行・検知は loader が足す日ごとの表、アラームとインシデントは作った時刻。昨日の分は入れない。"""
-    from datetime import UTC, datetime, timedelta
-
-    from psycopg.types.json import Jsonb
-
-    from racopilot import db
-
-    pool = db.open_pool(pg_dsn, min_size=1, max_size=2)
-    now = datetime.now(UTC)
-    try:
-        with pool.connection() as conn:
-            conn.execute("INSERT INTO pipeline_daily (day, item, n) VALUES (%s, 'files', 3), (%s, 'rows', 600), "
-                         "(%s, 'files', 99)", (now.date(), now.date(), now.date() - timedelta(days=1)))
-            for i, at in enumerate([now, now - timedelta(days=1)]):
-                conn.execute("INSERT INTO alarm (alarm_id, control, dims, bucket_start, count, first_detected_at, updated_at, status, "
-                             "created_at) VALUES (%s, 'RATING_MISMATCH', %s, %s, 1, %s, %s, 'open', %s)",
-                             (f"A{i}", Jsonb({}), at, at, at, at))
-            _incident(conn, "I1", now)
-        totals = Hub("kafka:9092", pool)._totals()
-        assert totals == {"since": now.strftime("%Y-%m-%dT00:00:00Z"), "files": 3, "rows": 600, "findings": 0,
-                          "alarms": 1, "incidents": 1}
-    finally:
-        pool.close()
-
-
-def test_summary_carries_rows_per_minute_and_totals():
+def test_summary_carries_rows_per_minute():
+    """毎分の行数: 届いた(送り手が終わりの印に書いた件数)、隠した(読めた行)、ストアへ。差が、届かなかった行。"""
     f, clock = feed()
-    masked_file(f, clock, "A.csv", 200)
-    f.on_record("ra.loaded", {"source_file": "A.csv", "count": 200})
-    f.set_totals({"since": "2026-12-16T00:00:00Z", "files": 1})
-    s = f.summary()
-    assert s["stages"]["masked"]["rows_per_min"] == 200 and s["stages"]["stored"]["rows_per_min"] == 200
-    assert s["totals"] == {"since": "2026-12-16T00:00:00Z", "files": 1}
+    f.on_record("ra.file", header("A.csv"))
+    f.on_record("ra.file", {**trailer("A.csv", arrived=198), "declared_count": 200})
+    clock.now += MASK_HOLD_S
+    f.tick()
+    f.on_record("ra.loaded", {"source_file": "A.csv", "count": 198})
+    stages_ = f.summary()["stages"]
+    assert stages_["arrived"]["per_min"] == 1                     # ファイルの数は変わらない
+    assert [stages_[s]["rows_per_min"] for s in ("arrived", "masked", "stored")] == [200, 198, 198]
+    assert "totals" not in f.summary()

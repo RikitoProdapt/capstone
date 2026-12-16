@@ -77,10 +77,6 @@ def test_batch_lands_in_both_stores(analytics, pg_dsn):
     assert result.alarm_ids == ["A1"] and result.tariff_changes == 1
     # ファイルごとにストアに入れた件数(ra.loaded に出す)。バッチの中の重複も数える(読む側がファイルの件数で抑える)
     assert result.files == {"USG_a_20261210_000001.csv": 11, "STL_PRT01_20261209.csv": 1}
-    # 今日の累計(pipeline_daily)に足す分: ファイルの終わりの印 1 つ(読んだ行 9)、新しく開いた検知
-    assert result.daily == {"files": 1, "rows": 9, "findings": 0}
-    with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
-        assert {r["item"]: r["n"] for r in conn.execute("SELECT item, n FROM pipeline_daily")} == {"files": 1, "rows": 9}
     with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
         a = conn.execute("SELECT * FROM alarm").fetchall()
         assert len(a) == 1 and a[0]["count"] == 3 and float(a[0]["amount_over"]) == 4.5
