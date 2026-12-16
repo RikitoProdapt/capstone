@@ -2561,7 +2561,7 @@ table.board td > div > .tag {
 }
 .live-log > li {
   display: grid;
-  grid-template-columns: 9ch 10ch minmax(0, 1fr);
+  grid-template-columns: 15ch 10ch minmax(0, 1fr);
   align-items: baseline;
   gap: 12px;
   padding: 5px 4px;

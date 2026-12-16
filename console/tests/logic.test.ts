@@ -210,3 +210,13 @@ describe('応答の読み取り(サーバーの形)', () => {
     expect(m.llm.last_24h.calls).toBe(0);
   });
 });
+
+describe('ライブの時刻', () => {
+  it('今日の出来事は時刻だけ、過去の日の出来事(過去の分の取り込み)は日付も付ける', async () => {
+    const { clock } = await import('../src/views/Live');
+    const now = new Date('2026-12-16T10:00:00Z');
+    expect(clock('2026-12-16T09:59:42.9Z', now)).toBe('09:59:42.9');
+    expect(clock('2026-11-30T04:22:00Z', now)).toBe('11-30 04:22:00.0');
+    expect(clock('bad', now)).toBe('');
+  });
+});

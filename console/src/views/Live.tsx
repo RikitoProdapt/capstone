@@ -1,8 +1,10 @@
 // ライブ: ファイルが届くたびに、取り込み → 隠す → ストア → 検知 → アラーム → インシデントの出来事を1行ずつ流す。
 // 「滞りなく流れている」ことを見る画面(判断はしない)。出すのはファイル名と件数だけで、加入者の値は流れに無い。
 //
-// - 出来事は塊で届く(取り込みは 10 秒、検査は 60 秒ごと)。1 秒 20 行までにならして流し、溜まりすぎたら古い分を1行にまとめる。
-// - 残す行は最新 500 行まで。上へ巻き戻したら自動で止め、「N new · Jump to latest」を出す。
+// - 出来事は塊で届く(取り込みは 10 秒、検査は 60 秒ごと)。1 秒 20 行までにならして流し、溜まりすぎたら古い分を段ごとに1行へまとめる
+//   (まとめても、どの段が流れているかは見える)。
+// - 並びは届いた順(seq)。時刻は出来事の時刻で、取り込みは「置かれた時刻」なので、過去の分を流すと日付が付く。
+// - 残す行は最新 500 行まで。利用者が上へ巻き戻したら自動で止め、「N new · Jump to latest」を出す。
 // - 動きを減らす設定のときは、1 秒ごとにまとめて足す。
 // - 読み上げは行ごとにはせず、流れ図の件数を 10 秒ごとに読む。
 import { useEffect, useRef, useState } from 'react';
@@ -25,7 +27,7 @@ const SLOW_S: Partial<Record<LiveStage, number>> = { masked: 30, stored: 30 };
 const KEEP = 500;
 const PER_SECOND = 20;
 
-type Row = { key: string; event: LiveEvent } | { key: string; collapsed: number; t: string };
+type Row = { key: string; event: LiveEvent } | { key: string; collapsed: number; stage: LiveStage; t: string };
 
 export function LiveView() {
   const api = useApi();
@@ -40,6 +42,8 @@ export function LiveView() {
   const pausedRef = useRef(false);
   pausedRef.current = paused;
   const logRef = useRef<HTMLOListElement>(null);
+  // 利用者が自分で動かしている間だけ真(行が増えたり古い行を捨てたりで位置が変わっても、止めない)
+  const userScrolling = useRef(false);
   const summaryRef = useRef<LiveSummary | null>(null);
   summaryRef.current = summary;
 
@@ -84,10 +88,13 @@ export function LiveView() {
       const q = queue.current;
       if (q.length === 0) return;
       const out: Row[] = [];
-      // 2 秒ぶんより溜まったら、古い分を1行にまとめて追いつく
+      // 2 秒ぶんより溜まったら、古い分を段ごとに1行へまとめて追いつく
       if (q.length > PER_SECOND * 2) {
         const drop = q.splice(0, q.length - PER_SECOND);
-        out.push({ key: `c${drop[0]!.seq}`, collapsed: drop.length, t: drop[drop.length - 1]!.t });
+        for (const s of STAGES) {
+          const of = drop.filter((e) => e.stage === s.key);
+          if (of.length) out.push({ key: `c${of[0]!.seq}`, collapsed: of.length, stage: s.key, t: of[of.length - 1]!.t });
+        }
       }
       for (const e of q.splice(0, take)) out.push({ key: `e${e.seq}`, event: e });
       if (pausedRef.current) setUnseen((n) => n + out.length);
@@ -113,10 +120,17 @@ export function LiveView() {
 
   function onScroll() {
     const el = logRef.current;
-    if (!el) return;
+    if (!el || !userScrolling.current) return;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
     if (!atBottom && !paused) setPaused(true);
   }
+  // 利用者の操作(ホイール、指、スクロールバー、キー)の間だけ、巻き戻しとみなす
+  const touch = () => {
+    userScrolling.current = true;
+  };
+  const release = () => {
+    userScrolling.current = false;
+  };
 
   function resume() {
     setPaused(false);
@@ -148,9 +162,21 @@ export function LiveView() {
       />
       <Flow summary={summary} />
       <section className="block live-log-block" aria-label="Events">
-        <ol className="live-log" ref={logRef} onScroll={onScroll}>
+        <ol
+          className="live-log"
+          ref={logRef}
+          onScroll={onScroll}
+          onWheel={touch}
+          onTouchStart={touch}
+          onTouchEnd={release}
+          onPointerDown={touch}
+          onPointerUp={release}
+          onKeyDown={touch}
+          onKeyUp={release}
+          onMouseLeave={release}
+        >
           {rows.map((r) => (
-            <li key={r.key}>{'collapsed' in r ? <Collapsed n={r.collapsed} t={r.t} /> : <EventLine e={r.event} />}</li>
+            <li key={r.key}>{'collapsed' in r ? <Collapsed n={r.collapsed} stage={r.stage} t={r.t} /> : <EventLine e={r.event} />}</li>
           ))}
         </ol>
       </section>
@@ -187,17 +213,21 @@ function Flow({ summary }: { summary: LiveSummary | null }) {
   );
 }
 
-const clock = (t: string) => {
+/** 時刻(UTC)。今日でなければ日付も付ける(過去の分を流すと、取り込みの時刻だけ過去になる) */
+export const clock = (t: string, now = new Date()) => {
   const d = new Date(t);
-  return Number.isNaN(d.getTime()) ? '' : `${d.toISOString().slice(11, 21)}`;
+  if (Number.isNaN(d.getTime())) return '';
+  const iso = d.toISOString();
+  const time = iso.slice(11, 21);
+  return iso.slice(0, 10) === now.toISOString().slice(0, 10) ? time : `${iso.slice(5, 10)} ${time}`;
 };
 
-function Collapsed({ n, t }: { n: number; t: string }) {
+function Collapsed({ n, stage, t }: { n: number; stage: LiveStage; t: string }) {
   return (
     <>
       <span className="num live-time">{clock(t)}</span>
-      <span className="tag">Batch</span>
-      <span className="dim">+{formatCount(n)} events</span>
+      <span className="tag live-stage">{LABEL[stage]}</span>
+      <span className="dim">+{formatCount(n)} more</span>
     </>
   );
 }
