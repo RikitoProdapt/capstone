@@ -679,3 +679,31 @@ export interface TariffDocument {
   sections: { doc_id: string; title: string; body: string; source_ref: string | null }[];
   versions: { version: string; effective_from: string | null }[];
 }
+
+/** ライブの流れ(GET /live/stream)の段。 */
+export type LiveStage = 'arrived' | 'masked' | 'stored' | 'detected' | 'alarm' | 'incident';
+
+/** 流れの出来事1つ。t はそのことが起きた時刻。 */
+export interface LiveEvent {
+  type: 'event';
+  seq: number;
+  t: string;
+  stage: LiveStage;
+  file?: string | null;
+  count?: number | null;
+  rejected?: number;
+  expected?: number;
+  incomplete?: boolean;
+  control?: string;
+  alarm_id?: string;
+  state?: 'opened' | 'cleared';
+  incident_id?: string;
+  title?: string;
+}
+
+/** 流れ図用の要約(2 秒ごと。つながりの生存確認も兼ねる)。 */
+export interface LiveSummary {
+  type: 'summary';
+  t: string;
+  stages: Record<LiveStage, { per_min: number; waiting: number; oldest_wait_s: number }>;
+}

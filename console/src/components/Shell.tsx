@@ -11,6 +11,7 @@ const LABEL: Record<ViewKey, string> = {
   search: 'Search',
   approvals: 'Approvals',
   ops: 'Operations',
+  live: 'Live',
   audit: 'Audit',
 };
 

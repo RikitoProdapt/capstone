@@ -104,7 +104,12 @@ function Body({ m, adjs }: { m: OpsMetrics; adjs: Adjustment[] | null }) {
       </section>
 
       <section className="block" aria-labelledby="h-pipe">
-        <h2 id="h-pipe">Pipeline</h2>
+        <h2 id="h-pipe">
+          Pipeline
+          <a className="small head-link" href="#/live">
+            Watch live
+          </a>
+        </h2>
         {m.pipeline.length === 0 ? (
           <p className="dim">No progress yet</p>
         ) : (

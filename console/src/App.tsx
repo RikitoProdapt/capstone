@@ -12,6 +12,7 @@ import { BillView } from './views/Bill';
 import { SearchView } from './views/Search';
 import { Approvals } from './views/Approvals';
 import { Ops } from './views/Ops';
+import { LiveView } from './views/Live';
 import { TariffsView } from './views/Tariffs';
 import { TariffDocView } from './views/TariffDoc';
 import { AuditView } from './views/Audit';
@@ -81,6 +82,7 @@ export function App({ ctx }: { ctx: AppCtx }) {
   else if (key === 'search') body = <SearchView />;
   else if (key === 'approvals') body = <Approvals focus={route.query.get('id')} />;
   else if (key === 'audit') body = <AuditView />;
+  else if (key === 'live') body = <LiveView />;
   else body = <Ops />;
 
   return (

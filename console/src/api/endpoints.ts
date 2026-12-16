@@ -602,6 +602,10 @@ export function makeApi(c: ApiClient) {
       c.setToken(token);
       return { token, user: normalizeMe(r.user) };
     },
+    /** GET /live/stream: 流れの出来事と要約を、1行ずつ受け取る。after は最後に受けた seq(つなぎ直したときに続きから)。 */
+    liveStream(after: number | null, onLine: (line: unknown) => void, signal: AbortSignal): Promise<void> {
+      return c.stream('/live/stream', { after: after ?? undefined }, onLine, signal);
+    },
     /** GET /auth/demo-users。デモ用の環境だけ(ほかは 404 → null)。 */
     async demoUsers(): Promise<{ user_id: string; display_name: string; roles: string[] }[] | null> {
       try {
