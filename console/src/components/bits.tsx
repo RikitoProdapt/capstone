@@ -1,5 +1,8 @@
 // 小さなコンポーネント。画面の文は英語。補足の説明文は置かず、見た目と並びで分かるようにする(DESIGN.md)。
 import { useId, useState, type ReactNode } from 'react';
+import Markdown from 'react-markdown';
+import remarkBreaks from 'remark-breaks';
+import remarkGfm from 'remark-gfm';
 import { ApiError, messageFor } from '../api/client';
 import type { Citation, CopilotAgent, CopilotReply, DimPair } from '../api/types';
 import { adjustmentTargetParts, causeLabel, columnLabel, formatAmount } from '../lib/format';
@@ -240,6 +243,44 @@ export function splitAnswer(text: string, citations: Citation[]): (string | numb
   return out;
 }
 
+/** 引用の番号を、Markdown の中ではリンク(#cite-N)の形で持たせる。描くときに上付きの番号に戻す。 */
+export function answerMarkdown(text: string, citations: Citation[]): string {
+  return splitAnswer(text, citations)
+    .map((part) => (typeof part === 'number' ? `[${part}](#cite-${part})` : part))
+    .join('');
+}
+
+/**
+ * 答えの文(モデルは Markdown で書く: 太字、箇条書き、表など)。
+ * 生の HTML は描かない(react-markdown の既定)。外へのリンクと画像は描かず文字だけにする:
+ * 答えは苦情や料金表の文を読んで書くので、仕込まれたリンクや画像の読み込みを画面から踏ませない。
+ */
+export function AnswerText({ text, citations }: { text: string; citations: Citation[] }) {
+  return (
+    <div className="answer">
+      <Markdown
+        remarkPlugins={[remarkGfm, remarkBreaks]}
+        disallowedElements={['img']}
+        unwrapDisallowed
+        components={{
+          a: ({ href: to, children }) => {
+            const n = /^#cite-(\d+)$/.exec(to ?? '')?.[1];
+            return n ? (
+              <sup className="cite-ref" aria-label={`Source ${n}`}>
+                {n}
+              </sup>
+            ) : (
+              <>{children}</>
+            );
+          },
+        }}
+      >
+        {answerMarkdown(text, citations)}
+      </Markdown>
+    </div>
+  );
+}
+
 /** Copilot が見たもの(道具)を、業務の言葉で。知らない名前は語に分けて出す。 */
 const TOOL_LABEL: Record<string, string> = {
   get_usage_summary: 'Usage',
@@ -294,17 +335,7 @@ export function Answer({ reply }: { reply: CopilotReply }) {
           <span className="dim small">not enough evidence</span>
         </p>
       )}
-      <p className="answer">
-        {splitAnswer(reply.content, cites).map((part, i) =>
-          typeof part === 'number' ? (
-            <sup key={i} className="cite-ref" aria-label={`Source ${part}`}>
-              {part}
-            </sup>
-          ) : (
-            part
-          ),
-        )}
-      </p>
+      <AnswerText text={reply.content} citations={cites} />
       {!reply.blocked && <Citations items={cites} />}
       <AnswerMeta reply={reply} seesTrace={seesTrace} />
     </div>

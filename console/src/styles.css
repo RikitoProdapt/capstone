@@ -859,8 +859,82 @@ table.board {
   gap: 12px;
 }
 .answer {
-  white-space: pre-wrap;
   line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.answer > :first-child {
+  margin-top: 0;
+}
+.answer > :last-child {
+  margin-bottom: 0;
+}
+.answer p,
+.answer ul,
+.answer ol,
+.answer table,
+.answer pre {
+  margin: 0 0 10px;
+}
+.answer ul,
+.answer ol {
+  padding-left: 1.4em;
+}
+.answer ul {
+  list-style: disc;
+}
+.answer ol {
+  list-style: decimal;
+}
+.answer li::marker {
+  color: var(--text-2);
+}
+.answer li + li {
+  margin-top: 2px;
+}
+.answer h1,
+.answer h2,
+.answer h3,
+.answer h4 {
+  margin: 14px 0 6px;
+  font-size: 1em;
+  font-weight: 600;
+}
+.answer code {
+  font-family: var(--mono, monospace);
+  font-size: 0.92em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--md-surface-container-highest);
+}
+.answer pre {
+  overflow-x: auto;
+  padding: 10px 12px;
+  border-radius: var(--r-m);
+  background: var(--md-surface-container-highest);
+}
+.answer pre code {
+  padding: 0;
+  background: none;
+}
+.answer table {
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+}
+.answer th,
+.answer td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--md-outline-variant);
+  text-align: left;
+}
+.answer th {
+  font-weight: 600;
+}
+.answer blockquote {
+  margin: 0 0 10px;
+  padding-left: 10px;
+  border-left: 3px solid var(--md-outline-variant);
+  color: var(--text-2);
 }
 .cite-ref {
   margin: 0 1px 0 2px;
