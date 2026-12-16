@@ -348,15 +348,53 @@ class GeneratedDataIT {
         o.perControl.forEach((k, c) -> assertEquals(0, c[2], k + " が印の無い記録に出ている"));
         assertEquals(incident.get("INC-GT-4").get("expected_controls").get("SETTLEMENT_MISMATCH").asLong(),
                 o.count("SETTLEMENT_MISMATCH"));
-        for (String control : List.of("RECHARGE_ARITHMETIC", "BALANCE_CONTINUITY")) {
-            assertEquals(0, o.count(control), control + " は正解に無い");
-        }
+        assertEquals(0, o.count("RECHARGE_ARITHMETIC"), "RECHARGE_ARITHMETIC は正解に無い");
+        // BALANCE_CONTINUITY: 送り手は壊れた行も課金している。持ち主が読めない行(途中で切れた行、番号が空の行)の分は検査に
+        // 届かないので、その加入者の、その行より後の最初のチャージで残高が合わない(前のチャージがあれば)。読める壊れた行は、
+        // 検査が台帳に入れるので合う
+        assertEquals(new java.util.TreeSet<>(expectedBalanceBreaks(data)), new java.util.TreeSet<>(
+                o.of("BALANCE_CONTINUITY").stream().map(f -> f.get("ref_id").asText()).collect(Collectors.toList())),
+                "BALANCE_CONTINUITY の対象のチャージ");
         // 送り手が混ぜた壊れた行は、1 行ずつ PARSE_REJECT になる(数は manifest の usage_bad_lines)
         long badLines = Json.MAPPER.readTree(data.resolve("manifest.json").toFile()).get("counts").get("usage_bad_lines").asLong();
         assertEquals(badLines, o.count("PARSE_REJECT"), "PARSE_REJECT は壊れた行の数");
         // 開いているアラームの件数の合計は、開いている finding の数と同じ(消えたものが残っていない)
         o.perControl.forEach((k, c) -> assertEquals(c[0], o.openAlarmCounts.getOrDefault(k, 0L), k + " のアラームの件数"));
         assertEquals(o.perControl.keySet(), o.openAlarmCounts.keySet());
+    }
+
+    /** 正解の bad_lines とチャージから、残高が合わなくなるチャージ(recharge_id)を導く。 */
+    static List<String> expectedBalanceBreaks(Path data) throws IOException {
+        JsonNode truth = Json.MAPPER.readTree(data.resolve("ground_truth.json").toFile());
+        Map<String, List<JsonNode>> byNumber = new HashMap<>();
+        for (String line : Files.readAllLines(data.resolve("recharges.jsonl"), StandardCharsets.UTF_8)) {
+            if (!line.isBlank()) {
+                JsonNode r = Json.MAPPER.readTree(line);
+                byNumber.computeIfAbsent(r.get("msisdn").asText(), k -> new ArrayList<>()).add(r);
+            }
+        }
+        java.util.Set<String> out = new java.util.TreeSet<>();
+        for (JsonNode b : truth.path("bad_lines")) {
+            String kind = b.get("kind").asText();
+            if (!kind.equals("truncated") && !kind.equals("empty_msisdn") || b.get("rated").asDouble() == 0) {
+                continue;
+            }
+            String start = b.get("start").asText();
+            JsonNode next = null;
+            boolean before = false;
+            for (JsonNode r : byNumber.getOrDefault(b.get("msisdn").asText(), List.of())) {
+                String ts = r.get("timestamp").asText();
+                if (ts.compareTo(start) < 0) {
+                    before = true;
+                } else if (next == null || ts.compareTo(next.get("timestamp").asText()) < 0) {
+                    next = r;
+                }
+            }
+            if (before && next != null) {
+                out.add(next.get("recharge_id").asText());
+            }
+        }
+        return new ArrayList<>(out);
     }
 
     static String droppedNeToken(Path data) throws IOException {
