@@ -46,7 +46,7 @@
 # - 秘密鍵は手元(このセッション)の python で作り、そのまま金庫に入れる。画面にもディスクにも出さない。
 # - connect のあと、受ける側の vm-deploy.sh は送り手を起こさず SFTP の受け口を起こす(data/runtime/sftp/authorized_keys
 #   があるとき)。2か所で送ると、同じ記録が2回届く。受ける側に戻すには、down して authorized_keys を消す。
-# - 費用: アプリは動いている間だけ(Consumption。2 vCPU / 4Gi で 1 時間 0.22 ドルほど)。止めれば 0。
+# - 費用: アプリは動いている間だけ(Consumption。4 vCPU / 8Gi で 1 時間 0.44 ドルほど)。止めれば 0。
 #   レジストリ(Basic)は 1 日 0.17 ドルほど、共有と金庫は使った分だけ(ごくわずか)。環境そのものは無料。
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -61,8 +61,9 @@ ACR_NAME=opsim$TAIL
 ST_NAME=opsim$TAIL
 KV_NAME=opsim-kv-$TAIL
 SUBNET_PREFIX=10.0.2.0/24
-CPU=${SENDER_CPU:-2.0}          # アプリとジョブの1台の大きさ(Consumption は 1 vCPU につき 2Gi)
-MEMORY=${SENDER_MEMORY:-4Gi}
+CPU=${SENDER_CPU:-4.0}          # アプリとジョブの1台の大きさ(Consumption は 1 vCPU につき 2Gi。加入者 5,000 万人の
+                                # 残高は 800MB、裏で書くときの写しでもう 800MB。4Gi では何度も起き直した)
+MEMORY=${SENDER_MEMORY:-8Gi}
 JOB_PARALLELISM=${JOB_PARALLELISM:-1}
 JOB_TIMEOUT=${JOB_TIMEOUT:-21600}   # ジョブの1台の時間の上限(秒)
 BUILD_CPU=${BUILD_CPU:-4.0}         # イメージを作るジョブの大きさ(Consumption の上限)
