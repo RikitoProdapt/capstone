@@ -385,6 +385,22 @@ class OtherChecksTest {
     }
 
     @Test
+    void alarmKeepsTheEarliestDetectionTimeWhateverOrderFindingsArriveIn() throws Exception {
+        // 後で検知した finding が先に届いても、アラームの最初に検知した時刻は、いちばん早く検知したもの
+        var h = harness(new AlarmAggregator(new ChecksSettings()), (FindingUpdate u) -> u.alarmId);
+        FindingUpdate late = usageFinding("RATING_MISMATCH", "R2", Fixtures.SUB, "2026-12-11T10:20:00Z", "0.50");
+        FindingUpdate early = usageFinding("RATING_MISMATCH", "R1", Fixtures.SUB, "2026-12-11T10:05:00Z", "0.50");
+        late.finding.detectedMs = java.time.Instant.parse("2026-12-11T10:22:00Z").toEpochMilli();
+        early.finding.detectedMs = java.time.Instant.parse("2026-12-11T10:06:00Z").toEpochMilli();
+        h.processElement(late, 0);
+        h.processElement(early, 0);
+        List<OutRecord> out = h.extractOutputValues();
+        JsonNode last = racopilot.pipeline.common.Json.parseOrNull(out.get(out.size() - 1).value);
+        assertEquals("2026-12-11T10:06:00Z", last.get("first_detected_at").asText());
+        h.close();
+    }
+
+    @Test
     void alarmUpdateForExpiredStateIsDroppedInsteadOfRestartingFromZero() throws Exception {
         var h = harness(new AlarmAggregator(new ChecksSettings()), (FindingUpdate u) -> u.alarmId);
         // アラームの状態が TTL で消えたあとに、訂正や解消だけが遅れて届いた(足し込み先が無い)
