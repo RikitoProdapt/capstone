@@ -61,7 +61,7 @@ def login(conn, jwt_key: bytes, user_id: str, password: str) -> tuple[str, datet
 
 
 def demo_login(conn, jwt_key: bytes, user_id: str) -> tuple[str, datetime, Principal]:
-    """パスワードを見ずにセッションを作る(合成データのデモ用の環境だけ。API の DEMO_LOGIN=on のときだけ呼ぶ)。
+    """パスワードを見ずにセッションを作る(合成データのデモ用。どの環境でも開いている)。
     監査記録の login に method=demo を残す。"""
     row = conn.execute("SELECT active FROM app_user WHERE user_id=%s", (user_id,)).fetchone()
     if not row:

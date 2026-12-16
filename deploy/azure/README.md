@@ -69,8 +69,7 @@ deploy/azure/deploy.sh <コミット> prometheus grafana   # 数え方を変え�
 - この VM では、コンテナから外への接続の大きいパケットが届かない(2026-12-16、ビルドの中の `uv sync` が pypi.org との TLS の
   握手で止まった。VM 自身の接続は通り、コンテナのネットワークの MTU を 1400 にすると通る)。`ui-env.sh` の `create` と `deploy` が、
   転送する TCP の MSS を 1360 に抑える決まりを systemd(`clamp-mss.service`)に置き、起動のたびに掛ける。
-- 合成データのデモ用なので、ログインの画面に、利用者を選ぶだけで入れるボタンがある(API の `DEMO_LOGIN=on`。`ui-env.sh` が
-  `~/capstone.env` に書く)。計測の VM では off のまま。
+- ログインの画面に、利用者を選ぶだけで入れるボタンがある(データは合成なので、どの環境でも開いている。`docs/api.md`)。
 - Copilot は計測の VM と同じ OpenAI の鍵を使う(Key Vault の `openai-api-key` の読み取りを、この VM の ID にもその秘密だけ与えた)。
 - 確認用の置き場(`fe-preview.sh`)は、この環境の API を呼ぶ。push 前の画面はそこで、push 済みの画面はこの環境の画面で確かめる。
 

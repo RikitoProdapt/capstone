@@ -158,8 +158,7 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
     agents = copilot_agents.build(api_key=settings.openai_api_key) if llm is _AUTO else copilot_agents.build(llm=llm)
     engine = CopilotEngine(pool, analytics, search, agents, guard, tracer)
     deps = Deps(pool=pool, pg_dsn=settings.pg_dsn, jwt_key=jwt_key or read_key(settings.jwt_key_file, "JWT"),
-                analytics=analytics, search=search, vault=vault, guard=guard, tracer=tracer, engine=engine,
-                demo_login=os.environ.get("DEMO_LOGIN", "off") == "on")
+                analytics=analytics, search=search, vault=vault, guard=guard, tracer=tracer, engine=engine)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):

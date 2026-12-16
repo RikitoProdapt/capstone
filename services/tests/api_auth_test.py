@@ -587,16 +587,10 @@ def test_api_incident_list_shows_open_work_by_impact(env):
     assert detect["incidents"] == 1 and detect["median"] == 600.0
 
 
-# --- デモ用の環境の、パスワードなしのログイン(DEMO_LOGIN=on のときだけ) ---
+# --- デモ用の、パスワードなしのログイン ---
 
-def test_demo_login_is_absent_unless_the_environment_turns_it_on(env):
-    assert env.client.get("/api/v1/auth/demo-users").status_code == 404
-    assert env.client.post("/api/v1/auth/demo-login", json={"user_id": "analyst1"}).status_code == 404
-
-
-def test_demo_login_opens_a_session_and_is_audited(make_env, monkeypatch):
-    monkeypatch.setenv("DEMO_LOGIN", "on")
-    e = make_env()
+def test_demo_login_opens_a_session_and_is_audited(env):
+    e = env
     users = e.client.get("/api/v1/auth/demo-users").json()["users"]
     assert {"user_id": "analyst1"}.items() <= next(u for u in users if u["user_id"] == "analyst1").items()
     assert "ra_analyst" in next(u for u in users if u["user_id"] == "analyst1")["roles"]
