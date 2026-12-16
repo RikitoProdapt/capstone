@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 
-from racopilot.api.live import GRACE_S, MASK_HOLD_S, OVERTAKE_S, Feed
+import pytest
+
+from racopilot.api.live import MASK_HOLD_S, Feed, Hub
 
 F = "USG_med-gw-01_20261216_000341.csv"
 T0 = 1797400000.0
@@ -52,7 +55,7 @@ def test_a_file_goes_through_arrived_masked_stored():
     assert stages(f)[-1] == ("masked", F)                     # 4 件のうち 3 件では、まだ
     f.on_record("ra.loaded", {"source_file": F, "count": 3})  # 読み直しで重なっても、ファイルの件数を超えては出さない
     stored = f.since(0)[-1]
-    assert (stored["stage"], stored["count"], stored["expected"], "incomplete" in stored) == ("stored", 4, 4, False)
+    assert (stored["stage"], stored["count"], stored["expected"]) == ("stored", 4, 4)
     f.on_record("ra.loaded", {"source_file": F, "count": 1})
     assert len(f.since(0)) == 3                               # 「ストアへ」は1回だけ
 
@@ -65,36 +68,29 @@ def masked_file(f, clock, name, arrived, *, header_first=True):
     f.tick()
 
 
-def test_short_file_is_incomplete_only_after_a_later_file_is_stored():
+def test_short_file_stays_waiting_and_is_never_called_incomplete():
+    """足りないまま止まったファイルは、stored の待ちに残り、待ちの秒数が伸びる(「足りない」とは言わない)。"""
     f, clock = feed()
     masked_file(f, clock, "A.csv", 10)
     f.on_record("ra.loaded", {"source_file": "A.csv", "count": 7})
-    clock.now += 600                                          # loader が溜まった分を読んでいる間は、いくら待っても言わない
-    f.tick()
-    assert f.summary()["stages"]["stored"] == {"per_min": 0, "waiting": 1, "oldest_wait_s": 600.0}
-    clock.now += OVERTAKE_S + 1
-    masked_file(f, clock, "B.csv", 5)                         # 後から隠したファイルが入り終えた = loader は A を過ぎた
+    masked_file(f, clock, "B.csv", 5)                         # 後のファイルが先に入り終えても(区画ごとに進み方が違う)
     f.on_record("ra.loaded", {"source_file": "B.csv", "count": 5})
+    clock.now += 600
     f.tick()
     assert stages(f)[-1] == ("stored", "B.csv")
-    clock.now += GRACE_S + 1                                  # ra.loaded の届く遅れの分は待つ
-    f.tick()
-    stored = f.since(0)[-1]
-    assert (stored["file"], stored["count"], stored["expected"], stored["incomplete"]) == ("A.csv", 7, 10, True)
+    assert all(e["stage"] != "stored" or e["file"] != "A.csv" for e in f.since(0))
+    assert f.summary()["stages"]["stored"] == {"per_min": 0, "waiting": 1, "oldest_wait_s": 602.0}
 
 
-def test_file_seen_from_its_trailer_is_never_called_incomplete():
+def test_file_seen_from_its_trailer_is_not_counted_as_waiting():
+    """起きたときにファイルの途中だったもの: 起きる前に入った分を数えていないので、stored の待ちに入れない。"""
     f, clock = feed()
-    masked_file(f, clock, "A.csv", 10, header_first=False)    # 起きたときにファイルの途中: 届いた・隠したは出す
-    clock.now += OVERTAKE_S + 1
-    masked_file(f, clock, "B.csv", 5)
-    f.on_record("ra.loaded", {"source_file": "B.csv", "count": 5})
-    f.tick()
-    clock.now += GRACE_S + 1
-    f.tick()
-    assert stages(f) == [("arrived", "A.csv"), ("masked", "A.csv"), ("arrived", "B.csv"), ("masked", "B.csv"),
-                         ("stored", "B.csv")]
-    assert f.summary()["stages"]["stored"]["waiting"] == 0  # 待ちからは外す
+    masked_file(f, clock, "A.csv", 10, header_first=False)
+    f.on_record("ra.loaded", {"source_file": "A.csv", "count": 4})
+    assert stages(f) == [("arrived", "A.csv"), ("masked", "A.csv")]
+    assert f.summary()["stages"]["stored"]["waiting"] == 0
+    f.on_record("ra.loaded", {"source_file": "A.csv", "count": 6})   # 全部そろえば出す
+    assert stages(f)[-1] == ("stored", "A.csv")
 
 
 def test_findings_are_grouped_and_alarms_opened_once():
@@ -129,3 +125,59 @@ def test_stream_sends_summary_then_continues_after_seq():
     f.on_record("ra.file", header("C.csv"))
     assert json.loads(next(lines))["file"] == "C.csv"         # 来たらすぐ送る
     assert f.since(10_000) == []                              # 手元に無い番号なら今から
+
+
+def test_hub_backs_off_and_logs_once_while_kafka_is_missing(caplog):
+    """Kafka の無い所(画面の確かめ用の環境): 間隔を 5 秒から 60 秒まで延ばし、失敗の記録は1回だけ。"""
+    class Stop(Exception):
+        pass
+
+    waits = []
+
+    def sleep(s):
+        waits.append(s)
+        if len(waits) == 6:
+            raise Stop
+
+    def loop(on_ok):
+        raise RuntimeError("no kafka")
+
+    hub = Hub("kafka:9092", pool=None)
+    hub._sleep, hub._loop = sleep, loop
+    with caplog.at_level(logging.INFO, logger="racopilot.api.live"), pytest.raises(Stop):
+        hub._run()
+    assert waits == [5.0, 10.0, 20.0, 40.0, 60.0, 60.0]
+    assert [r.levelname for r in caplog.records] == ["ERROR"]
+
+
+def test_hub_reports_only_incidents_it_has_not_seen(pg_dsn):
+    """業務のストアを実物で読む: 起きたときにあったインシデントは出さず、後から現れたものだけを「作った」として出す。"""
+    from datetime import UTC, datetime, timedelta
+
+    from psycopg.types.json import Jsonb
+
+    from racopilot import db
+
+    def add(conn, incident_id, updated_at):
+        conn.execute("INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at) "
+                     "VALUES (%s, 'open', %s, %s, %s, %s, %s)",
+                     (incident_id, Jsonb([]), f"title {incident_id}", updated_at, updated_at, updated_at))
+
+    now = datetime.now(UTC)
+    pool = db.open_pool(pg_dsn, min_size=1, max_size=2)
+    try:
+        with pool.connection() as conn:
+            add(conn, "I-old", now - timedelta(hours=1))
+        hub = Hub("kafka:9092", pool)
+        known = hub._incident_ids()
+        assert known == {"I-old"}
+        with pool.connection() as conn:
+            add(conn, "I-new", now + timedelta(seconds=1))
+            conn.execute("UPDATE incident SET updated_at = %s WHERE incident_id = 'I-old'", (now + timedelta(seconds=1),))
+        since = hub._new_incidents(known, now)
+        got = [(e["stage"], e["incident_id"], e["title"]) for e in hub.feed.since(0)]
+        assert got == [("incident", "I-new", "title I-new")]            # 前からあったものが更新されても出さない
+        assert since == now + timedelta(seconds=1)
+        assert hub._new_incidents(known, since) == since and len(hub.feed.since(0)) == 1
+    finally:
+        pool.close()

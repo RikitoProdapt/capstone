@@ -28,12 +28,10 @@ log = logging.getLogger(__name__)
 STAGES = ("arrived", "masked", "stored", "detected", "alarm", "incident")
 TOPICS = ("ra.file", "ra.reject", "ra.loaded", "ra.finding", "ra.alarm")
 MASK_HOLD_S = 2.0      # ファイルの終わり(TRAILER)を見てから、はじいた行(ra.reject。別の列)が届くのを待つ時間
-# 足りないまま(incomplete)と言うのは、後から隠したファイルがストアに入り終えた(loader がそこを過ぎた)のに、このファイルが
-# 足りないとき。待つ時間だけでは決めない(loader が溜まった分を読んでいる間は、取りこぼしが無くても長く待つ)。
-# 取り込みは 10 秒ごとに塊で確定させるので、OVERTAKE_S より後に隠したものだけを「後から」と数える。
-# 追い越された後も、ra.loaded の届く遅れの分は GRACE_S 待つ
-OVERTAKE_S = 5.0
-GRACE_S = 10.0
+# ストアに入り終えたかは、ra.loaded の合計がファイルの件数に届いたかだけで決める。足りないまま止まったファイルは、
+# 流れ図の stored の待ち(oldest_wait_s が伸び続ける)で分かる。「足りない」とは言わない: loader は4つで区画を分けて読み、
+# 区画ごとに進み方が違うので、待つ時間でも、後のファイルが先に入り終えたことでも、取りこぼしとは決められない
+# (手元で、どちらの決め方でも取りこぼしの無いファイルを大量に「足りない」とした。2026-12-16)
 WINDOW_S = 60.0        # 流れ図の per_min の幅
 KEEP_EVENTS = 2000     # つなぎ直したときに続きから送れる数
 KEEP_FILES = 5000      # 追っているファイルの数の上限(古いものから忘れる)
@@ -72,7 +70,6 @@ class Feed:
         self.findings: dict[tuple[str, str | None], int] = {}
         self.opened = _Bounded(KEEP_IDS)
         self.cleared = _Bounded(KEEP_IDS)
-        self.done_masked = 0.0      # ストアに入り終えたファイルのうち、最も後に隠したものの時刻
 
     # --- 記録を受ける(呼ぶ側は cond を持たずに呼んでよい) ---
 
@@ -120,7 +117,7 @@ class Feed:
         now = self.clock()
         if not f.get("arrived") and kind in ("HEADER", "TRAILER"):
             # 起きた時にファイルの途中だったものは、終わりの印から「届いた」を出す(届いた時刻は印に書いてある)。
-            # 起きる前にストアに入った分は数えていないので、足りなくても「足りない」とは言わない(partial)
+            # 起きる前にストアに入った分は数えていないので、入り終えたか分からない(partial。stored の待ちに入れない)
             f["arrived"] = now
             f["partial"] = kind == "TRAILER"
             self._emit("arrived", rec.get("arrived_at") or iso(now), file=name, count=None)
@@ -139,19 +136,13 @@ class Feed:
         elif status == "cleared" and self.cleared.add(alarm_id):
             self._emit("alarm", t, alarm_id=alarm_id, control=rec.get("control"), state="cleared")
 
-    def _maybe_stored(self, name: str, f: dict[str, Any], *, stalled: bool = False) -> None:
+    def _maybe_stored(self, name: str, f: dict[str, Any]) -> None:
         if not f.get("masked") or f.get("stored_done"):
             return
-        stored, expected = f.get("stored", 0), f["expected"]
-        if stored >= expected:
+        if f.get("stored", 0) >= f["expected"]:
             f["stored_done"] = True
-            self.done_masked = max(self.done_masked, f["masked"])
             # 読み直しで同じ件数が2回届くことがある。ファイルの件数を超えては出さない
-            self._emit("stored", iso(self.clock()), file=name, count=expected, expected=expected)
-        elif stalled:
-            f["stored_done"] = True
-            if not f.get("partial"):
-                self._emit("stored", iso(self.clock()), file=name, count=stored, expected=expected, incomplete=True)
+            self._emit("stored", iso(self.clock()), file=name, count=f["expected"], expected=f["expected"])
 
     def _emit(self, stage: str, t: str, **fields: Any) -> None:
         self.seq += 1
@@ -172,10 +163,6 @@ class Feed:
                     f["expected"] = max(f["count"] - rejected, 0)
                     self._emit("masked", iso(f["trailer"]), file=name, count=f["count"], rejected=rejected)
                     self._maybe_stored(name, f)
-                elif f.get("masked") and not f.get("stored_done") and self.done_masked > f["masked"] + OVERTAKE_S:
-                    f.setdefault("overtaken", now)
-                    if now - max(f["overtaken"], f.get("progress", 0)) > GRACE_S:
-                        self._maybe_stored(name, f, stalled=True)
             for (control, file), n in self.findings.items():
                 self._emit("detected", iso(now), control=control, file=file, count=n)
             self.findings.clear()
@@ -190,7 +177,7 @@ class Feed:
             for f in self.files.values():
                 if f.get("arrived") and not f.get("masked"):
                     waiting["masked"].append(f["arrived"])
-                elif f.get("masked") and not f.get("stored_done"):
+                elif f.get("masked") and not f.get("stored_done") and not f.get("partial"):
                     waiting["stored"].append(f["masked"])
             stages = {}
             for s in STAGES:
@@ -241,6 +228,7 @@ class Hub:
         self.feed = Feed()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
+        self._sleep = time.sleep
 
     def start(self) -> Feed:
         with self._lock:
@@ -250,14 +238,26 @@ class Hub:
         return self.feed
 
     def _run(self) -> None:
+        """落ちても起き直す。Kafka の無い所(画面の確かめ用の環境)では失敗が続くので、間隔を 5 秒から 60 秒まで延ばし、
+        記録は失敗が始まった時と直った時だけにする(流れ図は 0 のまま流れ、画面は止まらない)。"""
+        state = {"wait": 5.0, "failing": False}
+
+        def ok() -> None:
+            if state["failing"]:
+                log.info("live: 読めるようになった")
+            state.update(wait=5.0, failing=False)
+
         while True:
             try:
-                self._loop()
-            except Exception as exc:  # noqa: BLE001 落ちても起き直す(画面は「つなぎ直し中」のまま待つ)
-                log.error("live: 読み直す(%s)", type(exc).__name__)
-                time.sleep(5)
+                self._loop(on_ok=ok)
+            except Exception as exc:  # noqa: BLE001
+                if not state["failing"]:
+                    log.error("live: 読めない(%s)。間を空けて読み直す", type(exc).__name__)
+                state["failing"] = True
+                self._sleep(state["wait"])
+                state["wait"] = min(state["wait"] * 2, 60.0)
 
-    def _loop(self) -> None:
+    def _loop(self, on_ok: Callable[[], None]) -> None:
         from confluent_kafka import Consumer
 
         consumer = Consumer({
@@ -266,6 +266,8 @@ class Hub:
         })
         consumer.subscribe(list(TOPICS))
         known = self._incident_ids()
+        consumer.list_topics(timeout=10)          # Kafka に届かなければここで例外(届くまで読み直す)
+        on_ok()
         since = datetime.now(UTC)
         next_tick = next_poll = time.monotonic()
         try:
@@ -291,16 +293,16 @@ class Hub:
 
     def _incident_ids(self) -> set[str]:
         with self.pool.connection() as conn:
-            return {r[0] for r in conn.execute("SELECT incident_id FROM incident").fetchall()}
+            return {r["incident_id"] for r in conn.execute("SELECT incident_id FROM incident").fetchall()}
 
     def _new_incidents(self, known: set[str], since: datetime) -> datetime:
         """前に見た後に変わったインシデントのうち、初めて見る ID を「作った」として出す(表に作った時刻が無いため)。"""
         with self.pool.connection() as conn:
             rows = conn.execute("SELECT incident_id, title, updated_at FROM incident WHERE updated_at > %s "
                                 "ORDER BY updated_at", (since,)).fetchall()
-        for incident_id, title, updated_at in rows:
-            since = max(since, updated_at)
-            if incident_id not in known:
-                known.add(incident_id)
-                self.feed.on_incident(incident_id, title)
+        for r in rows:          # 業務のストアの接続は、行を名前で返す(racopilot.db)
+            since = max(since, r["updated_at"])
+            if r["incident_id"] not in known:
+                known.add(r["incident_id"])
+                self.feed.on_incident(r["incident_id"], r["title"])
         return since

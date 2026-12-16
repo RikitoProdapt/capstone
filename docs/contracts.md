@@ -384,7 +384,7 @@ source_file, count(このバッチでストアに入れた、そのファイル�
 |---|---|---|
 | `arrived` | `file` | 取り込みがファイルの先頭の印(`ra.file` HEADER)を出した。`t` はファイルが inbox に置かれた時刻 |
 | `masked` | `file`, `count`(読んだデータ行), `rejected`(はじいた行) | ファイルの終わりの印(TRAILER)。はじいた行を2秒待ってから出す |
-| `stored` | `file`, `count`, `expected`(= count − rejected)。足りなければ `incomplete: true` | `ra.loaded` の合計が `expected` に届いた。または、後から隠したファイル(10 秒の塊が後のもの)がストアに入り終えた(loader がそこを過ぎた)のに足りない。待つ時間だけでは決めない(loader が溜まった分を読んでいる間は、取りこぼしが無くても長く待つ)。API が起きたときにファイルの途中だったものは、起きる前の分を数えていないので、足りなくても出さない |
+| `stored` | `file`, `count`, `expected`(= count − rejected) | `ra.loaded` の合計が `expected` に届いた。足りないまま止まったファイルは出さず、流れ図の `stored` の待ちに残る(`oldest_wait_s` が伸びる)。「足りない」とは言わない: loader は4つで区画を分けて読み、区画ごとに進み方が違うので、待つ時間でも、後のファイルが先に入り終えたことでも、取りこぼしとは決められない。API が起きたときにファイルの途中だったものは、起きる前の分を数えていないので、待ちに入れない |
 | `detected` | `control`, `count`, `file`(ファイル由来でなければ null) | 新しい検知(`ra.finding` の status open)を1秒ごとに、検査とファイルでまとめる |
 | `alarm` | `alarm_id`, `control`, `state`(`opened`/`cleared`) | アラームが開いた最初の1回と、消えた1回 |
 | `incident` | `incident_id`, `title` | 初めて見るインシデント |
