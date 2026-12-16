@@ -890,7 +890,11 @@ export const fixtureTransport: Transport = async (url, init) => {
       });
     return json(200, {
       ...turn(
-        'Yesterday the 2GB data pack (₹199) was charged twice. Two usage records have the same start time and volume and differ only in record_id [cite:usage:FXREC-000184] [cite:usage:FXREC-000185]. The tariff charges this pack once per purchase [cite:doc:T-007_v4:3.1]. The second charge was also flagged as a duplicate [cite:finding:FXFND-0031].\n\n' +
+        // モデルは Markdown で書く(太字と箇条書き)
+        'Yesterday the **2GB data pack (₹199) was charged twice**.\n\n' +
+          '- Two usage records have the same start time and volume and differ only in `record_id` [cite:usage:FXREC-000184] [cite:usage:FXREC-000185].\n' +
+          '- The tariff charges this pack once per purchase [cite:doc:T-007_v4:3.1].\n' +
+          '- The second charge was also flagged as a duplicate [cite:finding:FXFND-0031].\n\n' +
           (covered
             ? 'The ₹199.00 has already been refunded by the bulk credit for INC-FX-0003 (paid). No new credit is needed.'
             : 'Suggested action: a single ₹199.00 credit for the second charge. Propose it with Propose credit on this bill (needs approval).'),
