@@ -502,6 +502,7 @@ fn live(a: &HashMap<String, String>) {
     let mut last_flow_at = 0.0;
     let mut flow_window: std::collections::VecDeque<(f64, u64)> = std::collections::VecDeque::new();
     let mut last_status = String::new();
+    let mut saver: Option<std::thread::JoinHandle<()>> = None;
     let mut ctl_mtime: i128 = 0;
     loop {
         if STOP.load(Ordering::SeqCst) {
@@ -549,9 +550,18 @@ fn live(a: &HashMap<String, String>) {
                 last_status = st;
             }
         }
-        if now - last_state >= 10.0 {
+        // 状態(5,000 万人の残高で 800MB ほど)は写しを取って裏で書く。書いている間も作り続ける(前の書き込みが
+        // 終わっていなければ、次の回に回す)
+        if now - last_state >= 10.0 && saver.as_ref().map(|h| h.is_finished()).unwrap_or(true) {
             last_state = now;
-            save(&e, &state_dir);
+            if let Some(h) = saver.take() {
+                h.join().unwrap();
+            }
+            let (bin, st, dir) = (e.arrays_bytes(), e.state().to_string(), state_dir.clone());
+            saver = Some(std::thread::spawn(move || {
+                inject::atomic_write(&dir.join("state.bin"), &bin);
+                inject::atomic_write(&dir.join("state.json"), st.as_bytes());
+            }));
         }
         if now - last_report >= report_every {
             let m: u64 = ["op.recharge", "op.log"].iter().map(|k| e.stats.get(k).copied().unwrap_or(0)).sum();
@@ -573,6 +583,9 @@ fn live(a: &HashMap<String, String>) {
     }
     // 止める時は、開いているファイルを閉じて置き、待っているものを全部送ってから止まる
     e.drain(inbox.as_mut(), msgs.as_mut());
+    if let Some(h) = saver.take() {
+        h.join().unwrap();
+    }
     save(&e, &state_dir);
     msgs.close();
     println!("{}", json!({"stopped": ts(e.now), "records": e.records, "sent": e.stats, "errors": msgs.errors()}));
