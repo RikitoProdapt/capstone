@@ -319,6 +319,12 @@ main {
   gap: 12px;
   align-items: start;
 }
+/* 1399px 以下では Copilot の窓を細くして、本文の幅を残す */
+@media (max-width: 1399px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+}
 .split-side {
   position: sticky;
   top: 24px;
@@ -1656,15 +1662,10 @@ tr.picked td {
   align-items: center;
   gap: 6px;
 }
+/* 見出しの操作は、入りきらなければ折り返す(はみ出して隠れないように) */
 .page-head-right .head-actions {
-  flex-wrap: nowrap;
-}
-/* 狭い幅では、見出しの操作を折り返す(はみ出して隠れないように) */
-@media (max-width: 1200px) {
-  .page-head-right .head-actions {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 /* ---- 請求: この加入者への補償 ---- */
@@ -2098,7 +2099,7 @@ table.board col.c-owner {
 /* 是正の行は決まった並び: 種類・札 / 中身 / 規模 / 状態 / 提案者 */
 .adj-row {
   display: grid;
-  grid-template-columns: 190px minmax(16ch, 1fr) 92px 130px auto;
+  grid-template-columns: minmax(140px, 190px) minmax(12ch, 1fr) auto auto auto;
   align-items: baseline;
   gap: 4px 14px;
 }
@@ -2167,15 +2168,20 @@ table.board td:last-child {
   font-size: 12.5px;
   color: var(--text-2);
 }
-/* 狭い幅: 件名の列を広く保ち、原因と人数の列を外す(原因は件名の下の札、人数は詳細で) */
-@media (max-width: 1200px) {
-  table.board .opt-narrow {
+/* インシデントの一覧: ほかの列は幅が決まっていて、件名の列は残りを使う。件名が 260px を保てない幅では、外せる列を外す
+   (1599px 以下でアラームの数、1399px 以下で原因・人数・担当。原因と担当は件名の下の行に出す) */
+@media (max-width: 1599px) {
+  table.board.incidents .opt,
+  table.board.incidents col.opt {
     display: none;
   }
-  table.board col.c-title {
-    width: 260px;
+}
+@media (max-width: 1399px) {
+  table.board.incidents .opt-narrow {
+    display: none;
   }
 }
+
 /* 選ぶ欄と日付の欄も、ほかの入力欄と同じ型(角 12、高さ 40、暗い地の上のアイコン) */
 select,
 input[type='date'],
@@ -2201,9 +2207,15 @@ input[type='datetime-local'] {
   font-size: 13px;
   color: var(--text-2);
 }
-@media (max-width: 1200px) {
+.owner-line {
+  display: none;
+}
+@media (max-width: 1399px) {
   .cause-line {
     display: block;
+  }
+  .owner-line {
+    display: inline-block;
   }
 }
 
@@ -2450,4 +2462,14 @@ table.board td > div > .tag {
 .chips .chip .chip-k {
   white-space: nowrap;
   margin-right: 6px;
+}
+/* 料金変更の表: 名前は ID の下。出どころは本文が狭い幅(Copilot の窓と並ぶとき)で外す */
+.tariff-name {
+  display: block;
+  font-family: var(--font);
+}
+@media (max-width: 1399px) {
+  .opt-source {
+    display: none;
+  }
 }
