@@ -156,6 +156,28 @@ def test_bundling_is_called_once_for_a_backlog(analytics, pg_dsn):
     assert calls == ["alarms"] and detection.runs == 1 and detection.due(caught_up=True) is False
 
 
+def test_bundling_is_retried_after_a_failure_without_waiting_for_new_alarms(analytics, pg_dsn, monkeypatch):
+    """まとめ直しが落ちたら、アラームが変わるのを待たずに、間を空けてやり直す(1つのトランザクションなので何も書かれていない)。"""
+    from racopilot.loader import kafka_loop
+
+    attempts = []
+
+    def flaky(store, pg):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("ClickHouse refused")
+
+    detection = Detection(analytics, pg_dsn, flaky)
+    detection.alarms = True
+    assert detection.due(caught_up=True)
+    detection.run()
+    assert detection.due(caught_up=True) is False          # すぐにはやり直さない
+    monkeypatch.setattr(kafka_loop.time, "perf_counter", lambda: detection.retry_at + 1)
+    assert detection.due(caught_up=True)                   # 間を空けたら、新しいアラームが無くてもやり直す
+    detection.run()
+    assert len(attempts) == 2 and detection.due(caught_up=True) is False
+
+
 def test_detector_runs_and_failures_show_in_the_ops_metrics(analytics, pg_dsn):
     """検知が落ちたら運用の指標に出て、次に成功したら「落ちたまま」ではなくなる(docs/plan.md 24.7)。"""
     from racopilot.api import metrics

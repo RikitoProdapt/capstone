@@ -32,6 +32,7 @@ from ..analytics import AnalyticsStore
 from .core import TOPICS, BatchResult, Message, apply_batch
 
 log = logging.getLogger(__name__)
+RETRY_AFTER_S = 60      # まとめ直しが落ちたあと、やり直すまでの間
 # incident-builder(「まとめる」)の進み具合の数字(racopilot.metrics が出す)
 BUILDS = Counter("racopilot_incident_builder_runs", "「まとめる」を呼んだ回数", ["outcome"])
 BUILD_SECONDS = Histogram("racopilot_incident_builder_seconds", "「まとめる」の1回にかかった時間",
@@ -59,6 +60,7 @@ class Detection:
         self.last_seconds = 0.0             # 前回の検知にかかった時間
         self.runs = 0
         self.failures = 0
+        self.retry_at = 0.0                 # 失敗したら、この時刻(perf_counter)まではやり直さない
 
     def note(self, result: BatchResult, ingest_seconds: float = 0.0) -> None:
         self.alarms = self.alarms or bool(result.alarm_ids)
@@ -71,7 +73,7 @@ class Detection:
         取り込み終われば存在しないインシデントを作っては消すことになる。追いつけない状態が続く間の遅れは
         `pipeline_progress` に出る。
         """
-        return bool(caught_up and self.alarms)
+        return bool(caught_up and self.alarms and time.perf_counter() >= self.retry_at)
 
     def run(self) -> None:
         """「まとめる」を呼ぶ。失敗で取り込みを止めない(次にアラームが変わった時にもう一度動く)。"""
@@ -83,7 +85,11 @@ class Detection:
             except Exception as exc:  # noqa: BLE001
                 self.failures += 1
                 BUILDS.labels("failed").inc()
-                log.error("bundling failed: %s at %s", type(exc).__name__, _where(exc))
+                # まとめ直しは1つのトランザクションなので、落ちたら何も書かれていない。アラームが変わるのを待たずに、
+                # 間を空けてやり直す(落ちたままだと、次にアラームが変わるまで incident が古いまま残る)
+                self.alarms = True
+                self.retry_at = time.perf_counter() + RETRY_AFTER_S
+                log.error("bundling failed: %s at %s; retrying in %ds", type(exc).__name__, _where(exc), RETRY_AFTER_S)
                 _count_run(self.pg_dsn, ok=False)
             else:
                 BUILDS.labels("ok").inc()

@@ -102,10 +102,12 @@ services:
 
   # 読む側が先に起きても落ちないよう、先に作る。量の上限(1区画あたりの retention.bytes)もここで付け、既にある
   # トピックにも付け直す。Kafka は区画ごとに、古い区切り(segment)から丸ごと消すので、1区画の最大は上限 + 区切り1つ。
-  # 4区画 × (上限 + 区切り) の合計が 約50GB(本番相当の量で、利用記録が数時間分たまる)。
+  # 4区画 × (上限 + 区切り) の合計が 約75GB(本番相当の量で、利用記録と検査の結果が数時間分たまる)。
   # - 利用記録(op.usage.*, ra.usage): 1区画 3GB + 256MB → 3トピックで 約39GB
+  # - 検知・アラーム(ra.finding, ra.alarm): 1区画 3GB + 256MB → 2トピックで 約26GB。本番相当の量でそれぞれ毎秒 約2,000 件
+  #   出る(2026-12-15、VM)。64MB では数分の遅れで、store-loader が読む前に消えた
   # - チャージ・ログ・はじいた記録・流し直し(ra.rerate): 1区画 384MB + 64MB → 6トピックで 約11GB
-  # - ファイル・精算・検知・アラーム・評価の的: 1区画 64MB + 16MB → 6トピックで 約2GB
+  # - ファイル・精算・評価の的: 1区画 64MB + 16MB → 4トピックで 約1.3GB
   # - ra.tariff は消さない(検査は起きるたびに先頭から読み、料金表を作る。消えると全部が料金表なしになる)
   kafka-topics:
     image: apache/kafka:4.4.0
@@ -123,9 +125,9 @@ services:
             --add-config "retention.ms=-1,retention.bytes=$$2,segment.bytes=$$3" || exit 1
         }
         G=1073741824; M=1048576
-        for t in op.usage.csv op.usage.fw ra.usage; do topic $$t $$((3*G)) $$((256*M)); done
+        for t in op.usage.csv op.usage.fw ra.usage ra.finding ra.alarm; do topic $$t $$((3*G)) $$((256*M)); done
         for t in op.recharge ra.recharge op.log ra.log ra.reject ra.rerate; do topic $$t $$((384*M)) $$((64*M)); done
-        for t in op.settlement ra.settlement ra.file ra.finding ra.alarm eval.label; do topic $$t $$((64*M)) $$((16*M)); done
+        for t in op.settlement ra.settlement ra.file eval.label; do topic $$t $$((64*M)) $$((16*M)); done
         topic ra.tariff -1 $$((16*M))
 
   # ---------- 取り込み(clear)と検査(masked)。ジョブごとに JobManager と TaskManager を1台ずつ ----------
