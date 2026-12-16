@@ -7,10 +7,15 @@
 // - 溜めない: 画面に残す行は最新 500 行まで(古い行から消す)。止めている間は表示を動かさず、届いた分は別に
 //   最新 500 行まで持ち、再開したときに足す。受けたがまだ流していない出来事も、2 秒ぶんを超えたらまとめの行に畳む。
 //   API の側も、出来事は最新 2,000 件しか持たない(racopilot.api.live)。
-// - 利用者が上へ巻き戻したら自動で止め、「N new · Jump to latest」を出す。
+// - 新しい行がいちばん上(開いたまま眺める画面なので、目を動かさずに最新が見える)。
+// - 利用者が下へ読みに行ったら自動で止め、「N new · Jump to latest」を出す。
 // - 動きを減らす設定のときは、1 秒ごとにまとめて足す。
 // - 読み上げは行ごとにはせず、流れ図の件数を 10 秒ごとに読む。
-import { useEffect, useRef, useState } from 'react';
+// - 色: 取り込みの3段(届いた→隠した→ストア)は順のある段なので青の1色の濃淡(先へ行くほど明るい)。
+//   検知は注意の黄、アラームは警報の赤、インシデントは進行中の青(光らせる)。どれも段の名前と一緒に出す。
+// - 段のあいだの管に、流れている量に応じた速さで粒が流れる。段に行が足されると、その段が光る。
+//   流れ図には直近 2 分の流量の線(2 秒ごと)と、開いてからの合計。動きを減らす設定では動かさない。
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { LiveEvent, LiveStage, LiveSummary } from '../api/types';
 import { href, useApi } from '../lib/app';
 import { controlLabel, formatCount } from '../lib/format';
@@ -28,6 +33,10 @@ const LABEL = Object.fromEntries(STAGES.map((s) => [s.key, s.label])) as Record<
 // 遅れの目安(この秒数を超えて待っているファイルがあれば、その段を注意の色に)
 const SLOW_S: Partial<Record<LiveStage, number>> = { masked: 30, stored: 30 };
 const KEEP = 500;
+// 流れ図の線に残す数(2 秒ごとに来るので 2 分)
+const HISTORY = 60;
+const emptyBy = <T,>(f: () => T) => Object.fromEntries(STAGES.map((s) => [s.key, f()])) as Record<LiveStage, T>;
+const mapStages = <T,>(f: (k: LiveStage) => T) => Object.fromEntries(STAGES.map((s) => [s.key, f(s.key)])) as Record<LiveStage, T>;
 const PER_SECOND = 20;
 // 流れ図は 2 秒ごとに来る。これだけ何も来なければ、止まったとみなしてつなぎ直す
 const STALL_MS = 15_000;
@@ -42,6 +51,13 @@ export function LiveView() {
   const [paused, setPaused] = useState(false);
   const [unseen, setUnseen] = useState(0);
   const [spoken, setSpoken] = useState('');
+  // 流れ図の線(段ごとの per_min を 2 秒ごとに、直近 HISTORY 個)
+  const [hist, setHist] = useState<Record<LiveStage, number[]>>(() => emptyBy(() => []));
+  // 開いてからの合計(受けた時点で数え、流れ図が来るたびに画面へ)。検知は件数で数える
+  const totals = useRef<Record<LiveStage, number>>(emptyBy(() => 0));
+  const [shownTotals, setShownTotals] = useState<Record<LiveStage, number>>(() => emptyBy(() => 0));
+  // 段ごとに、行を足した回数(光らせる合図)
+  const [pulse, setPulse] = useState<Record<LiveStage, number>>(() => emptyBy(() => 0));
   const queue = useRef<LiveEvent[]>([]);
   // 止めている間に流した行(最新 KEEP 行まで)。再開したら表示に足す
   const held = useRef<Row[]>([]);
@@ -73,11 +89,16 @@ export function LiveView() {
           await api.liveStream(lastSeq.current, (line) => {
             lastLine = Date.now();
             const o = line as LiveEvent | LiveSummary;
-            if (o.type === 'summary') setSummary(o);
+            if (o.type === 'summary') {
+              setSummary(o);
+              setHist((h) => mapStages((k) => [...h[k], o.stages[k]?.per_min ?? 0].slice(-HISTORY)));
+              setShownTotals({ ...totals.current });
+            }
             // つなぎ直しや二重のつなぎで同じ出来事が来ても、seq で1回だけにする
             else if (o.type === 'event' && (lastSeq.current === null || o.seq > lastSeq.current)) {
               lastSeq.current = o.seq;
               queue.current.push(o);
+              if (!(o.stage === 'alarm' && o.state === 'cleared')) totals.current[o.stage] += o.stage === 'detected' ? (o.count ?? 0) : 1;
             }
           }, ctl.signal);
         } catch {
@@ -114,21 +135,23 @@ export function LiveView() {
         }
       }
       for (const e of q.splice(0, take)) out.push({ key: `e${e.seq}`, event: e });
+      const lit = new Set(out.map((x) => ('collapsed' in x ? x.stage : x.event.stage)));
+      setPulse((p) => mapStages((k) => (lit.has(k) ? p[k] + 1 : p[k])));
       if (pausedRef.current) {
         // 止めている間は、読んでいる行を動かさない(古い行を消すと、読んでいる所がずれる)
-        held.current = [...held.current, ...out].slice(-KEEP);
+        held.current = [...out.reverse(), ...held.current].slice(0, KEEP);
         setUnseen((n) => n + out.length);
         return;
       }
-      setRows((r) => [...r, ...out].slice(-KEEP));
+      setRows((r) => [...out.reverse(), ...r].slice(0, KEEP));
     }, step);
     return () => clearInterval(id);
   }, []);
 
-  // 止めていなければ、いちばん下(最新)に付いていく
+  // 止めていなければ、いちばん上(最新)に付いていく
   useEffect(() => {
     const el = logRef.current;
-    if (el && !paused) el.scrollTop = el.scrollHeight;
+    if (el && !paused) el.scrollTop = 0;
   }, [rows, paused]);
 
   // 読み上げは 10 秒ごとに要約だけ
@@ -143,10 +166,10 @@ export function LiveView() {
   function onScroll() {
     const el = logRef.current;
     if (!el || !userScrolling.current) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-    if (!atBottom && !paused) setPaused(true);
+    const atTop = el.scrollTop < 24;
+    if (!atTop && !paused) setPaused(true);
   }
-  // 利用者の操作(ホイール、指、スクロールバー、キー)の間だけ、巻き戻しとみなす
+  // 利用者の操作(ホイール、指、スクロールバー、キー)の間だけ、読みに行ったとみなす
   const touch = () => {
     userScrolling.current = true;
   };
@@ -157,7 +180,7 @@ export function LiveView() {
   function resume() {
     const add = held.current;
     held.current = [];
-    if (add.length) setRows((r) => [...r, ...add].slice(-KEEP));
+    if (add.length) setRows((r) => [...add, ...r].slice(0, KEEP));
     setPaused(false);
     setUnseen(0);
   }
@@ -185,7 +208,7 @@ export function LiveView() {
           </div>
         }
       />
-      <Flow summary={summary} />
+      <Flow summary={summary} hist={hist} totals={shownTotals} pulse={pulse} />
       <section className="block live-log-block" aria-label="Events">
         <ol
           className="live-log"
@@ -201,7 +224,9 @@ export function LiveView() {
           onMouseLeave={release}
         >
           {rows.map((r) => (
-            <li key={r.key}>{'collapsed' in r ? <Collapsed n={r.collapsed} stage={r.stage} t={r.t} /> : <EventLine e={r.event} />}</li>
+            <li key={r.key} className={rowClass(r)}>
+              {'collapsed' in r ? <Collapsed n={r.collapsed} stage={r.stage} t={r.t} /> : <EventLine e={r.event} />}
+            </li>
           ))}
         </ol>
       </section>
@@ -212,19 +237,40 @@ export function LiveView() {
   );
 }
 
-/** 6 段の流れ図: 直近 1 分の件数と、待っているファイル。遅れている段だけ注意の色 */
-function Flow({ summary }: { summary: LiveSummary | null }) {
+/** 6 段の流れ図: 直近 1 分の件数、直近 2 分の線、開いてからの合計、待っているファイル。遅れている段だけ注意の色 */
+function Flow({
+  summary,
+  hist,
+  totals,
+  pulse,
+}: {
+  summary: LiveSummary | null;
+  hist: Record<LiveStage, number[]>;
+  totals: Record<LiveStage, number>;
+  pulse: Record<LiveStage, number>;
+}) {
   return (
-    <section className="block" aria-label="Flow">
+    <section className="block live-flow-block" aria-label="Flow">
       <ol className="live-flow">
-        {STAGES.map((s) => {
+        {STAGES.map((s, i) => {
           const st = summary?.stages[s.key];
           const slow = st && SLOW_S[s.key] !== undefined && st.oldest_wait_s > SLOW_S[s.key]!;
+          // 管の粒は、手前の段から流れてくる量に応じて速く流す(止まっていれば止める)
+          const feed = i > 0 ? (summary?.stages[STAGES[i - 1]!.key]?.per_min ?? 0) : 0;
           return (
-            <li key={s.key} className={slow ? 'slow' : undefined}>
-              <span className="live-flow-name">{s.label}</span>
+            <li key={s.key} className={`st-${s.key}${slow ? ' slow' : ''}`}>
+              {i > 0 && <span className={`live-pipe${feed > 0 ? ' on' : ''}`} style={{ '--dur': `${pipeSeconds(feed)}s` } as CSSProperties} aria-hidden="true" />}
+              <span key={pulse[s.key]} className={pulse[s.key] ? 'live-pulse' : undefined} aria-hidden="true" />
+              <span className="live-flow-name">
+                <span className="live-dot" aria-hidden="true" />
+                {s.label}
+              </span>
               <span className="num live-flow-count">{st ? formatCount(st.per_min) : '—'}</span>
               <span className="dim small">{s.unit} / min</span>
+              <Spark values={hist[s.key]} />
+              <span className="small live-total">
+                <span className="dim">Since opened</span> <span className="num">{formatCount(totals[s.key])}</span>
+              </span>
               {st && st.waiting > 0 && (
                 <span className={`small ${slow ? 'warn-text' : 'dim'}`}>
                   {formatCount(st.waiting)} waiting · oldest {formatCount(st.oldest_wait_s)}s
@@ -236,6 +282,32 @@ function Flow({ summary }: { summary: LiveSummary | null }) {
       </ol>
     </section>
   );
+}
+
+/** 直近 2 分の流量の線(数は横の大きな数字で読む。線は動きの形だけ) */
+function Spark({ values }: { values: number[] }) {
+  const W = 120;
+  const H = 28;
+  if (values.length < 2) return <svg className="live-spark" viewBox={`0 0 ${W} ${H}`} aria-hidden="true" />;
+  const max = Math.max(...values, 1);
+  // 開いた直後で点が少なくても、幅いっぱいに描く
+  const x = (i: number) => (i / (values.length - 1)) * W;
+  const pts = values.map((v, i) => `${x(i).toFixed(1)},${(H - 2 - (v / max) * (H - 4)).toFixed(1)}`);
+  return (
+    <svg className="live-spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+      <polygon className="area" points={`0,${H} ${pts.join(' ')} ${W},${H}`} />
+      <polyline className="line" points={pts.join(' ')} />
+    </svg>
+  );
+}
+
+const pipeSeconds = (perMin: number) => Math.min(3, Math.max(0.35, 60 / Math.max(perMin, 1)));
+
+function rowClass(r: Row): string {
+  if ('collapsed' in r) return `st-${r.stage}`;
+  const e = r.event;
+  const loud = e.stage === 'incident' || (e.stage === 'alarm' && e.state !== 'cleared');
+  return `st-${e.stage}${loud ? ' loud' : ''}`;
 }
 
 /** 時刻(UTC)。今日でなければ日付も付ける(過去の分を流すと、取り込みの時刻だけ過去になる) */
@@ -321,8 +393,7 @@ function EventLine({ e }: { e: LiveEvent }) {
   return (
     <>
       <span className="num live-time">{clock(e.t)}</span>
-      {/* 段は色で分けない(業務の区分)。インシデントができたときだけ、進行中の青 */}
-      <span className={`tag live-stage${e.stage === 'incident' ? ' active' : ''}`}>{LABEL[e.stage]}</span>
+      <span className="tag live-stage">{LABEL[e.stage]}</span>
       <span className="live-body">{body}</span>
     </>
   );

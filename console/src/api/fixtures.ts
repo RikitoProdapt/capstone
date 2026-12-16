@@ -1239,7 +1239,16 @@ function liveStream(signal?: AbortSignal): Response {
       const send = (o: unknown) => {
         if (!silent) controller.enqueue(enc.encode(`${JSON.stringify(o)}\n`));
       };
-      const ev = (o: Record<string, unknown>) => send({ type: 'event', seq: liveSeq++, t: new Date().toISOString(), ...o });
+      // per_min は、本物と同じく直近 60 秒に出した出来事から数える(検知は件数)
+      const recent: { stage: string; at: number; w: number }[] = [];
+      const ev = (o: Record<string, unknown>) => {
+        recent.push({ stage: String(o.stage), at: Date.now(), w: o.stage === 'detected' ? Number(o.count ?? 0) : 1 });
+        send({ type: 'event', seq: liveSeq++, t: new Date().toISOString(), ...o });
+      };
+      const perMin = (stage: string) => {
+        while (recent.length && Date.now() - recent[0]!.at > 60_000) recent.shift();
+        return recent.filter((x) => x.stage === stage).reduce((t, x) => t + x.w, 0);
+      };
       const intakeBatch = () => {
         for (let i = 0; i < 40; i++) {
           const file = `USG_${gws[i % gws.length]}_20261216_${String(fileNo++).padStart(6, '0')}.csv`;
@@ -1264,12 +1273,12 @@ function liveStream(signal?: AbortSignal): Response {
           type: 'summary',
           t: new Date().toISOString(),
           stages: {
-            arrived: { per_min: 240, waiting: 0, oldest_wait_s: 0 },
-            masked: { per_min: 240, waiting: 0, oldest_wait_s: 0 },
-            stored: { per_min: 236, waiting: pendingStore.length, oldest_wait_s: pendingStore.length ? 4 : 0 },
-            detected: { per_min: 4, waiting: 0, oldest_wait_s: 0 },
-            alarm: { per_min: 1, waiting: 0, oldest_wait_s: 0 },
-            incident: { per_min: 0, waiting: 0, oldest_wait_s: 0 },
+            arrived: { per_min: perMin('arrived'), waiting: 0, oldest_wait_s: 0 },
+            masked: { per_min: perMin('masked'), waiting: 0, oldest_wait_s: 0 },
+            stored: { per_min: perMin('stored'), waiting: pendingStore.length, oldest_wait_s: pendingStore.length ? 4 : 0 },
+            detected: { per_min: perMin('detected'), waiting: 0, oldest_wait_s: 0 },
+            alarm: { per_min: perMin('alarm'), waiting: 0, oldest_wait_s: 0 },
+            incident: { per_min: perMin('incident'), waiting: 0, oldest_wait_s: 0 },
           },
         });
       // つないだ直後に、直近の分を少し流す(画面が空で始まらないように)

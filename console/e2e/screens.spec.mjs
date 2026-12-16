@@ -312,12 +312,12 @@ test('9. パートナー窓口: 通話履歴は見られない', async ({ browse
   await s.close();
 });
 
-test('14. ライブ: 流れの出来事が下から流れる', async ({ browser }) => {
+test('14. ライブ: 流れの出来事が上に足されていく', async ({ browser }) => {
   B = browser;
   const s = await session('analyst01');
   await s.go('#/live');
   await s.page.getByText('Received').first().waitFor();
-  await s.page.waitForTimeout(4000);
+  await s.page.waitForTimeout(12000);
   await s.shot('45-live');
   await s.close();
 });
