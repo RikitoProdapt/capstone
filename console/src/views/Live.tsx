@@ -11,8 +11,8 @@
 // - 利用者が下へ読みに行ったら自動で止め、「N new · Jump to latest」を出す。
 // - 動きを減らす設定のときは、1 秒ごとにまとめて足す。
 // - 読み上げは行ごとにはせず、流れ図の件数を 10 秒ごとに読む。
-// - 色: 取り込みの3段(届いた→隠した→ストア)は順のある段なので青の1色の濃淡(先へ行くほど明るい)。
-//   検知は注意の黄、アラームは警報の赤、インシデントは進行中の青(光らせる)。どれも段の名前と一緒に出す。
+// - 色: 6段は主役の青1色の濃淡(先へ行くほど明るく、インシデントがいちばん光る)。黄と赤は段に塗らず、
+//   待ちが延びた段の縁(注意)と、アラームが開いた瞬間の行のひと光り(要対応)だけに使う(DESIGN.md)。
 // - 段のあいだの管に、流れている量に応じた速さで粒が流れる。段に行が足されると、その段が光る。
 //   流れ図には直近 2 分の流量の線(2 秒ごと)と、開いてからの合計。動きを減らす設定では動かさない。
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
@@ -334,11 +334,11 @@ function Hero({ rows, rowsPerMin, files, findings, alarms }: { rows: number; row
           <dt>Files</dt>
           <dd className="num">{formatCount(files)}</dd>
         </div>
-        <div className="st-detected">
+        <div>
           <dt>Findings</dt>
           <dd className="num">{formatCount(findings)}</dd>
         </div>
-        <div className="st-alarm">
+        <div>
           <dt>Alarms</dt>
           <dd className="num">{formatCount(alarms)}</dd>
         </div>
