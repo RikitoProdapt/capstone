@@ -2612,6 +2612,64 @@ table.board td > div > .tag {
 .st-incident {
   --st: var(--accent-strong-container);
 }
+.live-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 18px 40px;
+  background:
+    radial-gradient(90% 160% at 0% 0%, color-mix(in srgb, #5b92f0 22%, transparent), transparent 60%),
+    radial-gradient(70% 140% at 100% 0%, color-mix(in srgb, var(--md-warning) 10%, transparent), transparent 60%),
+    var(--md-surface-container);
+}
+.live-hero-main {
+  display: grid;
+  gap: 2px;
+}
+.live-hero-label {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.live-hero-count {
+  font-size: clamp(40px, 5.4vw, 72px);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  background: linear-gradient(90deg, #8fb8ff, #c5ceff 45%, #ffffff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: 0 0 28px color-mix(in srgb, #5b92f0 35%, transparent);
+}
+.live-hero-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 34px;
+  margin: 0;
+}
+.live-hero-stats > div {
+  display: grid;
+  gap: 2px;
+  padding-left: 12px;
+  box-shadow: inset 3px 0 0 var(--st, #5b92f0);
+}
+.live-hero-stats dt {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.live-hero-stats dd {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--text);
+}
+.live-rows {
+  color: var(--text);
+}
 .live-flow-block {
   background:
     radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, #3d6fc4 16%, transparent), transparent 55%),
@@ -2779,7 +2837,7 @@ table.board td > div > .tag {
   }
 }
 .live-log .live-stage {
-  background: color-mix(in srgb, var(--st) 26%, transparent);
+  background: color-mix(in srgb, var(--st) 16%, transparent);
   color: var(--text);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st) 55%, transparent);
 }
