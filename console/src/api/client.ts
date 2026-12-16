@@ -184,6 +184,52 @@ export class ApiClient {
     return () => this.reachListeners.delete(fn);
   }
 
+  /**
+   * 1行1 JSON の流れ(application/x-ndjson)を読む。行ごとに onLine を呼ぶ。流れが終わるか signal で止めると返る。
+   * 鍵はヘッダーで送る(EventSource はヘッダーを付けられないので使わない)。
+   */
+  async stream(path: string, query: Record<string, string | number | undefined>, onLine: (line: unknown) => void, signal: AbortSignal): Promise<void> {
+    const url = new URL(this.baseUrl + path, typeof location !== 'undefined' ? location.origin : 'http://localhost');
+    for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== '') url.searchParams.set(k, String(v));
+    const headers: Record<string, string> = { Accept: 'application/x-ndjson' };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    let res: Response;
+    try {
+      res = await this.transport(url.toString(), { method: 'GET', headers, signal });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') throw e;
+      this.reachListeners.forEach((fn) => fn(false));
+      throw new ApiError('network', 0);
+    }
+    this.reachListeners.forEach((fn) => fn(true));
+    if (!res.ok || !res.body) {
+      if (res.status === 401) {
+        this.token = null;
+        this.onUnauthorized?.();
+      }
+      throw new ApiError(kindForStatus(res.status), res.status);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let i: number;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        try {
+          onLine(JSON.parse(line));
+        } catch {
+          // 読めない行は飛ばす(流れ全体は止めない)
+        }
+      }
+    }
+  }
+
   async request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     return (await this.requestMeta<T>(path, opts)).data;
   }

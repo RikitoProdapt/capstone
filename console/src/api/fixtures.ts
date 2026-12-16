@@ -670,6 +670,7 @@ export const fixtureTransport: Transport = async (url, init) => {
   const { fast } = flags();
   const u = new URL(url);
   const path = u.pathname.replace(/^.*\/api\/v1/, '');
+  if (path === '/live/stream') return liveStream(init.signal ?? undefined);
   const method = init.method ?? 'GET';
   const headers = (init.headers ?? {}) as Record<string, string>;
   const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
@@ -1223,3 +1224,72 @@ export const fixtureTransport: Transport = async (url, init) => {
   }
   return notFound();
 };
+
+// ライブの流れ(合成)。本物の出方のくせに合わせる: 届いた・隠したは取り込みのチェックポイント(10 秒)ごとの塊、
+// ストアへは途切れず、検知・アラーム・インシデントは検査のチェックポイント(60 秒)ごとの塊。要約は 2 秒ごと。
+// seq は流れ全体で増える番号(本物と同じく、つなぎ直しても続きから)
+let liveSeq = 1000;
+
+function liveStream(signal?: AbortSignal): Response {
+  const enc = new TextEncoder();
+  let fileNo = 341;
+  const gws = ['med-gw-01', 'med-gw-02', 'med-gw-03', 'med-gw-04'];
+  const pendingStore: { file: string; count: number; rejected: number }[] = [];
+  const timers: ReturnType<typeof setInterval>[] = [];
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (o: unknown) => controller.enqueue(enc.encode(`${JSON.stringify(o)}\n`));
+      const ev = (o: Record<string, unknown>) => send({ type: 'event', seq: liveSeq++, t: new Date().toISOString(), ...o });
+      const intakeBatch = () => {
+        for (let i = 0; i < 40; i++) {
+          const file = `USG_${gws[i % gws.length]}_20261216_${String(fileNo++).padStart(6, '0')}.csv`;
+          const count = 5000;
+          const rejected = i % 17 === 5 ? 2 : 0;
+          ev({ stage: 'arrived', file, count: null });
+          ev({ stage: 'masked', file, count, rejected });
+          pendingStore.push({ file, count, rejected });
+        }
+      };
+      const store = () => {
+        for (const f of pendingStore.splice(0, 4)) ev({ stage: 'stored', file: f.file, count: f.count - f.rejected, expected: f.count - f.rejected });
+      };
+      const checks = () => {
+        ev({ stage: 'detected', control: 'RATING_MISMATCH', count: 3, file: `USG_med-gw-02_20261216_${String(fileNo - 7).padStart(6, '0')}.csv` });
+        ev({ stage: 'detected', control: 'DUPLICATE_CHARGE', count: 1, file: null });
+        ev({ stage: 'alarm', alarm_id: `ALM-${liveSeq}`, control: 'RATING_MISMATCH', state: 'opened' });
+        ev({ stage: 'incident', incident_id: 'INC-FX-0001', title: 'T-014 data charged above tariff' });
+      };
+      const summary = () =>
+        send({
+          type: 'summary',
+          t: new Date().toISOString(),
+          stages: {
+            arrived: { per_min: 240, waiting: 0, oldest_wait_s: 0 },
+            masked: { per_min: 240, waiting: 0, oldest_wait_s: 0 },
+            stored: { per_min: 236, waiting: pendingStore.length, oldest_wait_s: pendingStore.length ? 4 : 0 },
+            detected: { per_min: 4, waiting: 0, oldest_wait_s: 0 },
+            alarm: { per_min: 1, waiting: 0, oldest_wait_s: 0 },
+            incident: { per_min: 0, waiting: 0, oldest_wait_s: 0 },
+          },
+        });
+      // つないだ直後に、直近の分を少し流す(画面が空で始まらないように)
+      summary();
+      intakeBatch();
+      store();
+      checks();
+      timers.push(setInterval(intakeBatch, 10_000), setInterval(store, 1_000), setInterval(checks, 60_000), setInterval(summary, 2_000));
+      signal?.addEventListener('abort', () => {
+        timers.forEach(clearInterval);
+        try {
+          controller.close();
+        } catch {
+          // 閉じ済み
+        }
+      });
+    },
+    cancel() {
+      timers.forEach(clearInterval);
+    },
+  });
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } });
+}

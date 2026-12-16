@@ -2527,3 +2527,83 @@ table.board td > div > .tag {
   cursor: pointer;
   margin-top: 8px;
 }
+/* ライブ: 流れ図(6 段を左から右へ)と、下から流れる出来事の行 */
+.live-flow {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.live-flow > li {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  box-shadow: inset 0 0 0 1px var(--md-outline-variant);
+}
+.live-flow > li + li::before {
+  content: '→';
+  position: absolute;
+  left: -11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  font-size: 12px;
+}
+.live-flow > li.slow {
+  box-shadow: inset 0 0 0 1px var(--md-warning);
+}
+.live-flow-name {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.live-flow-count {
+  font-size: 22px;
+  line-height: 1.2;
+}
+.live-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  height: min(62vh, 640px);
+  overflow-y: auto;
+  font-size: 13.5px;
+}
+.live-log > li {
+  display: grid;
+  grid-template-columns: 9ch 10ch minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  padding: 5px 4px;
+  border-bottom: 1px solid var(--md-outline-variant);
+}
+.live-time {
+  color: var(--text-2);
+  font-family: var(--mono, monospace);
+  font-size: 12.5px;
+}
+.live-log .tag {
+  margin-left: 0;
+  justify-self: start;
+}
+.live-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.live-file {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1200px) {
+  .live-flow {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
