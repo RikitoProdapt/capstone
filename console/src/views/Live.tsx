@@ -31,6 +31,8 @@ const STAGES: { key: LiveStage; label: string; unit: string; lane: Lane; files?:
 const plural = (n: number, unit: string) => (n === 1 ? unit : `${unit}s`);
 // 暖色の箱を光らせるのは、その段の出来事が来てからこの間だけ(ずっと光ると「いま障害中」に見える)
 const HOT_MS = 10_000;
+// 線の横軸(2 分)
+const WINDOW_MS = 120_000;
 const DEF = Object.fromEntries(STAGES.map((s) => [s.key, s])) as Record<LiveStage, (typeof STAGES)[number]>;
 // ログの札は短く
 const TAG: Record<LiveStage, string> = { arrived: 'Received', masked: 'Masked', stored: 'Stored', detected: 'Detected', alarm: 'Alarm', incident: 'Incident' };
@@ -71,6 +73,8 @@ export function LiveView() {
   const pulsedAt = useRef<Record<LiveStage, number>>(emptyBy(() => 0));
   // 段ごとに、最後に行を足した時刻(暖色の箱を光らせる)
   const [lastAt, setLastAt] = useState<Record<LiveStage, number>>(() => emptyBy(() => 0));
+  // 検査の段の出来事の時刻(直近 2 分)。暖色の箱の線は、率ではなく出来事の刻みで描く(毎分数件の率は形にならない)
+  const [ticks, setTicks] = useState<Record<LiveStage, number[]>>(() => emptyBy(() => []));
   const queue = useRef<Record<Lane, LiveEvent[]>>(byLane(() => []));
   // 止めている間に流した行(列ごとに最新 KEEP 行まで)。再開したら表示に足す
   const held = useRef<Record<Lane, Row[]>>(byLane(() => []));
@@ -154,7 +158,10 @@ export function LiveView() {
       }
       if (lit.size) {
         const t = Date.now();
-        if ([...lit].some((k) => DEF[k].lane === 'checks')) setLastAt((a) => mapStages((k) => (lit.has(k) && DEF[k].lane === 'checks' ? t : a[k])));
+        if ([...lit].some((k) => DEF[k].lane === 'checks')) {
+          setLastAt((a) => mapStages((k) => (lit.has(k) && DEF[k].lane === 'checks' ? t : a[k])));
+          setTicks((tk) => mapStages((k) => (lit.has(k) && DEF[k].lane === 'checks' ? [...tk[k].filter((x) => t - x < WINDOW_MS), t] : tk[k])));
+        }
         // 光の合図は暖色の段だけ(取り込みは管の粒と線で動きが見える。光らせると選んだ枠に見える)
         const fire = [...lit].filter((k) => DEF[k].lane === 'checks' && t - pulsedAt.current[k] >= PULSE_MS);
         if (fire.length) {
@@ -231,11 +238,14 @@ export function LiveView() {
   const list = (lane: Lane, title: string, empty: string, aside?: ReactNode) => (
     <section className={`live-lane live-lane-${lane}`} aria-label={title}>
       <div className="live-lane-head">
-        <h2 className="live-lane-title">{title}</h2>
+        <h2 className="live-lane-title">
+          {title}
+          {paused && <span className="live-paused-tag">Paused</span>}
+        </h2>
         {aside}
       </div>
-      {rows[lane].length === 0 && <p className="live-empty">{empty}</p>}
       <div className="live-lane-body">
+        {rows[lane].length === 0 && <p className="live-empty">{empty}</p>}
         <ol
           className="live-log"
           ref={(el) => {
@@ -272,27 +282,15 @@ export function LiveView() {
               <span className="live-status-dot" aria-hidden="true" />
               {connected ? (ago === null ? 'Connecting…' : ago <= 5 ? 'Live' : `Live · updated ${ago}s ago`) : `Reconnecting…${ago === null ? '' : ` · last data ${ago}s ago`}`}
             </span>
-            {/* 止めている間は、ログの上の帯の Jump to latest で戻す。ボタンの場所は空けたまま(形を変えない) */}
-            <button type="button" className={`btn live-pause${paused ? ' gone' : ''}`} onClick={() => setPaused(true)} disabled={paused} aria-hidden={paused}>
-              Pause log
+            {/* 同じ場所・同じ幅で、Pause log と Resume を切り替える(止めている間に届いた数も出す) */}
+            <button type="button" className={`btn live-pause${paused ? ' primary' : ''}`} onClick={paused ? resume : () => setPaused(true)}>
+              {paused ? `Resume${unseen > 0 ? ` · ${formatCount(unseen)} new` : ''}` : 'Pause log'}
             </button>
           </div>
         }
       />
-      <Flow summary={summary} hist={hist} pulse={pulse} stale={!connected} lastAt={lastAt} now={now} />
+      <Flow summary={summary} hist={hist} pulse={pulse} stale={!connected} lastAt={lastAt} ticks={ticks} now={now} />
       <section className={`block live-log-block${connected ? '' : ' stale'}`} aria-label="Events">
-        {/* 止めている間だけ、列の見出しの上に重ねて帯を出す(下のログは動かさない) */}
-        {paused && (
-          <div className="live-paused" role="status">
-            <span>
-              <strong>Log paused</strong>
-              {unseen > 0 && <span className="dim"> · {formatCount(unseen)} new</span>}
-            </span>
-            <button type="button" className="btn small-btn" onClick={resume}>
-              Jump to latest
-            </button>
-          </div>
-        )}
         <div className="live-lanes">
           {list('checks', 'Findings, alarms and incidents', 'No findings yet')}
           {list(
@@ -336,6 +334,7 @@ function Flow({
   pulse,
   stale,
   lastAt,
+  ticks,
   now,
 }: {
   summary: LiveSummary | null;
@@ -343,11 +342,12 @@ function Flow({
   pulse: Record<LiveStage, number>;
   stale: boolean;
   lastAt: Record<LiveStage, number>;
+  ticks: Record<LiveStage, number[]>;
   now: number;
 }) {
   return (
     <section className={`block live-flow-block${stale ? ' stale' : ''}`} aria-label="Flow">
-      <p className="live-flow-note">{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Rates per minute, over the last 60 s'}</p>
+      <p className="live-flow-note">{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Last 60 s'}</p>
       <ol className="live-flow">
         {STAGES.map((s, i) => {
           const st = summary?.stages[s.key];
@@ -374,7 +374,8 @@ function Flow({
               <span className="num live-flow-count" title={main ? `${formatCount(main.value)} ${main.unit}` : undefined}>
                 {main ? bigNumber(main.value) : '—'}
               </span>
-              <span className="live-flow-unit">{main?.unit ?? `${s.unit}s / min`}</span>
+              {/* Received だけ物差しが違う(ファイル数)ので、単位を強く */}
+              <span className={`live-flow-unit${noRows ? ' odd' : ''}`}>{main?.unit ?? `${s.unit}s / min`}</span>
               {/* 無いときも行を空けておく(箱の高さと線の位置を揃える) */}
               <span className="live-flow-sub">
                 {sub !== null && (
@@ -382,19 +383,23 @@ function Flow({
                     <span className="num">{formatCount(sub)}</span> {plural(sub, 'file')} / min
                   </>
                 )}
-                {noRows && 'rows: see Masked'}
+                {noRows && 'Rows → Masked'}
+                {s.lane === 'checks' && lastAt[s.key] > 0 && `Last ${clock(new Date(lastAt[s.key]).toISOString())}`}
               </span>
-              <Spark values={hist[s.key]} />
+              {s.lane === 'checks' ? <Ticks at={ticks[s.key]} now={now} /> : <Spark values={hist[s.key]} />}
               <span className="live-flow-wait">
+                {/* 待ちは取り込みの段でいつも出す(0 でも)。検査の段には待ちが無い */}
+                {st && s.lane === 'intake' && st.waiting === 0 && '0 waiting'}
                 {st &&
                   st.waiting > 0 &&
-                  (slow ? (
-                    <strong>
-                      {formatCount(st.waiting)} waiting · oldest {formatCount(st.oldest_wait_s)}s
-                    </strong>
-                  ) : (
-                    `${formatCount(st.waiting)} waiting · oldest ${formatCount(st.oldest_wait_s)}s`
-                  ))}
+                  (() => {
+                    const w = (
+                      <>
+                        {formatCount(st.waiting)} waiting<span className="live-wait-old"> · oldest {formatCount(st.oldest_wait_s)}s</span>
+                      </>
+                    );
+                    return slow ? <strong>{w}</strong> : w;
+                  })()}
               </span>
             </li>
           );
@@ -437,6 +442,23 @@ function Spark({ values }: { values: number[] }) {
   );
 }
 
+/** 検査の段の線: 直近 2 分の出来事を、時刻の位置に短い縦棒で打つ(右がいま) */
+function Ticks({ at, now }: { at: number[]; now: number }) {
+  const W = 120;
+  const H = 28;
+  return (
+    <svg className="live-spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+      <line className="base" x1="0" y1={H - 1} x2={W} y2={H - 1} />
+      {at
+        .filter((x) => now - x < WINDOW_MS)
+        .map((x) => {
+          const px = W - ((now - x) / WINDOW_MS) * W;
+          return <line key={x} className="tick" x1={px} y1={H - 2} x2={px} y2={8} />;
+        })}
+    </svg>
+  );
+}
+
 const pipeSeconds = (perMin: number) => Math.min(3, Math.max(0.35, 60 / Math.max(perMin, 1)));
 
 function rowClass(r: Row): string {
@@ -455,8 +477,8 @@ export const clock = (t: string, now = new Date()) => {
   return iso.slice(0, 10) === now.toISOString().slice(0, 10) ? time : `${iso.slice(5, 10)} ${time}`;
 };
 
-/** ログの1行: 時刻 / 段 / 対象 / 件数(右寄せ)。列は全部の行で揃える */
-function Cells({ t, stage, subject, count }: { t: string; stage: LiveStage; subject: ReactNode; count?: ReactNode }) {
+/** ログの1行: 時刻 / 段 / 対象 / 件数(右寄せ) / 状態(検査の列だけ)。列は全部の行で揃える */
+function Cells({ t, stage, subject, count, state }: { t: string; stage: LiveStage; subject: ReactNode; count?: ReactNode; state?: string }) {
   return (
     <>
       <span className="num live-time">{clock(t)}</span>
@@ -466,6 +488,7 @@ function Cells({ t, stage, subject, count }: { t: string; stage: LiveStage; subj
       </span>
       <span className="live-subject">{subject}</span>
       <span className="num live-count">{count}</span>
+      {DEF[stage].lane === 'checks' && <span className="live-state">{state && <span className="live-state-tag">{state}</span>}</span>}
     </>
   );
 }
@@ -499,13 +522,7 @@ function EventLine({ e }: { e: LiveEvent }) {
           subject={file(e.file)}
           count={
             <>
-              {/* はじいた行は短い印に(件数の列を広げて、ファイル名の幅を奪わないように)。詳しくは title と読み上げで */}
-              {(e.rejected ?? 0) > 0 && (
-                <span className="live-rejected" title={`${formatCount(e.rejected ?? 0)} ${plural(e.rejected ?? 0, 'row')} rejected`}>
-                  <span aria-hidden="true">⚠ {formatCount(e.rejected ?? 0)}</span>
-                  <span className="sr-only">{`${formatCount(e.rejected ?? 0)} ${plural(e.rejected ?? 0, 'row')} rejected`}</span>
-                </span>
-              )}
+              {(e.rejected ?? 0) > 0 && <span className="live-rejected">{formatCount(e.rejected ?? 0)} rejected · </span>}
               {formatCount(e.count ?? 0)} {plural(e.count ?? 0, 'row')}
             </>
           }
@@ -540,7 +557,7 @@ function EventLine({ e }: { e: LiveEvent }) {
         />
       );
     case 'alarm':
-      return <Cells t={e.t} stage={e.stage} subject={controlLabel(e.control ?? '')} count={e.state === 'cleared' ? 'cleared' : 'opened'} />;
+      return <Cells t={e.t} stage={e.stage} subject={controlLabel(e.control ?? '')} state={e.state === 'cleared' ? 'Cleared' : 'Opened'} />;
     case 'incident':
       return (
         <Cells
@@ -556,7 +573,7 @@ function EventLine({ e }: { e: LiveEvent }) {
               {e.title && <span className="live-title"> {e.title}</span>}
             </>
           }
-          count="opened"
+          state="Opened"
         />
       );
   }
