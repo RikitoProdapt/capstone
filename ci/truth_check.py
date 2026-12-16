@@ -1,6 +1,7 @@
 """動いている環境の検知を、正解の表(data/generated/ground_truth.json)と突き合わせる。LLM は呼ばない。
 
-    python3 ci/truth_check.py      # リポジトリの直下で。compose の環境(COMPOSE_PROJECT_NAME、COMPOSE_FILE に従う)に聞く
+    python3 ci/truth_check.py      # リポジトリの直下で。compose の環境(COMPOSE_PROJECT_NAME、COMPOSE_FILE に従う。
+                                   # COMPOSE_FILE が無ければ deploy/compose.yaml。ci/stack_up.sh と同じ)に聞く
 
 - 検査ごとに、開いている finding(open と revised)の件数が、正解の表の件数(各インシデントの expected_controls の合計。
   PARSE_REJECT は生成器が混ぜた壊れた行の数 manifest.json の usage_bad_lines)と一致すること。正解の表に無い検査は 0 件であること。
@@ -12,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections import Counter
@@ -37,7 +39,9 @@ def main() -> int:
         if bad:
             expected["PARSE_REJECT"] += bad
 
-    out = subprocess.run(["docker", "compose", "exec", "-T", "clickhouse", "clickhouse-client", "-q", QUERY],
+    # 関門では、スタックを起こした段と別の段で流すので、起こした段の環境変数は残っていない
+    env = {**os.environ, "COMPOSE_FILE": os.environ.get("COMPOSE_FILE") or "deploy/compose.yaml"}
+    out = subprocess.run(["docker", "compose", "exec", "-T", "clickhouse", "clickhouse-client", "-q", QUERY], env=env,
                          cwd=ROOT, capture_output=True, text=True, check=False)
     if out.returncode != 0:
         print(f"調べられない: ストアに聞けない({out.stderr.strip()[-300:]})", file=sys.stderr)

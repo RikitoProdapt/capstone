@@ -11,6 +11,7 @@ SEEDED=data/generated/seeded_sensitive.json
 [ -f "$SEEDED" ] || { echo "見回れない: $SEEDED が無い" >&2; exit 2; }
 OUT=.work/sweep/$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$OUT"
+export COMPOSE_FILE=${COMPOSE_FILE:-deploy/compose.yaml}   # ci/stack_up.sh と同じ(関門では、起こした段の環境変数は残らない)
 C="docker compose"
 $C logs --no-color > "$OUT/compose.log"
 $C cp "$SEEDED" api:/tmp/seeded_sensitive.json
