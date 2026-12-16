@@ -3,10 +3,12 @@
 どの経路も、最初に利用者を確かめ(`P`)、権限を判定してから動く。書き込みは `idempotent` を通す。
 """
 
+import os
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
+import anyio
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse
 from psycopg.types.json import Jsonb
@@ -55,6 +57,8 @@ def _utc(value: datetime) -> datetime:
 
 def build_router(deps: Deps) -> APIRouter:
     r = APIRouter(prefix="/api/v1")
+    # copilot の答えを作る専用のスレッドの枠(下の copilot_message)
+    copilot_limiter = anyio.CapacityLimiter(int(os.environ.get("COPILOT_CONCURRENCY", "32")))
 
     def principal_dep(request: Request) -> Principal:
         return current_principal(deps, request)
@@ -803,10 +807,16 @@ def build_router(deps: Deps) -> APIRouter:
         return deps.engine.history(p, session_id, context=context)
 
     @r.post("/copilot/sessions/{session_id}/messages")
-    def copilot_message(request: Request, p: P, session_id: Uuid, body: CopilotMessageIn) -> JSONResponse:
-        _session(p, session_id)
-        return idempotent(deps, request, p, body.model_dump(),
-                          lambda: (200, deps.engine.run_turn(p, session_id, body.message).as_dict()))
+    async def copilot_message(request: Request, p: P, session_id: Uuid, body: CopilotMessageIn) -> JSONResponse:
+        """1つの答えに LLM を何度か呼び、数秒〜十数秒かかる。画面のほかの要求と同じスレッドの枠(既定 40)で動かすと、
+        copilot が同時に多く使われたときに、ほかの要求がスレッドを待つ(50 人の負荷試験で一覧が最大 4.3 秒待った)。
+        専用の枠(`COPILOT_CONCURRENCY`、既定 32)で動かし、超えた分は copilot の中で順番を待たせる。"""
+        def work() -> JSONResponse:
+            _session(p, session_id)
+            return idempotent(deps, request, p, body.model_dump(),
+                              lambda: (200, deps.engine.run_turn(p, session_id, body.message).as_dict()))
+
+        return await anyio.to_thread.run_sync(work, limiter=copilot_limiter)
 
     # ------------------------------------------------------------------ 監査、管理、運用
 

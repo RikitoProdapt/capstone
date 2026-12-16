@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import time
+from typing import Any
 
 import pytest
 
@@ -753,3 +755,33 @@ def test_api_copilot_sees_existing_credits_and_does_not_propose_a_covered_credit
     assert out["proposals"] == [] and out["proposal_drafts"] == []
     assert e.sql("SELECT count(*) AS n FROM adjustment WHERE scope = 'single'")[0]["n"] == 0
     assert "existing_credits" in llm.requests[0]["system"][0]["text"]
+
+
+def test_api_copilot_turns_do_not_take_the_threads_other_requests_need(make_env, monkeypatch):
+    """copilot の答えは数秒〜十数秒かかる。copilot が待っている間も、画面のほかの要求はすぐ返る(copilot は専用の枠
+    COPILOT_CONCURRENCY で動く。50 人が同時に聞いたときの効きは負荷試験の記録 evidence/load/ で確かめた)。"""
+    import threading
+
+    monkeypatch.setenv("COPILOT_CONCURRENCY", "1")
+    release, started = threading.Event(), threading.Event()
+
+    def slow(messages):
+        started.set()
+        assert release.wait(30)
+        return reply(text_block(f"The cause is the PP199 tariff [cite:incident:{INCIDENT}]."))
+
+    e = make_env(FakeLLM([slow, reply(text_block(f"Second [cite:incident:{INCIDENT}]."))]))
+    first, second = _session(e, "analyst1", "incident", INCIDENT), _session(e, "analyst2", "incident", INCIDENT)
+    e.auth("analyst1"), e.auth("analyst2")
+    out: dict[str, Any] = {}
+    t1 = threading.Thread(target=lambda: out.__setitem__("a", _ask(e, "analyst1", first, "Why?")))
+    t1.start()
+    assert started.wait(30)
+    t2 = threading.Thread(target=lambda: out.__setitem__("b", _ask(e, "analyst2", second, "And?")))
+    t2.start()
+    t0 = time.monotonic()
+    assert e.get("analyst2", "/incidents").status_code == 200       # copilot が待っている間も、ほかの要求は返る
+    assert time.monotonic() - t0 < 5
+    release.set()
+    t1.join(30), t2.join(30)
+    assert "PP199" in out["a"]["answer"] and "Second" in out["b"]["answer"]
