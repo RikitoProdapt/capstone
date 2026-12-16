@@ -209,6 +209,15 @@ services:
         # RocksDB の裏の flush と compaction の手。既定の 2 では compaction に取られ、チェックポイントの同期の段階
         # (memtable の flush を待つ)が 1 回 2.5〜7.6 秒かかって、検査が止まった(2026-12-15、VM)。
         state.backend.rocksdb.thread.num: 4
+        # RocksDB の中の数(Prometheus に出る)。チェックポイントの同期の段階の長さ(memtable の flush)と、
+        # TTL で切れた項目がどれだけ残るか(estimate-num-keys と live data の差)を測るため
+        state.backend.rocksdb.metrics.cur-size-all-mem-tables: true
+        state.backend.rocksdb.metrics.num-running-flushes: true
+        state.backend.rocksdb.metrics.num-running-compactions: true
+        state.backend.rocksdb.metrics.compaction-pending: true
+        state.backend.rocksdb.metrics.estimate-num-keys: true
+        state.backend.rocksdb.metrics.estimate-live-data-size: true
+        state.backend.rocksdb.metrics.total-sst-files-size: true
     volumes: [ckpt_checks:/checkpoints]
 
   # ---------- ストア ----------
