@@ -365,7 +365,7 @@ up)
   RIP=$(receiver_ip)
   # 世界(world.json)と、過去の14日の終わりの状態(live_state.json、live_state.bin)は /data。続きの状態は /state
   W=$(workload "$2" opsim-engine live --world /data/world.json --init /data --state /state --kafka "$RIP:29092" \
-    --ocs "http://$RIP:8090" --inbox "sftp://opsim@$RIP:2222/inbox" --inbox-key /secrets/sftp-key \
+    --ocs "http://$RIP:8090" --inbox "sftp://opsim@$RIP:2222/inbox" --landing "sftp://opsim@$RIP:2222/landing" --inbox-key /secrets/sftp-key \
     --known-hosts /secrets/known_hosts --report-every 60 "${@:3}")
   BODY=$(W=$W python3 - "$LOC" "/subscriptions/$SUB$ENV" "/subscriptions/$SUB$MI" <<'PY'
 import json, os, sys

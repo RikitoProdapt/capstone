@@ -428,7 +428,8 @@ impl Engine {
         json!({"time": self.gen_until, "seq": self.seq, "counter": self.counter, "last_created": self.last_created,
                "recharge_no": self.recharge_no, "id_tag": self.id_tag, "log_no": self.log_no, "settle": settle, "ours": ours,
                "next_sync": self.next_sync, "tariff_label": tl, "carry": self.carry, "injections": injections,
-               "subscribers": self.pop.n, "replicas": self.pop.r, "shard": self.shard, "shards": self.shards})
+               "subscribers": self.pop.n, "replicas": self.pop.r, "shard": self.shard, "shards": self.shards,
+               "complaints": self.complaints_state()})
     }
 
     pub fn load_state(&mut self, st: &Value) {
@@ -464,6 +465,9 @@ impl Engine {
             }
         }
         self.carry = m("carry").into_iter().map(|(k, v)| (k, v.as_f64().unwrap())).collect();
+        if !st["complaints"].is_null() {
+            self.load_complaints(&st["complaints"]);
+        }
         self.gen_until = st["time"].as_f64();
         self.injections.clear();
         self.inj_ix.clear();

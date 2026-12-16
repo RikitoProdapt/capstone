@@ -241,6 +241,13 @@ pub struct Engine {
     pub ocs: Option<String>,
     pending_labels: Vec<(i64, String, Value)>,
     resend: Vec<(i64, Rc<LiveFile>)>,
+    // 苦情(流し続けの送り手だけ。complaints.rs)
+    pub complaints_on: bool,
+    pub(crate) cq: BTreeMap<(i64, u64), crate::complaints::Pending>,
+    pub(crate) complaint_seq: u64,
+    pub(crate) noticed: BTreeMap<(String, u32), crate::complaints::Noted>,
+    pub(crate) complaint_no: u64,
+    pub(crate) city: HashMap<String, String>,
 }
 
 pub struct MsgOrd(pub Msg);
@@ -390,6 +397,8 @@ impl Engine {
             copy_src: HashMap::new(), copy_no: 0, unstalled: BTreeMap::new(), gap_after: BTreeMap::new(),
             timed: BinaryHeap::new(), timed_no: 0, stats: BTreeMap::new(), records: 0, skipped: 0, facts: None, ocs: None,
             pending_labels: vec![], resend: vec![],
+            complaints_on: false, cq: BTreeMap::new(), complaint_seq: 0, noticed: BTreeMap::new(), complaint_no: 0,
+            city: w.circles.iter().map(|c| (c.code.clone(), c.city.clone())).collect(),
         };
         for (tid, lab) in &w.plan.tariff_label {
             let l = e.label_of(lab);
@@ -601,6 +610,7 @@ impl Engine {
         }
         *self.carry.get_mut("usage").unwrap() += lost as f64;
         self.fraud(t0, t1);
+        self.general_complaints(t0, t1);
         // 習慣のチャージ(加入者1人あたり1日 0.05 回)と、ふだんのログ(利用の件数に比例)
         let c = self.carry.entry("habit".into()).or_insert(0.0);
         *c += self.habit_rate * (t1 - t0);
@@ -854,6 +864,8 @@ impl Engine {
                 rec.gt = self.injections[pi].label;
                 self.injections[pi].add("records_labelled", 1);
                 self.injections[pi].add("amount_under_paise", rec.expected);
+                let lab = self.injections[pi].id.clone();
+                self.unbilled(&lab, idx, rec.rg, rec.start);
             }
         }
         self.open_file(ne, rec.start);
@@ -881,6 +893,11 @@ impl Engine {
             let amt = rec.rated * if dbl { 2 } else { 1 };
             if !self.charge(&mut rec, amt, dbl) {
                 return None; // 残高が無く、使えなかった(記録は作られない)
+            }
+            if rec.gt != 0 && rec.rated > rec.expected && !lost {
+                // 取りすぎた(料金の誤り、原因の分からない料金の差)。加入者が気づいて問い合わせるかもしれない
+                let lab = self.labels[rec.gt as usize].clone();
+                self.overcharged(&lab, "tariff", idx, rec.rg, rec.start, rec.rated - rec.expected);
             }
         } else {
             self.last[li] = last.max(rec.start);
@@ -1231,6 +1248,8 @@ impl Engine {
                 if !once {
                     let li = self.li(c.idx as usize);
                     self.bal[li] -= c.rated; // 二重に引かれる
+                    let lab = self.injections[i].id.clone();
+                    self.overcharged(&lab, "duplicate", c.idx as usize, c.rg, c.start, c.rated);
                 }
                 self.injections[i].add("amount_over_paise", c.rated);
             }

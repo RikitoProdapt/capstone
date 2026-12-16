@@ -75,7 +75,8 @@ def _json(path: Path, obj) -> None:
 
 
 def world_json(world: World, pattern, plan: inc.Plan, ocs_releases: list[dict], opening: dict[int, int], secrets: dict,
-               watch: list[int], *, peak_rate: float, subscribers: int, replicas: int, file_records: int) -> dict:
+               watch: list[int], *, peak_rate: float, subscribers: int, replicas: int, file_records: int,
+               complaint_kit: dict | None = None) -> dict:
     shape = {}
     for cl, area in world.cluster_area.items():
         shape[cl] = {}
@@ -112,10 +113,12 @@ def world_json(world: World, pattern, plan: inc.Plan, ocs_releases: list[dict], 
         "opening": [opening[s.idx] for s in world.subscribers],
         "watch": sorted(set(watch)),
         "cell_variants": cell_variants(world, subscribers),
+        "complaint_kit": complaint_kit or {},
     }
 
 
 SUBS_PER_CELL = 1250
+BITEXT = "Bitext_Sample_Customer_Support_Training_Dataset_27K_responses-v11.csv"
 
 
 def cell_variants(world: World, subscribers: int) -> int:
@@ -435,9 +438,11 @@ def prepare(su: Setup, out: Path, landing: Path, *, peak_rate: float, subscriber
         (out / name).unlink(missing_ok=True)
     out.mkdir(parents=True, exist_ok=True)
     world = su.world
+    bitext = cmp.load_bitext(su.raw / "bitext" / BITEXT)
     _write(out / "world.json", json.dumps(world_json(
         world, su.pattern, su.plan, su.ocs_releases, su.opening, su.secrets, [s.idx for s, _ in su.general],
         peak_rate=peak_rate, subscribers=subscribers, replicas=replicas, file_records=file_records,
+        complaint_kit=cmp.kit(world, bitext, sub_rng(su.seed, "complaint-kit")),
     ), ensure_ascii=False))
     subprocess.run([str(engine_path()), "reference", "--world", str(out / "world.json"), "--landing", str(landing)],
                    check=True, capture_output=True)
@@ -489,7 +494,7 @@ def finish(su: Setup, out: Path, landing: Path, *, quiet: bool = True) -> dict:
         facts.read(p, world)
     facts.attach_people(out / "world.json")
     # 苦情
-    bitext = cmp.load_bitext(su.raw / "bitext" / "Bitext_Sample_Customer_Support_Training_Dataset_27K_responses-v11.csv")
+    bitext = cmp.load_bitext(su.raw / "bitext" / BITEXT)
     complaint_list, complaint_index = cmp.build_complaints(
         world, facts, [tuple(g) for g in facts.general], bitext, sub_rng(su.seed, "complaints"), su.n_complaints
     )

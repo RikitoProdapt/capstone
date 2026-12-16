@@ -188,6 +188,41 @@ pub struct WorldIn {
     /// セル1つあたりの写しの数(本番の人数のとき、セルも人数に合わせて増やす。1 なら増やさない)
     #[serde(default = "one")]
     pub cell_variants: usize,
+    /// 流し続けの送り手が苦情を書く材料(opsim.complaints.kit)
+    #[serde(default)]
+    pub complaint_kit: Kit,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct Kit {
+    #[serde(default)]
+    pub general: Vec<KitLine>,
+    #[serde(default)]
+    pub subjects: HashMap<String, String>,
+    #[serde(default)]
+    pub injections: Vec<String>,
+    #[serde(default)]
+    pub plans: HashMap<String, KitPlan>,
+}
+
+#[derive(Deserialize, Clone)]
+pub struct KitLine {
+    pub intent: String,
+    pub text: String,
+}
+
+#[derive(Deserialize, Clone)]
+pub struct KitPlan {
+    pub name: String,
+    pub pack_price: i64,
+}
+
+/// 加入者の氏名・住所・メール・身分証の番号(台帳と同じもの)
+pub struct Person {
+    pub name: String,
+    pub address: String,
+    pub email: String,
+    pub id_doc: String,
 }
 
 fn one() -> usize {
@@ -433,22 +468,32 @@ impl Population {
         out
     }
     /// 台帳(subscribers.csv)の1行。写しの氏名・住所・身分証などは idx から作る(本物らしい形の合成)。
+    /// 氏名・住所・メール・身分証の番号。型の加入者は world.json のまま、写しは番号から作る。
+    pub fn person(&self, idx: usize, w: &WorldIn, city: &HashMap<String, String>) -> Person {
+        let t = &self.types[idx % self.b];
+        if idx < self.b {
+            return Person { name: t.name.clone(), address: t.address.clone(), email: t.email.clone(), id_doc: t.id_doc_no.clone() };
+        }
+        let h = ((idx as u64).wrapping_mul(2654435761) % (1u64 << 32)) as usize;
+        let nm = &w.names;
+        let name = format!("{} {}", nm.first[h % nm.first.len()], nm.last[(h >> 8) % nm.last.len()]);
+        let address = format!("{}, {}, {}-{}, PIN {}", h % 480 + 1, nm.streets[(h >> 4) % nm.streets.len()],
+                              city[&t.circle], (h >> 12) % 60 + 1, 110000 + h % 745000);
+        let email = format!("{}.{}@mail.example", name.to_lowercase().replace(' ', "."), idx);
+        Person { name, address, email, id_doc: format!("1{idx:011}") }
+    }
+
     pub fn ledger_row(&self, idx: usize, w: &WorldIn, city: &HashMap<String, String>) -> String {
         let t = &self.types[idx % self.b];
+        let p = self.person(idx, w, city);
         let row: Vec<String> = if idx < self.b {
-            vec![t.msisdn.clone(), t.imsi.clone(), t.imei.clone(), t.account_no.clone(), t.name.clone(), t.address.clone(),
-                 t.id_doc_no.clone(), t.circle.clone(), t.tariff_id.clone(), t.activation_date.clone(), t.status.clone(),
-                 t.email.clone(), t.segment.clone(), t.preferred_channel.clone(), t.src_ref.clone()]
+            vec![t.msisdn.clone(), t.imsi.clone(), t.imei.clone(), t.account_no.clone(), p.name, p.address,
+                 p.id_doc, t.circle.clone(), t.tariff_id.clone(), t.activation_date.clone(), t.status.clone(),
+                 p.email, t.segment.clone(), t.preferred_channel.clone(), t.src_ref.clone()]
         } else {
-            let h = ((idx as u64).wrapping_mul(2654435761) % (1u64 << 32)) as usize;
-            let nm = &w.names;
-            let name = format!("{} {}", nm.first[h % nm.first.len()], nm.last[(h >> 8) % nm.last.len()]);
-            let address = format!("{}, {}, {}-{}, PIN {}", h % 480 + 1, nm.streets[(h >> 4) % nm.streets.len()],
-                                  city[&t.circle], (h >> 12) % 60 + 1, 110000 + h % 745000);
-            let email = format!("{}.{}@mail.example", name.to_lowercase().replace(' ', "."), idx);
-            vec![self.msisdn(idx), self.imsi(idx), self.imei(idx), format!("PPB{idx:010}"), name, address,
-                 format!("1{idx:011}"), t.circle.clone(), t.tariff_id.clone(), t.activation_date.clone(), t.status.clone(),
-                 email, t.segment.clone(), t.preferred_channel.clone(), format!("{}-{}", t.src_ref, idx / self.b)]
+            vec![self.msisdn(idx), self.imsi(idx), self.imei(idx), format!("PPB{idx:010}"), p.name, p.address,
+                 p.id_doc, t.circle.clone(), t.tariff_id.clone(), t.activation_date.clone(), t.status.clone(),
+                 p.email, t.segment.clone(), t.preferred_channel.clone(), format!("{}-{}", t.src_ref, idx / self.b)]
         };
         row.iter().map(|v| csv_field(v)).collect::<Vec<_>>().join(",")
     }

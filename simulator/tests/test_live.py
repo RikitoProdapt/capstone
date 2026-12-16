@@ -40,14 +40,15 @@ class Live:
     def __init__(self, small, tmp_path, name="a"):
         self.small = small
         self.dir = tmp_path / name
-        self.state, self.inbox = self.dir / "state", self.dir / "inbox"
+        self.state, self.inbox, self.landing = self.dir / "state", self.dir / "inbox", self.dir / "landing"
         self.runs = 0
         self.proc = None
 
     def cmd(self, clock_start, speed, duration, peak=None, ocs=None) -> list[str]:
         self.runs += 1
         c = [str(engine_path()), "live", "--world", str(self.small.out / "world.json"), "--init", str(self.small.out),
-             "--state", str(self.state), "--inbox", str(self.inbox), "--dry-run", str(self.dir / f"msgs.{self.runs}.jsonl"),
+             "--state", str(self.state), "--inbox", str(self.inbox), "--landing", str(self.landing),
+             "--dry-run", str(self.dir / f"msgs.{self.runs}.jsonl"),
              "--clock-start", str(clock_start), "--speed", str(speed), "--duration", str(duration), "--report-every", "100000",
              "--seed", str(self.runs)]
         if peak:
@@ -216,6 +217,48 @@ def test_injections_are_applied_and_labelled(live, small):
     assert stop["counts"]["records_absent"] > 0
     st = inject.statuses(live.state)
     assert all(st[i][0]["status"] == "stopped" for i in ids.values())
+
+
+def complaints(live) -> list[dict]:
+    out = []
+    for p in sorted((live.landing / "complaints").glob("CMP-*")):
+        head, body = p.read_text(encoding="utf-8").split("\n\n", 1)
+        out.append({"file": p.name, "h": dict(x.split(": ", 1) for x in head.splitlines()), "body": body.strip()})
+    return out
+
+
+def test_complaints_follow_overcharges(live, small):
+    """取りすぎ(重複課金)に当たった加入者が、気づいてから苦情を出す。形と置き場は過去の分と同じ。正解は eval.label。"""
+    live.start(T0, 3600, 30, peak=5)  # 30 秒で 30 時間ぶん
+    time.sleep(1)
+    iid = live.inject("duplicate", minutes=300)
+    res = live.wait()
+    assert res["records"] > 0
+    cs = complaints(live)
+    labels = [x for x in live.labels() if x.get("event") == "complaint"]
+    by_file = {x["source_file"]: x for x in labels}
+    ours = [c for c in cs if by_file.get(c["file"], {}).get("injection_id") == iid]
+    assert ours, "重複課金の苦情が来ない"
+    # 頭の項目は過去の分と同じ。メールはメールの頭も付く
+    for c in cs:
+        assert list(c["h"])[:6] == ["complaint_id", "msisdn", "received_at", "channel", "circle", "plan"]
+        assert c["file"] == f"{c['h']['complaint_id']}.{'eml' if c['h']['channel'] == 'email' else 'txt'}"
+        assert to_epoch(c["h"]["received_at"]) >= T0 and c["body"]
+        if c["file"].endswith(".eml"):
+            assert {"From", "To", "Subject", "Date", "Message-ID"} <= set(c["h"])
+    assert len({c["h"]["complaint_id"] for c in cs}) == len(cs)
+    # 苦情を出したのは、二重に引かれた加入者だけ(写しの記録に印がある人)
+    hit = {msisdn10(r["msisdn"]) for f in live.files() for r in f["records"] if r["gt_incident_id"] == iid}
+    assert {c["h"]["msisdn"] for c in ours} <= hit
+    # 当たった人の全員ではない(気づかない人、問い合わせない人がいる)
+    assert len({c["h"]["msisdn"] for c in ours}) < len(hit)
+    # もう一度書いた苦情は、前の苦情の番号を添える
+    ids = {c["h"]["complaint_id"] for c in cs}
+    for c in ours:
+        if by_file[c["file"]]["kind"] == "followup":
+            assert any(i in c["body"] for i in ids)
+    # 本文に正解の印は入れない
+    assert not any(iid in c["body"] or "INC-GT" in c["body"] for c in cs)
 
 
 def _free_port() -> int:

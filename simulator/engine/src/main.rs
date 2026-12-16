@@ -4,11 +4,12 @@
 //!       加入者の台帳と、番号帯・装置の参照表を書く(本番の人数でも1行ずつ)。
 //!   opsim-engine history --world world.json --out data/generated [--shards 4] [--inbox …] [--kafka …] [--max-backlog N]
 //!       過去の期間を、偽の時計で作る。受け持ちを shards 個に分けて並べて走らせる(装置の写しの数を割り切ること)。
-//!   opsim-engine live --world world.json --state DIR --init data/generated --kafka host:9092 --inbox DIR|sftp://… …
+//!   opsim-engine live --world world.json --state DIR --init data/generated --kafka host:9092 --inbox DIR|sftp://… [--landing DIR|sftp://…] …
 //!       過去の終わり(--init の live_state.*)か、状態(--state)の続きを、壁時計の「いま」で作り続ける。
 //!   opsim-engine upload --from DIR --to sftp://user@host:port/<置き場> --inbox-key K --known-hosts H
 //!   opsim-engine people --world world.json < 番号の一覧
 
+mod complaints;
 mod engine;
 mod inject;
 mod out;
@@ -441,6 +442,15 @@ fn live(a: &HashMap<String, String>) {
         Some(d) => Box::new(LocalInbox::new(Path::new(d))),
         None => panic!("--inbox が要る"),
     };
+    // 苦情の置き場(受ける側の landing/。SFTP なら sftp://…/landing)。渡したときだけ、苦情を出す
+    let mut landing: Option<Box<dyn Inbox>> = a.get("landing").map(|u| -> Box<dyn Inbox> {
+        if u.starts_with("sftp://") {
+            Box::new(SftpInbox::connect(u, Path::new(&a["inbox-key"]), Path::new(&a["known-hosts"])))
+        } else {
+            Box::new(LocalInbox::new(Path::new(u)))
+        }
+    });
+    e.complaints_on = landing.is_some();
     let mut msgs: Box<dyn Messages> = match (a.get("kafka"), a.get("dry-run")) {
         (_, Some(f)) => Box::new(JsonlMessages::new(Path::new(f))),
         (Some(b), _) => Box::new(KafkaMessages::new(b)),
@@ -487,6 +497,9 @@ fn live(a: &HashMap<String, String>) {
             e.step(now, inbox.as_mut(), msgs.as_mut());
         }
         e.settlement(e.now, inbox.as_mut(), msgs.as_mut());
+        if let Some(l) = landing.as_mut() {
+            e.deliver_complaints(e.now, l.as_mut(), msgs.as_mut());
+        }
         if now - last_state >= 10.0 {
             last_state = now;
             save(&e, &state_dir);
