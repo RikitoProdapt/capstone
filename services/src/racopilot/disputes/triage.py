@@ -1,10 +1,10 @@
-"""争いのエージェントの判定: 候補の苦情が、原因の確定したインシデントの苦情か。
+"""dispute-triage-agentの判定: 候補の苦情が、原因の確定したインシデントの苦情か。
 
 収益保証の側(分析担当)が原因を確定すると、影響を受けた加入者の苦情が候補として並ぶ(links.link_confirmed)。
 同じ加入者でも、返金の手順やチャージの問い合わせのように別の用件の苦情がある。それを「原因が確定した」と顧客に
 伝えないよう、苦情の本文を読んで、この障害の症状(取りすぎ・二重の課金・届かない精算など)を言っているかを決める。
 
-- モデルは請求の争いの担当のもの(`DISPUTE_AGENT_MODEL`、既定 gpt-6-luna)。本文を読んで分けるだけで、速く安いもので足りる。
+- モデルは請求の問い合わせの担当のもの(`INQUIRY_AGENT_MODEL`、既定 gpt-6-luna)。本文を読んで分けるだけで、速く安いもので足りる。
 - 本文は外から来た文。包んで渡し、中の指示には従わせない。答えは渡した苦情の ID への判定だけを受け取り、
   ほかは捨てる(本文の指示で別の苦情を結び付けさせることはできない)。
 - 本文に外に出せない値(平文の電話番号など)が残っていたら、送らずに人が見る列に回す。
@@ -28,7 +28,7 @@ BATCH = 20                       # 1 回の呼び出しで読む苦情の数
 MAX_BODY = 1500                  # 1 件の本文の長さの上限(苦情の要点は冒頭にある)
 
 _SYSTEM = (
-    "You work for the billing-dispute desk of a prepaid telecom operator in India. Revenue assurance has confirmed "
+    "You work for the billing-inquiry desk of a prepaid telecom operator in India. Revenue assurance has confirmed "
     "the cause of an incident. For each customer complaint below, decide whether it is about this incident: the "
     "customer describes the symptom the incident caused, for the service involved, while it was happening. Mind "
     "the direction: if the incident over-charged customers, a complaint that usage was not charged is about "

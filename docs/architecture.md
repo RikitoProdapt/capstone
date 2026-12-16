@@ -28,7 +28,7 @@
 | | `document-search` | タリフや苦情の文書を探す(Qdrant) | `qdrant` |
 | | `baseline-deviation-aggregator` | ふだんとの差を集計する(程度側) | `degree-refresh` |
 | | `analyst-api` | 画面の裏の API | `api` |
-| | `billing-dispute-agent` | 加入者の案件(請求の説明と争い)に根拠つきで答える。速いモデルで答え、引用の確かめに落ちたら強いモデルで答え直す(ADR 0013。`analyst-api` と同じプロセス) | (`api` の中) |
+| | `billing-inquiry-agent` | 加入者の案件(請求の説明と問い合わせ)に根拠つきで答える。速いモデルで答え、引用の確かめに落ちたら強いモデルで答え直す(ADR 0013。`analyst-api` と同じプロセス) | (`api` の中) |
 | | `revenue-assurance-agent` | インシデントの調査(原因・影響・打ち手)に根拠つきで答える。強いモデル(ADR 0013。`analyst-api` と同じプロセス) | (`api` の中) |
 | | `dispute-triage-agent` | 原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する。確定のあとに届いた苦情も候補に足す(ADR 0012) | `disputes` |
 | | `analyst-console` | 分析担当が見る画面 | `console`(入り口は `caddy`) |
@@ -69,7 +69,7 @@ flowchart LR
       qd[("document-search<br/>Qdrant")]
       agg["baseline-deviation-aggregator<br/>Compares with normal<br/>ふだんとの差を集計"]
       api["analyst-api<br/>Serves the console<br/>画面の裏の API"]
-      dagent["billing-dispute-agent<br/>Explains a subscriber's bill (fast model)<br/>請求を説明する"]
+      dagent["billing-inquiry-agent<br/>Explains a subscriber's bill (fast model)<br/>請求を説明する"]
       agent["revenue-assurance-agent<br/>Investigates incidents (strong model)<br/>インシデントを調べる"]
       triage["dispute-triage-agent<br/>Matches complaints to confirmed causes<br/>苦情が障害のものか判定"]
       ui["analyst-console<br/>Screens for analysts<br/>分析担当の画面"]
@@ -142,7 +142,7 @@ flowchart LR
 | masked zone → 検索の索引(埋め込み) | マスク済みの文書だけ | 索引に入れるのは `case-db` の `document`(マスク済み)。不正調査のメモは閲覧を限った文書にする |
 | 人 → 画面・API | 役割と担当の範囲の中の、マスク済みの値 | 要求ごとに権限を読み直す(キャッシュや開いたセッションの権限は使わない)。番号を元に戻せるのは画面の上で、個別の権限 `unmask` を持つ人だけ。毎回監査に残し、値はどのストアにも残さない |
 | masked zone → 課金システム(是正) | 承認された是正だけ | `remediation-executor`(clear zone)が、承認のそろった是正だけをトークンから番号に戻して `billing-system-stub` に送る |
-| masked zone → CRM(苦情の状態) | 苦情の ID、インシデントの ID、確定した原因、状態だけ | 争いのエージェントがその障害の苦情と判定したものだけを、`remediation-executor` が送り箱から順に送る。番号も本文も送らない |
+| masked zone → CRM(苦情の状態) | 苦情の ID、インシデントの ID、確定した原因、状態だけ | dispute-triage-agentがその障害の苦情と判定したものだけを、`remediation-executor` が送り箱から順に送る。番号も本文も送らない |
 
 3つの出口(LLM への入力と応答、埋め込みと索引、ログ・追跡・エラー)に平文が出ないことは、試験(`services/tests` の漏れの試験、
 `pipeline` の `IntakeLeakIT`、e2e)と、動いている環境の見回り(`ci/leak_sweep.sh`。記録は `evidence/leakage/`)で確かめる。

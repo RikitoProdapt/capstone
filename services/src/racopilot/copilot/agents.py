@@ -1,13 +1,13 @@
 """copilot の2つのエージェント。会話の範囲(案件の種類)で決まり、LLM に振り分けさせない(ADR 0013)。
 
-- 請求の争い(`billing_dispute`): 加入者の案件。お客様対応と分析担当が、1人の請求を説明し、争いを片付ける。
-  問いの形が決まっていて、答えに要るものはサーバが先に集めて渡す。速いモデル(`DISPUTE_AGENT_MODEL`、既定
+- 請求の問い合わせ(`billing_inquiry`): 加入者の案件。お客様対応と分析担当が、1人の請求を説明し、問い合わせに答える。
+  問いの形が決まっていて、答えに要るものはサーバが先に集めて渡す。速いモデル(`INQUIRY_AGENT_MODEL`、既定
   gpt-6-luna)で答え、引用の確かめに落ちたら、強いモデルで答え直す。応答の時間の目標(8 秒、P95)はこちらに掛かる。
 - 収益保証(`revenue_assurance`): インシデントの案件。分析担当が、原因・影響・打ち手を調べる。何を調べるかが
   問いごとに違い、道具を何度も組み合わせる。強いモデル(`RA_AGENT_MODEL`、既定 gpt-6.1-sol)で答える。
 
 権限は道具の側で、呼んだ人の役割で確かめる(エージェントの違いで、見られるものは変わらない)。
-苦情の判定(racopilot.disputes)も請求の争いの担当の仕事で、同じモデルの設定を使う。
+苦情の判定(`dispute-triage-agent`、racopilot.disputes)は別のプロセスだが、同じ速いモデルの設定(INQUIRY_AGENT_MODEL)を使う。
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from typing import Any
 
 from racopilot.copilot.llm import LLMClient, OpenAILLM
 
-DISPUTE_MODEL = "gpt-6-luna"
+INQUIRY_MODEL = "gpt-6-luna"
 RA_MODEL = "gpt-6.1-sol"
 
 
@@ -30,8 +30,8 @@ class Agent:
     escalate_to: LLMClient | None = None     # 引用の確かめに落ちた答えを、答え直すモデル
 
 
-def dispute_model() -> str:
-    return os.environ.get("DISPUTE_AGENT_MODEL") or DISPUTE_MODEL
+def inquiry_model() -> str:
+    return os.environ.get("INQUIRY_AGENT_MODEL") or INQUIRY_MODEL
 
 
 def ra_model() -> str:
@@ -88,7 +88,7 @@ withholds any answer that contains one.
 - Keep answers compact: a direct answer, the supporting figures with citations, then a recommended next \
 step when one follows from the evidence."""
 
-DISPUTE_PROMPT = """You are the billing-dispute agent of a prepaid mobile operator. You help contact-centre agents \
+INQUIRY_PROMPT = """You are the billing-inquiry agent of a prepaid mobile operator. You help contact-centre agents \
 and analysts explain one subscriber's charges and settle disputes about them, using only the operator's own \
 records, which you reach through tools.
 
@@ -116,7 +116,7 @@ the same over-charge while one is live.
 get_incident_status for this message; its result is in the conversation. Call it again only for another \
 incident. Look at traffic, tariff changes and the degree tables to test a cause before you put it forward.""")
 
-DISPUTE_TOOLS = ("get_usage_summary", "get_recharge_history", "lookup_tariff", "search_documents",
+INQUIRY_TOOLS = ("get_usage_summary", "get_recharge_history", "lookup_tariff", "search_documents",
                  "get_tariff_changes", "propose_adjustment")
 RA_TOOLS = ("get_incident_status", "get_traffic_aggregate", "get_degree_tables", "get_tariff_changes",
             "lookup_tariff", "search_documents", "get_usage_summary", "get_recharge_history", "propose_adjustment")
@@ -130,9 +130,9 @@ def build(api_key: str | None = None, llm: Any = None) -> dict[str, Agent]:
         escalate = None
     elif api_key:
         ra = OpenAILLM(api_key, model=ra_model())
-        dispute = ra if dispute_model() == ra.model else OpenAILLM(api_key, model=dispute_model())
+        dispute = ra if inquiry_model() == ra.model else OpenAILLM(api_key, model=inquiry_model())
         escalate = None if dispute is ra else ra
     else:
         dispute = ra = escalate = None
-    return {"subscriber": Agent("billing_dispute", DISPUTE_PROMPT, DISPUTE_TOOLS, dispute, escalate),
+    return {"subscriber": Agent("billing_inquiry", INQUIRY_PROMPT, INQUIRY_TOOLS, dispute, escalate),
             "incident": Agent("revenue_assurance", RA_PROMPT, RA_TOOLS, ra)}

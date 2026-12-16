@@ -377,7 +377,7 @@ function billFor(token: string) {
     ],
     usage,
     usage_truncated: false,
-    // この加入者の ₹199 の二重課金の苦情は、INC-FX-0003 の原因の確定で結び付き、争いのエージェントが合うと判定した
+    // この加入者の ₹199 の二重課金の苦情は、INC-FX-0003 の原因の確定で結び付き、dispute-triage-agentが合うと判定した
     complaints: token === sub(1)
       ? [{ complaint_id: 'FXCMP-0398', incident_id: 'INC-FX-0003', cause: 'mediation', status: 'cause_confirmed', related: true, related_reason: 'Says the ₹199 pack was taken twice on 13 Dec; matches the duplicate charge.', updated_at: ago(380), received_on: ago(60 * 26).slice(0, 10) }]
       : token === sub(2)
@@ -893,7 +893,7 @@ export const fixtureTransport: Transport = async (url, init) => {
     if (llmDown)
       return json(200, {
         ...turn('[Fallback] The language model is unavailable. Key facts from the records:\n• 1 duplicate charge finding (+₹199.00)\n• 2 usage records with the same start time and volume', citations.slice(1), ['get_subscriber_usage'], true),
-        agent: 'billing_dispute',
+        agent: 'billing_inquiry',
         ...extra,
       });
     return json(200, {
@@ -906,8 +906,8 @@ export const fixtureTransport: Transport = async (url, init) => {
         ['get_subscriber_usage', 'get_recharge_history', 'lookup_tariff'],
       ),
       proposal_drafts: drafts,
-      // 加入者の案件は請求の争いの担当(速いモデル)。払い済みの人の答えは、引用の確かめに落ちて強いモデルで答え直した例
-      agent: 'billing_dispute',
+      // 加入者の案件は請求の問い合わせの担当(速いモデル)。払い済みの人の答えは、引用の確かめに落ちて強いモデルで答え直した例
+      agent: 'billing_inquiry',
       model: covered ? 'gpt-6.1-sol' : 'gpt-6-luna',
       escalated: covered,
       ...extra,
@@ -1164,7 +1164,7 @@ export const fixtureTransport: Transport = async (url, init) => {
     if (is('partner_agent', 'retail_agent'))
       return json(200, {
         ...turn('Usage history and location are not available to your role. I can only check recharges for this subscriber.', [], []),
-        agent: 'billing_dispute',
+        agent: 'billing_inquiry',
         model: 'gpt-6-luna',
         tool_calls: [{ name: 'get_usage_summary', status: 'denied' }, { name: 'get_recharge_history', status: 'ok' }],
       });

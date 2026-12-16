@@ -2,7 +2,7 @@
 
 - 原因の確定で、影響を受けた加入者の、障害が始まった日以降に届いた苦情(インシデントの場所に料金があれば、その料金
   プランのもの)を「候補」として入れる(`link_confirmed`)。候補は related が NULL。
-- 争いのエージェントが候補の本文を読んで related を決める(`record_judgement`)。CRM に送るのは related が true の
+- dispute-triage-agentが候補の本文を読んで related を決める(`record_judgement`)。CRM に送るのは related が true の
   ものだけ。別の用件の苦情(同じ加入者の、返金の手順やチャージの問い合わせなど)を「原因が確定した」と顧客に
   伝えないため。
 - 補償が突き合わせまで済んだら「補償済み」(`mark_credited`)、確定が取り消されたら「取り消し」(`withdraw`)。
@@ -189,7 +189,7 @@ def mark_credited(conn: Any, incident_id: str | None, adjustment_id: str, credit
 
 def for_subscriber(conn: Any, sub_token: str) -> list[dict[str, Any]]:
     """その加入者の苦情のうち、確定した原因のインシデントに結び付いたもの(判定待ちを含む。別の用件と判定したものは
-    除く)。請求の争いの側(copilot の加入者の案件、請求の画面)が見る。"""
+    除く)。請求の問い合わせの側(copilot の加入者の案件、請求の画面)が見る。"""
     with conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(
             """SELECT l.complaint_id, l.incident_id, l.cause, l.status, l.related, l.related_reason,

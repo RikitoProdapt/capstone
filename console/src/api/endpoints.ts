@@ -370,7 +370,7 @@ export function normalizeReply(v: unknown, traceId: string | null = null): Copil
     proposals: arr(o.proposals).map(normalizeProposalNote),
     proposal_drafts: arr(o.proposal_drafts).map(normalizeDraft),
     trace_id: traceId,
-    agent: o.agent === 'billing_dispute' || o.agent === 'revenue_assurance' ? o.agent : null,
+    agent: o.agent === 'billing_inquiry' || o.agent === 'revenue_assurance' ? o.agent : null,
     model: strOrNull(o.model),
     escalated: o.escalated === true,
   };

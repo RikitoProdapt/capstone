@@ -1,11 +1,11 @@
-"""copilot の2つのエージェント(ADR 0013)。会話の範囲で、指示・道具・モデルが決まる。請求の争いの答えが引用の
+"""copilot の2つのエージェント(ADR 0013)。会話の範囲で、指示・道具・モデルが決まる。請求の問い合わせの答えが引用の
 確かめに落ちたら、強いモデルで最初から答え直す。"""
 from __future__ import annotations
 
 import json
 
 from api_support import INCIDENT, S7A, FakeLLM, env, make_env, reply, text_block, tool_results  # noqa: F401
-from racopilot.copilot.agents import DISPUTE_PROMPT, DISPUTE_TOOLS, RA_PROMPT, RA_TOOLS, Agent
+from racopilot.copilot.agents import INQUIRY_PROMPT, INQUIRY_TOOLS, RA_PROMPT, RA_TOOLS, Agent
 
 
 def _session(e, user, scope_type, scope_id):
@@ -39,22 +39,22 @@ def test_subscriber_cases_go_to_the_dispute_agent_and_escalate_on_failed_citatio
     sol = _named(FakeLLM([_cite_usage]), "gpt-6.1-sol")
     e = make_env(luna)
     engine = e.app.state.deps.engine
-    engine._agents["subscriber"] = Agent("billing_dispute", DISPUTE_PROMPT, DISPUTE_TOOLS, luna, sol)
+    engine._agents["subscriber"] = Agent("billing_inquiry", INQUIRY_PROMPT, INQUIRY_TOOLS, luna, sol)
     sess = _session(e, "care07", "subscriber", S7A)
-    assert sess["agent"] == "billing_dispute"
+    assert sess["agent"] == "billing_inquiry"
     out = _ask(e, "care07", sess["session_id"], "Why was I charged so much?")
     assert (out["agent"], out["model"], out["escalated"], out["degraded"]) == (
-        "billing_dispute", "gpt-6.1-sol", True, False)
+        "billing_inquiry", "gpt-6.1-sol", True, False)
     assert out["citations"] and out["citations"][0]["type"] == "usage_summary"
-    # 速いモデルには、請求の争いの指示と、加入者の道具だけを渡す
-    assert luna.requests[0]["system"][0]["text"] == DISPUTE_PROMPT
-    assert {t["name"] for t in luna.requests[0]["tools"]} == set(DISPUTE_TOOLS)
+    # 速いモデルには、請求の問い合わせの指示と、加入者の道具だけを渡す
+    assert luna.requests[0]["system"][0]["text"] == INQUIRY_PROMPT
+    assert {t["name"] for t in luna.requests[0]["tools"]} == set(INQUIRY_TOOLS)
     # 答え直しは、サーバが集めた材料から始める(速いモデルの答えとやり直しの指示は渡さない)
     assert "finding:NOPE" not in sol.sent_text() and "finding:NOPE" in luna.sent_text()
     assert len(sol.requests[0]["messages"]) == len(luna.requests[0]["messages"])
     # 会話の記録にも、どのエージェント・モデルが答えたかが残る
     last = e.get("care07", f"/copilot/sessions/{sess['session_id']}").json()["messages"][-1]
-    assert (last["agent"], last["model"], last["escalated"]) == ("billing_dispute", "gpt-6.1-sol", True)
+    assert (last["agent"], last["model"], last["escalated"]) == ("billing_inquiry", "gpt-6.1-sol", True)
 
 
 def test_without_a_stronger_model_a_failed_answer_falls_back_to_the_records(make_env):

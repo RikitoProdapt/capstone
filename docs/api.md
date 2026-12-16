@@ -182,7 +182,7 @@
  "restricted_notes": "…"}
 ```
 - `causes` と `impact` は detector が書いた形のまま(`racopilot.detector`)。`alarms` は最大 500 件。
-- `complaints`: 原因の確定で結び付けた苦情の数(ADR 0012)。`related` は争いのエージェントがこの障害の苦情と判定したもので、
+- `complaints`: 原因の確定で結び付けた苦情の数(ADR 0012)。`related` はdispute-triage-agentがこの障害の苦情と判定したもので、
   `by_status` はその状態(`cause_confirmed` 確定、`credited` 補償済み、`withdrawn` 確定の取り消し)。`pending` は判定待ち、
   `unrelated` は同じ加入者の別の用件の苦情、`needs_review` は本文に外に出せない値があり人が見るもの。
 - `restricted_notes` は `fraud_investigator` にだけ入る。ほかの役割には項目そのものが無い。
@@ -196,7 +196,7 @@
 - 確定し直し: 確定済みのインシデントにもう一度送ると上書きする。前の確認は `cause_feedback` に残るが(`superseded_at` が付く)、
   順位づけに戻すのはいまの確認だけ。監査記録 `incident_confirmed` の `detail.previous` に前の原因が入る。
 - 苦情への連絡(ADR 0012): 影響を受けた加入者の、障害の最初の記録の日以降の苦情(場所に料金があればその料金プランのもの)を
-  候補として結び付ける(監査記録 `complaints_linked`、`detail` に候補の数)。争いのエージェント(`disputes`)が本文で判定し、
+  候補として結び付ける(監査記録 `complaints_linked`、`detail` に候補の数)。`dispute-triage-agent`(`disputes`)が本文で判定し、
   この障害の苦情と判定したものだけを CRM に送る。確定し直しでは原因を書き換え、判定はやり直さない。取り消し
   (`/confirm/withdraw`)では結び付いた苦情を `withdrawn` にし、補償が突き合わせまで済むと `credited` にする。
   インシデントの付かない単発の補償(お客様対応が請求の画面で出すもの)も、別件と明示していなければ(`separate` でない)、
@@ -386,7 +386,7 @@
  "complaints": [{"complaint_id": "C-100", "incident_id": "INC-0001", "cause": "tariff", "status": "cause_confirmed",
                  "related": true, "related_reason": "…", "updated_at": "…", "received_on": "2026-12-12"}]}
 ```
-- `complaints`: この加入者の苦情のうち、原因の確定したインシデントに結び付いたもの(ADR 0012)。`related` は争いのエージェントの
+- `complaints`: この加入者の苦情のうち、原因の確定したインシデントに結び付いたもの(ADR 0012)。`related` はdispute-triage-agentの
   判定(`true` この障害の苦情、`null` 判定待ち。別の用件と判定したものは入らない)。`cause` は確定した原因、`status` は
   `cause_confirmed` / `credited` / `withdrawn`。お客様対応が「原因は確定した、補償は済んだ」と答えるのに使う。
 - `credits`: この加入者への補償(単発も一括も、新しい順に 50 件まで)。お客様対応が「個別に返すか、一括の補償に任せるか」を決めるのに
@@ -466,7 +466,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
 {"session_id": "0b0e9d4e-…", "scope_type": "incident", "scope_id": "INC-0001", "created_at": "…",
  "llm_available": true, "agent": "revenue_assurance"}
 ```
-- `agent`: 答えるエージェント。会話の範囲で決まる(ADR 0013): 加入者は `billing_dispute`(請求の争い)、インシデントは
+- `agent`: 答えるエージェント。会話の範囲で決まる(ADR 0013): 加入者は `billing_inquiry`(請求の問い合わせ)、インシデントは
   `revenue_assurance`(収益保証)。エージェントごとに指示、使える道具、モデルが違う。権限は役割で決まり、エージェントでは変わらない。
 
 ### `POST /copilot/sessions/{session_id}/messages`
@@ -484,10 +484,10 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
  "degraded": false, "degraded_reason": null, "abstained": false, "blocked": false,
  "tool_calls": [{"name": "get_usage_summary", "status": "ok"}],
  "proposals": [], "proposal_drafts": [],
- "agent": "billing_dispute", "model": "gpt-6-luna", "escalated": false}
+ "agent": "billing_inquiry", "model": "gpt-6-luna", "escalated": false}
 ```
 - `agent` `model`: 答えたエージェントと、最後に呼んだ LLM のモデル(縮退の答えでは、その前に呼んだもの。呼ばなかったら `null`)。
-  `escalated: true` は、請求の争いの答えが引用の確かめに2回落ちたので、`RA_AGENT_MODEL` で最初から答え直したもの。
+  `escalated: true` は、請求の問い合わせの答えが引用の確かめに2回落ちたので、`RA_AGENT_MODEL` で最初から答え直したもの。
 - `answer` の中の `[cite:ID]` は、必ず `citations` の `id` のどれかに対応する。対応しない引用のある回答は捨てて作り直す。
   `citations[].type`: `usage_summary|usage_record|recharge|finding|tariff_clause|complaint|incident|fraud_note|alarm|tariff_change|traffic_aggregate|adjustment`
   (検索で得た文書は、その文書の `kind`)。
@@ -851,7 +851,7 @@ executor が OCS に保留を解かせる(`POST /settlement-holds/{hold_ref}/rel
 | `API_HOST` `API_PORT` | `127.0.0.1` `8080` | 待ち受け |
 | `API_PG_POOL` | `16` | PostgreSQL の接続の上限 |
 | `CONSOLE_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | CORS で許す origin |
-| `DISPUTE_AGENT_MODEL` `RA_AGENT_MODEL` | `gpt-6-luna` `gpt-6.1-sol` | copilot のエージェントのモデル。加入者の案件は請求の争いの担当、インシデントは収益保証の担当(ADR 0013)。請求の争いの答えが引用の確かめに落ちたら `RA_AGENT_MODEL` で答え直す。苦情の判定(`disputes`)も `DISPUTE_AGENT_MODEL` |
+| `INQUIRY_AGENT_MODEL` `RA_AGENT_MODEL` | `gpt-6-luna` `gpt-6.1-sol` | copilot のエージェントのモデル。加入者の案件は請求の問い合わせの担当、インシデントは収益保証の担当(ADR 0013)。請求の問い合わせの答えが引用の確かめに落ちたら `RA_AGENT_MODEL` で答え直す。苦情の判定(`disputes`)も `INQUIRY_AGENT_MODEL` |
 | `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `low` `30` | copilot の LLM(OpenAI の Responses API)の考える深さと、1回の呼び出しの時間切れ |
 | `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | なし | 保管庫のサービス(`python -m racopilot.vault`)の URL と、サービス用の資格情報のファイル。API は保管庫をこのサービス経由でしか使わない(`VAULT_URL` が無ければ保管庫なしで、`/unmask` は 503)。是正の実行は API の中では動かさず、承認の通知を受けた `python -m racopilot.executor` がする |
 | `VAULT_HOST` `VAULT_PORT` | `127.0.0.1` `8091` | 保管庫のサービスの待ち受け(コンテナでは `VAULT_HOST=0.0.0.0`) |

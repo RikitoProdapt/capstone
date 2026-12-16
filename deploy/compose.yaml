@@ -445,7 +445,7 @@ services:
       FORWARDED_ALLOW_IPS: 172.16.0.0/12,10.0.0.0/8,192.168.0.0/16   # console(nginx)の付けた送り元を信用する。api には Docker の中からしか届かない
       KEY_VAULT_URL: ${KEY_VAULT_URL:-}            # OpenAI の API キー(秘密 openai-api-key)のストア。無ければ copilot は縮退モード
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}         # 直接渡すとき(PR の関門の Actions の秘密)。空なら Key Vault から読む
-      DISPUTE_AGENT_MODEL: ${DISPUTE_AGENT_MODEL:-}   # 請求の争いの担当(加入者の案件)のモデル。空なら gpt-6-luna(copilot/agents.py)
+      INQUIRY_AGENT_MODEL: ${INQUIRY_AGENT_MODEL:-}   # 請求の問い合わせの担当(加入者の案件)のモデル。空なら gpt-6-luna(copilot/agents.py)
       RA_AGENT_MODEL: ${RA_AGENT_MODEL:-}             # 収益保証の担当(インシデント)と答え直しのモデル。空なら gpt-6.1-sol
       CONSOLE_ORIGINS: ${CONSOLE_ORIGINS:-http://localhost:8080}   # 別のオリジンから API を呼ぶ画面(VM では確認用の置き場も。vm-deploy.sh)
     healthcheck:
@@ -454,7 +454,7 @@ services:
       timeout: 5s
       retries: 12
 
-  disputes:   # 争いのエージェント。原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する(合うものを CRM へ)
+  disputes:   # dispute-triage-agent。原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する(合うものを CRM へ)
     <<: *services
     networks: [masked]
     depends_on:
@@ -467,7 +467,7 @@ services:
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra   # 確定のあとに届いた苦情の加入者が、影響を受けたか引く
       KEY_VAULT_URL: ${KEY_VAULT_URL:-}            # OpenAI の API キーのストア(api と同じ)。鍵が無ければ候補は判定待ちのまま
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      DISPUTE_AGENT_MODEL: ${DISPUTE_AGENT_MODEL:-}   # 請求の争いの担当と同じ。空なら gpt-6-luna(本文を読んで分けるだけ)
+      INQUIRY_AGENT_MODEL: ${INQUIRY_AGENT_MODEL:-}   # 請求の問い合わせの担当と同じ。空なら gpt-6-luna(本文を読んで分けるだけ)
 
   console:
     build: { context: .., dockerfile: deploy/docker/console.Dockerfile }

@@ -263,7 +263,7 @@ def build_router(deps: Deps) -> APIRouter:
                               status = CASE WHEN status = 'open' THEN 'confirmed' ELSE status END
                        WHERE incident_id=%s""", (body.cause, p.user_id, incident_id))
                 incident_docs.sync(conn, [incident_id])
-                # 争いの側への連絡: 合いそうな苦情を候補に並べる(争いのエージェントが本文で判定し、合うものを CRM へ)
+                # 苦情の側への連絡: 合いそうな苦情を候補に並べる(dispute-triage-agentが本文で判定し、合うものを CRM へ)
                 linked = disputes.link_confirmed(conn, deps.analytics, incident_id, body.cause)
                 if linked["candidates"]:
                     audit.write(conn, actor=p.user_id, roles=p.roles, event="complaints_linked", outcome="allowed",

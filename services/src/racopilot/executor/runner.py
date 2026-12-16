@@ -436,7 +436,7 @@ class Executor:
                              " WHERE incident_id=%s AND status IN ('open','confirmed')", (adj["incident_id"],))
                 incident_docs.sync(conn, [adj["incident_id"]])
                 if kind == "credit":
-                    # 争いの側への連絡: 補償が届いた加入者の、結び付いた苦情を「補償済み」に
+                    # 苦情の側への連絡: 補償が届いた加入者の、結び付いた苦情を「補償済み」に
                     done = [r["sub_token"] for r in conn.execute(
                         "SELECT sub_token FROM adjustment_item WHERE adjustment_id=%s AND state='done'",
                         (adjustment_id,))]

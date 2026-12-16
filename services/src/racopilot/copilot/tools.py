@@ -332,13 +332,13 @@ def get_usage_summary(ctx: ToolContext, a: SubscriberPeriodIn) -> dict[str, Any]
                           sub_token=a.sub_token),
          "scope": c["scope"], "incident_id": c["incident_id"], "status": c["status"], "amount": c["amount"],
          "netted": c["netted"], "separate": c["separate"]} for c in live[:10]]
-    # この加入者の苦情のうち、収益保証の側で原因が確定したインシデントに結び付いたもの(争いの側への連絡)
+    # この加入者の苦情のうち、収益保証の側で原因が確定したインシデントに結び付いたもの(苦情の側への連絡)
     facts["linked_complaints"] = [
         {"cite": ctx.cite(f"complaint-link:{c['complaint_id']}:{c['incident_id']}", "complaint_link",
                           f"Complaint {c['complaint_id']} linked to {c['incident_id']}", sub_token=a.sub_token),
          "complaint_id": c["complaint_id"], "incident_id": c["incident_id"], "confirmed_cause": c["cause"],
          "status": c["status"], "received_on": _iso(c["received_on"]),
-         # 争いのエージェントが本文でこの障害の苦情と判定したか(まだなら判定待ち)
+         # dispute-triage-agentが本文でこの障害の苦情と判定したか(まだなら判定待ち)
          "matched": "related" if c["related"] else "pending_review"}
         for c in links]
     return facts

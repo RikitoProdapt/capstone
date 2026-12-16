@@ -143,7 +143,7 @@ export interface IncidentDetail extends Incident {
   complaints: ComplaintCounts;
 }
 
-/** インシデントに結び付いた苦情の数。related は争いのエージェントがこの障害の苦情と判定したもの(状態ごとの内訳つき)。 */
+/** インシデントに結び付いた苦情の数。related はdispute-triage-agentがこの障害の苦情と判定したもの(状態ごとの内訳つき)。 */
 export interface ComplaintCounts {
   related: number;
   by_status: { cause_confirmed: number; credited: number; withdrawn: number };
@@ -427,7 +427,7 @@ export interface CopilotReply {
   /** 外から来た文(苦情など)を読んだ後の提案は、ここに下書きとして返る。人が確かめて出す。 */
   proposal_drafts: ProposalDraft[];
   trace_id: string | null;
-  /** 答えたエージェント(ADR 0013): 加入者は請求の争い、インシデントは収益保証。 */
+  /** 答えたエージェント(ADR 0013): 加入者は請求の問い合わせ、インシデントは収益保証。 */
   agent: CopilotAgent | null;
   /** 答えた LLM のモデル。呼ばなかったら null。 */
   model: string | null;
@@ -435,7 +435,7 @@ export interface CopilotReply {
   escalated: boolean;
 }
 
-export type CopilotAgent = 'billing_dispute' | 'revenue_assurance';
+export type CopilotAgent = 'billing_inquiry' | 'revenue_assurance';
 
 export interface UnmaskResult {
   kind: string | null;

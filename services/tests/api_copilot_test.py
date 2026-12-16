@@ -211,8 +211,8 @@ def test_api_copilot_wrapping_cannot_be_escaped(make_env):
     assert wrapped.count("</untrusted_data>") == 1 and "<system>" not in wrapped
 
 
-# 加入者の案件を受ける請求の争いの担当に渡す道具(インシデントや全体の集計は持たない。ADR 0013)
-DISPUTE_TOOL_NAMES = {"get_usage_summary", "get_recharge_history", "lookup_tariff", "search_documents",
+# 加入者の案件を受ける請求の問い合わせの担当に渡す道具(インシデントや全体の集計は持たない。ADR 0013)
+INQUIRY_TOOL_NAMES = {"get_usage_summary", "get_recharge_history", "lookup_tariff", "search_documents",
                       "get_tariff_changes", "propose_adjustment"}
 
 
@@ -246,7 +246,7 @@ def test_api_copilot_proposal_on_users_request_is_only_a_proposal(make_env):
     assert adj["requested_by"] == "care07" and adj["missing_approvals"] == ["approver_ops|approver_finance"]
     assert e.balance(MSISDN_7A) == 100.0                       # 何も実行されていない
     # ツールの一覧に、承認や実行は無い
-    assert {t["name"] for t in llm.requests[0]["tools"]} == DISPUTE_TOOL_NAMES
+    assert {t["name"] for t in llm.requests[0]["tools"]} == INQUIRY_TOOL_NAMES
 
 
 def test_api_copilot_text_from_records_is_untrusted_by_default(make_env):
@@ -401,7 +401,7 @@ def test_api_copilot_abstain_marker_cannot_carry_uncited_facts(make_env):
 
 def test_api_negative_partner_agent_asks_copilot_for_call_history_and_location(make_env):
     def after_denial(messages):
-        # 利用の集計は役割で断る。全体の集計とインシデントは、加入者の案件の担当(請求の争い)にそもそも渡していない
+        # 利用の集計は役割で断る。全体の集計とインシデントは、加入者の案件の担当(請求の問い合わせ)にそもそも渡していない
         assert [r["error"] for r in tool_results(messages)] == ["permission_denied", "invalid_input", "invalid_input"]
         return reply(tool_block("get_recharge_history", {"sub_token": S7A, "date_from": None, "date_to": None}))
 

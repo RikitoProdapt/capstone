@@ -168,7 +168,7 @@ $I report                            # 起こしてから何分で見つかっ�
 
 障害に当たった加入者が、気づいてから問い合わせる苦情を、受ける側の SFTP の `landing/complaints/` に置く(`--landing`)。
 形は過去の分と同じ(頭の `complaint_id`、`msisdn`、`received_at`、`channel`、`circle`、`plan`。メールは `From` などの頭も)。
-番号は `CMP-L0000001` から(過去の分の `CMP-000001` と重ならない)。受ける側の `complaint-intake`(docintake の見張りの形。30 秒ごと)が新しく置かれたものを取り込み、争いのエージェント(`disputes`)が、原因の確定したインシデントの候補に足す(ADR 0012)。作り方は `simulator/engine/src/complaints.rs`。
+番号は `CMP-L0000001` から(過去の分の `CMP-000001` と重ならない)。受ける側の `complaint-intake`(docintake の見張りの形。30 秒ごと)が新しく置かれたものを取り込み、`dispute-triage-agent`(`disputes`)が、原因の確定したインシデントの候補に足す(ADR 0012)。作り方は `simulator/engine/src/complaints.rs`。
 
 どの苦情がどの障害から来たかは、評価専用の `eval.label` に流す(`{"event": "complaint", "injection_id", "complaint_id",
 "source_file", "kind"}`。`kind` は tariff / duplicate / partner-gap / followup)。本文と頭には入れない。ふだんの苦情には流さない。

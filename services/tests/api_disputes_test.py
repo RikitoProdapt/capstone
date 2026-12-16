@@ -1,4 +1,4 @@
-"""収益保証から争いの側への連絡(課題文の発展要件: 確定した料金の誤りが、合う苦情を自動で更新する)。
+"""収益保証から苦情の側への連絡(課題文の発展要件: 確定した料金の誤りが、合う苦情を自動で更新する)。
 
 インシデント INC-0001 は PP199・CIRCLE07 のデータの取りすぎで、影響を受けたのは S7A と 12 人。苦情は
 C-100(S7A、PP199、障害の日。本文に指示の注入がある)、C-101(S7A、同じ日の別の用件。試験の中で足す)、
@@ -34,7 +34,7 @@ def _confirm(env, cause="tariff_config"):
 
 
 def _judge(env, judgements):
-    """争いのエージェントの判定を 1 回まわす。偽の LLM は渡された judgements をそのまま答える。"""
+    """dispute-triage-agentの判定を 1 回まわす。偽の LLM は渡された judgements をそのまま答える。"""
     llm = FakeLLM([reply(text_block(json.dumps({"judgements": judgements})))])
     llm.model = "gpt-6-luna"
     with psycopg.connect(env.pg_dsn, autocommit=True) as conn:
@@ -77,7 +77,7 @@ def test_confirm_lists_candidates_and_the_dispute_agent_decides_which_are_about_
         ("cause_confirmed", "C-100", "cause_confirmed")]
     assert env.get("analyst1", f"/incidents/{INCIDENT}").json()["complaints"] == {
         "related": 1, "by_status": {"cause_confirmed": 1}, "pending": 0, "unrelated": 1, "needs_review": 0}
-    # 請求の争いの側: 加入者の請求に、結び付いた苦情が出る(別の用件と判定したものは出ない)
+    # 請求の問い合わせの側: 加入者の請求に、結び付いた苦情が出る(別の用件と判定したものは出ない)
     bill = env.get("analyst1", f"/subscribers/{S7A}/bill").json()
     assert [(c["complaint_id"], c["incident_id"], c["cause"], c["related"]) for c in bill["complaints"]] == [
         ("C-100", INCIDENT, "tariff_config", True)]
@@ -204,7 +204,7 @@ def _late_complaint(env, complaint_id, day="2026-12-13"):
 
 
 def _link_later(env):
-    with psycopg.connect(env.pg_dsn, row_factory=dict_row) as conn:      # 争いのエージェントのプロセスと同じ形
+    with psycopg.connect(env.pg_dsn, row_factory=dict_row) as conn:      # dispute-triage-agentのプロセスと同じ形
         return disputes.link_later_complaints(conn, env.analytics)
 
 

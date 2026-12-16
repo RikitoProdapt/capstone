@@ -352,7 +352,7 @@ export function Target({ a }: { a: { kind: string; scope: string; params: Record
   );
 }
 
-const AGENT_LABEL: Record<CopilotAgent, string> = { billing_dispute: 'Billing dispute agent', revenue_assurance: 'Revenue assurance agent' };
+const AGENT_LABEL: Record<CopilotAgent, string> = { billing_inquiry: 'Billing dispute agent', revenue_assurance: 'Revenue assurance agent' };
 
 /** どの担当が答えたか。モデル・答え直し・trace は、それで調べる役割(分析とセキュリティ管理)にだけ出す。 */
 function AnswerMeta({ reply, seesTrace }: { reply: CopilotReply; seesTrace: boolean }) {
