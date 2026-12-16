@@ -134,16 +134,20 @@ def withdraw(conn: Any, incident_id: str) -> int:
     return len(rows)
 
 
-def mark_credited(conn: Any, incident_id: str, adjustment_id: str, credited: Iterable[str]) -> int:
-    """補償が突き合わせまで済んだ加入者の、結び付いた苦情を「補償済み」にする。"""
+def mark_credited(conn: Any, incident_id: str | None, adjustment_id: str, credited: Iterable[str]) -> int:
+    """補償が突き合わせまで済んだ加入者の、結び付いた苦情を「補償済み」にする。
+
+    `incident_id` が None は、インシデントの付かない単発の補償(窓口が請求の画面で出すもの)。別件と明示していなければ、
+    その加入者の取りすぎへの返金として扱い(一括の補償が差し引くのと同じ扱い)、どのインシデントの苦情も補償済みにする。"""
     tokens = sorted(set(credited))
     if not tokens:
         return 0
     with conn.cursor(row_factory=dict_row) as cur:
         rows = cur.execute(
             """UPDATE complaint_link SET status = 'credited', updated_at = now()
-               WHERE incident_id = %s AND sub_token = ANY(%s) AND status = 'cause_confirmed'
-               RETURNING complaint_id, incident_id, cause, status, related""", (incident_id, tokens)).fetchall()
+               WHERE (%s::text IS NULL OR incident_id = %s) AND sub_token = ANY(%s) AND status = 'cause_confirmed'
+               RETURNING complaint_id, incident_id, cause, status, related""",
+            (incident_id, incident_id, tokens)).fetchall()
     _queue(conn, [{**r, "extra": {"adjustment_id": adjustment_id}} for r in rows if r["related"]], "credited")
     return len(rows)
 

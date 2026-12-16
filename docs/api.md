@@ -199,6 +199,8 @@
   候補として結び付ける(監査記録 `complaints_linked`、`detail` に候補の数)。争いのエージェント(`disputes`)が本文で判定し、
   この障害の苦情と判定したものだけを CRM に送る。確定し直しでは原因を書き換え、判定はやり直さない。取り消し
   (`/confirm/withdraw`)では結び付いた苦情を `withdrawn` にし、補償が突き合わせまで済むと `credited` にする。
+  インシデントの付かない単発の補償(お客様対応が請求の画面で出すもの)も、別件と明示していなければ(`separate` でない)、
+  突き合わせまで済んだ時点で、その加入者の結び付いた苦情を `credited` にする(一括の補償が既払いとして差し引くのと同じ扱い)。
 
 ### `POST /incidents/{incident_id}/confirm/withdraw`(`incident.confirm`: `ra_analyst` / `fraud_investigator`)
 原因の確定を取り消す(確定が誤りだったが、まだ別の原因は決まらないとき。別の原因が分かっていれば `PUT /confirm` で確定し直す)。

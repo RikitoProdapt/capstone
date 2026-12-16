@@ -131,6 +131,33 @@ def test_credit_before_the_judgement_is_sent_when_the_complaint_is_judged_relate
     assert [(p["event"], p["status"]) for p in _outbox(env)] == [("credited", "credited")]
 
 
+SINGLE = {"kind": "credit", "scope": "single", "sub_token": S7A, "amount": 20,
+          "reason": "refund of the PP199 over-charge the caller reported", "rollback_plan": "reverse the credit in OCS",
+          "evidence": [{"type": "finding", "ref": "F-7A-1"}]}
+
+
+def test_care_single_credit_without_incident_marks_the_linked_complaint_credited(env):
+    """窓口が請求の画面で出す単発の補償はインシデントを持たない。それでも、その加入者の結び付いた苦情は補償済みになる。"""
+    _confirm(env)
+    _judge(env, [{"complaint_id": "C-100", "related": True, "reason": "over-charge on data"}])
+    aid = env.post("care07", "/adjustments", SINGLE).json()["adjustment_id"]
+    assert env.post("ops1", f"/adjustments/{aid}/approve").status_code == 200
+    assert env.get("ops1", f"/adjustments/{aid}").json()["status"] == "reconciled"
+    assert _links(env)["C-100"]["status"] == "credited"
+    last = _outbox(env)[-1]
+    assert (last["event"], last["status"], last["adjustment_id"]) == ("credited", "credited", aid)
+
+
+def test_care_single_credit_declared_separate_leaves_the_complaint_as_it_is(env):
+    """別件と明示した単発の補償は、障害の取りすぎへの返金ではないので、苦情の状態を変えない。"""
+    _confirm(env)
+    _judge(env, [{"complaint_id": "C-100", "related": True, "reason": "over-charge on data"}])
+    aid = env.post("care07", "/adjustments", {**SINGLE, "separate": True}).json()["adjustment_id"]
+    assert env.post("ops1", f"/adjustments/{aid}/approve").status_code == 200
+    assert env.get("ops1", f"/adjustments/{aid}").json()["status"] == "reconciled"
+    assert _links(env)["C-100"]["status"] == "cause_confirmed"
+
+
 def test_deliver_sends_in_order_and_stops_at_the_first_failure(env):
     _confirm(env)
     _judge(env, [{"complaint_id": "C-100", "related": True, "reason": "over-charge on data"}])

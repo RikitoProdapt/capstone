@@ -441,6 +441,11 @@ class Executor:
                         "SELECT sub_token FROM adjustment_item WHERE adjustment_id=%s AND state='done'",
                         (adjustment_id,))]
                     disputes.mark_credited(conn, adj["incident_id"], adjustment_id, done)
+            elif kind == "credit" and adj["scope"] == "single" and not params.get("separate"):
+                # 窓口の単発の補償(インシデントなし)も、別件と明示していなければ、その加入者の結び付いた苦情を「補償済み」に
+                done = [r["sub_token"] for r in conn.execute(
+                    "SELECT sub_token FROM adjustment_item WHERE adjustment_id=%s AND state='done'", (adjustment_id,))]
+                disputes.mark_credited(conn, None, adjustment_id, done)
             audit.write(conn, actor=ACTOR, event="adjustment_reconciled", outcome="allowed",
                         object_type="adjustment", object_id=adjustment_id, detail=report)
         return "reconciled"
