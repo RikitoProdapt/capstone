@@ -32,18 +32,21 @@ from .copilot.guard import OutboundGuard
 
 ACTOR = "system:purge"
 
-# (場所, 行を選ぶ SQL, 列, 主キー)。期間は書いた時刻で切る
+# (場所, 行を選ぶ SQL, 伏せた値を書く SQL)。期間は書いた時刻で切る。SQL は組み立てずに、決まった文で持つ
 TARGETS = (
     ("copilot_message",
      ("SELECT message_id AS id, content AS value FROM copilot_message"
-      " WHERE created_at >= %(since)s AND created_at < %(until)s"), "content", "message_id"),
+      " WHERE created_at >= %(since)s AND created_at < %(until)s"),
+     "UPDATE copilot_message SET content = %s WHERE message_id = %s"),
     ("copilot_session.summary",
      ("SELECT s.session_id AS id, s.summary AS value FROM copilot_session s"
       " WHERE EXISTS (SELECT 1 FROM copilot_message m WHERE m.session_id = s.session_id"
-      " AND m.created_at >= %(since)s AND m.created_at < %(until)s)"), "summary", "session_id"),
+      " AND m.created_at >= %(since)s AND m.created_at < %(until)s)"),
+     "UPDATE copilot_session SET summary = %s WHERE session_id = %s"),
     ("trace_span",
      ("SELECT span_id AS id, attrs AS value FROM trace_span"
-      " WHERE started_at >= %(since)s AND started_at < %(until)s"), "attrs", "span_id"),
+      " WHERE started_at >= %(since)s AND started_at < %(until)s"),
+     "UPDATE trace_span SET attrs = %s WHERE span_id = %s"),
 )
 
 
@@ -64,17 +67,16 @@ def purge(conn: Any, since: datetime, until: datetime, guard: OutboundGuard, app
 
     counts: dict[str, Counter] = {}
     with conn.cursor(row_factory=dict_row) as cur:
-        for where, sql, column, key in TARGETS:
+        for where, select, update in TARGETS:
             c = counts.setdefault(where, Counter())
-            for row in cur.execute(sql, {"since": since, "until": until}).fetchall():
+            for row in cur.execute(select, {"since": since, "until": until}).fetchall():
                 c["rows"] += 1
                 cleaned = _clean(guard, row["value"])
                 if cleaned == row["value"]:
                     continue
                 c["redacted"] += 1
                 if apply:
-                    conn.execute(f"UPDATE {where.split('.')[0]} SET {column} = %s WHERE {key} = %s",
-                                 (cleaned if isinstance(cleaned, str) else Jsonb(cleaned), row["id"]))
+                    conn.execute(update, (cleaned if isinstance(cleaned, str) else Jsonb(cleaned), row["id"]))
     if apply:
         audit.write(conn, actor=ACTOR, event="leak_purged", outcome="allowed",
                     detail={"since": since.isoformat(), "until": until.isoformat(),
