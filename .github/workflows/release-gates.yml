@@ -77,6 +77,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      # 全部の部品のイメージを作ってスタックを起こすと、標準のランナーの空き(約 14GB)では足りない(2026-12-16 に
+      # No space left on device で止まった)。ランナーに最初から入っていて、この関門が使わない大きな道具を消して空ける
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker image prune -af > /dev/null
+          df -h /
       - name: Start stack and load scaled dataset
         run: ci/stack_up.sh
       - name: "Gate: AI quality"
