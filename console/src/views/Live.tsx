@@ -1,75 +1,94 @@
 // ライブ: ファイルが届くたびに、取り込み → 隠す → ストア → 検知 → アラーム → インシデントの出来事を1行ずつ流す。
 // 「滞りなく流れている」ことを見る画面(判断はしない)。出すのはファイル名と件数だけで、加入者の値は流れに無い。
 //
-// - 出来事は塊で届く(取り込みは 10 秒、検査は 60 秒ごと)。1 秒 20 行までにならして流し、溜まりすぎたら古い分を段ごとに1行へまとめる
-//   (まとめても、どの段が流れているかは見える)。
-// - 並びは届いた順(seq)。時刻は出来事の時刻で、取り込みは「置かれた時刻」なので、過去の分を流すと日付が付く。
-// - 溜めない: 画面に残す行は最新 500 行まで(古い行から消す)。止めている間は表示を動かさず、届いた分は別に
-//   最新 500 行まで持ち、再開したときに足す。受けたがまだ流していない出来事も、2 秒ぶんを超えたらまとめの行に畳む。
-//   API の側も、出来事は最新 2,000 件しか持たない(racopilot.api.live)。
-// - 新しい行がいちばん上(開いたまま眺める画面なので、目を動かさずに最新が見える)。
-// - 利用者が下へ読みに行ったら自動で止め、「N new · Jump to latest」を出す。
-// - 動きを減らす設定のときは、1 秒ごとにまとめて足す。
-// - 読み上げは行ごとにはせず、流れ図の件数を 10 秒ごとに読む。
-// - 色: 6段は主役の青1色の濃淡(先へ行くほど明るく、インシデントがいちばん光る)。黄と赤は段に塗らず、
-//   待ちが延びた段の縁(注意)と、アラームが開いた瞬間の行のひと光り(要対応)だけに使う(DESIGN.md)。
-// - 段のあいだの管に、流れている量に応じた速さで粒が流れる。段に行が足されると、その段が光る。
-//   流れ図には直近 2 分の流量の線(2 秒ごと)。上には今日の累計(サーバーが持つ数)。動きを減らす設定では動かさない。
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+// - 上の流れ図: 6 段の箱。どの箱も同じ並び(名前 / 大きな数と単位 / 小さな数 / 直近 2 分の線 / 待ち)で、無い段も場所を
+//   空けておき、高さと線の位置を揃える。ファイルの段の大きな数は行数、ファイル数は小さく下に。
+// - 下のログは2列: 検査(検知・アラーム・インシデント)と取り込み(届いた・隠した・ストア)。取り込みは 1 秒に
+//   何十行も流れるので、同じ列に置くと検査の行がすぐ押し流される。新しい行がいちばん上。
+// - 色: 取り込みの3段は青の濃淡(先へ行くほど明るい)。検知は黄、アラームはオレンジ、インシデントは赤(本人の指示。
+//   重さの順に暖かくなる)。段は名前と一緒に出す。遅れは色でなく破線と文で出す(黄は検知の色なので)。
+// - 溜めない: 列ごとに最新 500 行まで。出来事は 1 秒 20 行までにならし、2 秒ぶんを超えたら段ごとに1行へ畳む。
+//   止めている間は表示を動かさず、届いた分は別に持って再開したときに足す。API の側も最新 2,000 件しか持たない。
+// - 利用者が下へ読みに行ったら自動で止め、ログの上に「止めている」の帯と「Jump to latest」を出す。
+// - 開いたままにする画面なので、切れたら続きからつなぎ直し、黙って止まった(流れ図が来ない)ときも見切ってつなぎ直す。
+// - 動きを減らす設定では、粒・光・行の入りを動かさず、行は 1 秒ごとにまとめて足す。読み上げは 10 秒ごとに要約だけ。
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { LiveEvent, LiveStage, LiveSummary } from '../api/types';
 import { href, useApi } from '../lib/app';
 import { controlLabel, formatCount } from '../lib/format';
 import { PageHead } from '../components/bits';
 
-const STAGES: { key: LiveStage; label: string; unit: string }[] = [
-  { key: 'arrived', label: 'Received', unit: 'files' },
-  { key: 'masked', label: 'Masked', unit: 'files' },
-  { key: 'stored', label: 'Stored', unit: 'files' },
-  { key: 'detected', label: 'Detected', unit: 'findings' },
-  { key: 'alarm', label: 'Alarm', unit: 'alarms' },
-  { key: 'incident', label: 'Incident', unit: 'incidents' },
+type Lane = 'intake' | 'checks';
+// files: ファイルの段(行数が大きな数、ファイル数が小さな数)。それ以外は件数が大きな数
+const STAGES: { key: LiveStage; label: string; unit: string; lane: Lane; files?: boolean }[] = [
+  { key: 'arrived', label: 'Received', unit: 'file', lane: 'intake', files: true },
+  { key: 'masked', label: 'Masked', unit: 'file', lane: 'intake', files: true },
+  { key: 'stored', label: 'Stored', unit: 'file', lane: 'intake', files: true },
+  { key: 'detected', label: 'Detected', unit: 'finding', lane: 'checks' },
+  { key: 'alarm', label: 'Alarms opened', unit: 'alarm', lane: 'checks' },
+  { key: 'incident', label: 'Incidents', unit: 'incident', lane: 'checks' },
 ];
-const LABEL = Object.fromEntries(STAGES.map((s) => [s.key, s.label])) as Record<LiveStage, string>;
-// 遅れの目安(この秒数を超えて待っているファイルがあれば、その段を注意の色に)
+const plural = (n: number, unit: string) => (n === 1 ? unit : `${unit}s`);
+// 暖色の箱を光らせるのは、その段の出来事が来てからこの間だけ(ずっと光ると「いま障害中」に見える)
+const HOT_MS = 10_000;
+// 線の横軸(2 分)
+const WINDOW_MS = 120_000;
+const DEF = Object.fromEntries(STAGES.map((s) => [s.key, s])) as Record<LiveStage, (typeof STAGES)[number]>;
+// ログの札は短く
+const TAG: Record<LiveStage, string> = { arrived: 'Received', masked: 'Masked', stored: 'Stored', detected: 'Detected', alarm: 'Alarm', incident: 'Incident' };
+// 畳んだ行の単位
+const BATCH_UNIT: Record<LiveStage, string> = { arrived: 'files', masked: 'files', stored: 'files', detected: 'detections', alarm: 'alarms', incident: 'incidents' };
+// 遅れの目安(この秒数を超えて待っているファイルがあれば、その段を遅れとして出す)
 const SLOW_S: Partial<Record<LiveStage, number>> = { masked: 30, stored: 30 };
 const KEEP = 500;
 // 流れ図の線に残す数(2 秒ごとに来るので 2 分)
 const HISTORY = 60;
-const emptyBy = <T,>(f: () => T) => Object.fromEntries(STAGES.map((s) => [s.key, f()])) as Record<LiveStage, T>;
-const mapStages = <T,>(f: (k: LiveStage) => T) => Object.fromEntries(STAGES.map((s) => [s.key, f(s.key)])) as Record<LiveStage, T>;
 const PER_SECOND = 20;
 // 流れ図は 2 秒ごとに来る。これだけ何も来なければ、止まったとみなしてつなぎ直す
 const STALL_MS = 15_000;
+// 箱を光らせるのは、段ごとにこの間隔に1回まで(続けて光らせると点きっぱなしに見える)
+const PULSE_MS = 2500;
+const LANES: Lane[] = ['intake', 'checks'];
+
+const emptyBy = <T,>(f: () => T) => Object.fromEntries(STAGES.map((s) => [s.key, f()])) as Record<LiveStage, T>;
+const mapStages = <T,>(f: (k: LiveStage) => T) => Object.fromEntries(STAGES.map((s) => [s.key, f(s.key)])) as Record<LiveStage, T>;
+const byLane = <T,>(f: () => T): Record<Lane, T> => ({ intake: f(), checks: f() });
 
 type Row = { key: string; event: LiveEvent } | { key: string; collapsed: number; stage: LiveStage; t: string };
 
 export function LiveView() {
   const api = useApi();
-  const [rows, setRows] = useState<Row[]>([]);
+  const [rows, setRows] = useState<Record<Lane, Row[]>>(() => byLane(() => []));
   const [summary, setSummary] = useState<LiveSummary | null>(null);
+  const [lastSummaryAt, setLastSummaryAt] = useState<number | null>(null);
   const [connected, setConnected] = useState(true);
   const [paused, setPaused] = useState(false);
   const [unseen, setUnseen] = useState(0);
   const [spoken, setSpoken] = useState('');
-  // 流れ図の線(段ごとの per_min を 2 秒ごとに、直近 HISTORY 個)
+  const [now, setNow] = useState(() => Date.now());
+  // 流れ図の線(段ごとの大きな数を 2 秒ごとに、直近 HISTORY 個)
   const [hist, setHist] = useState<Record<LiveStage, number[]>>(() => emptyBy(() => []));
-  // 段ごとに、行を足した回数(光らせる合図)
+  // 段ごとに、光らせた回数(光の合図)と、最後に光らせた時刻
   const [pulse, setPulse] = useState<Record<LiveStage, number>>(() => emptyBy(() => 0));
-  const queue = useRef<LiveEvent[]>([]);
-  // 止めている間に流した行(最新 KEEP 行まで)。再開したら表示に足す
-  const held = useRef<Row[]>([]);
+  const pulsedAt = useRef<Record<LiveStage, number>>(emptyBy(() => 0));
+  // 段ごとに、最後に行を足した時刻(暖色の箱を光らせる)
+  const [lastAt, setLastAt] = useState<Record<LiveStage, number>>(() => emptyBy(() => 0));
+  // 検査の段の出来事の時刻(直近 2 分)。暖色の箱の線は、率ではなく出来事の刻みで描く(毎分数件の率は形にならない)
+  const [ticks, setTicks] = useState<Record<LiveStage, number[]>>(() => emptyBy(() => []));
+  const queue = useRef<Record<Lane, LiveEvent[]>>(byLane(() => []));
+  // 止めている間に流した行(列ごとに最新 KEEP 行まで)。再開したら表示に足す
+  const held = useRef<Record<Lane, Row[]>>(byLane(() => []));
   const lastSeq = useRef<number | null>(null);
   const pausedRef = useRef(false);
   pausedRef.current = paused;
-  const logRef = useRef<HTMLOListElement>(null);
+  const logRefs = useRef<Record<Lane, HTMLOListElement | null>>(byLane(() => null));
   // 利用者が自分で動かしている間だけ真(行が増えたり古い行を捨てたりで位置が変わっても、止めない)
   const userScrolling = useRef(false);
   const summaryRef = useRef<LiveSummary | null>(null);
   summaryRef.current = summary;
 
   // 受ける: 切れたら 2 秒あけて、最後に受けた seq の続きからつなぎ直す。
-  // 開いたままにする画面なので、切れずに黙って止まった(流れ図が 2 秒ごとに来なくなった)ときも、
-  // STALL_MS で見切ってつなぎ直す
+  // 切れずに黙って止まった(流れ図が 2 秒ごとに来なくなった)ときも、STALL_MS で見切ってつなぎ直す
   useEffect(() => {
     let ctl = new AbortController();
     let stopped = false;
@@ -88,12 +107,13 @@ export function LiveView() {
             const o = line as LiveEvent | LiveSummary;
             if (o.type === 'summary') {
               setSummary(o);
-              setHist((h) => mapStages((k) => [...h[k], o.stages[k]?.per_min ?? 0].slice(-HISTORY)));
+              setLastSummaryAt(Date.now());
+              setHist((h) => mapStages((k) => [...h[k], primary(o, k)?.value ?? 0].slice(-HISTORY)));
             }
             // つなぎ直しや二重のつなぎで同じ出来事が来ても、seq で1回だけにする
             else if (o.type === 'event' && (lastSeq.current === null || o.seq > lastSeq.current)) {
               lastSeq.current = o.seq;
-              queue.current.push(o);
+              queue.current[DEF[o.stage].lane].push(o);
             }
           }, ctl.signal);
         } catch {
@@ -112,57 +132,91 @@ export function LiveView() {
     };
   }, [api]);
 
-  // 流す: 1 秒 20 行までにならす。動きを減らす設定なら 1 秒ごとにまとめて
+  // 流す: 列ごとに 1 秒 20 行までにならす。動きを減らす設定なら 1 秒ごとにまとめて
   useEffect(() => {
     const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     const step = reduce ? 1000 : 1000 / PER_SECOND;
     const take = reduce ? PER_SECOND : 1;
     const id = setInterval(() => {
-      const q = queue.current;
-      if (q.length === 0) return;
-      const out: Row[] = [];
-      // 2 秒ぶんより溜まったら、古い分を段ごとに1行へまとめて追いつく
-      if (q.length > PER_SECOND * 2) {
-        const drop = q.splice(0, q.length - PER_SECOND);
-        for (const s of STAGES) {
-          const of = drop.filter((e) => e.stage === s.key);
-          if (of.length) out.push({ key: `c${of[0]!.seq}`, collapsed: of.length, stage: s.key, t: of[of.length - 1]!.t });
+      const added: Partial<Record<Lane, Row[]>> = {};
+      const lit = new Set<LiveStage>();
+      for (const lane of LANES) {
+        const q = queue.current[lane];
+        if (q.length === 0) continue;
+        const out: Row[] = [];
+        // 2 秒ぶんより溜まったら、古い分を段ごとに1行へまとめて追いつく
+        if (q.length > PER_SECOND * 2) {
+          const drop = q.splice(0, q.length - PER_SECOND);
+          for (const s of STAGES) {
+            const of = drop.filter((e) => e.stage === s.key);
+            if (of.length) out.push({ key: `c${of[0]!.seq}`, collapsed: of.length, stage: s.key, t: of[of.length - 1]!.t });
+          }
+        }
+        for (const e of q.splice(0, take)) out.push({ key: `e${e.seq}`, event: e });
+        for (const x of out) lit.add('collapsed' in x ? x.stage : x.event.stage);
+        added[lane] = out.reverse();
+      }
+      if (lit.size) {
+        const t = Date.now();
+        if ([...lit].some((k) => DEF[k].lane === 'checks')) {
+          setLastAt((a) => mapStages((k) => (lit.has(k) && DEF[k].lane === 'checks' ? t : a[k])));
+          setTicks((tk) => mapStages((k) => (lit.has(k) && DEF[k].lane === 'checks' ? [...tk[k].filter((x) => t - x < WINDOW_MS), t] : tk[k])));
+        }
+        // 光の合図は暖色の段だけ(取り込みは管の粒と線で動きが見える。光らせると選んだ枠に見える)
+        const fire = [...lit].filter((k) => DEF[k].lane === 'checks' && t - pulsedAt.current[k] >= PULSE_MS);
+        if (fire.length) {
+          for (const k of fire) pulsedAt.current[k] = t;
+          setPulse((p) => mapStages((k) => (fire.includes(k) ? p[k] + 1 : p[k])));
         }
       }
-      for (const e of q.splice(0, take)) out.push({ key: `e${e.seq}`, event: e });
-      const lit = new Set(out.map((x) => ('collapsed' in x ? x.stage : x.event.stage)));
-      setPulse((p) => mapStages((k) => (lit.has(k) ? p[k] + 1 : p[k])));
+      const n = LANES.reduce((t, l) => t + (added[l]?.length ?? 0), 0);
+      if (!n) return;
       if (pausedRef.current) {
         // 止めている間は、読んでいる行を動かさない(古い行を消すと、読んでいる所がずれる)
-        held.current = [...out.reverse(), ...held.current].slice(0, KEEP);
-        setUnseen((n) => n + out.length);
+        for (const l of LANES) if (added[l]) held.current[l] = [...added[l]!, ...held.current[l]].slice(0, KEEP);
+        setUnseen((u) => u + n);
         return;
       }
-      setRows((r) => [...out.reverse(), ...r].slice(0, KEEP));
+      setRows((r) => ({
+        intake: added.intake ? [...added.intake, ...r.intake].slice(0, KEEP) : r.intake,
+        checks: added.checks ? [...added.checks, ...r.checks].slice(0, KEEP) : r.checks,
+      }));
     }, step);
     return () => clearInterval(id);
   }, []);
 
   // 止めていなければ、いちばん上(最新)に付いていく
   useEffect(() => {
-    const el = logRef.current;
-    if (el && !paused) el.scrollTop = 0;
+    if (paused) return;
+    for (const l of LANES) {
+      const el = logRefs.current[l];
+      if (el) el.scrollTop = 0;
+    }
   }, [rows, paused]);
 
-  // 読み上げは 10 秒ごとに要約だけ
+  // 「何秒前に更新」と、10 秒ごとの読み上げ
   useEffect(() => {
-    const id = setInterval(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    const say = setInterval(() => {
       const s = summaryRef.current;
-      if (s) setSpoken(`Last minute: ${STAGES.map((x) => `${formatCount(s.stages[x.key]?.per_min ?? 0)} ${x.label.toLowerCase()}`).join(', ')}`);
+      if (!s) return;
+      setSpoken(
+        `Last minute: ${STAGES.map((x) => {
+          const m = primary(s, x.key);
+          return `${x.label} ${formatCount(m?.value ?? 0)} ${m?.unit.replace(' / min', '') ?? ''}`;
+        }).join(', ')}`,
+      );
     }, 10_000);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      clearInterval(say);
+    };
   }, []);
 
-  function onScroll() {
-    const el = logRef.current;
+  function onScroll(lane: Lane) {
+    const el = logRefs.current[lane];
     if (!el || !userScrolling.current) return;
-    const atTop = el.scrollTop < 24;
-    if (!atTop && !paused) setPaused(true);
+    if (el.scrollTop >= 24 && !paused) setPaused(true);
   }
   // 利用者の操作(ホイール、指、スクロールバー、キー)の間だけ、読みに行ったとみなす
   const touch = () => {
@@ -174,46 +228,30 @@ export function LiveView() {
 
   function resume() {
     const add = held.current;
-    held.current = [];
-    if (add.length) setRows((r) => [...add, ...r].slice(0, KEEP));
+    held.current = byLane(() => []);
+    setRows((r) => ({ intake: [...add.intake, ...r.intake].slice(0, KEEP), checks: [...add.checks, ...r.checks].slice(0, KEEP) }));
     setPaused(false);
     setUnseen(0);
   }
 
-  return (
-    <>
-      <PageHead
-        title="Live"
-        right={
-          <div className="head-actions">
-            {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので目立たせない(deploy/docker/Caddyfile の /carrier) */}
-            <a className="small dim live-carrier" href="/carrier/" target="_blank" rel="noopener noreferrer">
-              Test sender
-            </a>
-            {!connected && (
-              <span className="tag warn" role="status">
-                Reconnecting…
-              </span>
-            )}
-            {paused ? (
-              <button type="button" className="btn" onClick={resume}>
-                {unseen > 0 ? `${formatCount(unseen)} new · Jump to latest` : 'Resume'}
-              </button>
-            ) : (
-              <button type="button" className="btn" onClick={() => setPaused(true)}>
-                Pause
-              </button>
-            )}
-          </div>
-        }
-      />
-      <Hero summary={summary} />
-      <Flow summary={summary} hist={hist} pulse={pulse} />
-      <section className="block live-log-block" aria-label="Events">
+  const ago = lastSummaryAt === null ? null : Math.max(0, Math.round((now - lastSummaryAt) / 1000));
+  const list = (lane: Lane, title: string, empty: string, aside?: ReactNode) => (
+    <section className={`live-lane live-lane-${lane}`} aria-label={title}>
+      <div className="live-lane-head">
+        <h2 className="live-lane-title">
+          {title}
+          {paused && <span className="live-paused-tag">Paused</span>}
+        </h2>
+        {aside}
+      </div>
+      <div className="live-lane-body">
+        {rows[lane].length === 0 && <p className="live-empty">{empty}</p>}
         <ol
           className="live-log"
-          ref={logRef}
-          onScroll={onScroll}
+          ref={(el) => {
+            logRefs.current[lane] = el;
+          }}
+          onScroll={() => onScroll(lane)}
           onWheel={touch}
           onTouchStart={touch}
           onTouchEnd={release}
@@ -223,12 +261,51 @@ export function LiveView() {
           onKeyUp={release}
           onMouseLeave={release}
         >
-          {rows.map((r) => (
+          {rows[lane].map((r) => (
             <li key={r.key} className={rowClass(r)}>
               {'collapsed' in r ? <Collapsed n={r.collapsed} stage={r.stage} t={r.t} /> : <EventLine e={r.event} />}
             </li>
           ))}
         </ol>
+      </div>
+    </section>
+  );
+
+  return (
+    <>
+      <PageHead
+        title="Live"
+        right={
+          <div className="head-actions">
+            {/* つながっているか。つなぎ直している間も、同じ場所で切り替える */}
+            <span className={`live-status${connected ? '' : ' off'}`} role="status">
+              <span className="live-status-dot" aria-hidden="true" />
+              {connected ? (ago === null ? 'Connecting…' : ago <= 5 ? 'Live' : `Live · updated ${ago}s ago`) : `Reconnecting…${ago === null ? '' : ` · last data ${ago}s ago`}`}
+            </span>
+            {/* 同じ場所・同じ幅で、Pause log と Resume を切り替える(止めている間に届いた数も出す) */}
+            <button type="button" className={`btn live-pause${paused ? ' primary' : ''}`} onClick={paused ? resume : () => setPaused(true)}>
+              {paused ? `Resume${unseen > 0 ? ` · ${formatCount(unseen)} new` : ''}` : 'Pause log'}
+            </button>
+          </div>
+        }
+      />
+      <Flow summary={summary} hist={hist} pulse={pulse} stale={!connected} lastAt={lastAt} ticks={ticks} now={now} />
+      <section className={`block live-log-block${connected ? '' : ' stale'}`} aria-label="Events">
+        <div className="live-lanes">
+          {list('checks', 'Findings, alarms and incidents', 'No findings yet')}
+          {list(
+            'intake',
+            'Files',
+            'Waiting for the first files…',
+            <span className="live-lane-note">
+              Newest first · times in UTC ·{' '}
+              {/* デモ用: 通信会社の側の操作ページ(流量、障害を起こす)。製品の画面ではないので目立たせない(deploy/docker/Caddyfile の /carrier) */}
+              <a href="/carrier/" target="_blank" rel="noopener noreferrer">
+                Test sender
+              </a>
+            </span>,
+          )}
+        </div>
       </section>
       <p className="sr-only" aria-live="polite">
         {spoken}
@@ -237,45 +314,93 @@ export function LiveView() {
   );
 }
 
-/** 6 段の流れ図: 直近 1 分の件数、直近 2 分の線、開いてからの合計、待っているファイル。遅れている段だけ注意の色 */
+/** 箱の大きな数: ファイルの段は行数(API が rows_per_min を出していれば)、それ以外は件数 */
+function primary(summary: LiveSummary | null, key: LiveStage): { value: number; unit: string } | null {
+  const st = summary?.stages[key];
+  if (!st) return null;
+  const def = DEF[key];
+  if (def.files && st.rows_per_min !== undefined) return { value: st.rows_per_min, unit: `${plural(st.rows_per_min, 'row')} / min` };
+  return { value: st.per_min, unit: `${plural(st.per_min, def.unit)} / min` };
+}
+
+/** 大きな数: 10 万から上は短く(1.2M)。正確な値は title に */
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+export const bigNumber = (v: number) => (v >= 100_000 ? compact.format(v) : formatCount(v));
+
+/** 6 段の流れ図: 毎分の量、直近 2 分の線、待っているファイル */
 function Flow({
   summary,
   hist,
   pulse,
+  stale,
+  lastAt,
+  ticks,
+  now,
 }: {
   summary: LiveSummary | null;
   hist: Record<LiveStage, number[]>;
   pulse: Record<LiveStage, number>;
+  stale: boolean;
+  lastAt: Record<LiveStage, number>;
+  ticks: Record<LiveStage, number[]>;
+  now: number;
 }) {
   return (
-    <section className="block live-flow-block" aria-label="Flow">
+    <section className={`block live-flow-block${stale ? ' stale' : ''}`} aria-label="Flow">
+      <p className="live-flow-note">{stale ? <strong>Reconnecting… numbers are from the last update</strong> : 'Last 60 s'}</p>
       <ol className="live-flow">
         {STAGES.map((s, i) => {
           const st = summary?.stages[s.key];
-          const slow = st && SLOW_S[s.key] !== undefined && st.oldest_wait_s > SLOW_S[s.key]!;
-          // 管の粒は、手前の段から流れてくる量に応じて速く流す(止まっていれば止める)
-          const feed = i > 0 ? (summary?.stages[STAGES[i - 1]!.key]?.per_min ?? 0) : 0;
+          const main = primary(summary, s.key);
+          const slow = !!st && SLOW_S[s.key] !== undefined && st.oldest_wait_s > SLOW_S[s.key]!;
+          // 管の粒は、手前の段から流れてくる量に応じて速く流す(止まっている・つなぎ直している間は止める)
+          const feed = i > 0 && !stale ? (summary?.stages[STAGES[i - 1]!.key]?.per_min ?? 0) : 0;
+          // ファイルの段で大きな数が行数のときだけ、ファイル数を小さく出す
+          const rows = !!s.files && st?.rows_per_min !== undefined;
+          const sub = rows ? st!.per_min : null;
+          // 暖色の段は、その段の出来事が来てから HOT_MS の間だけ光らせる
+          const hot = s.lane === 'checks' && now - lastAt[s.key] < HOT_MS;
+          // ファイルの段で行数が無い(Received。届いた時点の行数は API に無い)ときは、なぜ行数でないかを小さく書く
+          const noRows = !!s.files && !!st && !rows;
           return (
-            <li key={s.key} className={`st-${s.key}${slow ? ' slow' : ''}`}>
+            <li key={s.key} className={`st-${s.key}${slow ? ' slow' : ''}${hot ? ' hot' : ''}`}>
               {i > 0 && <span className={`live-pipe${feed > 0 ? ' on' : ''}`} style={{ '--dur': `${pipeSeconds(feed)}s` } as CSSProperties} aria-hidden="true" />}
-              <span key={pulse[s.key]} className={pulse[s.key] ? 'live-pulse' : undefined} aria-hidden="true" />
+              {pulse[s.key] > 0 && <span key={pulse[s.key]} className="live-pulse" aria-hidden="true" />}
               <span className="live-flow-name">
                 <span className="live-dot" aria-hidden="true" />
                 {s.label}
               </span>
-              <span className="num live-flow-count">{st ? formatCount(st.per_min) : '—'}</span>
-              <span className="dim small">{s.unit} / min</span>
-              {st?.rows_per_min !== undefined && (
-                <span className="small live-rows">
-                  <span className="num">{formatCount(st.rows_per_min)}</span> <span className="dim">rows / min</span>
-                </span>
-              )}
-              <Spark values={hist[s.key]} />
-              {st && st.waiting > 0 && (
-                <span className={`small ${slow ? 'warn-text' : 'dim'}`}>
-                  {formatCount(st.waiting)} waiting · oldest {formatCount(st.oldest_wait_s)}s
-                </span>
-              )}
+              {slow && <span className="live-slow">Slow</span>}
+              <span className="num live-flow-count" title={main ? `${formatCount(main.value)} ${main.unit}` : undefined}>
+                {main ? bigNumber(main.value) : '—'}
+              </span>
+              {/* Received だけ物差しが違う(ファイル数)ので、単位を強く */}
+              <span className={`live-flow-unit${noRows ? ' odd' : ''}`}>{main?.unit ?? `${s.unit}s / min`}</span>
+              {/* 無いときも行を空けておく(箱の高さと線の位置を揃える) */}
+              <span className="live-flow-sub">
+                {sub !== null && (
+                  <>
+                    <span className="num">{formatCount(sub)}</span> {plural(sub, 'file')} / min
+                  </>
+                )}
+                {noRows && 'Rows → Masked'}
+                {s.lane === 'checks' && lastAt[s.key] > 0 && `Last ${clock(new Date(lastAt[s.key]).toISOString())}`}
+              </span>
+              {s.lane === 'checks' ? <Ticks at={ticks[s.key]} now={now} /> : <Spark values={hist[s.key]} />}
+              <span className="live-flow-wait">
+                {/* 待ちは取り込みの段でいつも出す(0 でも)。検査の段には待ちが無い */}
+                {st && s.lane === 'intake' && st.waiting === 0 && '0 waiting'}
+                {st &&
+                  st.waiting > 0 &&
+                  (() => {
+                    const w = (
+                      <>
+                        {formatCount(st.waiting)} waiting<span className="live-wait-old"> · oldest {formatCount(st.oldest_wait_s)}s</span>
+                      </>
+                    );
+                    return slow ? <strong>{w}</strong> : w;
+                  })()}
+              </span>
             </li>
           );
         })}
@@ -284,76 +409,52 @@ function Flow({
   );
 }
 
-/**
- * いちばん上の大きな数: 今日(UTC の 0 時から)処理した行数。数はサーバーが持つ累計なので、誰がいつ開いても同じ。
- * 数は数秒ごとに届くので、その間を 1.8 秒かけて数え上げる(動きを減らす設定では、すぐその数にする)。
- */
-function Hero({ summary }: { summary: LiveSummary | null }) {
-  const t = summary?.totals;
-  const shown = useTicker(t?.rows ?? 0);
-  const perSec = (summary?.stages.stored?.rows_per_min ?? 0) / 60;
-  const stat = (label: string, v: number | undefined) => (
-    <div>
-      <dt>{label}</dt>
-      <dd className="num">{v === undefined ? '—' : formatCount(Math.round(v))}</dd>
-    </div>
-  );
-  return (
-    <section className="block live-hero" aria-label="Today">
-      <div className="live-hero-main">
-        <span className="live-hero-label">Records processed today</span>
-        <span className="num live-hero-count">{t ? formatCount(Math.round(shown)) : '—'}</span>
-        <span className="dim small">{t ? `since ${t.since.slice(0, 16).replace('T', ' ')} UTC` : 'waiting for the server'}</span>
-      </div>
-      <dl className="live-hero-stats">
-        {stat('Records / s', summary?.stages.stored?.rows_per_min !== undefined ? perSec : undefined)}
-        {stat('Files', t?.files)}
-        {stat('Findings', t?.findings)}
-        {stat('Alarms', t?.alarms)}
-        {stat('Incidents', t?.incidents)}
-      </dl>
-    </section>
-  );
-}
-
-function useTicker(target: number): number {
-  const [value, setValue] = useState(target);
-  const from = useRef(target);
-  const shown = useRef(target);
-  shown.current = value;
-  useEffect(() => {
-    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce || typeof requestAnimationFrame !== 'function') {
-      setValue(target);
-      return;
-    }
-    from.current = shown.current;
-    const start = performance.now();
-    let id = 0;
-    const step = (now: number) => {
-      const k = Math.min(1, (now - start) / 1800);
-      setValue(from.current + (target - from.current) * k);
-      if (k < 1) id = requestAnimationFrame(step);
-    };
-    id = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(id);
-  }, [target]);
-  return value;
-}
-
-/** 直近 2 分の流量の線(数は横の大きな数字で読む。線は動きの形だけ) */
+/** 直近 2 分の線(数は大きな数で読む。線は動きの形だけ) */
 function Spark({ values }: { values: number[] }) {
+  const id = useId();
   const W = 120;
   const H = 28;
-  if (values.length < 2) return <svg className="live-spark" viewBox={`0 0 ${W} ${H}`} aria-hidden="true" />;
+  // 底の線は幅いっぱいにいつも引く(開いた直後で点が少なくても、箱が欠けて見えないように)
+  const base = <line className="base" x1="0" y1={H - 1} x2={W} y2={H - 1} />;
+  if (values.length < 2)
+    return (
+      <svg className="live-spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+        {base}
+      </svg>
+    );
   const max = Math.max(...values, 1);
-  // 開いた直後で点が少なくても、幅いっぱいに描く
-  const x = (i: number) => (i / (values.length - 1)) * W;
+  // 横軸は 2 分ぶんで固定。新しい点が右から入り、足りない左側は描かない
+  const step = W / (HISTORY - 1);
+  const x = (i: number) => W - (values.length - 1 - i) * step;
   const pts = values.map((v, i) => `${x(i).toFixed(1)},${(H - 2 - (v / max) * (H - 4)).toFixed(1)}`);
   return (
     <svg className="live-spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-      <polygon className="area" points={`0,${H} ${pts.join(' ')} ${W},${H}`} />
+      <defs>
+        <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="var(--st)" stopOpacity="0.2" />
+          <stop offset="1" stopColor="var(--st)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {base}
+      <polygon points={`${x(0).toFixed(1)},${H} ${pts.join(' ')} ${W},${H}`} fill={`url(#${id})`} />
       <polyline className="line" points={pts.join(' ')} />
+    </svg>
+  );
+}
+
+/** 検査の段の線: 直近 2 分の出来事を、時刻の位置に短い縦棒で打つ(右がいま) */
+function Ticks({ at, now }: { at: number[]; now: number }) {
+  const W = 120;
+  const H = 28;
+  return (
+    <svg className="live-spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+      <line className="base" x1="0" y1={H - 1} x2={W} y2={H - 1} />
+      {at
+        .filter((x) => now - x < WINDOW_MS)
+        .map((x) => {
+          const px = W - ((now - x) / WINDOW_MS) * W;
+          return <line key={x} className="tick" x1={px} y1={H - 2} x2={px} y2={8} />;
+        })}
     </svg>
   );
 }
@@ -361,7 +462,7 @@ function Spark({ values }: { values: number[] }) {
 const pipeSeconds = (perMin: number) => Math.min(3, Math.max(0.35, 60 / Math.max(perMin, 1)));
 
 function rowClass(r: Row): string {
-  if ('collapsed' in r) return `st-${r.stage}`;
+  if ('collapsed' in r) return `st-${r.stage} batch`;
   const e = r.event;
   const loud = e.stage === 'incident' || (e.stage === 'alarm' && e.state !== 'cleared');
   return `st-${e.stage}${loud ? ' loud' : ''}`;
@@ -372,86 +473,108 @@ export const clock = (t: string, now = new Date()) => {
   const d = new Date(t);
   if (Number.isNaN(d.getTime())) return '';
   const iso = d.toISOString();
-  const time = iso.slice(11, 21);
+  const time = iso.slice(11, 19);
   return iso.slice(0, 10) === now.toISOString().slice(0, 10) ? time : `${iso.slice(5, 10)} ${time}`;
 };
 
-function Collapsed({ n, stage, t }: { n: number; stage: LiveStage; t: string }) {
+/** ログの1行: 時刻 / 段 / 対象 / 件数(右寄せ) / 状態(検査の列だけ)。列は全部の行で揃える */
+function Cells({ t, stage, subject, count, state }: { t: string; stage: LiveStage; subject: ReactNode; count?: ReactNode; state?: string }) {
   return (
     <>
       <span className="num live-time">{clock(t)}</span>
-      <span className="tag live-stage">{LABEL[stage]}</span>
-      <span className="dim">+{formatCount(n)} more</span>
+      <span className="live-stage">
+        <span className="live-dot" aria-hidden="true" />
+        {TAG[stage]}
+      </span>
+      <span className="live-subject">{subject}</span>
+      <span className="num live-count">{count}</span>
+      {DEF[stage].lane === 'checks' && <span className="live-state">{state && <span className="live-state-tag">{state}</span>}</span>}
     </>
   );
 }
 
+function Collapsed({ n, stage, t }: { n: number; stage: LiveStage; t: string }) {
+  // 表示を間引いただけ(処理はまとめていない)なので、そう読める言い方に
+  return <Cells t={t} stage={stage} subject={<span className="live-batch">{`${formatCount(n)} more ${BATCH_UNIT[stage]} not listed`}</span>} />;
+}
+
 function EventLine({ e }: { e: LiveEvent }) {
-  const file = e.file ? (
-    <span className="mono live-file" title={e.file}>
-      {e.file}
-    </span>
-  ) : null;
-  let body;
+  // ファイル名: どの行にも同じ頭(USG_med-)は外し、足りなければ中ほどを省く(区別に要る通し番号と拡張子は残す)。
+  // 元の名前は title に
+  const file = (f: string | null | undefined) => {
+    if (!f) return null;
+    const short = f.replace(/^USG_med-/, '');
+    return (
+      <span className="mono live-file" title={f}>
+        <span className="live-file-head">{short.slice(0, -14)}</span>
+        <span className="live-file-tail">{short.slice(-14)}</span>
+      </span>
+    );
+  };
   switch (e.stage) {
     case 'arrived':
-      body = file;
-      break;
+      return <Cells t={e.t} stage={e.stage} subject={file(e.file)} count={<span className="live-none">—</span>} />;
     case 'masked':
-      body = (
-        <>
-          {file}
-          <span className="num">{formatCount(e.count ?? 0)} rows</span>
-          {(e.rejected ?? 0) > 0 && <span className="tag warn">{formatCount(e.rejected ?? 0)} rejected</span>}
-        </>
+      return (
+        <Cells
+          t={e.t}
+          stage={e.stage}
+          subject={file(e.file)}
+          count={
+            <>
+              {(e.rejected ?? 0) > 0 && <span className="live-rejected">{formatCount(e.rejected ?? 0)} rejected · </span>}
+              {formatCount(e.count ?? 0)} {plural(e.count ?? 0, 'row')}
+            </>
+          }
+        />
       );
-      break;
     case 'stored':
-      body = (
-        <>
-          {file}
-          <span className="num">
-            {formatCount(e.count ?? 0)} / {formatCount(e.expected ?? e.count ?? 0)}
-          </span>
-        </>
+      // 全部入ったときは行数だけ。足りないときだけ「何行中」を出して目立たせる
+      return (
+        <Cells
+          t={e.t}
+          stage={e.stage}
+          subject={file(e.file)}
+          count={
+            e.expected !== undefined && e.count !== e.expected ? (
+              <strong>
+                {formatCount(e.count ?? 0)} of {formatCount(e.expected)} rows
+              </strong>
+            ) : (
+              `${formatCount(e.count ?? 0)} ${plural(e.count ?? 0, 'row')}`
+            )
+          }
+        />
       );
-      break;
     case 'detected':
-      body = (
-        <>
-          <span>{controlLabel(e.control ?? '')}</span>
-          <span className="num">{formatCount(e.count ?? 0)} findings</span>
-          {file && <span className="dim small">from</span>}
-          {file}
-        </>
+      // どのファイルからかは右の列(Files)にあるので、ここでは出さない(題に入れておく)
+      return (
+        <Cells
+          t={e.t}
+          stage={e.stage}
+          subject={<span title={e.file ?? undefined}>{controlLabel(e.control ?? '')}</span>}
+          count={`${formatCount(e.count ?? 0)} ${plural(e.count ?? 0, 'finding')}`}
+        />
       );
-      break;
     case 'alarm':
-      body = (
-        <>
-          <span>{e.state === 'cleared' ? 'Cleared' : 'Opened'}</span>
-          <span>{controlLabel(e.control ?? '')}</span>
-        </>
-      );
-      break;
+      return <Cells t={e.t} stage={e.stage} subject={controlLabel(e.control ?? '')} state={e.state === 'cleared' ? 'Cleared' : 'Opened'} />;
     case 'incident':
-      body = (
-        <>
-          {e.incident_id && (
-            <a className="mono" href={href('incidents', e.incident_id)}>
-              {e.incident_id}
-            </a>
-          )}
-          {e.title && <span>{e.title}</span>}
-        </>
+      return (
+        <Cells
+          t={e.t}
+          stage={e.stage}
+          subject={
+            <>
+              {e.incident_id && (
+                <a className="mono" href={href('incidents', e.incident_id)}>
+                  {e.incident_id}
+                </a>
+              )}
+              {e.title && <span className="live-title"> {e.title}</span>}
+            </>
+          }
+          state="Opened"
+        />
       );
-      break;
   }
-  return (
-    <>
-      <span className="num live-time">{clock(e.t)}</span>
-      <span className="tag live-stage">{LABEL[e.stage]}</span>
-      <span className="live-body">{body}</span>
-    </>
-  );
 }

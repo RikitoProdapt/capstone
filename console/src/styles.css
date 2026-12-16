@@ -234,6 +234,12 @@ main:focus {
   justify-items: start;
   font-size: 13.5px;
 }
+.who > p {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .who .btn {
   margin: 10px 0 0 -10px;
 }
@@ -2592,88 +2598,68 @@ table.board td > div > .tag {
   margin-top: 8px;
 }
 /* ライブ: 流れ図(6 段を左から右へ)と、下から流れる出来事の行 */
-/* ライブの段の色。流れの6段は主役の青1色の濃淡で、先の段ほど明るい(インシデントがいちばん明るく光る)。
-   黄と赤は段には塗らない: 待ちが延びた段の縁(注意)と、アラームが開いた瞬間の行のひと光り(要対応)だけ。
-   段の見分けは名前で(色は順と勢いだけ) */
+/* ===== ライブ ===== */
+/* 段の色。取り込みの3段は青の濃淡(先へ行くほど明るい)。検知は黄、アラームはオレンジ、インシデントは赤
+   (重さの順に暖かくなる)。どれも段の名前と一緒に出す */
 .st-arrived {
-  --st: #2f62c8;
-}
-.st-masked {
   --st: #3f78e0;
 }
-.st-stored {
+.st-masked {
   --st: #5590f5;
 }
+.st-stored {
+  --st: #85adff;
+}
 .st-detected {
-  --st: #6fa4ff;
+  --st: #f2c94c;
 }
 .st-alarm {
-  --st: #93bbff;
+  --st: #ff9a3d;
 }
 .st-incident {
-  --st: #c5d8ff;
+  --st: #ff6e6a;
 }
-.live-hero {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  justify-content: space-between;
-  gap: 18px 40px;
-  background:
-    radial-gradient(90% 160% at 0% 0%, color-mix(in srgb, #3f78e0 24%, transparent), transparent 62%),
-    var(--md-surface-container);
+
+/* 見出しの右: つながりの札(同じ場所で Live と Reconnecting を切り替える) */
+.live-pause {
+  min-width: 17ch;
 }
-.live-hero-main {
-  display: grid;
-  gap: 2px;
-}
-.live-hero-label {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13.5px;
   color: var(--text-2);
+  box-shadow: inset 0 0 0 1px var(--md-outline-variant);
+  font-variant-numeric: tabular-nums;
 }
-.live-hero-count {
-  font-size: clamp(40px, 5.4vw, 72px);
-  font-weight: 700;
-  line-height: 1.05;
-  letter-spacing: -0.01em;
-  background: linear-gradient(90deg, #6fa4ff, #c5d8ff 55%, #ffffff);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  text-shadow: 0 0 32px color-mix(in srgb, #5590f5 40%, transparent);
+.live-status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--md-success);
+  animation: live-blink 1.6s ease-in-out infinite;
 }
-.live-hero-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px 34px;
-  margin: 0;
+.live-status.off {
+  box-shadow: none;
+  outline: 1px dashed var(--text-2);
+  outline-offset: -1px;
 }
-.live-hero-stats > div {
-  display: grid;
-  gap: 2px;
-  padding-left: 12px;
-  box-shadow: inset 2px 0 0 var(--md-outline-variant);
+.live-status.off .live-status-dot {
+  background: var(--text-3);
 }
-.live-hero-stats dt {
-  font-size: 12.5px;
-  color: var(--text-2);
+@keyframes live-blink {
+  50% {
+    opacity: 0.3;
+  }
 }
-.live-hero-stats dd {
-  margin: 0;
-  font-size: 26px;
-  font-weight: 600;
-  color: var(--text);
-}
-.live-rows {
-  color: var(--text);
-}
-.live-flow-block {
-  background:
-    radial-gradient(140% 120% at 100% 50%, color-mix(in srgb, #5590f5 14%, transparent), transparent 60%),
-    var(--md-surface-container);
+
+/* 流れ図 */
+.live-flow-block.stale .live-flow {
+  opacity: 0.55;
 }
 .live-flow {
   display: grid;
@@ -2685,61 +2671,138 @@ table.board td > div > .tag {
 }
 .live-flow > li {
   position: relative;
+  container-type: inline-size;
   display: grid;
+  /* 名前 / 大きな数と単位 / 小さな数 / 線 / 待ち。どの箱も同じ行にして、高さと線の位置を揃える */
+  grid-template-rows: auto 46px 1.3em 1.6em 32px 1.5em;
   align-content: start;
-  gap: 2px;
+  gap: 3px;
   padding: 14px 14px 12px;
   border-radius: var(--r-m);
   background: var(--md-surface-container-high);
-  box-shadow:
-    inset 0 0 0 1px var(--md-outline-variant),
-    inset 0 3px 0 0 var(--st);
+  box-shadow: inset 0 0 0 1px var(--md-outline-variant);
 }
-.live-flow > li.slow {
-  box-shadow:
-    inset 0 0 0 2px var(--md-warning),
-    inset 0 3px 0 0 var(--st);
+/* 上辺の段の色の帯(角の丸みに沿わせる) */
+.live-flow > li::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  border-radius: var(--r-m) var(--r-m) 0 0;
+  background: var(--st);
 }
-.live-flow > li.st-incident {
+/* 遅れ: 色でなく、上の帯を破線に(黄は検知の色なので) */
+.live-flow > li.slow::before {
+  background: repeating-linear-gradient(90deg, var(--st) 0 8px, transparent 8px 14px);
+}
+/* 暖色の段は、その段の出来事が来てからしばらくだけ光らせる(ゆっくり消える) */
+.live-flow > li {
+  transition: box-shadow 2.5s ease-out;
+}
+.live-flow > li.hot {
+  transition: box-shadow 0.3s ease-out;
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--st) 55%, transparent),
-    inset 0 3px 0 0 var(--st),
-    0 0 28px -8px var(--st);
+    0 0 26px -10px var(--st);
 }
 .live-flow-name {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text);
+  white-space: nowrap;
 }
 .live-dot {
+  flex: none;
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: var(--st);
+}
+.live-flow-name .live-dot {
   box-shadow: 0 0 8px var(--st);
 }
 .live-flow-count {
-  font-size: 28px;
+  align-self: end;
+  font-size: clamp(30px, 24cqi, 44px);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.live-flow-note {
+  margin: -6px 0 10px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+/* 遅れ: 段の色の枠だけの小さな札(黄は検知の色なので塗らない) */
+.live-slow {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 0 8px;
+  border-radius: var(--r-s);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  color: var(--text);
+  box-shadow: inset 0 0 0 1.5px var(--st);
+}
+.live-flow-unit {
+  font-size: 13px;
+  line-height: 1.3em;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.live-flow-unit.odd {
+  color: var(--text);
   font-weight: 600;
-  line-height: 1.15;
+}
+.live-flow-wait {
+  align-self: center;
+}
+.live-flow-sub {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.live-flow-sub,
+.live-flow-wait {
+  font-size: 12.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-flow-sub {
+  padding-top: 4px;
+  border-top: 1px solid var(--md-outline-variant);
+}
+.live-flow-sub .num {
   color: var(--text);
 }
-.live-total {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
+.live-flow-wait strong {
+  color: var(--text);
 }
 .live-spark {
   display: block;
   width: 100%;
-  height: 28px;
-  margin: 4px 0 2px;
+  height: 32px;
 }
-.live-spark .area {
-  fill: color-mix(in srgb, var(--st) 28%, transparent);
+.live-spark .base {
+  stroke: var(--md-outline-variant);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  vector-effect: non-scaling-stroke;
+}
+.live-spark .tick {
+  stroke: var(--st);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
 }
 .live-spark .line {
   fill: none;
@@ -2751,141 +2814,295 @@ table.board td > div > .tag {
 /* 段のあいだの管: 粒が手前の段から流れてくる(流れている量に応じた速さ) */
 .live-pipe {
   position: absolute;
-  top: 50%;
+  /* 大きな数の高さに合わせる */
+  top: 60px;
   left: -26px;
   width: 26px;
-  height: 8px;
+  height: 6px;
   transform: translateY(-50%);
-  background: radial-gradient(circle, var(--st) 0 2px, transparent 2.6px) 0 50% / 9px 8px repeat-x;
-  opacity: 0.35;
+  background: linear-gradient(var(--md-outline-variant), var(--md-outline-variant)) center / 100% 1px no-repeat;
 }
 .live-pipe.on {
-  opacity: 1;
-  filter: drop-shadow(0 0 3px var(--st));
+  background: radial-gradient(circle, var(--st) 0 1.4px, transparent 1.8px) 0 50% / 6px 6px repeat-x;
+  filter: drop-shadow(0 0 2px var(--st));
   animation: live-pipe var(--dur, 1s) linear infinite;
 }
 @keyframes live-pipe {
   to {
-    background-position-x: 9px;
+    background-position-x: 6px;
   }
 }
-/* 段に行が足された合図 */
+/* 段に行が足された合図(段ごとに 1.5 秒に1回まで) */
 .live-pulse {
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  animation: live-pulse 700ms ease-out;
+  animation: live-pulse 600ms ease-out;
 }
 @keyframes live-pulse {
   from {
-    box-shadow:
-      0 0 0 0 color-mix(in srgb, var(--st) 70%, transparent),
-      inset 0 0 22px color-mix(in srgb, var(--st) 45%, transparent);
+    box-shadow: inset 0 5px 14px -4px var(--st);
   }
   to {
-    box-shadow:
-      0 0 0 10px transparent,
-      inset 0 0 22px transparent;
+    box-shadow: inset 0 3px 0 -3px transparent;
   }
 }
+
+/* ログ: 2 列(検査 / 取り込み) */
+.live-log-block {
+  display: grid;
+}
+.live-log-block {
+  position: relative;
+}
+.live-log-block.stale .live-lanes {
+  opacity: 0.55;
+}
+.live-lanes {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: 24px;
+}
+.live-paused-tag {
+  margin-left: 10px;
+  padding: 1px 8px;
+  border-radius: var(--r-s);
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: 1px;
+  background: var(--md-surface-container-highest);
+}
+.live-lane-body {
+  position: relative;
+}
+.live-lane-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+}
+.live-lane-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.live-lane-note {
+  font-size: 12.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.live-lane-note a {
+  color: var(--text-2);
+}
+.live-empty {
+  position: absolute;
+  top: 10px;
+  left: 8px;
+  margin: 0;
+  color: var(--text-3);
+}
 .live-log {
+  display: grid;
+  /* 時刻 / 段 / 対象 / 件数。行は subgrid で、全部の行の列を揃える */
+  grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+  align-content: start;
   margin: 0;
   padding: 0;
   list-style: none;
-  height: min(62vh, 640px);
+  /* 開いたまま見る画面なので、ページに収まる高さに(上の見出しと流れ図のぶんを引く) */
+  height: max(240px, calc(100vh - 525px));
   overflow-y: auto;
   font-size: 13.5px;
+  /* 下の端は切らずに薄れさせる */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+.live-lane-checks .live-log {
+  grid-template-columns: max-content max-content minmax(0, 1fr) max-content max-content;
 }
 .live-log > li {
   display: grid;
-  grid-template-columns: 15ch 10ch minmax(0, 1fr);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: baseline;
-  gap: 12px;
-  padding: 5px 8px;
+  column-gap: 14px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--md-outline-variant);
-  box-shadow: inset 3px 0 0 var(--st);
-  animation: live-in 900ms ease-out;
+  animation: live-in 400ms ease-out;
 }
-/* 新しい行: 段の色でひと光りしてから落ち着く */
+/* 新しい行: 取り込みはかすかに。アラームとインシデントだけ強く光らせる */
 @keyframes live-in {
   from {
-    background: color-mix(in srgb, var(--st) 30%, transparent);
-    transform: translateY(-4px);
+    background: color-mix(in srgb, var(--st) 10%, transparent);
   }
   to {
     background: transparent;
-    transform: none;
   }
 }
+.live-lane-checks .live-log > li {
+  box-shadow: inset 3px 0 0 var(--st);
+}
 .live-log > li.st-incident.loud {
-  background: color-mix(in srgb, var(--st) 10%, transparent);
-  box-shadow:
-    inset 3px 0 0 var(--st),
-    inset 0 0 18px color-mix(in srgb, var(--st) 22%, transparent);
-  animation-name: live-in-incident;
+  background: color-mix(in srgb, var(--st) 12%, transparent);
+  animation: live-in-incident 1200ms ease-out;
 }
 @keyframes live-in-incident {
   from {
-    background: color-mix(in srgb, var(--st) 38%, transparent);
+    background: color-mix(in srgb, var(--st) 40%, transparent);
   }
   to {
-    background: color-mix(in srgb, var(--st) 10%, transparent);
+    background: color-mix(in srgb, var(--st) 12%, transparent);
   }
 }
-/* アラームが開いた瞬間だけ、要対応の赤でひと光り(そのあとは他の行と同じ) */
 .live-log > li.st-alarm.loud {
-  animation-name: live-in-alarm;
+  background: color-mix(in srgb, var(--st) 8%, transparent);
+  animation: live-in-alarm 1200ms ease-out;
 }
 @keyframes live-in-alarm {
   from {
-    background: color-mix(in srgb, var(--md-error) 34%, transparent);
-    box-shadow: inset 3px 0 0 var(--md-error);
+    background: color-mix(in srgb, var(--st) 34%, transparent);
   }
   to {
-    background: transparent;
-    box-shadow: inset 3px 0 0 var(--st);
+    background: color-mix(in srgb, var(--st) 8%, transparent);
   }
 }
-.live-log .live-stage {
-  background: color-mix(in srgb, var(--st) 16%, transparent);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st) 55%, transparent);
-}
-@media (prefers-reduced-motion: reduce) {
-  .live-log > li,
-  .live-pipe.on,
-  .live-pulse {
-    animation: none;
-  }
+/* インシデントの題は切らずに 2 行まで */
+.live-log > li.st-incident .live-subject {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 .live-time {
   color: var(--text-2);
   font-family: var(--mono, monospace);
   font-size: 12.5px;
 }
-.live-log .tag {
-  margin-left: 0;
-  justify-self: start;
+.live-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--st) 65%, var(--text));
+  white-space: nowrap;
 }
-.live-body {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
+.live-stage .live-dot {
+  width: 7px;
+  height: 7px;
+  align-self: center;
+}
+.live-subject {
   min-width: 0;
-}
-.live-file {
-  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.live-title {
+  color: var(--text-2);
+}
+.live-count {
+  justify-self: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.live-file {
+  display: flex;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.live-file-head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-file-tail {
+  flex: none;
+  white-space: nowrap;
+}
+.live-none {
+  color: var(--text-3);
+}
+.live-batch {
+  font-style: italic;
+  color: var(--text-3);
+}
+.live-log > li.batch .live-stage,
+.live-log > li.batch .live-time {
+  opacity: 0.6;
+}
+.live-log a {
+  color: inherit;
+  text-decoration: underline 1px color-mix(in srgb, currentColor 50%, transparent);
+  text-underline-offset: 3px;
+}
+/* 取り込みの列: 最後の段(Stored)だけ字を強く、途中の段は一段弱く */
+.live-lane-intake .live-log > li {
+  color: var(--text-2);
+}
+.live-lane-intake .live-log > li.st-stored {
+  color: var(--text);
+}
+.live-rejected {
+  font-weight: 600;
+  color: var(--text);
+}
+.live-state-tag {
+  padding: 1px 8px;
+  border-radius: var(--r-s);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st) 70%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-log > li,
+  .live-log > li.st-incident.loud,
+  .live-log > li.st-alarm.loud,
+  .live-pipe.on,
+  .live-pulse,
+  .live-status-dot {
+    animation: none;
+  }
+}
 @media (max-width: 1200px) {
+  /* 1024 幅でも 6 つを 1 列に(流れを 1 本に見せる) */
+  .live-flow {
+    gap: 14px;
+  }
+  .live-flow > li {
+    padding: 12px 10px 10px;
+  }
+  .live-pipe {
+    left: -14px;
+    width: 14px;
+  }
+  .live-flow-name {
+    font-size: 13px;
+  }
+  .live-wait-old {
+    display: none;
+  }
+  /* ログは縦に積む(検査の列は数行ぶん、残りを取り込みに) */
+  .live-lanes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .live-lane-checks .live-log {
+    height: auto;
+    min-height: 72px;
+    max-height: 140px;
+  }
+  .live-lane-intake .live-log {
+    height: max(150px, calc(100vh - 620px));
+  }
+}
+@media (max-width: 900px) {
   .live-flow {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  /* 2 行目の頭には、手前の段が無い */
   .live-flow > li:nth-child(4) .live-pipe {
     display: none;
   }
