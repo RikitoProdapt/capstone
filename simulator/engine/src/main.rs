@@ -498,7 +498,10 @@ fn live(a: &HashMap<String, String>) {
     let t_start = now_f();
     let (mut last_report, mut last_records, mut last_msgs) = (t_start, 0u64, 0u64);
     let (mut last_state, mut last_ctl, mut last_ocs) = (0.0, 0.0, 0.0);
-    let mut last_flow = 0u64;
+    // 操作ページが毎秒読む: 流れの様子(直近数秒の実際の毎秒の件数)と、障害の状態(被害の数)
+    let mut last_flow_at = 0.0;
+    let mut flow_window: std::collections::VecDeque<(f64, u64)> = std::collections::VecDeque::new();
+    let mut last_status = String::new();
     let mut ctl_mtime: i128 = 0;
     loop {
         if STOP.load(Ordering::SeqCst) {
@@ -528,13 +531,25 @@ fn live(a: &HashMap<String, String>) {
         if let Some(l) = landing.as_mut() {
             e.deliver_complaints(e.now, l.as_mut(), msgs.as_mut());
         }
-        if now - last_state >= 10.0 {
-            // 流れの様子(操作ページが読む): 設定の山の件数、平らか、いまの割合、この 10 秒の実際の毎秒の件数
-            let dt = (now - last_state).max(1.0);
-            let flow = json!({"at": ts(now as i64), "peak_rate": e.peak_rate, "flat": e.flat, "level": e.level(now as i64),
-                              "records_per_s": ((e.records - last_flow) as f64 / dt * 10.0).round() / 10.0, "behind_s": (now - e.gen_until.unwrap_or(now)).round()});
-            last_flow = e.records;
+        if now - last_flow_at >= 1.0 {
+            last_flow_at = now;
+            // 実際の毎秒の件数は直近 3 秒で数える(1 秒だと刻みの揺れが出る。長いと流量を変えたときの追従が遅れる)
+            flow_window.push_back((now, e.records));
+            while flow_window.len() > 4 {
+                flow_window.pop_front();
+            }
+            let (t0, r0) = flow_window[0];
+            let rps = if now > t0 { (e.records - r0) as f64 / (now - t0) } else { 0.0 };
+            let flow = json!({"at": ts(now as i64), "peak_rate": e.peak_rate * e.shards as f64, "flat": e.flat, "level": e.level(now as i64),
+                              "records_per_s": (rps * 10.0).round() / 10.0, "behind_s": (now - e.gen_until.unwrap_or(now)).round()});
             inject::atomic_write(&state_dir.join("flow.json"), flow.to_string().as_bytes());
+            let st = e.status_json();
+            if st != last_status {
+                inject::atomic_write(&state_dir.join("status.json"), st.as_bytes());
+                last_status = st;
+            }
+        }
+        if now - last_state >= 10.0 {
             last_state = now;
             save(&e, &state_dir);
         }

@@ -130,6 +130,8 @@ $I report                            # 起こしてから何分で見つかっ�
 Container Apps の環境にいる `opsim.operator`(`deploy/azure/sender-aca.sh operator <タグ>`)で、受ける側の caddy が
 `/carrier/` を VNet の中で渡す。合言葉(HTTP の Basic 認証。名前は何でもよい)は金庫の `opsim-operator-password`
 (Azure portal で読む。チャットや記録には出さない)。CLI から起こしたものも、同じ一覧に並ぶ。
+ページは毎秒読み直す。送り手は毎秒、実際の毎秒の件数(直近 3 秒)を `flow.json` に、障害ごとの被害の数(当たった記録、
+取りすぎた額など)を `status.json` に書くので、流量を変えた結果も被害の増え方も、数秒で見える。
 
 指示は送り手の状態の共有(`/state/injections.json`)に書く(短いジョブが `opsim.inject` を流す。返ってくるまで 1 分ほど)。
 送り手は1秒ごとに指示を読み、何に当たったか(装置、タリフ、相手先、回線の数)を `status.json` に書く。起こした時刻は

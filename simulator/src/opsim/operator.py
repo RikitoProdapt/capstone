@@ -262,7 +262,8 @@ const fmt=n=>n==null?'—':Number(n).toLocaleString('en-US');
 const time=s=>s?String(s).slice(5,16).replace('T',' ')+' UTC':'—';
 const STATUS={active:['Running','run'],waiting:['Starting','wait'],'stop requested':['Stopping','wait'],stopped:['Stopped',''],done:['Ended',''],error:['Failed','run']};
 const COUNT={records_labelled:'records hit',records_absent:'records missing',files_affected:'files hit',files_lost:'files lost',complaints:'complaints',amount_over_paise:'overcharged',amount_under_paise:'undercharged'};
-let titles={},msgTimer=0,filled=false;
+let titles={},msgTimer=0,filled=false;const rows=new Map();
+const set=(e,t)=>{if(e.textContent!==t)e.textContent=t};
 async function call(path,body){const r=await fetch(P+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
 if(!r.ok){throw new Error((await r.json().catch(()=>({detail:r.statusText}))).detail)}return r.json()}
 function say(t){const m=document.getElementById('msg');m.textContent=t;m.classList.add('show');clearTimeout(msgTimer);msgTimer=setTimeout(()=>m.classList.remove('show'),4000)}
@@ -281,13 +282,22 @@ const b=el('button','danger','Start');b.type='button';b.onclick=()=>startOne(x.n
 (x.name.startsWith('GT')?gm:go).appendChild(d)}}
 for(const d of [...gm.children,...go.children]){const st=running.get(d.dataset.name);d.classList.toggle('live',!!st);
 d.querySelector('.tag')?.remove();if(st){const [lab,cls]=STATUS[st];d.querySelector('.name').after(el('span','tag '+cls,lab))}}
-const tb=document.getElementById('items');tb.replaceChildren();document.getElementById('none').hidden=s.items.length>0;
-for(const it of s.items){const tr=el('tr');const [lab,cls]=STATUS[it.status]||[it.status,''];
+const tb=document.getElementById('items');document.getElementById('none').hidden=s.items.length>0;
+// 行は id ごとに使い回し、中身だけ書き換える(毎秒作り直すと、押しかけた Stop が消える)
+const keep=new Set();let prev=null;
+for(const it of s.items){keep.add(it.id);let tr=rows.get(it.id);
+if(!tr){tr=el('tr');for(let k=0;k<7;k++)tr.appendChild(el('td'));tr.cells[0].className='mono';tr.cells[0].textContent=it.id;
+for(const k of [3,4,5])tr.cells[k].className='num';rows.set(it.id,tr)}
+const [lab,cls]=STATUS[it.status]||[it.status,''];
 const counts=Object.entries(it.counts).map(([k,v])=>(k.endsWith('_paise')?'₹'+fmt(Math.round(v/100)):fmt(v))+' '+(COUNT[k]||k)).join(' · ');
-const st=el('td');st.appendChild(el('span','tag '+cls,lab));
-tr.append(el('td','mono',it.id),el('td',null,(titles[it.scenario]||it.scenario)+' ('+it.scenario+')'),st,el('td','num',time(it.started_at)),el('td','num',time(it.until)),el('td','num',counts||'—'));
-const td=el('td');if(it.status==='active'||it.status==='waiting'){const b=el('button','quiet','Stop');b.type='button';b.onclick=()=>stopOne(it.id,b);td.appendChild(b)}
-tr.appendChild(td);tb.appendChild(tr)}}catch(e){say('Could not read the state: '+e.message)}}
+set(tr.cells[1],(titles[it.scenario]||it.scenario)+' ('+it.scenario+')');
+const tag=tr.cells[2].firstChild;if(!tag||tag.textContent!==lab||tag.className!=='tag '+cls)tr.cells[2].replaceChildren(el('span','tag '+cls,lab));
+set(tr.cells[3],time(it.started_at));set(tr.cells[4],time(it.until));set(tr.cells[5],counts||'—');
+const live=it.status==='active'||it.status==='waiting',td=tr.cells[6];
+if(live&&!td.firstChild){const b=el('button','quiet','Stop');b.type='button';b.onclick=()=>stopOne(it.id,b);td.appendChild(b)}
+if(!live&&td.firstChild)td.replaceChildren();
+const want=prev?prev.nextSibling:tb.firstChild;if(want!==tr)tb.insertBefore(tr,want);prev=tr}
+for(const [id,tr] of rows)if(!keep.has(id)){tr.remove();rows.delete(id)}}catch(e){say('Could not read the state: '+e.message)}}
 async function startOne(name,b){const m=document.querySelector('input[name=minutes]:checked').value;b.disabled=true;
 try{const r=await call('start',{scenario:name,minutes:m?Number(m):null});say('Started '+(titles[name]||name)+' ('+r.id+'). The sender picks it up within a second.');await load()}
 catch(e){say('Could not start: '+e.message)}finally{b.disabled=false}}
@@ -295,6 +305,9 @@ async function stopOne(id,b){b.disabled=true;try{await call('stop',{id});say('St
 document.getElementById('rate-form').onsubmit=async e=>{e.preventDefault();const peak=Number(document.getElementById('peak').value);
 const flat=document.querySelector('input[name=shape]:checked').value==='flat';
 try{await call('rate',{peak_rate:peak,flat});say('Traffic set to peak '+fmt(peak)+' records / s · '+(flat?'flat':'daily wave'));await load()}catch(e){say('Could not change: '+e.message)}};
-load();setInterval(load,5000);
+// 毎秒読み直す(前の読み込みが終わってから次を始める。画面が隠れている間は止める)
+async function tick(){if(!document.hidden)await load();setTimeout(tick,1000)}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void load()});
+tick();
 </script></body></html>
 """

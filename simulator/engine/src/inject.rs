@@ -415,11 +415,16 @@ impl Engine {
     }
 
     pub fn write_status(&self, dir: &Path) {
+        atomic_write(&dir.join("status.json"), self.status_json().as_bytes());
+    }
+
+    /// 障害ごとの状態(被害の数を含む)。操作ページが毎秒読む
+    pub fn status_json(&self) -> String {
         let mut v = Map::new();
         for inj in &self.injections {
             v.insert(inj.id.clone(), inj.view());
         }
-        atomic_write(&dir.join("status.json"), Value::Object(v).to_string().as_bytes());
+        Value::Object(v).to_string()
     }
 
     // ---------------------------------------------------------------- 状態

@@ -125,7 +125,7 @@ def set_rate(state: Path, peak_rate: float, flat: bool) -> dict:
 
 
 def flow(state: Path) -> dict | None:
-    """送り手が 10 秒ごとに書く流れの様子(設定の山の件数、平らか、いまの割合、実際の毎秒の件数)。"""
+    """送り手が毎秒書く流れの様子(設定の山の件数、平らか、いまの割合、直近 3 秒の実際の毎秒の件数)。"""
     try:
         return json.loads((state / "flow.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
