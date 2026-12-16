@@ -1224,8 +1224,6 @@ export const fixtureTransport: Transport = async (url, init) => {
 // ストアへは途切れず、検知・アラーム・インシデントは検査のチェックポイント(60 秒)ごとの塊。要約は 2 秒ごと。
 // seq は流れ全体で増える番号(本物と同じく、つなぎ直しても続きから)
 let liveSeq = 1000;
-// 今日の累計の作り物: 朝からずっと流れていた体で始める(開くたびに 0 から始まらない)
-const liveTotals = { files: 48_211, rows: 240_917_334, findings: 18_402, alarms: 233, incidents: 9 };
 
 function liveStream(signal?: AbortSignal): Response {
   const enc = new TextEncoder();
@@ -1245,13 +1243,6 @@ function liveStream(signal?: AbortSignal): Response {
       const recent: { stage: string; at: number; w: number; rows: number }[] = [];
       const ev = (o: Record<string, unknown>) => {
         recent.push({ stage: String(o.stage), at: Date.now(), w: o.stage === 'detected' ? Number(o.count ?? 0) : 1, rows: Number(o.count ?? 0) });
-        // 今日の累計(本物はサーバーが業務の DB に持つ。どの画面にも同じ数)
-        if (o.stage === 'stored') {
-          liveTotals.files += 1;
-          liveTotals.rows += Number(o.count ?? 0);
-        } else if (o.stage === 'detected') liveTotals.findings += Number(o.count ?? 0);
-        else if (o.stage === 'alarm' && o.state === 'opened') liveTotals.alarms += 1;
-        else if (o.stage === 'incident') liveTotals.incidents += 1;
         send({ type: 'event', seq: liveSeq++, t: new Date().toISOString(), ...o });
       };
       const perMin = (stage: string, key: 'w' | 'rows' = 'w') => {
@@ -1289,7 +1280,6 @@ function liveStream(signal?: AbortSignal): Response {
             alarm: { per_min: perMin('alarm'), waiting: 0, oldest_wait_s: 0 },
             incident: { per_min: perMin('incident'), waiting: 0, oldest_wait_s: 0 },
           },
-          totals: { since: `${new Date().toISOString().slice(0, 10)}T00:00:00Z`, ...liveTotals },
         });
       // つないだ直後に、直近の分を少し流す(画面が空で始まらないように)
       summary();

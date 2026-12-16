@@ -2592,83 +2592,25 @@ table.board td > div > .tag {
   margin-top: 8px;
 }
 /* ライブ: 流れ図(6 段を左から右へ)と、下から流れる出来事の行 */
-/* ライブの段の色。流れの6段は主役の青1色の濃淡で、先の段ほど明るい(インシデントがいちばん明るく光る)。
-   黄と赤は段には塗らない: 待ちが延びた段の縁(注意)と、アラームが開いた瞬間の行のひと光り(要対応)だけ。
-   段の見分けは名前で(色は順と勢いだけ) */
+/* ライブの段の色。取り込みの3段は青の濃淡(先へ行くほど明るい)。検知は黄、アラームはオレンジ、インシデントは赤
+   (重さの順に暖かくなる)。どれも段の名前と一緒に出す */
 .st-arrived {
-  --st: #2f62c8;
-}
-.st-masked {
   --st: #3f78e0;
 }
-.st-stored {
+.st-masked {
   --st: #5590f5;
 }
+.st-stored {
+  --st: #85adff;
+}
 .st-detected {
-  --st: #6fa4ff;
+  --st: #f2c94c;
 }
 .st-alarm {
-  --st: #93bbff;
+  --st: #ff9a3d;
 }
 .st-incident {
-  --st: #c5d8ff;
-}
-.live-hero {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  justify-content: space-between;
-  gap: 18px 40px;
-  background:
-    radial-gradient(90% 160% at 0% 0%, color-mix(in srgb, #3f78e0 24%, transparent), transparent 62%),
-    var(--md-surface-container);
-}
-.live-hero-main {
-  display: grid;
-  gap: 2px;
-}
-.live-hero-label {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-2);
-}
-.live-hero-count {
-  font-size: clamp(40px, 5.4vw, 72px);
-  font-weight: 700;
-  line-height: 1.05;
-  letter-spacing: -0.01em;
-  background: linear-gradient(90deg, #6fa4ff, #c5d8ff 55%, #ffffff);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  text-shadow: 0 0 32px color-mix(in srgb, #5590f5 40%, transparent);
-}
-.live-hero-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px 34px;
-  margin: 0;
-}
-.live-hero-stats > div {
-  display: grid;
-  gap: 2px;
-  padding-left: 12px;
-  box-shadow: inset 2px 0 0 var(--md-outline-variant);
-}
-.live-hero-stats dt {
-  font-size: 12.5px;
-  color: var(--text-2);
-}
-.live-hero-stats dd {
-  margin: 0;
-  font-size: 26px;
-  font-weight: 600;
-  color: var(--text);
-}
-.live-rows {
-  color: var(--text);
+  --st: #ff6e6a;
 }
 .live-flow-block {
   background:
@@ -2686,6 +2628,8 @@ table.board td > div > .tag {
 .live-flow > li {
   position: relative;
   display: grid;
+  /* 名前 / 大きな数 / 単位 / 小さな数 / 線 / 待ち。どの箱も同じ行にして、高さと線の位置を揃える */
+  grid-template-rows: auto auto auto 1.4em 28px 1.4em;
   align-content: start;
   gap: 2px;
   padding: 14px 14px 12px;
@@ -2721,22 +2665,28 @@ table.board td > div > .tag {
   background: var(--st);
   box-shadow: 0 0 8px var(--st);
 }
+.live-flow-unit {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.live-flow-sub,
+.live-flow-wait {
+  font-size: 12.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .live-flow-count {
   font-size: 28px;
   font-weight: 600;
   line-height: 1.15;
   color: var(--text);
 }
-.live-total {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
 .live-spark {
   display: block;
   width: 100%;
   height: 28px;
-  margin: 4px 0 2px;
 }
 .live-spark .area {
   fill: color-mix(in srgb, var(--st) 28%, transparent);
@@ -2833,18 +2783,16 @@ table.board td > div > .tag {
     background: color-mix(in srgb, var(--st) 10%, transparent);
   }
 }
-/* アラームが開いた瞬間だけ、要対応の赤でひと光り(そのあとは他の行と同じ) */
+/* アラームが開いた瞬間だけ、オレンジでひと光り(そのあとは他の行と同じ) */
 .live-log > li.st-alarm.loud {
   animation-name: live-in-alarm;
 }
 @keyframes live-in-alarm {
   from {
-    background: color-mix(in srgb, var(--md-error) 34%, transparent);
-    box-shadow: inset 3px 0 0 var(--md-error);
+    background: color-mix(in srgb, var(--st) 32%, transparent);
   }
   to {
     background: transparent;
-    box-shadow: inset 3px 0 0 var(--st);
   }
 }
 .live-log .live-stage {

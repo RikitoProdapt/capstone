@@ -11,23 +11,25 @@
 // - 利用者が下へ読みに行ったら自動で止め、「N new · Jump to latest」を出す。
 // - 動きを減らす設定のときは、1 秒ごとにまとめて足す。
 // - 読み上げは行ごとにはせず、流れ図の件数を 10 秒ごとに読む。
-// - 色: 6段は主役の青1色の濃淡(先へ行くほど明るく、インシデントがいちばん光る)。黄と赤は段に塗らず、
-//   待ちが延びた段の縁(注意)と、アラームが開いた瞬間の行のひと光り(要対応)だけに使う(DESIGN.md)。
-// - 段のあいだの管に、流れている量に応じた速さで粒が流れる。段に行が足されると、その段が光る。
-//   流れ図には直近 2 分の流量の線(2 秒ごと)。上には今日の累計(サーバーが持つ数)。動きを減らす設定では動かさない。
+// - 色: 取り込みの3段(届いた→隠した→ストア)は青の濃淡(先へ行くほど明るい)。検知は黄、アラームはオレンジ、
+//   インシデントは赤(本人の指示。重さの順に暖かくなる)。どれも段の名前と一緒に出す。
+// - 箱は全部同じ並び(名前 / 大きな数 / その単位 / 小さな数 / 線 / 待ち)。無い段も場所を空けておき、高さと線の位置を揃える。
+//   大きな数は行数(rows / min)。ファイルの段は、ファイル数を小さく下に出す。
+// - 段のあいだの管に、流れている量に応じた速さで粒が流れる。段に行が足されると、その段が光る。動きを減らす設定では動かさない。
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { LiveEvent, LiveStage, LiveSummary } from '../api/types';
 import { href, useApi } from '../lib/app';
 import { controlLabel, formatCount } from '../lib/format';
 import { PageHead } from '../components/bits';
 
-const STAGES: { key: LiveStage; label: string; unit: string }[] = [
-  { key: 'arrived', label: 'Received', unit: 'files' },
-  { key: 'masked', label: 'Masked', unit: 'files' },
-  { key: 'stored', label: 'Stored', unit: 'files' },
+// files: ファイルの段(行数が大きな数、ファイル数が小さな数)。それ以外は件数が大きな数
+const STAGES: { key: LiveStage; label: string; unit: string; files?: boolean }[] = [
+  { key: 'arrived', label: 'Received', unit: 'files', files: true },
+  { key: 'masked', label: 'Masked', unit: 'files', files: true },
+  { key: 'stored', label: 'Stored', unit: 'files', files: true },
   { key: 'detected', label: 'Detected', unit: 'findings' },
-  { key: 'alarm', label: 'Alarm', unit: 'alarms' },
-  { key: 'incident', label: 'Incident', unit: 'incidents' },
+  { key: 'alarm', label: 'Alarms opened', unit: 'alarms' },
+  { key: 'incident', label: 'Incidents', unit: 'incidents' },
 ];
 const LABEL = Object.fromEntries(STAGES.map((s) => [s.key, s.label])) as Record<LiveStage, string>;
 // 遅れの目安(この秒数を超えて待っているファイルがあれば、その段を注意の色に)
@@ -88,7 +90,7 @@ export function LiveView() {
             const o = line as LiveEvent | LiveSummary;
             if (o.type === 'summary') {
               setSummary(o);
-              setHist((h) => mapStages((k) => [...h[k], o.stages[k]?.per_min ?? 0].slice(-HISTORY)));
+              setHist((h) => mapStages((k) => [...h[k], primary(o, k)?.value ?? 0].slice(-HISTORY)));
             }
             // つなぎ直しや二重のつなぎで同じ出来事が来ても、seq で1回だけにする
             else if (o.type === 'event' && (lastSeq.current === null || o.seq > lastSeq.current)) {
@@ -207,7 +209,6 @@ export function LiveView() {
           </div>
         }
       />
-      <Hero summary={summary} />
       <Flow summary={summary} hist={hist} pulse={pulse} />
       <section className="block live-log-block" aria-label="Events">
         <ol
@@ -237,7 +238,16 @@ export function LiveView() {
   );
 }
 
-/** 6 段の流れ図: 直近 1 分の件数、直近 2 分の線、開いてからの合計、待っているファイル。遅れている段だけ注意の色 */
+/** 箱の大きな数: ファイルの段は行数(API が rows_per_min を出していれば)、それ以外は件数 */
+function primary(summary: LiveSummary | null, key: LiveStage): { value: number; unit: string } | null {
+  const st = summary?.stages[key];
+  if (!st) return null;
+  const def = STAGES.find((s) => s.key === key)!;
+  if (def.files && st.rows_per_min !== undefined) return { value: st.rows_per_min, unit: 'rows / min' };
+  return { value: st.per_min, unit: `${def.unit} / min` };
+}
+
+/** 6 段の流れ図: 毎分の量、直近 2 分の線、待っているファイル。遅れている段だけ注意の色 */
 function Flow({
   summary,
   hist,
@@ -252,9 +262,13 @@ function Flow({
       <ol className="live-flow">
         {STAGES.map((s, i) => {
           const st = summary?.stages[s.key];
+          const main = primary(summary, s.key);
           const slow = st && SLOW_S[s.key] !== undefined && st.oldest_wait_s > SLOW_S[s.key]!;
           // 管の粒は、手前の段から流れてくる量に応じて速く流す(止まっていれば止める)
           const feed = i > 0 ? (summary?.stages[STAGES[i - 1]!.key]?.per_min ?? 0) : 0;
+          // ファイルの段で大きな数が行数のときだけ、ファイル数を小さく出す
+          const sub = s.files && main?.unit === 'rows / min' ? `${formatCount(st!.per_min)} files / min` : '';
+          const waiting = st && st.waiting > 0 ? `${formatCount(st.waiting)} waiting · oldest ${formatCount(st.oldest_wait_s)}s` : '';
           return (
             <li key={s.key} className={`st-${s.key}${slow ? ' slow' : ''}`}>
               {i > 0 && <span className={`live-pipe${feed > 0 ? ' on' : ''}`} style={{ '--dur': `${pipeSeconds(feed)}s` } as CSSProperties} aria-hidden="true" />}
@@ -263,82 +277,18 @@ function Flow({
                 <span className="live-dot" aria-hidden="true" />
                 {s.label}
               </span>
-              <span className="num live-flow-count">{st ? formatCount(st.per_min) : '—'}</span>
-              <span className="dim small">{s.unit} / min</span>
-              {st?.rows_per_min !== undefined && (
-                <span className="small live-rows">
-                  <span className="num">{formatCount(st.rows_per_min)}</span> <span className="dim">rows / min</span>
-                </span>
-              )}
+              <span className="num live-flow-count">{main ? formatCount(main.value) : '—'}</span>
+              <span className="live-flow-unit">{main?.unit ?? `${s.unit} / min`}</span>
+              {/* 無いときも行を空けておく(箱の高さと線の位置を揃える) */}
+              <span className="num live-flow-sub">{sub}</span>
               <Spark values={hist[s.key]} />
-              {st && st.waiting > 0 && (
-                <span className={`small ${slow ? 'warn-text' : 'dim'}`}>
-                  {formatCount(st.waiting)} waiting · oldest {formatCount(st.oldest_wait_s)}s
-                </span>
-              )}
+              <span className={`live-flow-wait${slow ? ' warn-text' : ''}`}>{waiting}</span>
             </li>
           );
         })}
       </ol>
     </section>
   );
-}
-
-/**
- * いちばん上の大きな数: 今日(UTC の 0 時から)処理した行数。数はサーバーが持つ累計なので、誰がいつ開いても同じ。
- * 数は数秒ごとに届くので、その間を 1.8 秒かけて数え上げる(動きを減らす設定では、すぐその数にする)。
- */
-function Hero({ summary }: { summary: LiveSummary | null }) {
-  const t = summary?.totals;
-  const shown = useTicker(t?.rows ?? 0);
-  const perSec = (summary?.stages.stored?.rows_per_min ?? 0) / 60;
-  const stat = (label: string, v: number | undefined) => (
-    <div>
-      <dt>{label}</dt>
-      <dd className="num">{v === undefined ? '—' : formatCount(Math.round(v))}</dd>
-    </div>
-  );
-  return (
-    <section className="block live-hero" aria-label="Today">
-      <div className="live-hero-main">
-        <span className="live-hero-label">Records processed today</span>
-        <span className="num live-hero-count">{t ? formatCount(Math.round(shown)) : '—'}</span>
-        <span className="dim small">{t ? `since ${t.since.slice(0, 16).replace('T', ' ')} UTC` : 'waiting for the server'}</span>
-      </div>
-      <dl className="live-hero-stats">
-        {stat('Records / s', summary?.stages.stored?.rows_per_min !== undefined ? perSec : undefined)}
-        {stat('Files', t?.files)}
-        {stat('Findings', t?.findings)}
-        {stat('Alarms', t?.alarms)}
-        {stat('Incidents', t?.incidents)}
-      </dl>
-    </section>
-  );
-}
-
-function useTicker(target: number): number {
-  const [value, setValue] = useState(target);
-  const from = useRef(target);
-  const shown = useRef(target);
-  shown.current = value;
-  useEffect(() => {
-    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce || typeof requestAnimationFrame !== 'function') {
-      setValue(target);
-      return;
-    }
-    from.current = shown.current;
-    const start = performance.now();
-    let id = 0;
-    const step = (now: number) => {
-      const k = Math.min(1, (now - start) / 1800);
-      setValue(from.current + (target - from.current) * k);
-      if (k < 1) id = requestAnimationFrame(step);
-    };
-    id = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(id);
-  }, [target]);
-  return value;
 }
 
 /** 直近 2 分の流量の線(数は横の大きな数字で読む。線は動きの形だけ) */
