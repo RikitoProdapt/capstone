@@ -617,7 +617,8 @@ def build_router(deps: Deps) -> APIRouter:
                 "if something was charged wrongly.")
             if body.question:
                 question += "\nThe agent's question: " + body.question
-            result = deps.engine.run_turn(p, session_id, question, purpose="bill_explain").as_dict()
+            result = deps.engine.run_turn(p, session_id, question, purpose="bill_explain",
+                                          period=(start.date(), last_day)).as_dict()
             facts = T.bill_facts(p, deps.analytics, sub_token, start, end)
             result["bill"] = {"period": facts["period"], "totals": facts["totals"],
                               "usage_summary": facts["usage_summary"], "findings": facts["findings"][:50]}

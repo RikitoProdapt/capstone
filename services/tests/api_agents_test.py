@@ -114,3 +114,23 @@ def test_the_usage_summary_carries_the_rate_card_so_the_tariff_needs_no_extra_ro
     assert not out["degraded"] and [c["type"] for c in out["citations"]] == ["tariff_rates"]
     assert out["citations"][0]["source_ref"] == "PP199_v2.pdf"
     assert [t["name"] for t in out["tool_calls"]] == ["get_usage_summary", "get_recharge_history"]
+
+
+def test_bill_explain_fetches_the_asked_period_first_and_states_the_currency(make_env):
+    """請求の説明の口は期間を指定して問う。サーバが先に引く利用の集計とチャージも、その期間にする(既定の7日の数を、
+    問いの期間の数として答えさせない)。金額はルピーと結果にも書く(料金表の数字には通貨の記号が無い)。"""
+    def answer(messages):
+        usage, recharges = tool_results(messages)[:2]
+        assert usage["period"]["from"].startswith("2026-12-12") and usage["period"]["to"].startswith("2026-12-13")
+        assert recharges["period"]["from"].startswith("2026-12-12")
+        assert usage["currency"] == "INR" and usage["rate_cards"][0]["currency"] == "INR"
+        return reply(text_block(f"Rs 30 was charged on 12 December [cite:{usage['cite']}]."))
+
+    luna = _named(FakeLLM([answer]), "gpt-6-luna")
+    e = make_env(luna)
+    r = e.post("care07", f"/subscribers/{S7A}/explain", {"date_from": "2026-12-12", "date_to": "2026-12-12"})
+    assert r.status_code == 200, r.text
+    assert not r.json()["degraded"]
+    first = luna.requests[0]["messages"][-2]["content"]
+    assert [b["input"] for b in first][0] == {"sub_token": S7A, "date_from": "2026-12-12", "date_to": "2026-12-12"}
+    assert "never as dollars" in luna.requests[0]["system"][0]["text"]

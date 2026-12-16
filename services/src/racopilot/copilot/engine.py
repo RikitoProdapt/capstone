@@ -19,6 +19,7 @@ import json
 import re
 import time
 import uuid
+from datetime import date
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -156,16 +157,19 @@ class CopilotEngine:
     # --- 1回の発言 ---
 
     def run_turn(self, principal: Principal, session_id: str, user_text: str,
-                 purpose: str = "copilot_chat") -> TurnResult:
+                 purpose: str = "copilot_chat", period: tuple[date, date] | None = None) -> TurnResult:
+        """`period`: 問いの期間(初日, 最終日)。加入者の案件で、サーバが先に引く利用の集計とチャージをこの期間にする
+        (請求の説明の口は期間を指定して問う。既定の7日のままだと、別の期間の数を、問いの期間の数として答える)。"""
         sess = self.load_session(principal, session_id)
         with self._tracer.span("copilot.turn", session_id=session_id, scope_type=sess["scope_type"],
                                purpose=purpose) as span:
-            result = self._run_turn(principal, sess, user_text, purpose)
+            result = self._run_turn(principal, sess, user_text, purpose, period)
             span.update(degraded=result.degraded, blocked=result.blocked, abstained=result.abstained,
                         tools=len(result.tool_calls), citations=len(result.citations))
             return result
 
-    def _run_turn(self, principal: Principal, sess: dict[str, Any], user_text: str, purpose: str) -> TurnResult:
+    def _run_turn(self, principal: Principal, sess: dict[str, Any], user_text: str, purpose: str,
+                  period: tuple[date, date] | None = None) -> TurnResult:
         session_id = str(sess["session_id"])
         agent = self._agents[sess["scope_type"]]
         result = TurnResult(session_id=session_id, answer="", agent=agent.name)
@@ -191,7 +195,7 @@ class CopilotEngine:
         # LLM が見たもの(会話の記録の context)に、会話の前提も残す(答えの忠実さを、前提を含めて確かめられるように)
         result.context.append({"tool": "session_context", "input": {}, "output": session_context})
         messages = self._build_messages(session_context, summary, prior, user_text)
-        messages += self._opening(ctx, result, sess)
+        messages += self._opening(ctx, result, sess, period)
         # 答え直しは、ここ(サーバが集めた材料まで)から始める。前のモデルの往復は渡さない(考えの跡はモデルごとのもの)
         base, base_context = list(messages), len(result.context)
         system = [{"type": "text", "text": agent.prompt}]
@@ -277,11 +281,14 @@ class CopilotEngine:
             messages.insert(0, {"role": "user", "content": [{"type": "text", "text": head}]})
         return messages
 
-    def _opening(self, ctx: T.ToolContext, result: TurnResult, sess: dict[str, Any]) -> list[dict[str, Any]]:
+    def _opening(self, ctx: T.ToolContext, result: TurnResult, sess: dict[str, Any],
+                 period: tuple[date, date] | None = None) -> list[dict[str, Any]]:
         """範囲の中心のツールを先に動かし、モデルが呼んだのと同じ形(呼び出しと結果の組)で返す。
         料金表(lookup_tariff)は先に引かない。条項の文は外から来た文で、引くと会話が「外の文を読んだ」になり、
         利用者の依頼でも提案を作れなくなる(下書きになる)。引くかはモデルが決める。"""
-        calls = [Block("tool_use", id=f"opening_{i}", name=name, input={arg: sess["scope_id"]})
+        span = ({"date_from": period[0].isoformat(), "date_to": period[1].isoformat()}
+                if period and sess["scope_type"] == "subscriber" else {})
+        calls = [Block("tool_use", id=f"opening_{i}", name=name, input={arg: sess["scope_id"], **span})
                  for i, (name, permission, arg) in enumerate(OPENING_TOOLS.get(sess["scope_type"], ()))
                  if ctx.principal.has(permission)]
         if not calls:

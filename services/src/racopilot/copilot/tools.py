@@ -166,6 +166,7 @@ def bill_facts(principal: Principal, analytics, sub_token: str, start: datetime,
     out: dict[str, Any] = {
         "sub_token": sub_token,
         "period": {"from": start.isoformat(), "to": end.isoformat()},
+        "currency": "INR",
         "usage_summary": summary,
         "totals": {
             "usage_records": len(usage),
@@ -375,7 +376,7 @@ def rate_card(ctx: ToolContext, conn: Any, tariff_id: str) -> dict[str, Any] | N
                              f"Rate card {row['tariff_id']} v{row['doc_version']}", source_ref=row["source_doc"]),
             "tariff_id": row["tariff_id"], "doc_version": row["doc_version"],
             "effective_from": _iso(row["effective_from"]), "source_doc": row["source_doc"],
-            "pack_price": _num(row["pack_price"]), "rates": row["rates"],
+            "currency": "INR", "pack_price": _num(row["pack_price"]), "rates": row["rates"],
             "zero_rated_groups": list(row["zero_rated_groups"]),
             "rating_rule": "ceil(quantity / unit_size) * price_per_unit; zero_rated_groups are charged 0"}
 
@@ -468,7 +469,7 @@ def get_incident_status(ctx: ToolContext, a: IncidentIn) -> dict[str, Any]:
         "incident_id": a.incident_id, "status": inc["status"], "merged_into": inc["merged_into"],
         "title": inc["title"], "signature": inc["signature"], "opened_at": _iso(inc["opened_at"]),
         "first_alarm_at": _iso(inc["first_alarm_at"]), "alarm_count": inc["alarm_count"],
-        "ranked_causes": (inc["causes"] or [])[:5], "impact": inc["impact"],
+        "ranked_causes": (inc["causes"] or [])[:5], "impact": inc["impact"], "currency": "INR",
         "confirmed_cause": inc["confirmed_cause"], "alarms_by_control": list(by_control.values()),
         "sample_alarms": samples,
         "adjustments": [{"adjustment_id": x["adjustment_id"], "kind": x["kind"], "scope": x["scope"],
