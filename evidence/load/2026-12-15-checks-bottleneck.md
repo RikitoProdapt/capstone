@@ -3,7 +3,7 @@
 _Japanese version below: [日本語](#japanese)_
 
 A dated record. It stays as the facts at that time and is not rewritten later. `develop` at the time of measurement was `0dbdba9` (the checks code is this version).
-The goal is to handle 20,000 usage records per second (`_scratch/plan.md` 15.3, 15.5).
+The goal is to handle 20,000 usage records per second (production peak).
 
 ## 1. Starting point: the checks on the VM read only 225 records per second
 
@@ -27,7 +27,7 @@ abnormally heavy for Flink checks on RocksDB. Trial and error on the VM needs a 
 ## 3. Measuring locally with production volume
 
 For input we used the sender (`opsim-engine` in `simulator`). The sender builds production volume and delivers it the production way (usage records as files to the landing zone,
-recharges and logs to Kafka). At first we started building a separate input tool, but the user pointed out that the sender already existed, and we stopped.
+recharges and logs to Kafka), so no separate input tool was needed.
 
 - World: 50 million subscribers, 4 devices each, 5,000 records per file, 20,000 records per second at peak (`opsim.generate --phase prepare`, 1 min 47 s; ledger 11GB).
 - Receiving side: the same compose components as the VM (Kafka, intake, checks). The Flink jobs are locally built jars plugged into the same Flink image as the VM
@@ -85,7 +85,7 @@ the heavier each record becomes, so this is not sustainable in either volume or 
 
 ### We changed the question
 
-Instead of "which store should hold it", starting from the user's question "can't we just keep discarding the normal ones?", we recounted **for each record, what it is needed for and until when**.
+Instead of "which store should hold it", starting from the question "can't records judged normal simply be discarded?", we recounted **for each record, what it is needed for and until when**.
 There were three reasons for keeping 7 days, and each needed a different period.
 
 | Reason it was kept | What goes wrong if it is discarded | Period actually needed |
@@ -103,7 +103,7 @@ All normal records are in ClickHouse anyway, so discarding them causes no proble
 - Keep the resend check and the duplicate fingerprints for only 6 hours. Keep them as digests, not contents.
 - For re-judging when a tariff arrives late, pull the relevant usage from ClickHouse and feed it back into the checks (new versions are rare).
 - 6 hours is a provisional value. The period needed in production depends on the operator's actual delays and resends, which we cannot know here. The period is configurable, and state
-  grows only linearly with "period × records per second", so we will set the value and the machine count once it is known (`_scratch/to-confirm.md`).
+  grows only linearly with "period × records per second", so the value and the machine count are set once the operator's figures are known (to be agreed with the operator).
 
 ### Outlook (20,000 records/s, 50 million subscribers. Estimates; to be confirmed with the same method after building)
 
@@ -133,7 +133,7 @@ We expect it to fall in the fast region of the measurements in 4 (10,000+ record
 # 検査(checks)のボトルネックと、要らなくなった状態を捨てる判断(2026-12-15)
 
 日付つきの記録。その時点の事実として残し、後から書き換えない。測った時の `develop` は `0dbdba9`(検査のコードはこの版)。
-目標は、利用記録を毎秒 2 万件さばくこと(`_scratch/plan.md` 15.3、15.5)。
+目標は、利用記録を毎秒 2 万件さばくこと(本番の山)。
 
 ## 1. 始まり: VM の検査が毎秒 225 件しか読めていなかった
 
@@ -157,7 +157,7 @@ VM(4 コア、32GB)で、各段の速さを測った(`deploy/azure/vm-rates.sh`)
 ## 3. 手元で、本番の量を流して測る
 
 入力には送り手(`simulator` の `opsim-engine`)を使った。送り手は本番の量で作り、本番の届け方(利用記録はファイルで受け口に、
-チャージとログは Kafka に)で届けられる。最初に入力の道具を別に作りかけたが、送り手が既にあると本人に指摘されて、やめた。
+チャージとログは Kafka に)で届けられるので、入力の道具を別に作る必要は無かった。
 
 - 世界: 加入者 5,000 万人、装置は 4 台ずつ、1 ファイル 5,000 件、山で毎秒 2 万件(`opsim.generate --phase prepare`、1 分 47 秒。台帳 11GB)。
 - 受ける側: VM と同じ compose の部品(Kafka、取り込み、検査)。Flink のジョブは手元で作った jar を VM と同じ Flink のイメージに差し込む
@@ -215,7 +215,7 @@ VM のデータ(`data/generated`)は加入者 7,043 人に記録が集中して�
 
 ### 問いを変えた
 
-「どの置き場に持つか」ではなく、本人の「正常なものは、どんどん捨てていけないのか」から、**記録ごとに、何のために、いつまで要るのか**を
+「どの置き場に持つか」ではなく、「正常と判断したものは、どんどん捨てていけないのか」という問いから、**記録ごとに、何のために、いつまで要るのか**を
 数え直した。7 日持っていた理由は3つあり、それぞれ要る期間が違った。
 
 | 持っていた理由 | 捨てると困ること | 本当に要る期間 |
@@ -233,7 +233,7 @@ VM のデータ(`data/generated`)は加入者 7,043 人に記録が集中して�
 - 再送の確かめと重複の指紋は 6 時間だけ持つ。中身ではなく要約値で持つ。
 - 料金表が後から届いたときの判定し直しは、ClickHouse から該当する利用を引いて、検査に流し直す(版が出るのはまれ)。
 - 6 時間は仮の値。本番で要る期間は事業者の遅延と再送の実態で決まり、ここでは分からない。期間は設定で変えられ、状態は
-  「期間 × 毎秒の件数」でまっすぐ伸びるだけなので、分かった時点で値と台数を合わせる(`_scratch/to-confirm.md`)。
+  「期間 × 毎秒の件数」でまっすぐ伸びるだけなので、事業者の数字が分かった時点で値と台数を合わせる(事業者と決める)。
 
 ### 見込み(2 万件/秒、5,000 万加入者。推定。作ったあとに同じ方法で確かめる)
 

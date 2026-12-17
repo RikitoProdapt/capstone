@@ -2,11 +2,13 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-The brief: "Cause an incident where a faulty tariff release over-charges some subscribers; detect → roll back the tariff → identify every affected
+> **Note on the data version (added 2026-12-17).** This drill ran on data made by the test-data generator as of 2026-12-15 (develop 7d4ccf0). "Matches the ground truth" below means the ground-truth table of that data (128 subscribers, Rs 5,160). The generator has changed since (for example, damaged records written by the sender are now included in the ground truth), and on current data the ground truth for INC-GT-1 is Rs 5,434 (`evidence/eval/2026-12-16-detector.md`). The drill has not been re-run on current data, so it is not claimed to match the current ground truth.
+
+Requirement (from the brief): "Cause an incident where a faulty tariff release over-charges some subscribers; detect → roll back the tariff → identify every affected
 subscriber → run verified credits through the approval flow → verify after recovery. Record it in a short postmortem." Target: rollback within 15 minutes, with verification.
 
 ## Environment
-- Compose in a Claude cloud container (project rgate). develop 7d4ccf0. Not the VM.
+- Docker Compose in the development container (project rgate). develop 7d4ccf0. Not the VM.
 - Data: default volume of `ci/stack_up.sh` (7,043 subscribers, about 100,000 records in total). The incident is ground truth INC-GT-1: the tariff
   release at 2026-12-10 04:35 (version 9 of TRF-023) raised the roaming data (roam-data) rate from 1.00 to 3.00.
 - All operations went through the API, as users with the same roles as on the screens (proposal analyst1, approval ops1 and fin1). The steps ran as one script.
@@ -56,11 +58,13 @@ subscriber → run verified credits through the approval flow → verify after r
 
 # 復旧の訓練: 料金設定の誤ったリリース(取りすぎ)から戻す(2026-12-15)
 
-課題文: 「料金設定の誤ったリリースで一部の加入者を取りすぎる事故を起こし、検知 → 料金を巻き戻す → 影響を受けた加入者を全員
+> **データの版についての注(2026-12-17 に追記)。** この訓練は、2026-12-15 時点の試験用データの生成(develop 7d4ccf0)で作ったデータで行った。下の「正解と一致」は、そのデータの正解の表(128 人、Rs 5,160)との一致のこと。生成はその後に変わっていて(例: 送り手が壊した記録も正解に載せるようにした)、今のデータでは INC-GT-1 の正解は Rs 5,434(`evidence/eval/2026-12-16-detector.md`)。今のデータで訓練をやり直してはいないので、今の正解と一致するとは言わない。
+
+求められていること(課題文より): 「料金設定の誤ったリリースで一部の加入者を取りすぎる事故を起こし、検知 → 料金を巻き戻す → 影響を受けた加入者を全員
 特定する → 確かめた補償を承認の流れで実行する → 戻った後に確かめる。短い事後報告に残す」。目標: 巻き戻しは 15 分以内、確かめつき。
 
 ## 環境
-- Claude のクラウドのコンテナの compose(プロジェクト rgate)。develop 7d4ccf0。VM ではない。
+- 開発用のコンテナの Docker Compose(プロジェクト rgate)。develop 7d4ccf0。VM ではない。
 - データ: `ci/stack_up.sh` の既定の量(加入者 7,043、合計 約10万件)。事故は正解 INC-GT-1: 2026-12-10 04:35 の料金設定の
   リリース(TRF-023 の版 9)で、ローミングのデータ(roam-data)の単価が 1.00 から 3.00 になった。
 - 操作は全部 API で、画面と同じ役割の利用者で行った(提案 analyst1、承認 ops1 と fin1)。手順は1本のスクリプトで流した。

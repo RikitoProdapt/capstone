@@ -64,7 +64,7 @@ The key and the reference tables are not part of the job definition. The worker 
 - Checkpoints are exactly-once. Kafka read offsets are held in Flink state and are also committed to Kafka when a checkpoint completes.
 - Writes use Kafka transactions (`DeliveryGuarantee.EXACTLY_ONCE`). They commit when a checkpoint completes, so downstream sees a delay of up to one checkpoint interval. Readers use `read_committed` (checks does too).
 - Checkpoints are kept when the job is stopped (`RETAIN_ON_CANCELLATION`). Pass the checkpoint to resume from with `RESTORE_PATH` or `flink run -s`.
-- In the container, checks runs with `CHECKS_RESTORE_PATH=latest` and continues from the newest checkpoint every time it is recreated. Before, every recreation started without state and re-read from the beginning, and each time all of Kafka became a backlog (2026-12-15, about 23 million records of usage alone). When the shape of the state changes, confirm the old state can be read before deploying (if it cannot, startup fails. In that case clear the directory and start from the beginning. Clear the directory only with the owner's permission). Directories of old job IDs are not deleted and remain.
+- In the container, checks runs with `CHECKS_RESTORE_PATH=latest` and continues from the newest checkpoint every time it is recreated. Before, every recreation started without state and re-read from the beginning, and each time all of Kafka became a backlog (2026-12-15, about 23 million records of usage alone). When the shape of the state changes, confirm the old state can be read before deploying (if it cannot, startup fails. In that case clear the directory and start from the beginning. Clear the directory only with the operations team's approval). Directories of old job IDs are not deleted and remain.
 - Separately, if the operator resends the same record, it is dropped as a resend by `record_id` / `recharge_id` / file name / line number (no alarm).
 
 ## intake behaviour
@@ -266,7 +266,7 @@ mvn -q package    # jar を作る
 - チェックポイントは exactly-once。Kafka の読み取り位置は Flink の状態に入り、チェックポイントの完了時に Kafka にも記録する。
 - 書き込みは Kafka のトランザクション(`DeliveryGuarantee.EXACTLY_ONCE`)。チェックポイントが完了したときに確定するので、下流から見える遅れはチェックポイント間隔ぶんある。読む側は `read_committed`(checks もそうしている)。
 - 止めてもチェックポイントは残す(`RETAIN_ON_CANCELLATION`)。再開するチェックポイントは `RESTORE_PATH` か `flink run -s` で渡す。
-- コンテナの checks は `CHECKS_RESTORE_PATH=latest` で、作り直すたびに最新のチェックポイントから続ける。前は作り直すたびに状態なしで先頭から読み直していて、そのたびに Kafka の全部が溜まりになった(2026-12-15、利用だけで約 2,300万件)。状態の形を変えたときは、前の状態を読めることを確かめてから載せる(読めなければ起動に失敗する。そのときは置き場を空けてから先頭で始める。置き場を空けるのは本人の許可を得てから)。古いジョブ ID の置き場は消さずに残る。
+- コンテナの checks は `CHECKS_RESTORE_PATH=latest` で、作り直すたびに最新のチェックポイントから続ける。前は作り直すたびに状態なしで先頭から読み直していて、そのたびに Kafka の全部が溜まりになった(2026-12-15、利用だけで約 2,300万件)。状態の形を変えたときは、前の状態を読めることを確かめてから載せる(読めなければ起動に失敗する。そのときは置き場を空けてから先頭で始める。置き場を空けるのは運用の承認を得てから)。古いジョブ ID の置き場は消さずに残る。
 - それとは別に、事業者が同じ記録を送り直した場合は、`record_id` / `recharge_id` / ファイル名 / 行番号で再送として捨てる(アラームにしない)。
 
 ## intake の振る舞い

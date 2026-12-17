@@ -292,7 +292,6 @@ const TOOL_LABEL: Record<string, string> = {
   get_traffic_aggregate: 'Traffic',
   get_degree_tables: 'Deviations',
   search_documents: 'Documents',
-  propose_adjustment: 'Draft',
 };
 const toolLabel = (n: string) =>
   TOOL_LABEL[n] ?? n.replace(/^(get|lookup|search|list)_/, '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());

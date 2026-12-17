@@ -35,7 +35,7 @@ A dated record. It stays as the facts at that time and is not rewritten later.
 ## Findings and next steps
 
 - To reduce the checks stalls, put RocksDB on a disk separate from the others (local NVMe on E8ds_v5, or a dedicated data disk).
-  This is a cost and VM-configuration decision, so we will ask the user.
+  This is a cost and VM-configuration decision for the operator (not decided as of 2026-12-17; the VM still has one P40 disk).
 - Keeping fingerprints for twice the window takes more than half of the state. The TTL of twice the window is a margin for pruning delay (ADR 0011). If the margin is
   reduced to 1× the window + the pruning interval (1/8 of the window), fingerprints are expected to shrink by about 40% (estimate).
 
@@ -78,6 +78,6 @@ A dated record. It stays as the facts at that time and is not rewritten later.
 ## 分かったことと次の手
 
 - 検査の止まりを減らすには、RocksDB の置き場をほかと分けたディスクにする(E8ds_v5 のローカル NVMe、または専用のデータディスク)。
-  費用と VM の構成の判断なので、本人に聞く。
+  費用と VM の構成の判断なので、事業者が決める(2026-12-17 の時点で未定。VM のディスクは P40 1 本のまま)。
 - fingerprint を窓の 2 倍持つのが、状態の半分以上を占める。TTL を窓の 2 倍にしたのは掃除の遅れの余裕(ADR 0011)。余裕を
   窓の 1 倍 + 掃除の間隔(窓の 1/8)に縮めれば、fingerprint は約 4 割減る見込み(推定)。

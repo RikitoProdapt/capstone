@@ -326,8 +326,8 @@ Walks through **all** alarms of the incident, page by page, in alarm ID order. `
 - For the next page, put `next_after` into the next `after`, until it is `null`.
 - `after` not in the shape of a subscriber token gives 422. A missing incident gives 404.
 
-### `GET /degree/watches` (degree side; analysis roles)
-What the degree side watches (watches, axes, measures) and the baseline periods. Watches listed in `measure_axes` are shown only on the axes written there
+### `GET /degree/watches` (deviation side; analysis roles)
+What the deviation side watches (watches, axes, measures) and the baseline periods. Watches listed in `measure_axes` are shown only on the axes written there
 (the subscriber count for usage records is not kept on high-cardinality axes; `racopilot.degree.cache.COUNTED`).
 ```json
 {"watches": [{"watch": "usage", "axes": ["all", "ne_token", "partner_id", "cell_cluster", "service", "circle"],
@@ -340,7 +340,7 @@ What the degree side watches (watches, axes, measures) and the baseline periods.
  "bases": ["day", "week"]}
 ```
 
-### `GET /degree/tables?end=&width_minutes=60&as_of=&watch=&measure=&axis=&rank_by=&limit=20` (degree side; analysis roles)
+### `GET /degree/tables?end=&width_minutes=60&as_of=&watch=&measure=&axis=&rank_by=&limit=20` (deviation side; analysis roles)
 For each watch × axis, lists the value for `[end - width, end)` against the same width on the previous day and on the same weekday of previous weeks. No tables are stored;
 they are built at query time (usage records from per-file parts, the rest from raw records). No thresholds are drawn.
 
@@ -495,7 +495,7 @@ The full text of a tariff document. Returns the rate table and the clauses in do
   `id`, `type`, `label` are always present; the other fields (`source_ref`, `doc_id`, `ref_id`, etc.) depend on the type.
 - `abstained: true`: the answer was withheld because the evidence is not enough, or the role is not allowed the answer (the reason is in `answer`).
   An "abstained" answer without citations is limited to a short text giving only the reason (up to 400 characters, no amounts, quantities or ratios). Anything longer is discarded.
-- `degraded: true`: an answer built in a fixed form from records, without the LLM. `answer` starts with "【縮退モード】".
+- `degraded: true`: an answer built in a fixed form from records, without the LLM. `answer` starts with "[Fallback] The language model is unavailable." (`racopilot.copilot.degraded.LABEL`). If no supporting records are found, the next line says no answer is given.
   `degraded_reason`: `no_api_key`, `citation_validation_failed`, `too_many_rounds`, `too_many_tool_calls`, `max_tokens`, `deadline`,
   or the type of LLM failure (`timeout`, `connection`, `http_529`, etc.).
 - `blocked: true`: stopped because the input, the text to send to the LLM, or the LLM's answer contained something that looks like an unmasked identifier
@@ -864,7 +864,7 @@ Besides the fields of `racopilot.config.Settings` (`PG_DSN`, `VAULT_PG_DSN`, `AN
 | `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | none | URL of the vault service (`python -m racopilot.vault`) and the file with its service credentials. The API uses the vault only through this service (without `VAULT_URL` there is no vault, and `/unmask` gives 503). Remediation is not executed inside the API; `python -m racopilot.executor` does it on receiving the approval notification |
 | `VAULT_HOST` `VAULT_PORT` | `127.0.0.1` `8091` | Listen address of the vault service (`VAULT_HOST=0.0.0.0` in containers) |
 | `AUDIT_ANCHOR_EVERY` | `50` | Every how many audit log rows the head `seq` and hash are written to the log (`racopilot.audit.anchor`) |
-| `DEMO_USERS_FILE` | `.secrets/demo-users.json` | Where `python -m racopilot.auth.seed` writes the demo users' passwords (not committed, not displayed) |
+| `DEMO_USERS_FILE` | `.secrets/demo-users.json` | Where `python -m racopilot.auth.seed` writes the generated passwords of the seeded users (not committed, not displayed) |
 
 If `OPENAI_API_KEY` is missing and cannot be read from the Key Vault at `KEY_VAULT_URL` either, copilot runs in degraded mode (the other APIs are unchanged).
 
@@ -1367,7 +1367,7 @@ LLM が使えないときも 200 で、`degraded: true` の決まった形の説
   `id`、`type`、`label` は必ずあり、そのほかの項目(`source_ref`、`doc_id`、`ref_id` など)は種類による。
 - `abstained: true`: 根拠が足りない、または役割では答えられないので、答えを控えた(`answer` に理由)。
   引用の無い「控えた」答えは、理由だけの短い文(400 文字まで、金額・量・割合なし)に限る。それを超えるものは捨てる。
-- `degraded: true`: LLM を使わずに、記録から決まった形で作った答え。`answer` は「【縮退モード】」で始まる。
+- `degraded: true`: LLM を使わずに、記録から決まった形で作った答え。`answer` は「[Fallback] The language model is unavailable.」で始まる(`racopilot.copilot.degraded.LABEL`)。根拠の記録が無ければ、次の行で答えないことを書く。
   `degraded_reason`: `no_api_key`、`citation_validation_failed`、`too_many_rounds`、`too_many_tool_calls`、`max_tokens`、`deadline`、
   または LLM の失敗の種類(`timeout`、`connection`、`http_529` など)。
 - `blocked: true`: 入力、LLM に送る文、LLM の答えのどれかに、マスクされていない識別子らしいものがあったので止めた
@@ -1736,6 +1736,6 @@ executor が OCS に保留を解かせる(`POST /settlement-holds/{hold_ref}/rel
 | `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | なし | 保管庫のサービス(`python -m racopilot.vault`)の URL と、サービス用の資格情報のファイル。API は保管庫をこのサービス経由でしか使わない(`VAULT_URL` が無ければ保管庫なしで、`/unmask` は 503)。是正の実行は API の中では動かさず、承認の通知を受けた `python -m racopilot.executor` がする |
 | `VAULT_HOST` `VAULT_PORT` | `127.0.0.1` `8091` | 保管庫のサービスの待ち受け(コンテナでは `VAULT_HOST=0.0.0.0`) |
 | `AUDIT_ANCHOR_EVERY` | `50` | 監査記録の何行ごとに、先頭の `seq` とハッシュをログ(`racopilot.audit.anchor`)に出すか |
-| `DEMO_USERS_FILE` | `.secrets/demo-users.json` | `python -m racopilot.auth.seed` がデモ用の利用者のパスワードを書く先(コミットしない、表示しない) |
+| `DEMO_USERS_FILE` | `.secrets/demo-users.json` | `python -m racopilot.auth.seed` が、作った利用者に生成したパスワードを書く先(コミットしない、表示しない) |
 
 `OPENAI_API_KEY` が無く、`KEY_VAULT_URL` の Key Vault からも読めないとき、copilot は縮退モードで動く(ほかの API は変わらない)。

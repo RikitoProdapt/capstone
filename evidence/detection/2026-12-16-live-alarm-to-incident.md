@@ -1,6 +1,8 @@
-# 2026-12-16 Alarm-to-incident time measured with the continuous sender (plan 3.5, requirement "within 5 minutes of the first alarm")
+# 2026-12-16 Alarm-to-incident time measured with the continuous sender (requirement "within 5 minutes of the first alarm")
 
 _Japanese version below: [日本語](#japanese)_
+
+> **See also (added 2026-12-17).** This run was on a local stack, before `incident-builder` became a separate process. The measurement on the VM with the current code is `evidence/detection/2026-12-17-vm-alarm-to-incident.md` (median 108 s, P95 211 s, 88 of 6,006 alarms (1.5%) over 5 minutes, max about 1 hour on `FILE_SEQUENCE_GAP`).
 
 ## Conditions
 - Local compose stack (`rgate`). develop 26570c0 (includes the V8–V10 timestamp columns). After streaming the past data at the seed 7 default volume,
@@ -49,7 +51,9 @@ the per-file record limit. At 20 records per second files close early on the lim
 
 <a id="japanese"></a>
 
-# 2026-12-16 流し続けの送り手で、アラームからインシデントまでを測った(計画 3.5、要件「最初のアラームから 5 分以内」)
+# 2026-12-16 流し続けの送り手で、アラームからインシデントまでを測った(要件「最初のアラームから 5 分以内」)
+
+> **あわせて見るもの(2026-12-17 に追記)。** この回は手元のスタックで、`incident-builder` を別のプロセスにする前。今のコードの VM での測定は `evidence/detection/2026-12-17-vm-alarm-to-incident.md`(中央値 108 秒、P95 211 秒、5 分を超えたのは 6,006 件中 88 件(1.5%)、最大は `FILE_SEQUENCE_GAP` で約 1 時間)。
 
 ## 条件
 - 手元の compose のスタック(`rgate`)。develop 26570c0(V8〜V10 の時刻の列を含む)。種 7 の既定の量の過去を流した後、

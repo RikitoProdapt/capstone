@@ -1,9 +1,9 @@
-# Market position, goals and KPIs (`_scratch/plan.md` 21.1, 21.2)
+# Market position, goals and KPIs
 
 _Japanese version below: [日本語](#japanese)_
 
-Instructor: "The question you will get most is market fit. How will you sell it, and why is it better than what exists?" We show it as time saved → days → money.
-The numbers here come from public sources and from assumptions I (Claude) made. The assumptions are to be re-checked with the operator, and they are shown in the tables.
+Where this system stands against current practice and existing products, and why it is worth it, shown as time saved → days → money.
+The numbers here come from public sources and from the assumptions in this proposal. The assumptions are shown in the tables and are to be re-checked with the operator.
 
 ## 1. The current way of working and existing products
 
@@ -29,9 +29,9 @@ Large vendors' products have many more check types. This system assumes the exis
 | Average monthly revenue per user (ARPU) | 210 rupees | Middle of the 2026 values for India's three large operators (186–264 rupees) |
 | Annual revenue | About 126 billion rupees (50 million × 210 × 12) | Calculated from the above |
 | Revenue leakage | 1.5–1.9% of revenue (about 1.9–2.4 billion rupees a year) | TM Forum revenue assurance surveys (1.9% in 2017/18, 1.5% in 2019/20). Self-reported estimates |
-| Current time to notice and stop | 3 days | I set "for days" in the brief to 3 days |
-| Time to notice and stop with this system | Half a day | Target. Detection and incident within 5 minutes (the brief). Confirming and approving a rating rollback takes people's time, so I set half a day |
-| RA analyst investigation per case | Now 2 person-days → 0.5 person-days | A value I set. Grouping, ranking and impact calculation replace most of the manual cross-checking time |
+| Current time to notice and stop | 3 days | Assumption: "for days" in the brief, taken as 3 days |
+| Time to notice and stop with this system | Half a day | Target. Detection and incident within 5 minutes (the brief). Confirming and approving a tariff rollback takes people's time, so we assume half a day |
+| RA analyst investigation per case | Now 2 person-days → 0.5 person-days | Assumption. Grouping, ranking and impact calculation replace most of the manual cross-checking time |
 
 ### Money at stake in one incident (example: sample question 1 in the brief)
 
@@ -50,17 +50,17 @@ correction of excess billing and refunds).
 
 | KPI | Now (assumed) | Target | Where this system measures it |
 |---|---|---|---|
-| Time to detection (first mismatched record → alarm) | Days | Within 5 minutes | "Time to detection" on the operations screen |
-| Alarm → incident | People group them by hand | Within 5 minutes (the brief) | Incident creation time |
+| Time to detect (first affected record → incident opened) | Days | Minutes (value to be agreed with the operator) | "Time to detect · p50 / p95" on the Operations screen |
+| Alarm → incident | People group them by hand | Within 5 minutes (the brief) | `alarm_to_incident_seconds` in `GET /ops/metrics` (not shown on a screen). On the VM: median 108 s, P95 211 s, 88 of 6,006 alarms (1.5%) over 5 minutes (`evidence/detection/2026-12-17-vm-alarm-to-incident.md`) |
 | Time to stop (incident → remediation executed) | 3 days | Half a day | Timestamps of remediation states (proposed → approved → executed) |
-| Leakage amount recovered | Not measured | Reported monthly | Revenue metrics on the operations screen |
+| Leakage amount recovered | Not measured | Reported monthly | "Leakage stopped" and "Credits paid" on the Operations screen |
 | RA analyst investigation time per case | 2 person-days | 0.5 person-days | Measured with the operator (this system alone cannot measure it) |
 | Remediation controls | Weak | 0 executions without approval; audit log for every case | Audit log |
 
 ### Comparison with cost
 
-- Copilot LLM cost and production-scale machine count: `docs/capacity-cost.md` (about $0.008 per question; about $2,800 a month if 400 people ask 30 questions a day.
-  About $250 with the lighter model)
+- Copilot LLM cost and production-scale machine count: `docs/capacity-cost.md` (about $0.001 per billing inquiry and about $0.026 per revenue-assurance investigation;
+  about $2,200 a month if 400 people ask 30 questions a day with 80% billing inquiries, an assumption)
 - The amount saved by one incident in the example above (about 11 million rupees) far exceeds the annual LLM cost. However, the amount saved depends heavily on the assumptions.
   Confirm the operator's current "time to stop" and the number of incidents per year, and redo the numbers
 
@@ -77,10 +77,10 @@ correction of excess billing and refunds).
 
 <a id="japanese"></a>
 
-# 市場での位置づけと、目標・KPI(`_scratch/plan.md` 21.1、21.2)
+# 市場での位置づけと、目標・KPI
 
-講師: 「いちばん聞かれるのは market fit。どう売るのか、なぜ既存より良いのか」。減らせる時間 → 日数 → 金額で示す。
-ここの数字は、公開の資料と、私(Claude)が置いた仮定から作った。仮定は事業者と確かめ直す前提で、表に出している。
+いまのやり方と既存の製品に対するこのシステムの位置と、その価値を、減らせる時間 → 日数 → 金額で示す。
+ここの数字は、公開の資料と、この提案で置いた仮定から作った。仮定は表に出し、事業者と確かめ直す前提。
 
 ## 1. いまのやり方と、既存の製品
 
@@ -106,9 +106,9 @@ correction of excess billing and refunds).
 | 1人あたりの月の収益(ARPU) | 210 ルピー | インドの大手3社の 2026 年の値(186〜264 ルピー)の中ほど |
 | 年の収益 | 約 1,260 億ルピー(5,000 万 × 210 × 12) | 上から計算 |
 | 収益の漏れ | 収益の 1.5〜1.9%(年に約 19〜24 億ルピー) | TM Forum の収益保証の調査(2017/18 は 1.9%、2019/20 は 1.5%)。自己申告の推定 |
-| いまの、気づいて止めるまでの時間 | 3 日 | 課題文の「何日も」を、私が 3 日と置いた |
-| このシステムで、気づいて止めるまでの時間 | 半日 | 目標。検知とインシデントは5分以内(課題文)。料金の巻き戻しの確認と承認に人の時間がかかるので、私が半日と置いた |
-| 分析担当の1件あたりの調査 | いま 2 人日 → 0.5 人日 | 私が置いた値。手で突き合わせる時間の多くを、まとめ・順位づけ・影響の計算が代わる |
+| いまの、気づいて止めるまでの時間 | 3 日 | 仮定: 課題文の「何日も」を 3 日と置いた |
+| このシステムで、気づいて止めるまでの時間 | 半日 | 目標。検知とインシデントは5分以内(課題文)。料金の巻き戻しの確認と承認に人の時間がかかるので、半日と置いた |
+| 分析担当の1件あたりの調査 | いま 2 人日 → 0.5 人日 | 仮定。手で突き合わせる時間の多くを、まとめ・順位づけ・影響の計算が代わる |
 
 ### 1件のインシデントで変わる金額(例: 課題文のサンプル問い1)
 
@@ -127,17 +127,17 @@ correction of excess billing and refunds).
 
 | KPI | いま(仮定) | 目標 | このシステムのどこで測るか |
 |---|---|---|---|
-| 検知までの時間(最初の不一致の記録 → アラーム) | 日単位 | 5 分以内 | 運用の画面の「検知までの時間」 |
-| アラーム → インシデント | 人が手でまとめる | 5 分以内(課題文) | インシデントの作成時刻 |
+| 検知までの時間(影響を受けた最初の記録 → インシデントを開く) | 日単位 | 分単位(値は事業者と決める) | Operations の画面の「Time to detect · p50 / p95」 |
+| アラーム → インシデント | 人が手でまとめる | 5 分以内(課題文) | `GET /ops/metrics` の `alarm_to_incident_seconds`(画面には出していない)。VM で中央値 108 秒、P95 211 秒、5 分を超えたのはアラーム 6,006 件中 88 件(1.5%)(`evidence/detection/2026-12-17-vm-alarm-to-incident.md`) |
 | 止めるまでの時間(インシデント → 是正の実行) | 3 日 | 半日 | 是正の状態の時刻(提案 → 承認 → 実行) |
-| 取り戻した漏れの金額 | 測っていない | 月ごとに報告 | 運用の画面の収益の指標 |
+| 取り戻した漏れの金額 | 測っていない | 月ごとに報告 | Operations の画面の「Leakage stopped」と「Credits paid」 |
 | 分析担当1件あたりの調査の時間 | 2 人日 | 0.5 人日 | 事業者と一緒に測る(このシステムだけでは測れない) |
 | 是正の統制 | 弱い | 承認の無い実行 0 件、全件に監査の記録 | 監査の記録 |
 
 ### 費用との比べ
 
-- copilot の LLM の費用と、本番の規模の台数: `docs/capacity-cost.md`(1問 約 $0.008、400 人が1日 30 問なら1か月 約 $2,800。
-  軽いモデルなら 約 $250)
+- copilot の LLM の費用と、本番の規模の台数: `docs/capacity-cost.md`(請求の問い合わせ 1問 約 $0.001、収益保証の調査 1問 約 $0.026。
+  400 人が1日 30 問で、8 割が請求の問い合わせ(仮定)なら1か月 約 $2,200)
 - 上の例のインシデント1件で守れる額(約 1,100 万ルピー)は、LLM の年の費用を大きく上回る。ただし、守れる金額は仮定に強く依存する。
   事業者のいまの「止めるまでの時間」と、年のインシデントの件数を確かめて、数字を入れ直す
 

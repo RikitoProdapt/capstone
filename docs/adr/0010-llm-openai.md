@@ -2,8 +2,10 @@
 
 _Japanese version below: [日本語](#japanese)_
 
+Status: Accepted (2026-12-15)
+
 ## Context
-The copilot is a single agent that chooses among tools and answers with evidence (ADR 0006). What the LLM needs is tool calling,
+The copilot agents call tools and answer with citations to the evidence (ADR 0013; originally a single agent, ADR 0006). What the LLM needs is tool calling,
 writing citations as instructed, and responses within 8 seconds (P95). Only masked text is passed to the LLM, and it is checked on the server side before being sent.
 It is called from both the Azure VM acting as production (the region) and the cloud environment used for development. In the development environment, the key is kept in the environment's network secrets and attached at the network layer.
 
@@ -38,8 +40,10 @@ and the choice is made by comparing them in the AI quality evaluation (correctne
 
 # ADR 0010: copilot の LLM は OpenAI の GPT を、API キーで直接呼ぶ
 
+状態: 採用(2026-12-15)
+
 ## 背景
-copilot は、ツールを呼び分けて根拠つきで答える1体のエージェントである(ADR 0006)。LLM に要るのは、ツールの呼び出し、
+copilot のエージェントは、ツールを呼び、根拠の引用を付けて答える(ADR 0013。初めは1つのエージェントだった。ADR 0006)。LLM に要るのは、ツールの呼び出し、
 指示に従った引用の書き方、8 秒以内(P95)の応答である。LLM に渡すのはマスク済みの文だけで、送る前にサーバ側で検査する。
 本番役の Azure の VM(the region)と、開発のクラウドの環境の両方から呼ぶ。開発の環境では、鍵は環境のネットワークの秘密に置き、通信の段階で付く。
 

@@ -2,6 +2,8 @@
 
 _Japanese version below: [日本語](#japanese)_
 
+Status: Accepted (2026-12-15). Updates the state described in ADR 0002.
+
 ## Context
 The per-subscriber checks (`SubscriberChecks`) kept the contents of usage records, normal ones included, for the retention period (7 days). There were three purposes:
 checking for resends, serving as the reference for duplicate-charge checks, and re-evaluation when a tariff arrives later. The state is determined by "records per second × retention period",
@@ -24,8 +26,8 @@ We adopt option 3.
   Evaluation and how findings and alarms are emitted stay inside the checks (a single path).
 - Resend checking (`record_id`) and the duplicate fingerprint are kept as hashes, not contents, and only for the window (default 1 hour, measured by arrival time).
 - The balance ledger collapses segments older than the window and keeps only a little per subscriber (the same idea as before, with the period aligned to the window).
-- The window is configurable (`CHECKS_SUBSCRIBER_WINDOW_MINUTES`). It was initially set provisionally to 6 hours, but on 2026-12-15 the owner decided on 1 hour.
-  Once the operator's actual delays and resends are known, it will be adjusted to match.
+- The window is configurable (`CHECKS_SUBSCRIBER_WINDOW_MINUTES`). It was first set to 6 hours; on 2026-12-15 it was set to 1 hour as a provisional value until agreed with the operator.
+  Once the operator's actual delays and resends are known, it will be adjusted to match (ADR 0019).
 
 ## Rationale
 - Even with a different store (2), holding the same volume runs into the same problem. TB-scale state does not fit in memory, and ClickHouse is poor at per-record reads and writes.
@@ -49,6 +51,8 @@ We adopt option 3.
 
 # ADR 0011: 加入者ごとの検査は、要らなくなった状態を捨て、短い窓の分だけ持つ
 
+状態: 採用(2026-12-15)。ADR 0002 に書いた状態を改める。
+
 ## 背景
 加入者ごとの検査(`SubscriberChecks`)は、利用記録の中身を正常なものも含めて保持期間(7 日)持っていた。目的は3つ:
 再送の確かめ、重複課金の元、料金表が後から届いたときの判定し直し。状態は「毎秒の件数 × 保持期間」で決まり、
@@ -71,8 +75,8 @@ We adopt option 3.
   判定と finding・アラームの出し方は検査の中に残す(通り道を1本にする)。
 - 再送の確かめ(`record_id`)と重複の fingerprint は、中身ではなく hash で、窓の間(既定 1 時間、届いた時刻で測る)だけ持つ。
 - 残高の台帳は、窓を過ぎた区間を畳み、加入者ごとに少しだけ残す(これまでと同じ考え方で、期間を窓に合わせる)。
-- 窓は設定で変える(`CHECKS_SUBSCRIBER_WINDOW_MINUTES`)。初めは仮に 6 時間としたが、2026-12-15 に本人が 1 時間に決めた。
-  事業者の遅延と再送の実態が分かれば、それに合わせて変える。
+- 窓は設定で変える(`CHECKS_SUBSCRIBER_WINDOW_MINUTES`)。初めは 6 時間としたが、2026-12-15 に、事業者と合意するまでの仮の値として 1 時間にした。
+  事業者の遅延と再送の実態が分かれば、それに合わせて変える(ADR 0019)。
 
 ## 理由
 - 置き場を替えても(2)、同じ量を持てば同じ問題にぶつかる。メモリには TB 級は載らず、ClickHouse は 1 件ずつの読み書きが苦手。

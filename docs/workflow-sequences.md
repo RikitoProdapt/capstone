@@ -2,7 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-Diagrams showing, for business workflows A–E, which component passes what. The human actions and screens are described in the document "Business workflows and screens (for presentation prep)" (https://example.com/private).
+Diagrams showing, for business workflows A–E, which component passes what. The human decisions and screens are described in `console/WORKFLOWS.md`.
 
 Checked against the code at develop 48d62c7 on 2026-12-16. Component names follow `docs/architecture.md`, and decision IDs (L1, D1, P2, etc.) match `console/WORKFLOWS.md`. When the implementation changes, update these diagrams too.
 
@@ -24,7 +24,7 @@ sequenceDiagram
     IN->>MASK: line by line to raw-queue (Kafka op.*)
     SIM->>MASK: recharge and log go directly to raw-queue
     MASK->>CHK: numbers tokenized, to masked-queue (Kafka ra.*)
-    Note over CHK: 9 yes/no checks (rating mismatch, unbilled, duplicate, zero-rated, sequence gap, count difference, mediation in/out, settlement, ingestion rejects)
+    Note over CHK: 11 definite checks (rating mismatch, unbilled, duplicate, zero-rated, recharge arithmetic, balance continuity, sequence gap, count difference, mediation in/out, settlement, ingestion rejects)
     CHK->>LD: finding per failing record, alarm per window (ra.finding / ra.alarm)
     LD->>DB: records and findings to analytics-store, alarms to case-db
     LD-->>UI: stored count per file to ra.loaded (Live "Stored")
@@ -148,7 +148,7 @@ sequenceDiagram
     K-->>C: "The cause is confirmed and the credit is done"
 ```
 
-## E Degree side, operations and audit
+## E Deviation side, operations and audit
 
 ```mermaid
 flowchart LR
@@ -180,7 +180,7 @@ flowchart LR
 
 # ワークフローの詳しい図(component と技術)
 
-業務のワークフロー A〜E で、どの component が何を渡すかを並べた図。人の操作と画面の説明は、資料「業務の流れと画面(プレゼン準備用)」(https://example.com/private)にある。
+業務のワークフロー A〜E で、どの component が何を渡すかを並べた図。人の判断と画面の説明は `console/WORKFLOWS.md` にある。
 
 2026-12-16 に develop の 48d62c7 のコードと照合した。component の名前は `docs/architecture.md`、判断の ID(L1、D1、P2 など)は `console/WORKFLOWS.md` と同じ。作りが変わったら、この図も直す。
 
@@ -202,7 +202,7 @@ sequenceDiagram
     IN->>MASK: raw-queue(Kafka op.*)に1行ずつ
     SIM->>MASK: recharge・log は raw-queue に直接
     MASK->>CHK: 番号を token にして masked-queue(Kafka ra.*)へ
-    Note over CHK: 白黒がつく検査 9 種(料金の不一致・未課金・重複・0円課金・連番の抜け・件数の差・仲介の入出・精算・取り込みの拒否)
+    Note over CHK: 白黒がつく検査(確定側)11 種(料金の不一致・未課金・重複・0円課金・チャージの計算・残高の連続・連番の抜け・件数の差・仲介の入出・精算・取り込みの拒否)
     CHK->>LD: 外れた記録に finding、窓ごとに alarm(ra.finding / ra.alarm)
     LD->>DB: 記録と finding を analytics-store、alarm を case-db
     LD-->>UI: ファイルごとの格納件数を ra.loaded に(Live の「Stored」)

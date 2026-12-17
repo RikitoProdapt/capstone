@@ -2,37 +2,42 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-This document defines what is passed across component boundaries. The implementation follows this document. To change something, change this document first.
+This document defines what is passed across component boundaries: masking, the records the operator side sends, the masked records, the checks, and the stubs of the operator's systems. When a boundary changes, this document is changed in the same change. The full API reference is `docs/api.md` (chapter 8 here is a summary). Component names are those of `docs/architecture.md`.
 
 ## 1. Overview
 
 ```
-Operator side (stub: simulator/)
-  ├─ Kafka op.*  ……… clear data. Owned by the operator
-  ├─ landing/ ………… clear-data files (subscriber register, complaints, tariff PDFs, reference tables)
-  └─ OCS stub ……… balance, tariff configuration and credit APIs
+Operator side (stubs: simulator/)
+  ├─ carrier-simulator ……… sends usage-record and settlement files to file-inbox, recharges and logs to Kafka op.*
+  ├─ landing/ ………………… clear-data files (subscriber register, complaints, tariff PDFs, reference tables)
+  ├─ billing-system-stub …… OCS stub: balance, tariff configuration, credit and settlement-hold APIs (4.3)
+  └─ crm-stub ……………… contact centre CRM stub: receives complaint status updates (4.4)
 
 Where clear data is handled (clear zone)
-  ├─ pipeline/intake (Flink) …… op.* → mask → ra.*
-  ├─ racopilot.docintake ………… landing/ → vault, ra.tariff, document search
-  ├─ racopilot.vault ……………… token ↔ clear data. Unmasking happens only here
-  └─ racopilot.executor ………… sends approved remediations to the OCS
+  ├─ file-inbox (SFTP) / file-collector (racopilot.collector) …… files → Kafka op.* line by line (4.0)
+  ├─ raw-queue …………………… Kafka op.*. Owned by the operator side
+  ├─ parse-and-mask (pipeline/intake, Flink) …… op.* → mask → ra.*
+  ├─ tariff-complaint-ingest (racopilot.docintake: one-shot docintake and the complaint-intake watcher)
+  │                         …… landing/ → vault, ra.tariff, document search
+  ├─ pii-vault (racopilot.vault) ……… token ↔ clear data. Unmasking happens only here
+  └─ remediation-executor (racopilot.executor) …… sends approved remediations to the OCS, and complaint status updates to the CRM
 
-Where only masked data flows
-  ├─ Kafka ra.*
-  ├─ pipeline/checks (Flink) …… checks on arrival → ra.finding, ra.alarm
-  ├─ racopilot.loader …………… ra.* → analytics store
-  ├─ racopilot.degree ………… refresh of the degree-side cache, and tables (built at query time)
-  ├─ racopilot.detector ………… groups alarms, impact
-  ├─ racopilot.api ……………… API for the screens and the copilot
-  └─ console/ ………………… screens
+Where only masked data flows (masked zone)
+  ├─ masked-queue …………… Kafka ra.*
+  ├─ revenue-assurance-checks (pipeline/checks, Flink) …… checks on arrival → ra.finding, ra.alarm
+  ├─ store-loader (racopilot.loader) …… ra.* → analytics store and business store
+  ├─ incident-builder (racopilot.loader.builder, racopilot.detector) …… groups alarms into incidents, impact
+  ├─ baseline-deviation-aggregator (racopilot.degree) …… refresh of the deviation-side cache, and tables (built at query time)
+  ├─ dispute-triage-agent (racopilot.disputes) …… matches complaints to confirmed causes
+  ├─ analyst-api (racopilot.api) …… API for the screens and the copilot agents
+  └─ analyst-console (console/) …… screens
 ```
 
 Languages: `pipeline/` is Java 17 + Flink 2.3. `simulator/` and `services/` are Python 3.12. `console/` is TypeScript.
 
 ## 2. How it runs
 
-Only the container setup (`deploy/compose.yaml`). Kafka, Flink (1 job manager, 1 task manager), ClickHouse, PostgreSQL and Qdrant run in containers.
+Only the container setup (`deploy/compose.yaml`). Kafka, Flink (two clusters, intake and checks, each with one job manager and one task manager), ClickHouse, PostgreSQL and Qdrant run in containers.
 There is no mechanism to start everything without containers.
 
 Environment variables:
@@ -92,9 +97,9 @@ Values with the test key `test-key-not-for-production` (UTF-8). Included in both
 
 ## 4. What the operator side sends (clear data)
 
-### 4.0 How data arrives (decided by the owner on 2026-12-14: the file hypothesis)
+### 4.0 How data arrives (assumption: the file hypothesis, to be confirmed with the operator)
 
-Match a real telecom operator.
+This follows how a real telecom operator usually delivers data. It is an assumption made on 2026-12-14 and is to be confirmed with the operator before production.
 
 - **Usage records and settlement arrive as files.** The mediation system (usage records) and partners (settlement) place files in the
   receiving side's inbox (the equivalent of an SFTP inbox; in this setup `data/runtime/inbox/`). A file is written under a hidden name (`.<name>.part`)
@@ -177,6 +182,16 @@ Text is left-aligned and space-padded; numbers are right-aligned and space-padde
 - `POST /settlement-holds/{hold_id}/release` → releases the hold (`status: "released"`. Same result however many times it is called. An unknown hold returns 404)
 - `POST /faults` fault injection (for testing)
 
+### 4.4 Contact centre CRM stub (HTTP)
+
+The CRM is the system of record for complaints. The stub is `crm-stub` (`simulator/src/opsim/crm.py`, compose service `crm`, port 8091). `remediation-executor` sends updates only when `CRM_URL` is set.
+
+- `POST /complaint-updates` `{update_id, event, complaint_id, incident_id, cause, status, adjustment_id?}` → `{accepted: true|false}`
+  - `event`: `cause_confirmed` (the complaint was matched to a confirmed cause), `credited` (a credit for it was executed; `adjustment_id` is set), `cause_withdrawn` (the confirmation was withdrawn).
+  - `update_id` is the sequence number of the sender's outbox (`crm_outbox.seq`). The CRM accepts each `update_id` once; a resend returns `accepted: false` and changes nothing.
+  - The sender (`racopilot.disputes.links.deliver`, run by `remediation-executor`) sends the outbox oldest first. If the CRM does not accept one, it stops there and sends again from that update on the next round, so the order is kept.
+- `GET /complaints/{complaint_id}` → the latest status per incident and the history of updates received (for checking; 404 if none)
+
 ## 5. Masked records (Kafka `ra.*`, values are JSON)
 
 All times are UTC ISO 8601. Amounts are numbers with 2 decimal places. Flink writes in transactions, and readers use `read_committed`.
@@ -238,7 +253,7 @@ count, amount_over, amount_under, subscribers (approximate), first_event_time, l
 first_detected_at, updated_at, status("open"|"cleared"), sample_refs[up to 5]
 ```
 `alarm_id` is a hash of `control + dims + bucket_start (1 hour)`. Findings for the same place and the same hour are added into one alarm.
-Only the definite side (Flink) creates alarms. The degree side does not create alarms (5.2).
+Only the definite side (Flink) creates alarms. The deviation side does not create alarms (5.2).
 
 **`ra.loaded`** (key `source_file`. Emitted by store-loader after it has written to the store and advanced the offset)
 ```
@@ -264,9 +279,9 @@ Used for "to store" on the live screen. If the loader crashes and rereads the sa
 
 When the same `record_id` arrives again, it is dropped as a resend (no alarm).
 
-### 5.2 Degree side
+### 5.2 Deviation side
 
-The degree side looks only at what the definite side (where one record is enough to decide) cannot catch: things that cannot be decided from one record
+The deviation side looks only at what the definite side (where one record is enough to decide) cannot catch: things that cannot be decided from one record
 and show only as a change in volume or arrival pattern ("data records from one element dropped by 90%", and so on). It does not create alarms automatically. A person or a monitoring
 agent queries and reads the tables (`GET /degree/tables` and the copilot tool `get_degree_tables` read the same thing).
 
@@ -312,7 +327,7 @@ agent queries and reads the tables (`GET /degree/tables` and the copilot tool `g
   no measures are given. Time to arrive is "no value" (not 0) when no records arrived.
 - Order: by `|z|` of the `rank_by` comparison, largest first (`beyond` first).
 
-**Not yet decided** (`_scratch/to-confirm.md`): the interval and permissions of the monitoring agent, what to create when it judges a table abnormal,
+**Not yet decided** (to be agreed with the operator): the interval and permissions of the monitoring agent, what to create when it judges a table abnormal,
 and how to add complaints to what is watched.
 
 ### 5.3 Incidents (grouping of alarms)
@@ -328,13 +343,13 @@ and how to add complaints to what is watched.
 - Business store: `store/postgres/migrations/ra/` (Flyway versions. Applied by `migrate` in compose)
 - Vault: `store/postgres/migrations/vault/` (applied the same way by `vault-migrate`)
 - To change a schema, add a new version file (`V<next number>__<description>.sql`). Do not rewrite versions that have already been applied. The rules are in `store/postgres/README.md`.
-- Analytics store: `store/analytics/clickhouse.sql`. Tables are `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`. Columns are the same as the records in chapter 5. Duplicates are removed by IDs such as `record_id` (a record that arrives twice is one record). The degree-side cache `usage_bucket` is also here (5.2).
+- Analytics store: `store/analytics/clickhouse.sql`. Tables are `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`. Columns are the same as the records in chapter 5. Duplicates are removed by IDs such as `record_id` (a record that arrives twice is one record). The deviation-side cache `usage_bucket` is also here (5.2).
 
 ## 7. Roles and permissions
 
 | Role | Can do |
 |---|---|
-| `ra_analyst` | Incidents, degree-side tables, impact, search, proposing remediation |
+| `ra_analyst` | Incidents, deviation-side tables, impact, search, proposing remediation |
 | `care_agent` | Bill explanations for subscribers in their own circle, proposing one-off credits |
 | `partner_agent` `retail_agent` | Recharge status for their own channel only. No call history or location |
 | `fraud_investigator` | The above plus fraud investigation notes |
@@ -351,23 +366,20 @@ and how to add complaints to what is watched.
 ## 8. API (`racopilot.api`)
 
 All under `/api/v1`. JSON. Writes require an `Idempotency-Key` header. Input is validated for type and range.
+This is a summary by area. Every endpoint, with its parameters, permissions and errors, is in `docs/api.md` (checked against `services/src/racopilot/api/routes.py`).
 
-| | |
+| Area | Endpoints |
 |---|---|
-| `POST /auth/login` `POST /auth/logout` `GET /me` | |
-| `GET /incidents` `GET /incidents/{id}` | Cause ranking, evidence, impact, alarms |
-| `GET /degree/watches`, `GET /degree/tables` | What the degree side watches, and tables ranked against the past for a given width |
-| `GET /incidents/{id}/impact` | Subscriber count, amount, breakdown |
-| `GET /subscribers/{sub_token}/bill` | Usage, recharges, check results |
-| `POST /subscribers/{sub_token}/explain` | Bill explanation (with cited evidence) |
-| `GET /search` | Search over documents, past incidents and complaints. `plan` `circle` `date_from` `date_to` |
-| `GET /tariffs/changes?days=7` | Tariff change history |
-| `POST /adjustments` `GET /adjustments` `POST /adjustments/{id}/approve` `/reject` `/reverse` | |
-| `POST /unmask` | Requires the permission and a reason |
-| `POST /copilot/sessions` `POST /copilot/sessions/{id}/messages` | Tied to an incident or a subscriber case |
-| `GET /audit` | |
-| `GET /ops/metrics` | Lag, error rate, token count and cost, money metrics |
-| `GET /live/stream?after=<seq>` | Events for the live screen (8.1 below). Same permission as `ops.metrics` |
+| Authentication | `POST /auth/login` (user ID and password) `POST /auth/logout` `GET /me` |
+| Incidents | `GET /incidents` `GET /incidents/assignees` `GET /incidents/{id}` `GET /incidents/{id}/alarms` `GET /incidents/{id}/impact` `GET /incidents/{id}/affected`; decisions: `PUT /incidents/{id}/assignee` `PUT /incidents/{id}/confirm` `POST /incidents/{id}/confirm/withdraw` `POST /incidents/{id}/close` `POST /incidents/{id}/merge` `POST /incidents/{id}/split` `POST /incidents/{id}/restricted-notes` |
+| Deviation side | `GET /degree/watches` `GET /degree/tables` (what is watched, and tables ranked against the past for a given width) |
+| Subscribers | `GET /subscribers/{sub_token}/bill` `GET /subscribers/{sub_token}/recharges` `POST /subscribers/{sub_token}/explain` (bill explanation with cited evidence) |
+| Search and tariffs | `GET /search` `GET /tariffs/changes?days=7` `GET /tariffs/{id}/document` |
+| Remediation | `POST /adjustments` `GET /incidents/{id}/credit-preview` `GET /adjustments` `GET /adjustments/{id}` `GET /adjustments/{id}/items` `POST /adjustments/{id}/approve` `/reject` `/retry` `/reverse` `/reverse/approve` `/reverse/reject` |
+| Unmasking | `POST /unmask` (requires the permission and a reason) |
+| Copilot | `POST /copilot/sessions` `GET /copilot/sessions/{id}` `POST /copilot/sessions/{id}/messages` (tied to an incident or a subscriber case) |
+| Audit and administration | `GET /audit` `GET /audit/verify` `POST /admin/users/{id}/roles` `DELETE /admin/users/{id}/roles/{role}` `POST /admin/users/{id}/revoke-sessions` |
+| Operations | `GET /ops/metrics` `GET /ops/traces/{trace_id}` `GET /live/stream?after=<seq>` (events for the Live screen, 8.1 below; same permission as `ops.metrics`) |
 
 ### 8.1 Live screen events (`GET /live/stream`)
 
@@ -384,7 +396,7 @@ Event:
 ```
 | stage | Fields | When |
 |---|---|---|
-| `arrived` | `file` | Intake emitted the file's start marker (`ra.file` HEADER). `t` is the time the file was placed in the inbox |
+| `arrived` | `file` | Intake emitted the file's start marker (`ra.file` HEADER). `t` is the time the file was placed in the landing zone |
 | `masked` | `file`, `count` (data lines read), `rejected` (lines rejected) | The file's end marker (TRAILER). Emitted after waiting 2 seconds for rejected lines |
 | `stored` | `file`, `count`, `expected` (= count − rejected) | The total of `ra.loaded` reached `expected`. A file that stalls short of it is not emitted and stays waiting at `stored` in the flow summary (`oldest_wait_s` grows). It is not called "missing": the loader reads with 4 consumers split by partition and each partition progresses differently, so neither the waiting time nor a later file finishing first proves a loss. Files that were mid-way when the API started are not counted as waiting, because the part before the start was not counted |
 | `detected` | `control`, `count`, `file` (null if not from a file) | New detections (`ra.finding` with status open), grouped every second by check and file |
@@ -414,37 +426,42 @@ Intake commits results every checkpoint (10 seconds) and the checks every 60 sec
 
 # コンポーネントどうしの取り決め
 
-この文書は、コンポーネントの境目で受け渡すものを決める。実装はこの文書に従う。変えるときは、先にこの文書を直す。
+この文書は、コンポーネントの境目で受け渡すもの(マスク、事業者側が出す記録、マスク済みの記録、検査、事業者の仕組みの代役)を決める。境目を変えるときは、同じ変更の中でこの文書も直す。API の全部は `docs/api.md` にある(ここの 8 章は要約)。コンポーネントの名前は `docs/architecture.md` のもの。
 
 ## 1. 全体
 
 ```
 事業者側(代役: simulator/)
-  ├─ Kafka op.*  ……… 平文。事業者の持ち物
-  ├─ landing/ ………… 平文のファイル(加入者台帳、苦情、タリフ PDF、参照表)
-  └─ OCS の代役 ……… 残高、料金設定、補償の API
+  ├─ carrier-simulator ……… 利用記録と精算のファイルを file-inbox に、チャージとログを Kafka op.* に送る
+  ├─ landing/ ………………… 平文のファイル(加入者台帳、苦情、タリフ PDF、参照表)
+  ├─ billing-system-stub …… OCS の代役: 残高、料金設定、補償、精算の保留の API(4.3)
+  └─ crm-stub ……………… 窓口の CRM の代役: 苦情の状態の更新を受ける(4.4)
 
 平文を扱う場所(clear zone)
-  ├─ pipeline/intake(Flink) …… op.* → マスク → ra.*
-  ├─ racopilot.docintake ………… landing/ → 保管庫、ra.tariff、文書の検索
-  ├─ racopilot.vault ……………… トークン ↔ 平文。解除はここだけ
-  └─ racopilot.executor ………… 承認済みの是正を OCS に送る
+  ├─ file-inbox(SFTP)/ file-collector(racopilot.collector) …… ファイル → Kafka op.* に1行ずつ(4.0)
+  ├─ raw-queue …………………… Kafka op.*。事業者側の持ち物
+  ├─ parse-and-mask(pipeline/intake、Flink) …… op.* → マスク → ra.*
+  ├─ tariff-complaint-ingest(racopilot.docintake: 1回流す docintake と、見張り続ける complaint-intake)
+  │                         …… landing/ → 保管庫、ra.tariff、文書の検索
+  ├─ pii-vault(racopilot.vault) ……… トークン ↔ 平文。解除はここだけ
+  └─ remediation-executor(racopilot.executor) …… 承認済みの是正を OCS に送り、苦情の状態の更新を CRM に送る
 
-マスク済みだけが流れる場所
-  ├─ Kafka ra.*
-  ├─ pipeline/checks(Flink) …… 到着時の検査 → ra.finding、ra.alarm
-  ├─ racopilot.loader …………… ra.* → 分析用のストア
-  ├─ racopilot.degree ………… 程度側のキャッシュのリフレッシュと、表(問い合わせの時に作る)
-  ├─ racopilot.detector ………… アラームをまとめる、影響
-  ├─ racopilot.api ……………… 画面と copilot の API
-  └─ console/ ………………… 画面
+マスク済みだけが流れる場所(masked zone)
+  ├─ masked-queue …………… Kafka ra.*
+  ├─ revenue-assurance-checks(pipeline/checks、Flink) …… 到着時の検査 → ra.finding、ra.alarm
+  ├─ store-loader(racopilot.loader) …… ra.* → 分析用のストアと業務のストア
+  ├─ incident-builder(racopilot.loader.builder、racopilot.detector) …… アラームをインシデントにまとめる、影響
+  ├─ baseline-deviation-aggregator(racopilot.degree) …… 程度側のキャッシュのリフレッシュと、表(問い合わせの時に作る)
+  ├─ dispute-triage-agent(racopilot.disputes) …… 苦情を確定した原因に照らす
+  ├─ analyst-api(racopilot.api) …… 画面と copilot のエージェントの API
+  └─ analyst-console(console/) …… 画面
 ```
 
 言語: `pipeline/` は Java 17 + Flink 2.3。`simulator/` と `services/` は Python 3.12。`console/` は TypeScript。
 
 ## 2. 動かし方
 
-コンテナの構成(`deploy/compose.yaml`)だけ。Kafka、Flink(管理役1、処理役1)、ClickHouse、PostgreSQL、Qdrant をコンテナで動かす。
+コンテナの構成(`deploy/compose.yaml`)だけ。Kafka、Flink(取り込み intake と検査 checks の2つのクラスタ。それぞれ管理役1、処理役1)、ClickHouse、PostgreSQL、Qdrant をコンテナで動かす。
 コンテナなしで全部を起こす仕組みは持たない。
 
 環境変数:
@@ -504,9 +521,9 @@ h(domain, value) = BASE32( HMAC_SHA256(key, domain + 0x1F + value) ) の先頭12
 
 ## 4. 事業者側が出すもの(平文)
 
-### 4.0 届き方(2026-12-14 に本人が決めた: ファイルの仮説)
+### 4.0 届き方(前提: ファイルの仮説。事業者と確かめる)
 
-本物の通信会社に合わせる。
+本物の通信会社のふつうの届け方に合わせる。2026-12-14 に置いた前提で、本番の前に事業者と確かめる。
 
 - **利用記録と精算はファイルで届く。** 中継の仕組み(利用記録)と相手先(精算)が、受け取る側の inbox(SFTP の inbox に
   当たる場所。この構成では `data/runtime/inbox/`)にファイルを置く。置き方は、隠した名前(`.<名前>.part`)で書き終えて
@@ -588,6 +605,16 @@ h(domain, value) = BASE32( HMAC_SHA256(key, domain + 0x1F + value) ) の先頭12
 - `POST /settlement-holds` `{partner_id, usage_date}` → `{hold_id, partner_id, usage_date, status: "held", created_at}`。同じ相手先と日は同じ保留(解いた後なら、また止める)
 - `POST /settlement-holds/{hold_id}/release` → 保留を解く(`status: "released"`。何度呼んでも同じ結果。無い保留は 404)
 - `POST /faults` 障害の注入(試験用)
+
+### 4.4 窓口の CRM の代役(HTTP)
+
+CRM は苦情の正本を持つ。代役は `crm-stub`(`simulator/src/opsim/crm.py`、compose のサービス `crm`、ポート 8091)。`remediation-executor` は `CRM_URL` があるときだけ更新を送る。
+
+- `POST /complaint-updates` `{update_id, event, complaint_id, incident_id, cause, status, adjustment_id?}` → `{accepted: true|false}`
+  - `event`: `cause_confirmed`(苦情を確定した原因に結び付けた)、`credited`(その補償を実行した。`adjustment_id` が付く)、`cause_withdrawn`(確定を取り消した)。
+  - `update_id` は送り手の送り箱の通し番号(`crm_outbox.seq`)。CRM は同じ `update_id` を1回だけ受ける。送り直しは `accepted: false` を返し、何も変えない。
+  - 送り手(`racopilot.disputes.links.deliver`。`remediation-executor` が動かす)は、送り箱を古い順に送る。CRM が受けなければそこで止め、次の回にその更新から送り直すので、順番は守られる。
+- `GET /complaints/{complaint_id}` → インシデントごとの最新の状態と、受けた更新の履歴(確かめ用。無ければ 404)
 
 ## 5. マスク済みの記録(Kafka `ra.*`、値は JSON)
 
@@ -724,7 +751,7 @@ source_file, count(このバッチでストアに入れた、そのファイル�
   物差しを出さない。届くまでの時間は、届いた記録が無いと「値無し」(0 ではない)。
 - 並べる順: `rank_by` の比べ方の `|z|` の大きい順(`beyond` が先頭)。
 
-**決まっていないこと**(`_scratch/to-confirm.md`): 見張りのエージェントの間隔と権限、表を見ておかしいと判断した時に
+**決まっていないこと**(事業者と決める): 見張りのエージェントの間隔と権限、表を見ておかしいと判断した時に
 何を作るか、苦情を見るものに入れる方法。
 
 ### 5.3 インシデント(アラームのまとめ)
@@ -763,23 +790,20 @@ source_file, count(このバッチでストアに入れた、そのファイル�
 ## 8. API(`racopilot.api`)
 
 すべて `/api/v1`。JSON。書き込みは `Idempotency-Key` ヘッダが必須。入力は型と範囲を検証する。
+ここは分野ごとの要約。すべてのエンドポイントの引数・権限・エラーは `docs/api.md` にある(`services/src/racopilot/api/routes.py` と照合済み)。
 
-| | |
+| 分野 | エンドポイント |
 |---|---|
-| `POST /auth/login` `POST /auth/logout` `GET /me` | |
-| `GET /incidents` `GET /incidents/{id}` | 原因の順位、根拠、影響、アラーム |
-| `GET /degree/watches`, `GET /degree/tables` | 程度側で見るものと、指定した幅で過去と比べて並べた表 |
-| `GET /incidents/{id}/impact` | 加入者数、金額、内訳 |
-| `GET /subscribers/{sub_token}/bill` | 利用、チャージ、検査結果 |
-| `POST /subscribers/{sub_token}/explain` | 請求の説明(根拠の引用つき) |
-| `GET /search` | 文書・過去のインシデント・苦情の検索。`plan` `circle` `date_from` `date_to` |
-| `GET /tariffs/changes?days=7` | 料金の変更履歴 |
-| `POST /adjustments` `GET /adjustments` `POST /adjustments/{id}/approve` `/reject` `/reverse` | |
-| `POST /unmask` | 権限と理由が要る |
-| `POST /copilot/sessions` `POST /copilot/sessions/{id}/messages` | インシデントか加入者の案件に結び付く |
-| `GET /audit` | |
-| `GET /ops/metrics` | 遅れ、エラー率、トークン数と費用、金額の指標 |
-| `GET /live/stream?after=<seq>` | ライブの画面の出来事(下の 8.1)。権限は `ops.metrics` と同じ |
+| 認証 | `POST /auth/login`(利用者 ID とパスワード) `POST /auth/logout` `GET /me` |
+| インシデント | `GET /incidents` `GET /incidents/assignees` `GET /incidents/{id}` `GET /incidents/{id}/alarms` `GET /incidents/{id}/impact` `GET /incidents/{id}/affected`。判断: `PUT /incidents/{id}/assignee` `PUT /incidents/{id}/confirm` `POST /incidents/{id}/confirm/withdraw` `POST /incidents/{id}/close` `POST /incidents/{id}/merge` `POST /incidents/{id}/split` `POST /incidents/{id}/restricted-notes` |
+| 程度側 | `GET /degree/watches` `GET /degree/tables`(見るものと、指定した幅で過去と比べて並べた表) |
+| 加入者 | `GET /subscribers/{sub_token}/bill` `GET /subscribers/{sub_token}/recharges` `POST /subscribers/{sub_token}/explain`(根拠の引用つきの請求の説明) |
+| 検索と料金 | `GET /search` `GET /tariffs/changes?days=7` `GET /tariffs/{id}/document` |
+| 是正 | `POST /adjustments` `GET /incidents/{id}/credit-preview` `GET /adjustments` `GET /adjustments/{id}` `GET /adjustments/{id}/items` `POST /adjustments/{id}/approve` `/reject` `/retry` `/reverse` `/reverse/approve` `/reverse/reject` |
+| マスクの解除 | `POST /unmask`(権限と理由が要る) |
+| copilot | `POST /copilot/sessions` `GET /copilot/sessions/{id}` `POST /copilot/sessions/{id}/messages`(インシデントか加入者の案件に結び付く) |
+| 監査と管理 | `GET /audit` `GET /audit/verify` `POST /admin/users/{id}/roles` `DELETE /admin/users/{id}/roles/{role}` `POST /admin/users/{id}/revoke-sessions` |
+| 運用 | `GET /ops/metrics` `GET /ops/traces/{trace_id}` `GET /live/stream?after=<seq>`(Live の画面の出来事。下の 8.1。権限は `ops.metrics` と同じ) |
 
 ### 8.1 ライブの画面の出来事(`GET /live/stream`)
 

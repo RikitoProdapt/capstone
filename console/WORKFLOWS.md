@@ -7,14 +7,15 @@ A ledger that lists, in one place and without gaps, every decision people make o
 - The unit is **one decision = one row**. Each row states "who", "what they use to decide" and "what they do after deciding".
 - Decisions made on the same screen are grouped by screen. Flows that cross screens are shown in "1. Business flows" as an ordered list of decision IDs.
 - When rebuilding or adding a screen, update this ledger first. When a missing piece is built, update its status and remove it from "3. What is missing".
-- Built from the code as of 2026-12-15 (`console/src/views/`, `console/src/api/endpoints.ts`, `services/src/racopilot/api/routes.py`, `services/src/racopilot/auth/policy.py`, `services/src/racopilot/adjust/`, `services/src/racopilot/executor/`) and the brief (`references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`). The files behind each status are named in that row's "Status".
+- Checked against the code as of 2026-12-17 (`console/src/views/`, `console/src/api/endpoints.ts`, `services/src/racopilot/api/routes.py`, `services/src/racopilot/auth/policy.py`, `services/src/racopilot/adjust/`, `services/src/racopilot/executor/`) and the brief (`references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`). The files behind each status are named in that row's "Status".
 
 ## In scope and out of scope
 
 - **In scope**: decisions people make in real revenue assurance work. Investigating incidents, proposing and approving remediation, billing enquiries, fraud investigation, matching tariff changes, partner settlement, monitoring operations and audit, recovery drills.
-- **Out of scope (work of existing systems)**: receiving, assigning and resolving complaints is done in the operator's existing CRM. This system uses ingested complaints for search and matching; for customer care, the CRM ticket opens the billing screen (B1 onward) with the subscriber's token. How to build the token from the phone number on the ticket is undecided ("Screens" in `_scratch/to-confirm.md`).
+- **Out of scope (work of existing systems)**: receiving, assigning and resolving complaints is done in the operator's existing CRM. This system uses ingested complaints for search and matching; for customer care, the CRM ticket opens the billing screen (B1 onward) with the subscriber's token. How to build the token from the phone number on the ticket is to be agreed with the operator.
 - **Out of scope**: decisions we decided not to build get no row. The boundary is written only in this section.
-- **Out of scope**: operations that are not real business work. Log in and log out, adding users, granting and revoking roles, revoking sessions, settings. The negative test for role revocation (the brief's "access after a role is removed") is done through the API and covered by the tests in chapter 9 of `_scratch/plan.md`.
+- **Out of scope**: operations that are not real business work. Log in and log out, adding users, granting and revoking roles, revoking sessions, settings. The negative test for role revocation ("access after a role is removed") is done through the API (`services/tests/api_auth_test.py`, `test_api_negative_revoked_role_takes_effect_on_next_request_and_no_cached_replay`).
+- **Out of scope (view only, no decisions)**: Live (`Live.tsx`). It shows records moving from arrival through masking, storage and detection to alarms and incidents (`GET /live/stream`) so operations can see the flow is moving. Nobody decides anything on it; it only links to the incident. Watching whether intake is healthy is decided in Operations (O rows).
 - **Copilot** is not a screen where decisions are made on its own; it is treated as a tool that helps the decisions on each screen. It is not counted as a decision row and is listed under "Used to decide". It lives only beside Incident detail (incidents) and in Explain on Bills (subscribers), and there is no standalone Copilot screen (a conversation is always tied to a case, and the case's screen has the entry point; no business flow starts from a standalone screen. 2026-12-16). Search and tariff documents are also treated as things used to decide, and get no read-only rows.
 
 ## Symbols
@@ -188,13 +189,11 @@ Opening a merged incident shows a link to the incident it was merged into in the
 
 ### Deviations (deviation table)
 
-Who: RA analyst, fraud investigator, the watcher agent (`_scratch/plan.md` 24.2)
+Who: RA analyst, fraud investigator, the watcher agent (its interval and permissions are to be agreed with the operator; `docs/contracts.md` 5.2)
 
 | ID | Decision | Who | Used to decide | Action after deciding | Status |
 |---|---|---|---|---|---|
-| V1 | Is this change worth investigating | RA analyst, watcher agent | Current value, past range, size of the deviation | Move to the matching incident / start investigating | △ Rows in the deviation table link to open incidents that have the same value as a feature (`Ranking.tsx`). What to create when something is judged abnormal is undecided (`_scratch/to-confirm.md`) |
-
-The deviation side is being rebuilt on ClickHouse (`_scratch/plan.md` 24.1). Once its content is settled, review the decisions on this screen.
+| V1 | Is this change worth investigating | RA analyst, watcher agent | Current value, past range, size of the deviation | Move to the matching incident / start investigating | △ Rows in the deviation table link to open incidents that have the same value as a feature (`Ranking.tsx`). What to create when something is judged abnormal is to be agreed with the operator |
 
 ### Bills (subscriber billing)
 
@@ -270,7 +269,7 @@ Matches, one to one, the △ × — rows in chapter 2.
 
 | What is missing | Decisions affected | Kind |
 |---|---|---|
-| What to create on the deviation side when something is judged abnormal | V1 | To decide (after the deviation side is rebuilt. `_scratch/to-confirm.md`) |
+| What to create on the deviation side when something is judged abnormal | V1 | To be agreed with the operator |
 
 ---
 
@@ -283,14 +282,15 @@ Matches, one to one, the △ × — rows in chapter 2.
 - 単位は **判断1つ = 1行**。1行には「誰が」「何を使って決め」「決めた後に何をするか」を書く。
 - 同じ画面で下す判断は、画面ごとにまとめる。画面をまたぐ流れは「1. 業務の流れ」で、判断の ID を順に並べて示す。
 - 画面を作り直す・足すときは、先にこの台帳を直す。足りないものを作ったら、状態を直し、「3. 足りないもの」から消す。
-- 2026-12-15 時点のコード(`console/src/views/`、`console/src/api/endpoints.ts`、`services/src/racopilot/api/routes.py`、`services/src/racopilot/auth/policy.py`、`services/src/racopilot/adjust/`、`services/src/racopilot/executor/`)と課題文(`references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`)から作った。状態の根拠のファイルは、各行の「状態」に書く。
+- 2026-12-17 時点のコード(`console/src/views/`、`console/src/api/endpoints.ts`、`services/src/racopilot/api/routes.py`、`services/src/racopilot/auth/policy.py`、`services/src/racopilot/adjust/`、`services/src/racopilot/executor/`)と課題文(`references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`)から作った。状態の根拠のファイルは、各行の「状態」に書く。
 
 ## 対象と対象外
 
 - **対象**: 収益保証の実業務で人が下す判断。インシデントの調査、是正の提案と承認、請求の問い合わせ、不正の調査、料金変更の照合、相手先の精算、運用と監査の監視、復旧の訓練。
-- **対象外(既存のシステムの仕事)**: 苦情の受付・割り当て・解決は、事業者の既存の CRM で行う。この仕組みは取り込んだ苦情を検索と照合に使い、お客様対応は CRM のチケットから加入者のトークンで請求の画面(B1〜)を開く。チケットの電話番号からトークンを作る方法は未決(`_scratch/to-confirm.md` の「画面」)。
+- **対象外(既存のシステムの仕事)**: 苦情の受付・割り当て・解決は、事業者の既存の CRM で行う。この仕組みは取り込んだ苦情を検索と照合に使い、お客様対応は CRM のチケットから加入者のトークンで請求の画面(B1〜)を開く。チケットの電話番号からトークンを作る方法は、事業者と決める。
 - **対象外**: 作らないと決めた判断は行にしない。境目はこの節にだけ書く。
-- **対象外**: 実業務ではない操作。ログインとログアウト、利用者の追加、役割の付与と剥奪、セッションの失効、設定。役割の剥奪の否定試験(課題文の「役割を外した後のアクセス」)は API で行い、`_scratch/plan.md` 9 章の試験で扱う。
+- **対象外**: 実業務ではない操作。ログインとログアウト、利用者の追加、役割の付与と剥奪、セッションの失効、設定。役割の剥奪の否定試験(「役割を外した後のアクセス」)は API で行う(`services/tests/api_auth_test.py` の `test_api_negative_revoked_role_takes_effect_on_next_request_and_no_cached_replay`)。
+- **対象外(見るだけで判断は無い)**: Live(`Live.tsx`)。記録が届いてからマスク・保存・検知・アラーム・インシデントまで進む様子を流して見せ(`GET /live/stream`)、流れが動いていることを運用が目で見るための画面。そこで決めることは無く、インシデントへのリンクがあるだけ。取り込みが健全かの判断は Operations(O の行)で行う。
 - **Copilot** は、それ単独で判断する画面ではなく、各画面の判断を手伝う道具として扱う。判断の行には数えず、「判断に使うもの」に書く。置き場は Incident detail の横(インシデント)と Bills の Explain(加入者)だけで、単独の Copilot の画面は持たない(会話はいつも件に紐づき、件の画面に入口がある。単独の画面から始まる業務の流れが無い。2026-12-16)。検索とタリフ文書も、判断に使うものとして扱い、読むだけの行は作らない。
 
 ## 記号
@@ -464,13 +464,11 @@ flowchart LR
 
 ### Deviations(程度側の表)
 
-誰: 分析担当、不正調査、見張りのエージェント(`_scratch/plan.md` 24.2)
+誰: 分析担当、不正調査、見張りのエージェント(間隔と権限は事業者と決める。`docs/contracts.md` 5.2)
 
 | ID | 判断 | 誰 | 判断に使うもの | 決めた後の操作 | 状態 |
 |---|---|---|---|---|---|
-| V1 | この変化は調べる価値があるか | 分析担当・見張りのエージェント | 今の値、過去の範囲、離れ方 | 該当のインシデントへ移る / 調べ始める | △ 程度側の行に、同じ値を特徴に持つ対応中のインシデントへのリンクを出す(`Ranking.tsx`)。おかしいと判断したときに何を作るかは未定(`_scratch/to-confirm.md`) |
-
-程度側は ClickHouse で作り直している(`_scratch/plan.md` 24.1)。中身が決まってから、この画面の判断を見直す。
+| V1 | この変化は調べる価値があるか | 分析担当・見張りのエージェント | 今の値、過去の範囲、離れ方 | 該当のインシデントへ移る / 調べ始める | △ 程度側の行に、同じ値を特徴に持つ対応中のインシデントへのリンクを出す(`Ranking.tsx`)。おかしいと判断したときに何を作るかは、事業者と決める |
 
 ### Bills(加入者の請求)
 
@@ -546,4 +544,4 @@ flowchart LR
 
 | 足りないもの | 影響する判断 | 種類 |
 |---|---|---|
-| 程度側で、おかしいと判断したときに作るもの | V1 | 決めること(程度側の作り直しの後。`_scratch/to-confirm.md`) |
+| 程度側で、おかしいと判断したときに作るもの | V1 | 事業者と決める |

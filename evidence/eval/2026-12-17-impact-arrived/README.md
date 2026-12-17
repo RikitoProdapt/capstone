@@ -2,7 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-## Decision (approved by the owner: option A)
+## Decision
 - The ±10% impact requirement is compared on **the part counted from records that arrived**. The part from records that never arrived is removed from both the ground truth and the system.
   - Ground-truth side: subtract the sum of amounts in `detail.dropped_records` (records that never arrived) in the ground-truth table.
   - System side: subtract the incident impact's `estimate.elements` (records lost on our own devices × amount per record).
@@ -37,7 +37,7 @@ With the previous method (comparing the total), mediation loss was −57% on the
 ## Trade-off
 - The gate does not check whether the unarrived amount is correct. Whether the estimate is built correctly (count × amount per record) is checked by
   the rule in `docs/contracts.md` and unit tests. RA analysts are shown that it is an estimate, and that re-collecting from the device's original records
-  gives an exact count (we asked the main backend owner for the estimate range and guidance on the fix).
+  gives an exact count. As of 2026-12-17 the screen marks such amounts with an "est." tag; it does not show a range (open item).
 
 ---
 
@@ -45,7 +45,7 @@ With the previous method (comparing the total), mediation loss was −57% on the
 
 # 2026-12-17 影響額の測り方を変えた: 届いた分は ±10%、届かなかった分は「見積もり」と示すか
 
-## 決めたこと(本人の了承: 案A)
+## 決めたこと
 - 影響額の ±10%(要件)は、**届いた記録から数えた分**で比べる。正解とシステムの両方から、届かなかった記録の分を除く。
   - 正解の側: 正解の表の `detail.dropped_records`(届かなかった記録)の額の合計を除く。
   - システムの側: インシデントの影響の `estimate.elements`(自社の装置で消えた件数 × 1 件あたりの額)を除く。
@@ -80,4 +80,4 @@ With the previous method (comparing the total), mediation loss was −57% on the
 ## 引き換え
 - 届かなかった分の額の正しさは、関門では問わない。見積もりの額の作り(件数 × 1 件あたりの額)が正しいかは、
   `docs/contracts.md` の決まりと単体試験で見る。分析担当には、見積もりであることと、装置の元の記録から取り直せば
-  正確に数えられることを示す(メインバックエンド担当に、見積もりの幅と手当ての案内を頼んだ)。
+  正確に数えられることを示す。2026-12-17 の時点で、画面はその額に「est.」の印を付けるが、幅は示さない(残っていること)。

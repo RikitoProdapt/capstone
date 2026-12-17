@@ -7,7 +7,7 @@ With ADR 0014, Copilot no longer creates remediation proposals; it only writes r
 
 ## Conditions
 - Same as `2026-12-16-two-agents.md`: local compose stack (`rgate`, seed 7, scale 1, peak-rate 0.1), the 31 questions of `racopilot.evalset`, grader gpt-6.1-sol.
-- The stack's checks (Flink) are still the 2026-12-15 code. Detection-layer values (impact estimates etc.) do not include the checks owner's 2026-12-16 fixes.
+- The stack's checks (Flink) are still the 2026-12-15 code. Detection-layer values (impact estimates etc.) do not include the 2026-12-16 fixes to the checks.
 
 ## Three evaluation runs
 
@@ -28,7 +28,7 @@ Run 3 values (31 questions): bill explanations 7/7 correct, sample questions 4/4
 - Run 3: both were fixed and faithfulness recovered.
 
 ## Detection layer (for reference; checks are the 2026-12-15 code)
-Impact estimates were within ±10% for 3 of 5. Mediation loss (INC-GT-2) +20.6%, missing partner settlement (INC-GT-4) −16.7%. Re-measuring with the checks owner's 2026-12-16 fixes (settlement tolerance, handling of rejected rows) will be done after the stack's checks are rebuilt (not yet).
+Impact estimates were within ±10% for 3 of 5. Mediation loss (INC-GT-2) +20.6%, missing partner settlement (INC-GT-4) −16.7%. Re-measuring with the 2026-12-16 fixes to the checks (settlement tolerance, handling of rejected rows) was not done in this run. The detection layer was re-measured separately with those fixes (`evidence/eval/2026-12-16-detector.md`: 4 of 5 within ±10%).
 
 ---
 
@@ -41,7 +41,7 @@ ADR 0014 で、Copilot は是正の提案を作らず、勧めを答えの文に
 
 ## 条件
 - `2026-12-16-two-agents.md` と同じ: 手元の compose のスタック(`rgate`、種 7、scale 1、peak-rate 0.1)、`racopilot.evalset` の 31 問、採点役 gpt-6.1-sol。
-- スタックの検査(Flink)は 2026-12-15 のコードのまま。検知の層の値(影響の見積もりなど)は、検査担当の 2026-12-16 の直しを含まない。
+- スタックの検査(Flink)は 2026-12-15 のコードのまま。検知の層の値(影響の見積もりなど)は、2026-12-16 の検査の直しを含まない。
 
 ## 3 回の評価
 
@@ -62,4 +62,4 @@ ADR 0014 で、Copilot は是正の提案を作らず、勧めを答えの文に
 - 3 回目: 両方を直し、忠実さが戻った。
 
 ## 検知の層(参考。検査は 2026-12-15 のコード)
-影響の見積もりは 5 件中 3 件が ±10% 以内。仲介の欠落(INC-GT-2)は +20.6%、相手先の精算の欠落(INC-GT-4)は −16.7%。検査担当の 2026-12-16 の直し(精算の許容幅、退けた行の扱い)での測り直しは、スタックの検査を作り直してから行う(まだ)。
+影響の見積もりは 5 件中 3 件が ±10% 以内。仲介の欠落(INC-GT-2)は +20.6%、相手先の精算の欠落(INC-GT-4)は −16.7%。2026-12-16 の検査の直し(精算の許容幅、退けた行の扱い)での測り直しは、この回ではしていない。検知の層は、その直しを入れて別に測り直した(`evidence/eval/2026-12-16-detector.md`: 5 件中 4 件が ±10% 以内)。
