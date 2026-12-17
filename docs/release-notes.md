@@ -24,7 +24,7 @@ architecture and trust boundaries in `docs/architecture.md`.
 | Remediation: single and bulk credits, tariff rollback, settlement hold, approval, limits, reversal, idempotency, audit | Built | functional (`api_adjust_test`), `evidence/adjustments/`, `evidence/drills/` | Connection to the real online charging system |
 | Screens: Incidents, Deviations, Tariffs, Bills, Search, Approvals, Operations (revenue at risk, open incidents, complaint volume, model cost), Live, Audit | Built | functional (screen types and tests), run with `ci/stack_up.sh` and look | — |
 | Permissions: roles, circles, re-reading on every request, unmask permission and its audit | Built | `--only security` (negative tests) | Connection to the corporate identity platform |
-| Observability: tracing (API, copilot and LLM calls, remediation execution), audit, revenue metrics, Operations screen, intake progress (Grafana) | Partial | Tracing and audit in `api_auth_test`, Operations and Audit screens | Tracing for the segment from intake to incident |
+| Observability: tracing (API, copilot and LLM calls, remediation execution), audit, revenue metrics, Operations screen, intake progress (Grafana) | Partial | Tracing and audit in `api_auth_test`, Operations and Audit screens; screenshots of one remediation trace and the audit log: `screenshots/10-trace.png`, `screenshots/11-audit.png`, `screenshots/09-operations.png` | Tracing for the segment from intake to incident |
 | CI/CD: three gates on PRs from release branches, automatic deploy to staging | Partial | `.github/workflows/`, `ci/gates.py`, section 4 | A security-blocked run; a first staging deploy (section 6) |
 | Multi-agent: fraud agent and partner settlement agent | Not built | — | Design and build (not designed in detail) |
 | Usage fraud patterns: SIM box, subscription fraud, recharge voucher abuse | Not built (the fraud cause in ranking covers zero-rating and balance anomalies only) | — | Design and build with the operator's fraud team |
@@ -162,7 +162,7 @@ Final release run: (filled in at release)
 | 是正: 単発・一括の補償、料金の巻き戻し、精算の保留、承認、上限、取り消し、冪等、監査 | 作った | functional(`api_adjust_test`)、`evidence/adjustments/`、`evidence/drills/` | 本物の課金システムとの接続 |
 | 画面: Incidents、Deviations、Tariffs、Bills、Search、Approvals、Operations(リスクのある収益、開いたインシデント、苦情の量、モデルの費用)、Live、Audit | 作った | functional(画面の型と試験)、`ci/stack_up.sh` で動かして見る | — |
 | 権限: 役割、地域、要求ごとの読み直し、マスク解除の権限と監査 | 作った | `--only security`(否定テスト) | 社内の ID 基盤との接続 |
-| 観測: 追跡(API、copilot と LLM の呼び出し、是正の実行)、監査、収益の指標、Operations の画面、取り込みの進み具合(Grafana) | 一部 | `api_auth_test` の追跡と監査、Operations と Audit の画面 | 取り込みからインシデントまでの区間の追跡 |
+| 観測: 追跡(API、copilot と LLM の呼び出し、是正の実行)、監査、収益の指標、Operations の画面、取り込みの進み具合(Grafana) | 一部 | `api_auth_test` の追跡と監査、Operations と Audit の画面。1つの是正の追跡と監査の記録の画面の写し: `screenshots/10-trace.png`、`screenshots/11-audit.png`、`screenshots/09-operations.png` | 取り込みからインシデントまでの区間の追跡 |
 | CI/CD: release の枝の PR で3つの関門、staging への自動デプロイ | 一部 | `.github/workflows/`、`ci/gates.py`、4章 | security で止まった実行、staging への初めてのデプロイ(6章) |
 | 複数のエージェント: 不正のエージェントと相手先の精算のエージェント | 作っていない | — | 設計して作る(詳しい設計は無い) |
 | 利用の不正の型: SIM box、契約の不正、チャージの券の悪用 | 作っていない(原因の順位の「不正」は、ゼロレーティングと残高の異常だけを見る) | — | 事業者の不正の担当と設計して作る |
