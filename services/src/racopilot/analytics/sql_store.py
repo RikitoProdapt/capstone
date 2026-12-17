@@ -341,14 +341,20 @@ class SqlAnalyticsStore(AnalyticsStore):
         where, params, scope_rows = self._scope_sql(scopes)
         if not where:
             return None
-        found = f"(SELECT ref_type, ref_id, source_file FROM {self._table('finding')} WHERE {where}) f"
-        # ClickHouse の min() は、行が無いと NULL ではなく 1970 年を返す。種類ごとの最小は minOrNull で取る
-        joins = (("usage", "usage", "t.record_id = f.ref_id"), ("recharge", "recharge", "t.recharge_id = f.ref_id"),
-                 ("settlement", "settlement_line", "t.source_file = f.source_file"),
-                 ("file", "file_event", "t.source_file = f.source_file"))
+        found = f"(SELECT ref_type, ref_id, source_file, event_time FROM {self._table('finding')} WHERE {where})"
+        # 記録の表は (時刻, ID) の順に並んでいる。finding の event_time は記録の時刻(利用は開始時刻、チャージは ts)なので、
+        # 組で探すと索引が効き、当たる行だけを読む。ID だけで join すると、記録の表を全部読んで1回に2分かかった
+        # (2026-12-17 VM、利用 2.2 億行)。ClickHouse の min() は、行が無いと NULL ではなく 1970 年を返すので minOrNull
+        keyed = (("usage", "usage", "(start_time, record_id)"), ("recharge", "recharge", "(ts, recharge_id)"))
+        by_file = (("settlement", "settlement_line"), ("file", "file_event"))
         sql = " UNION ALL ".join(
-            f"SELECT minOrNull(t.arrived_at) AS first_at FROM {found} JOIN {self._table_as(table, 't')} ON {on} "
-            f"WHERE f.ref_type = '{ref_type}'" for ref_type, table, on in joins)
+            [f"SELECT minOrNull(arrived_at) AS first_at FROM {self._table(table)} WHERE {key} IN "
+             f"(SELECT event_time, assumeNotNull(ref_id) FROM {found} WHERE ref_type = '{ref_type}')"
+             for ref_type, table, key in keyed]
+            + [f"SELECT minOrNull(arrived_at) AS first_at FROM {self._table(table)} WHERE source_file IN "
+               f"(SELECT assumeNotNull(source_file) FROM {found} WHERE ref_type = '{ref_type}')"
+               for ref_type, table in by_file])
+        joins = keyed + by_file
         rows = self._run(f"SELECT min(first_at) AS first_at FROM ({sql}) x", list(params) * len(joins), scope_rows)
         return rows[0]["first_at"] if rows and rows[0]["first_at"] is not None else None
 
