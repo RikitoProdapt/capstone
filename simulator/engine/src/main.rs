@@ -459,7 +459,16 @@ fn live(a: &HashMap<String, String>) {
             e.load_state(&st);
             e.load_arrays(&std::fs::read(&sb).unwrap());
             if let (Some(csv), Some(base)) = (a.get("rebase-csv"), a.get("rebase-base")) {
-                rebase(&mut e, Path::new(csv), Path::new(base));
+                // 1度だけ。直したら状態を書き、印を置く(引数を付けたまま起き直しても、同じ直しを重ねない)
+                let mark = state_dir.join("rebase.applied");
+                let key = format!("{csv} {}", std::fs::metadata(csv).map(|m| m.len()).unwrap_or(0));
+                if std::fs::read_to_string(&mark).map(|x| x.trim() == key).unwrap_or(false) {
+                    eprintln!("{}", json!({"rebase": csv, "skipped": "直し済み"}));
+                } else {
+                    rebase(&mut e, Path::new(csv), Path::new(base));
+                    save(&e, &state_dir);
+                    inject::atomic_write(&mark, key.as_bytes());
+                }
             }
         }
         None => {

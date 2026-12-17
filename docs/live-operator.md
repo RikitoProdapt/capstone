@@ -265,4 +265,4 @@ deploy/azure/sender-aca.sh up <タグ>                     # 過去14日と同�
 3. `deploy/azure/sender-aca.sh pull <VM の上の CSV> /state/rebase/want.csv` で共有に置く。
 4. `up <タグ> … --rebase-csv /state/rebase/want.csv --rebase-base /state/rebase/base.bin` で起こし直す。送り手は
    「CSV の値 +(いまの残高 − T の残高)」を入れる(T のあとに使った分を保つ)。直した人数はログの `rebase` の行に出る。
-   次の入れ替えでは、この 2 つの引数を外す(付けたままだと、起こし直すたびに同じ直しをもう一度かける)。
+   直しは 1 度だけかかる(直したら状態を書き、`/state/rebase.applied` に印を置く。引数を付けたまま起き直しても重ねない)。

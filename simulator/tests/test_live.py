@@ -368,3 +368,7 @@ def test_rebase_sets_balances_and_keeps_later_usage(live):
     near = [b for b in bal if 4000_00 < b <= 5000_00 + 2000_00]
     assert len(near) >= 20
     assert all(Decimal(4000) < r["balance_before"] for r in live.recharges()[n:] if msisdn10(r["msisdn"]) in subs)
+    # 引数を付けたまま起き直しても、同じ直しは重ねない
+    st = json.loads((live.state / "state.json").read_text(encoding="utf-8"))
+    live.run(int(st["time"]), 3600, 1, extra=["--rebase-csv", str(csv), "--rebase-base", str(base)])
+    assert '"skipped"' in live.stderr
