@@ -2624,6 +2624,46 @@
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
       "test_name": "subprocess_without_shell_equals_true"
+    },
+    {
+      "code": "589     live = {r[\"incident_id\"]: r for r in rows(\n590         conn, \"SELECT * FROM incident WHERE status = ANY(%s)\" + (\" FOR UPDATE\" if lock else \"\"), (list(LIVE),))}\n591     fixed = {r[\"incident_id\"] for r in rows(conn, \"SELECT incident_id FROM incident WHERE status <> ALL(%s)\",\n",
+      "col_offset": 14,
+      "end_col_offset": 61,
+      "filename": "services/src/racopilot/detector/bundling.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 590,
+      "line_range": [
+        590
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "94 def _background_loop() -> None:\n95     rng, next_at = random.Random(), 0.0\n96     while True:\n",
+      "col_offset": 19,
+      "end_col_offset": 34,
+      "filename": "simulator/src/opsim/operator.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 330,
+        "link": "https://cwe.mitre.org/data/definitions/330.html"
+      },
+      "issue_severity": "LOW",
+      "issue_text": "Standard pseudo-random generators are not suitable for security/cryptographic purposes.",
+      "line_number": 95,
+      "line_range": [
+        95
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b311-random",
+      "test_id": "B311",
+      "test_name": "blacklist"
     }
   ]
 }

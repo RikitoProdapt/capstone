@@ -97,6 +97,10 @@ GATES: dict[str, list[Check]] = {
         Check("access control negative tests", "services", uv("pytest", "-q", "tests/api_auth_test.py",
                                                               "tests/api_vault_test.py"),
               minimum="access control negative tests"),
+        # 苦情の中のプロンプト注入、copilot 経由の通話履歴・位置、不正調査のメモ(課題文の否定テストの 4・1・3 の copilot の口)
+        Check("access control negative tests (copilot)", "services",
+              uv("pytest", "-q", "tests/api_copilot_test.py", "-k", "negative"),
+              minimum="access control negative tests"),
     ],
     # 課題文: 原因の正解率、影響の見積もりの誤差、請求の説明の正しさの、ラベル付きの集合に対するしきい値
     "ai_quality": [
