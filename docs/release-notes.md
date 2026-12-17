@@ -92,7 +92,7 @@ SMS notifications are not built.
 | Requirements trace | `evidence/requirements/2026-12-15-trace.md` | A dated snapshot of 2026-12-15; this document supersedes it where they differ | 2026-12-15 |
 | Seeded vulnerability | `docs/vulnerability-response.md` | The seed pack (starter service and sample data) had not been received from the panel at the time of this release; it will be handled with `docs/vulnerability-response.md` and recorded in `evidence/vuln/` | — |
 
-Final release run: 50081599766 on `release/20261217-1434` at `08130da` (PR #5): all gates passed; merged to `main` as `9b7d288` and deployed to staging by run 50093435479.
+Final release run: 50081599766 on `release/20261217-1434` at `08130da` (PR #5): all gates passed; merged to `main` as `9b7d288` and deployed to staging by run 50093435479. Commits after `08130da` on `develop` (the submitted tree) change documentation and evidence only, plus one code comment (`services/src/racopilot/purge.py`); no behaviour changed after the gated release.
 
 ## 5. Residual risk register
 
@@ -239,7 +239,7 @@ SMS の通知は作っていない。
 | 要件の突き合わせ | `evidence/requirements/2026-12-15-trace.md` | 2026-12-15 時点の写し。食い違うところは、この文書を正とする | 2026-12-15 |
 | 仕込まれた脆弱性 | `docs/vulnerability-response.md` | このリリースの時点で、審査側から種の一式(試作のサービスとサンプルのデータ)をまだ受け取っていない。受け取ったら `docs/vulnerability-response.md` の手順で扱い、`evidence/vuln/` に記録する | — |
 
-最終のリリースの実行: `release/20261217-1434` の `08130da` での 50081599766(PR #5): 全部の関門が通過。`main` に `9b7d288` として取り込み、実行 50093435479 で staging に載せた。
+最終のリリースの実行: `release/20261217-1434` の `08130da` での 50081599766(PR #5): 全部の関門が通過。`main` に `9b7d288` として取り込み、実行 50093435479 で staging に載せた。`08130da` より後の `develop`(提出する中身)のコミットは、文書と証拠と、コードのコメント1行(`services/src/racopilot/purge.py`)だけ。関門で確かめたリリースの後に、振る舞いは変えていない。
 
 ## 5. 残るリスク
 
