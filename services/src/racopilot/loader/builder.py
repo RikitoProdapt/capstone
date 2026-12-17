@@ -35,7 +35,11 @@ def serve(store: AnalyticsStore, pg_dsn: str, *, on_alarms: Hook | None = None,
     import psycopg
 
     stop = stop or threading.Event()
-    detection = Detection(store, pg_dsn, on_alarms or default_hook())
+    if on_alarms is None:
+        # 前回のまとめ直しの計算を覚えておき、変わっていないインシデントは計算し直さない(bundling.bundle の cache)
+        hook, cache = default_hook(), {}
+        on_alarms = lambda store_, pg: hook(store_, pg, cache=cache)
+    detection = Detection(store, pg_dsn, on_alarms)
     detection.alarms = True                     # 起動したら 1 回まとめる
     with psycopg.connect(pg_dsn, autocommit=True) as listen:
         listen.execute(f"LISTEN {CHANNEL}")

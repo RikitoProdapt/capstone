@@ -619,3 +619,33 @@ def test_analyst_can_confirm_while_bundling_is_computing_and_is_not_overwritten(
     assert store.done
     (inc,) = incidents(pg)
     assert (inc["status"], inc["confirmed_cause"], inc["alarm_count"]) == ("confirmed", "tariff", 9)
+
+
+def test_unchanged_incidents_are_not_recomputed_when_a_cache_is_kept(analytics, pg):
+    """incident-builder が覚えている前回の計算を使い、アラームが変わっていないインシデントは ClickHouse に問い合わせない。
+    アラームが変われば計算し直す。"""
+    alarms, findings = tariff_case()
+
+    class Counting:
+        def __init__(self, inner):
+            self.inner, self.calls = inner, 0
+
+        def first_arrival(self, scopes):
+            self.calls += 1
+            return self.inner.first_arrival(scopes)
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+    cache: dict = {}
+    store = Counting(analytics)
+    apply_batch([Message("ra.alarm", a) for a in alarms[:6]] + [Message("ra.finding", f) for f in findings], analytics, pg)
+    on_alarms_changed(store, pg, now=WALL, cache=cache)
+    assert store.calls == 1
+    on_alarms_changed(store, pg, now=WALL, cache=cache)
+    assert store.calls == 1                                   # 何も変わっていない: 計算し直さない
+    apply_batch([Message("ra.alarm", a) for a in alarms[6:9]], analytics, pg)
+    on_alarms_changed(store, pg, now=WALL, cache=cache)
+    assert store.calls == 2                                   # アラームが増えた: 計算し直す
+    (inc,) = incidents(pg)
+    assert inc["alarm_count"] == 9
