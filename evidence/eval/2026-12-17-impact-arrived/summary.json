@@ -1,0 +1,47 @@
+{
+ "metrics": {
+  "detector.incidents_matched": {
+   "value": 1.0,
+   "n": 5,
+   "unscored": 0
+  },
+  "detector.root_cause_top3": {
+   "value": 1.0,
+   "n": 5,
+   "unscored": 0
+  },
+  "detector.impact_within_10pct": {
+   "value": 1.0,
+   "n": 4,
+   "unscored": 1
+  },
+  "detector.unarrived_marked_estimated": {
+   "value": 1.0,
+   "n": 1,
+   "unscored": 4
+  }
+ },
+ "gate": {
+  "detector.root_cause_top3": {
+   "value": 1.0,
+   "threshold": 0.7,
+   "n": 5,
+   "passed": true
+  },
+  "detector.impact_within_10pct": {
+   "value": 1.0,
+   "threshold": 1.0,
+   "n": 4,
+   "passed": true
+  },
+  "detector.unarrived_marked_estimated": {
+   "value": 1.0,
+   "threshold": 1.0,
+   "n": 1,
+   "passed": true
+  }
+ },
+ "passed": true,
+ "judge_model": null,
+ "judge_calls": 0
+}
