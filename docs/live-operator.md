@@ -157,7 +157,7 @@ Container Apps の環境にいる `opsim.operator`(`deploy/azure/sender-aca.sh o
 `mediation` は中継の出口で落ちる(入出の差だけ。ファイルの締めの行は出た件数)。`transit` は運ぶ途中で落ちる
 (件数の差だけ。中継のログは全部出したと言う)。
 
-### 場面の名前(`docs/arrival-scenarios.md`)
+### 場面の名前(`_scratch/arrival-scenarios.md`)
 
 | 名前 | 起こすもの | 見える所 |
 |---|---|---|
@@ -251,7 +251,7 @@ deploy/azure/sender-aca.sh up <タグ>                     # 過去14日と同�
   (山で毎秒 2 万件、加入者 5,000 万人)を求めている。本番の量の過去14日を受け切れるかは、受ける側の速さで決まる
   (ClickHouse のスレッドが測る)。
 - 是正のクレジット(OCS の残高を足す)は、送り手の残高には入らない。クレジットの後、その加入者の次のチャージで
-  `BALANCE_CONTINUITY` が鳴る(`docs/to-confirm.md`)。
+  `BALANCE_CONTINUITY` が鳴る(`_scratch/to-confirm.md`)。
 - 1回だけ作るもの(世界、苦情、PDF、正解の表)は Python のまま。送り手が読む世界は `world.json` で受け渡す。
 
 ### 残高を外から直す(状態を失ったあと)

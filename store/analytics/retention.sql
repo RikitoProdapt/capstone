@@ -1,4 +1,4 @@
--- 古い記録を消す決まり(TTL)。仮。本人の承認待ち(docs/to-confirm.md)。
+-- 古い記録を消す決まり(TTL)。仮。本人の承認待ち(_scratch/to-confirm.md)。
 -- 本番相当の量(利用記録 1日 約10億件)で、ディスク 2TB に収まり、調べ物に要る期間を持てる長さ。
 -- これは表の作りではなく、動かす場所の運用の決まり。ANALYTICS_RETENTION=on のときだけ、表の作り(clickhouse.sql)の後に
 -- 当てる(racopilot.analytics.clickhouse_store)。日付の決まった記録(過去14日のデータセット、テスト)を入れる場所で

@@ -10,7 +10,7 @@
 
 - 「余裕込み」は、止まったあとに溜まった分を取り戻すため、ふだんの 2 倍を捌ける量。
 - 検査の加入者ごとの状態は、遅れの許容(window、`CHECKS_SUBSCRIBER_WINDOW_MINUTES`)の分だけ持つ(ADR 0011)。
-  window の本番の値は分からない(`docs/to-confirm.md`)。状態の量は window × 毎秒の件数で比例して変わる。
+  window の本番の値は分からない(`_scratch/to-confirm.md`)。状態の量は window × 毎秒の件数で比例して変わる。
 
 ## 構成図
 

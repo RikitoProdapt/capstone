@@ -15,7 +15,7 @@
 | `store/` | PostgreSQL の版(Flyway)と ClickHouse の表 |
 | `deploy/` | compose(`deploy/compose.yaml`)、Docker のイメージ、Azure の道具(`deploy/azure/README.md`) |
 | `ci/` | リリースの関門(`ci/gates.py`)と、その道具 |
-| `docs/` | 構成図(`architecture.md`)、ADR(`adr/`)、API(`api.md`)、取り決め(`contracts.md`)、規模(`scaling.md`)、確認事項(`to-confirm.md`)、計画(`plan.md`) |
+| `docs/` | 構成図(`architecture.md`)、ADR(`adr/`)、API(`api.md`)、取り決め(`contracts.md`)、規模(`scaling.md`) |
 | `evidence/` | 日付つきの記録(測定、障害の模擬、漏れの見回り、要件の突き合わせ) |
 
 ## 動かす(手元の Docker)

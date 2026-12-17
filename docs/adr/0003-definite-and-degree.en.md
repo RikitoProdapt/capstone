@@ -25,6 +25,6 @@ We adopt option 3.
 - Comparing "what had arrived by the same point in time" keeps devices that usually arrive late from looking "low."
 
 ## Trade-offs
-- Nothing is noticed unless someone goes to look. The watcher agent's interval and authority (what it creates when it looks at the table and judges something to be wrong) have not been decided (`docs/to-confirm.md`).
+- Nothing is noticed unless someone goes to look. The watcher agent's interval and authority (what it creates when it looks at the table and judges something to be wrong) have not been decided (`_scratch/to-confirm.md`).
 - A single look cannot tell whether something is late or missing. Re-examining the same time slot from a later point in time tells you.
 - We have not measured the cost at production volume (cache refresh, queries combining the past 8 weeks).

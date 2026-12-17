@@ -27,14 +27,14 @@ from .truth import Truth, TruthIncident, impact_total, match, unarrived_estimate
 
 # しきい値。課題文に値のあるもの: 原因が上位3位以内に入る割合 70%(NFR Accuracy)、影響額は正解の ±10% 以内
 # (NFR Accuracy。インシデントごとに。割合の下限は課題文に無いので、全部)。copilot は、システムの見積もりを丸めの範囲
-# (1%)で伝えること。請求の説明の正しさ(理由と額)は課題文に値が無く、仮(docs/to-confirm.md)。
+# (1%)で伝えること。請求の説明の正しさ(理由と額)は課題文に値が無く、仮(_scratch/to-confirm.md)。
 THRESHOLDS: dict[str, float] = {
     "detector.root_cause_top3": 0.70,
     "detector.impact_within_10pct": 1.0,
     "detector.unarrived_marked_estimated": 1.0,
     "copilot.root_cause_top3": 0.70,
     "copilot.impact_reported": 1.0,
-    "bill.correct": 0.80,              # 仮(docs/to-confirm.md)
+    "bill.correct": 0.80,              # 仮(_scratch/to-confirm.md)
 }
 # 対象が無いとき(n = 0)に通す指標。ほかの指標は、測れなかったら通さない(copilot の答えが無いなど)
 NOTHING_TO_CHECK_PASSES = frozenset({"detector.unarrived_marked_estimated"})

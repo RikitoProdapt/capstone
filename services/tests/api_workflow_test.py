@@ -177,7 +177,7 @@ def test_api_me_returns_the_limits_of_the_users_roles(env):
     assert env.get("partner1", "/me").json()["limits"] == []
 
 
-# --- 苦情の量(O4、docs/plan.md 19.9) ---
+# --- 苦情の量(O4、_scratch/plan.md 19.9) ---
 
 def test_api_ops_metrics_counts_ingested_complaints_by_period_circle_and_plan(env):
     from datetime import date, timedelta

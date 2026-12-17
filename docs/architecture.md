@@ -159,6 +159,6 @@ flowchart LR
 | 置き方 | 1台の VM に compose。各部品1つ | Kafka・Flink・ClickHouse・PostgreSQL を複数台にし、ゾーンをまたいで冗長にする。clear zone と masked zone を別のネットワーク(と別のアカウント)に分ける |
 | 通信会社・課金システム | 代役(`carrier-simulator`、`billing-system-stub`) | 本物の仲介・課金システム・相手先とつなぐ。50 ms 以内の課金判定は課金システムの側で、この試作は課金の後ろで非同期に動く |
 | トークンの鍵 | ファイル(`.secrets/`) | 鍵の管理(Key Vault の HSM など)。鍵の入れ替えの手順を持つ |
-| Kafka の権限 | `op.*` と `ra.*` を同じ Kafka に置き、トピックの権限では分けていない(`docs/to-confirm.md`) | 平文の `op.*` は clear zone だけが読めるようにする(別のクラスタか、トピックの権限) |
-| 保存の期間 | 試作の決まり(`store/analytics/retention.sql`) | DPDP 法 2023 と、通信事業の免許による保存の規則に合わせる(`docs/to-confirm.md`) |
+| Kafka の権限 | `op.*` と `ra.*` を同じ Kafka に置き、トピックの権限では分けていない(`_scratch/to-confirm.md`) | 平文の `op.*` は clear zone だけが読めるようにする(別のクラスタか、トピックの権限) |
+| 保存の期間 | 試作の決まり(`store/analytics/retention.sql`) | DPDP 法 2023 と、通信事業の免許による保存の規則に合わせる(`_scratch/to-confirm.md`) |
 | LLM | OpenAI の API を直接呼ぶ | 契約で学習に使われない形、または国内の置き場。費用の上限と、モデルの切り替え |
