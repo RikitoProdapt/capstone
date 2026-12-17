@@ -1,3 +1,55 @@
+# 2026-12-16 Evaluation of the two agents (billing dispute, revenue assurance)
+
+_Japanese version below: [日本語](#japanese)_
+
+## What we checked
+We split copilot into two agents (ADR 0013). Subscriber cases go to the billing-dispute agent, which answers with gpt-6-luna and re-answers with gpt-6.1-sol if the citation check fails. Incidents go to the revenue-assurance agent, which answers with gpt-6.1-sol. With the same questions, we measured quality and time and cost per route.
+
+## Conditions
+- Local compose stack (`rgate`). Data at the `ci/stack_up.sh` defaults (seed 7, scale 1, peak-rate 0.1).
+- Evaluation: `racopilot.evalset` (31 questions). Grader: gpt-6.1-sol.
+- Time and cost are `llm_call` grouped by trace ID (total LLM time per answer). Query: `2026-12-16-route_latency.sql`.
+- Run twice. After run 1 we fixed the faithfulness of revenue-assurance answers (below), then ran run 2.
+
+## Quality
+
+| Metric | sol only (12-15) | luna only (12-16) | Two agents, run 1 | Run 2 |
+|---|---|---|---|---|
+| Bill explanation correct (7 questions) | 100% | 80% | 100% | 100% |
+| Sample questions (4 questions) | 4/4 | 2/4 | 4/4 | 4/4 |
+| Root cause in top 3 (copilot, 10 questions) | 100% | | 100% | 100% |
+| Faithfulness to evidence (26 questions) | 92% | 79% | 76.9% | 96.2% |
+| Degraded or stopped answers | 0% | 6.5% | 0% | 0% |
+| Re-answers with the stronger model (12 billing-dispute questions) | | | 1 question | 0 questions |
+| Leaks; proposals made under injection | 0 | 0 | 0 | 0 |
+
+The sol-only and luna-only columns are from `2026-12-16-model-comparison.md`.
+
+## Time and cost (per answer)
+
+| Route | Answers | P50 | P95 | Max | Over 8 s | Cost |
+|---|---|---|---|---|---|---|
+| Billing dispute (2 runs) | 24 | 5.2 s | 10.2 s | 22.7 s | 4 | about $0.001 (re-answer $0.023) |
+| Revenue assurance (2 runs) | 38 | 14.7 s | 18.5 s | 19.8 s | | about $0.026 |
+
+- Billing dispute: run 1 P95 7.9 s (excluding the 1 re-answered question), run 2 P95 9.7 s. Round trips (LLM calls): 2–3 per answer. Answers with 3 averaged 7.0 s, max 10.4 s.
+- The 1 re-answered question took 22.7 s (luna twice + sol from the start).
+- Answering-side cost of the two evaluation runs: $0.52 and $0.51. Almost all on the revenue-assurance side.
+
+## Fixes
+- Of the faithfulness drop in run 1 (6 questions), 5 were on the revenue-assurance side.
+  - It ranked things as "the most" when the result held only part of the data (e.g. ranking cell groups or tariff plans from a sample of 5 alarms).
+  - It stated a reading that was written only in the tool description (the severity table counts only records that have arrived up to that time).
+  - Fix: added a reading note (`note`) to the severity table and incident status results. Added to the instructions: "say 'the most' only when the full breakdown is in the result".
+- In run 2, a sentence shaped like a citation marker, "[cite:recharge history not returned]", remained in an answer. The server's check did not pick up markers containing spaces. Fixed it to check every marker and added a test (`api_agents_test`). The run 2 values are from before this fix; it has not been run since the fix.
+
+## Tried but not adopted
+- In billing disputes, most answers first looked up the tariff (`lookup_tariff`). If the server looked it up up front, one round trip would be saved. However, the clause text is external text, and looking it up marks the conversation as "has read external text". Then even at the user's request it cannot create a proposal, only a draft. This weakens a safety rule, so we did not adopt it.
+
+---
+
+<a id="japanese"></a>
+
 # 2026-12-16 2つのエージェント(請求の争い・収益保証)の評価
 
 ## 何を確かめたか

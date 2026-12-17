@@ -567,25 +567,6 @@ export function makeApi(c: ApiClient) {
     liveStream(after: number | null, onLine: (line: unknown) => void, signal: AbortSignal): Promise<void> {
       return c.stream('/live/stream', { after: after ?? undefined }, onLine, signal);
     },
-    /** GET /auth/demo-users: クイックログインの利用者。合言葉の無い環境では空。 */
-    async demoUsers(): Promise<{ user_id: string; display_name: string; roles: string[] }[] | null> {
-      try {
-        const r = obj(await c.request('/auth/demo-users'));
-        return arr(r.users).map((u) => {
-          const o = obj(u);
-          return { user_id: str(o.user_id), display_name: str(o.display_name), roles: arr(o.roles).map((x) => str(x)) };
-        });
-      } catch {
-        return null;
-      }
-    },
-    /** POST /auth/demo-login: 全員共通の合言葉で、選んだ利用者として入る(パスワードは要らない)。 */
-    async demoLogin(user_id: string, passphrase: string): Promise<LoginResponse> {
-      const r = obj(await c.request('/auth/demo-login', { method: 'POST', body: { user_id, passphrase } }));
-      const token = str(r.access_token);
-      c.setToken(token);
-      return { token, user: normalizeMe(r.user) };
-    },
     async logout(): Promise<void> {
       try {
         await c.request('/auth/logout', { method: 'POST' });

@@ -24,7 +24,6 @@ const FORBIDDEN_REASON: Record<string, string> = {
 /** ログインの口の 401 は、セッション切れではなく入力の誤り。画面に返す文 */
 const LOGIN_MESSAGES: Record<string, string> = {
   '/auth/login': 'Wrong user ID or password',
-  '/auth/demo-login': 'Wrong passphrase',
 };
 
 /** 業務の code ごとの画面の文(サーバーの日本語の文は出さない)。知らない code は種類ごとの文になる。 */

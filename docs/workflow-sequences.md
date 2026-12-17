@@ -1,3 +1,183 @@
+# Detailed workflow diagrams (components and technology)
+
+_Japanese version below: [日本語](#japanese)_
+
+Diagrams showing, for business workflows A–E, which component passes what. The human actions and screens are described in the document "Business workflows and screens (for presentation prep)" (https://example.com/private).
+
+Checked against the code at develop 48d62c7 on 2026-12-16. Component names follow `docs/architecture.md`, and decision IDs (L1, D1, P2, etc.) match `console/WORKFLOWS.md`. When the implementation changes, update these diagrams too.
+
+## A From detection to confirming the cause
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant SIM as carrier-simulator (Rust/Python)
+    participant IN as file-inbox (SFTP) + file-collector (Python)
+    participant MASK as parse-and-mask (Flink)
+    participant CHK as revenue-assurance-checks (Flink)
+    participant LD as store-loader + incident-builder (Python)
+    participant DB as analytics-store (ClickHouse) / case-db (PostgreSQL)
+    participant UI as analyst-console (React) / analyst-api (FastAPI)
+    participant AG as revenue-assurance-agent (gpt-6.1-sol)
+    actor RA as RA analyst
+    SIM->>IN: usage and settlement files (SFTP)
+    IN->>MASK: line by line to raw-queue (Kafka op.*)
+    SIM->>MASK: recharge and log go directly to raw-queue
+    MASK->>CHK: numbers tokenized, to masked-queue (Kafka ra.*)
+    Note over CHK: 9 yes/no checks (rating mismatch, unbilled, duplicate, zero-rated, sequence gap, count difference, mediation in/out, settlement, ingestion rejects)
+    CHK->>LD: finding per failing record, alarm per window (ra.finding / ra.alarm)
+    LD->>DB: records and findings to analytics-store, alarms to case-db
+    LD-->>UI: stored count per file to ra.loaded (Live "Stored")
+    Note over LD: calls incident-builder only after loading everything that has arrived (not driven by the clock)
+    LD->>DB: groups alarms into incidents by common attributes (tariff, service, circle, ne), writes cause ranking and impact (created_at)
+    UI-->>RA: Live shows received→masked→stored→detected→alarm→incident (GET /live/stream)
+    RA->>UI: in Incidents, looks at New / Over 24h and opens one (L1)
+    RA->>UI: sets the assignee with Owner (D5, PUT /incidents/{id}/assignee)
+    RA->>UI: reviews Causes, impact and nearby tariff changes in Incident detail
+    RA->>AG: asks the Copilot on the side (cause and evidence? who, how much?)
+    AG->>DB: queries analytics-store / case-db / document-search (Qdrant) via tools
+    AG-->>RA: answer with citations and a recommendation (does not create proposals; ADR 0014)
+    opt split by network element
+        RA->>UI: Merge / Split (D9)
+    end
+    RA->>UI: Confirm in Causes (D1, PUT /incidents/{id}/confirm)
+    UI->>DB: records the confirmation, feedback to ranking, queues complaint candidates (→ workflow D)
+```
+
+## B Remediation proposal, approval, execution and reconciliation
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor RA as RA analyst / Care agent
+    participant UI as analyst-console (React) / analyst-api (FastAPI)
+    participant DB as case-db (PostgreSQL)
+    actor AP as Ops / Finance approver
+    participant X as remediation-executor (Python)
+    participant V as pii-vault (PostgreSQL, AES-GCM)
+    participant OCS as billing-system-stub (OCS)
+    participant CRM as crm-stub (FastAPI + SQLite)
+    RA->>UI: Propose adjustment (Incident detail) / Propose credit (Bills)
+    UI->>DB: precomputes targets and amounts. Blocks over-limit, double refunds to people already paid in bulk, and stacked holds
+    DB-->>AP: listed in Approvals (needs action → my turn → waiting on others)
+    AP->>UI: Approve / Reject (P2)
+    Note over UI,DB: refuses the proposer, a second approval by the same person, and a second approver with the same role<br/>single credit and settlement hold need 1 person; bulk credit and rating rollback need 2 (Ops and Finance)
+    UI->>DB: when approvals are complete, approved, NOTIFY
+    DB-->>X: receives the notification via LISTEN (resumes where it left off on restart)
+    X->>V: turns tokens back into numbers (only inside the clear zone)
+    X->>OCS: credit / rollback / settlement hold in batches of 500 (with idempotency keys)
+    X->>DB: records done / failed / held per target
+    X->>OCS: reconciles amounts sent against OCS records (P3)
+    alt matches
+        X->>DB: reconciled. For a credit, incident to Mitigated and linked complaints to "Credited"
+        X->>CRM: complaint status "credited" (from the outbox)
+    else partial failure
+        DB-->>AP: Needs attention. Retry or Export N failed (P4)
+    end
+    opt it was a mistake
+        RA->>UI: Reverse the whole credit / Request release (P5, P7)
+        AP->>UI: a different approver does Approve reversal (P6)
+        X->>OCS: reversal and release of holds
+    end
+    RA->>UI: Close incident (D4; cannot close until remediation is done)
+```
+
+## C Customer inquiry (To-Be)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Customer
+    participant CRM as crm-stub (FastAPI + SQLite)
+    actor K as Care agent
+    participant UI as analyst-console Bills (React) / analyst-api (FastAPI)
+    participant BA as billing-inquiry-agent (gpt-6-luna → gpt-6.1-sol)
+    participant DB as analytics-store (ClickHouse) / case-db (PostgreSQL) / document-search (Qdrant)
+    actor AP as Ops / Finance approver
+    C->>CRM: "This charge is wrong"
+    CRM-->>K: ticket (subscriber token)
+    K->>UI: opens Bills (circles outside their assignment are refused with a reason)
+    opt identity check (B1)
+        K->>UI: writes a reason and Unmask (30 s, recorded in audit)
+    end
+    UI->>DB: usage records for the period and detection marks (expected / actual amount), list of credits, linked complaints
+    K->>BA: enters the customer's words and Explain (B2)
+    BA->>DB: pulls records and tariff document clauses
+    BA-->>K: explanation with citations and a recommendation (answers again with the stronger model after 2 citation-check failures)
+    alt complaint about a known issue (workflow D)
+        UI-->>K: status and reason in Complaints linked to a known issue
+        K-->>C: "The cause is confirmed and the credit is done / in progress"
+    else only this person was over-charged
+        K->>UI: Propose credit (B5; defaults to the over-charged amount, up to their own limit)
+        UI->>DB: blocks if already paid in bulk (can be submitted if marked as a separate case)
+        AP->>UI: one person approves in Approvals → execution and reconciliation in workflow B
+        UI-->>K: credit status (done, amount, date) appears in Bills
+        K-->>C: final answer
+    end
+```
+
+## D Complaint linking (ADR 0012)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Customer
+    participant CRM as crm-stub (FastAPI + SQLite)
+    participant IN as tariff-complaint-ingest / complaint-intake (Python)
+    participant DB as case-db (PostgreSQL)
+    actor RA as RA analyst
+    participant D as dispute-triage-agent (gpt-6-luna)
+    participant X as remediation-executor (Python)
+    actor K as Care agent
+    C->>CRM: complaint ("₹199 was deducted twice")
+    CRM->>IN: complaint file (landing/complaints)
+    IN->>DB: watches every 30 s, stores with number and name tokenized
+    Note over DB: detection and incidents proceed independently of complaints. No linking at this point
+    RA->>DB: Confirm in Causes (workflow A)
+    DB->>DB: complaints from affected subscribers × on or after the date of the outage's first record × (tariff) queued for judgement (no AI)
+    loop every 10 s
+        D->>DB: also adds complaints that arrived after confirmation as candidates
+        D->>DB: picks up pending items and reads the incident summary and text, 20 at a time
+        D->>DB: whether it is a complaint about this outage + a one-sentence reason (to Needs review if it contains values that must not leave)
+    end
+    DB->>X: only matches to crm_outbox
+    X->>CRM: "cause confirmed"
+    Note over DB,X: "credited" once credit reconciliation is done, "cause withdrawn" on Withdraw (workflow B)
+    C->>K: inquiry
+    K->>DB: checks status in Bills' Complaints linked to a known issue / Explain
+    K-->>C: "The cause is confirmed and the credit is done"
+```
+
+## E Degree side, operations and audit
+
+```mermaid
+flowchart LR
+    subgraph sources["Data watched"]
+      ch[("analytics-store<br/>ClickHouse")]
+      pg[("case-db<br/>PostgreSQL")]
+      prom[("metrics-store<br/>Prometheus")]
+      q["masked-queue<br/>Kafka ra.*"]
+    end
+    agg["baseline-deviation-aggregator<br/>(Python, degree-refresh)"]
+    api["analyst-api<br/>(FastAPI)"]
+    ch --> agg --> ch
+    ch --> api
+    pg --> api
+    q -- "GET /live/stream" --> api
+    api --> dev["Deviations<br/>RA analyst: is it worth investigating (V1)"]
+    api --> ops["Operations<br/>Operations: flow, revenue, complaints, AI cost (O1–O5)<br/>seconds from first alarm → incident (within 5 minutes)"]
+    api --> live["Live<br/>received→masked→stored→detected→alarm→incident"]
+    api --> aud["Audit<br/>Security admin: suspicious access, policy compliance, tampering (A1–A3)"]
+    prom --> graf["progress-dashboard<br/>(Grafana)"]
+    dev -- "to incidents with the same features" --> inc["Incident detail<br/>(workflow A)"]
+    ops -- "Watch live" --> live
+    ops --> inc
+```
+
+---
+
+<a id="japanese"></a>
+
 # ワークフローの詳しい図(component と技術)
 
 業務のワークフロー A〜E で、どの component が何を渡すかを並べた図。人の操作と画面の説明は、資料「業務の流れと画面(プレゼン準備用)」(https://example.com/private)にある。

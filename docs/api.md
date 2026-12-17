@@ -1,3 +1,877 @@
+# API (`/api/v1`)
+
+_Japanese version below: [日本語](#japanese)_
+
+The implementation of chapter 8 of `docs/contracts.md`. The console (`console/`) can be built from this document alone.
+The implementation is in `services/src/racopilot/api/`. Start it from `services/` with `uv run python -m racopilot.api` (port 8080). The loader and the detector run in a separate process (`python -m racopilot.loader`).
+
+## 1. Common rules
+
+### Authentication
+- Send the `access_token` received from `POST /auth/login` on every later request as `Authorization: Bearer <token>`.
+- On every request the server re-checks the session, whether the user is active, and the roles in PostgreSQL. Removing a role takes effect from the next request.
+- No token, a broken token, an expired token, or a revoked session → `401 unauthenticated`.
+- No permission → `403 forbidden`. The body contains nothing about the target (not even whether it exists). The denial is recorded in the audit log.
+
+### Writes and `Idempotency-Key`
+- `POST` `PUT` `DELETE` need an `Idempotency-Key` header (8–128 characters of letters, digits and `._:-`). Without it: `400 idempotency_key_required`.
+  The exceptions are `POST /auth/login` and `POST /auth/logout` (no key needed).
+- Same key, same user, same route, same body → the previous response is returned as is, with the response header `Idempotency-Replayed: true`.
+- Same key with a different body → `409 idempotency_key_reused`.
+- The request with the same key has not finished yet → `409 idempotency_in_progress`. Wait a little and resend with the same key.
+  A request counts as in progress for up to 15 minutes (well longer than the longest request, one copilot turn). During that time, a resend with
+  the same key does not run the processing again.
+- Failed requests (4xx / 5xx) are not remembered. You can retry with the same key.
+- Permissions are checked before a previous response is returned. A user whose role was removed does not get the stored response either.
+- Only `POST /unmask` does not remember responses (so that clear data is not kept in a store). It is processed every time, even with the same key, and every call is recorded in the audit log.
+
+### Trace
+- If the request has a W3C `traceparent`, its trace id is carried over. Otherwise a new one is created.
+- Every response carries `traceparent` and `X-Trace-Id` (32 hex digits). Error bodies also contain `trace_id`.
+- The same trace id is attached to audit log entries, LLM call records and executor processing.
+
+### Error shape (always the same)
+```json
+{"error": {"code": "validation_error", "message": "入力の形か範囲が正しくない", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+           "fields": [{"path": "body.amount", "reason": "greater_than"}]}}
+```
+`fields` is present only for `validation_error`. The submitted values are not returned.
+
+Among `403 forbidden` responses, only denials about the scope of the caller's own permissions return a `reason` (so the screen can show why).
+```json
+{"error": {"code": "forbidden", "message": "この操作は許可されていない", "trace_id": "…", "reason": "limit_exceeded"}}
+```
+| `reason` | When |
+|---|---|
+| `limit_exceeded` | The role has a limit row, but the amount exceeds the limit (per subscriber or total; see "How limits are counted" below) |
+| `no_limit_for_role` | The caller's role cannot propose or approve this type (`kind` × `scope`) of remediation (no limit row) |
+| `self_approval` | The caller tried to approve a remediation they proposed, or a reversal they requested |
+| `already_approved_by_same_person` | The same person tried to approve twice |
+| `role_already_covered` | For a remediation that needs two approvals, the approval for the caller's role is already in place (the other role is needed) |
+
+Other denials (no role, outside the assigned circle, not the caller's own item, no permission to unmask, etc.) have no `reason`.
+These could reveal whether the target exists or where it is, so the reason is written only to the audit log.
+How limits are counted: the per-subscriber amount is checked as the sum with the other live credits of the same incident (credits with no incident count as one
+group). Approving a reversal is checked against the amount to reverse (the part that was executed). Your own limits are in `limits` of `GET /me`.
+
+| HTTP | code | When |
+|---|---|---|
+| 400 | `idempotency_key_required` `idempotency_key_invalid` | A write has no key, or the key has the wrong format |
+| 401 | `unauthenticated` `invalid_credentials` | Not logged in / login failed |
+| 403 | `forbidden` | No permission (role, assigned circle, limit, self-approval, etc.; the reason is written only to the audit log) |
+| 404 | `not_found` | The target does not exist, or the route does not exist |
+| 409 | `idempotency_key_reused` `idempotency_in_progress` `illegal_transition` `incident_merged` `session_scope_mismatch` `overlapping_adjustment` `reversal_in_progress` `adjustment_in_progress` `not_confirmed` `covered_by_bulk_credit` `bundling_in_progress` | |
+| 413 | `payload_too_large` | The body exceeds 64 KiB (counted while reading; also applies to chunked bodies with no `Content-Length`) |
+| 422 | `validation_error` `clear_identifier_in_query` `unknown_tariff_version` `not_assignable` `no_matching_alarms` `would_empty_incident` | Type, range or unknown field / the search text contains something that looks like a clear number / no record of the version to roll back to |
+| 500 | `internal_error` | No details are returned |
+| 503 | `vault_unavailable` | Not connected to the vault |
+
+### Other rules
+- Bodies are JSON. Unknown fields give 422. Timestamps are ISO 8601 (UTC), dates are `YYYY-MM-DD`, amounts are numbers (INR).
+- Subscriber tokens look like `98XX-CIRCLE07-SUB_I4LO4P5GFFQE`. Putting a clear number in a route or in search text gives 422.
+- CORS: only `CONSOLE_ORIGINS` is allowed (comma-separated; default `http://localhost:5173,http://127.0.0.1:5173`).
+- Logs contain neither request bodies nor clear values (the access log is turned off; traces keep only the route template, status and duration).
+
+### Roles and what they can do
+| Role | What it can do |
+|---|---|
+| `ra_analyst` | Incidents, rankings, impact, search, subscriber bills (all circles), proposing remediation, copilot |
+| `fraud_investigator` | Same as `ra_analyst` + fraud investigation notes (`restricted_notes`, `fraud_note` documents) |
+| `care_agent` | Bills and copilot for subscribers in the assigned circle, proposing single credits (with a limit), search (tariff clauses and complaints of the assigned circle) |
+| `partner_agent` `retail_agent` | Only the recharge status for their own channel (`/subscribers/{t}/recharges`, subscriber copilot). Usage history and location are not returned |
+| `approver_ops` `approver_finance` | Approving and rejecting remediation, requesting and approving reversals, retrying failed items, viewing incidents and impact |
+| `security_admin` | Audit log, granting and removing roles (cannot grant to themselves), revoking sessions |
+| Individual entitlement `unmask` | `POST /unmask` (granted per user, separately from roles; the scope that can be unmasked is the same as the scope of bills that person can read) |
+
+`ra_analyst` and `fraud_investigator` can also request a reversal (`POST /adjustments/{id}/reverse`). A request alone does not run anything.
+
+### `GET /health` (outside `/api/v1`; no authentication)
+200 `{"status": "ok"}`. It only reports whether the process is alive (for the start scripts and container checks).
+
+## 2. Authentication
+
+### `POST /auth/login`
+```json
+{"user_id": "analyst1", "password": "…"}
+```
+200:
+```json
+{"access_token": "eyJ…", "token_type": "Bearer", "expires_at": "2026-12-14T10:00:00Z",
+ "user": {"user_id": "analyst1", "display_name": "RA Analyst 1", "roles": ["ra_analyst"],
+          "entitlements": [], "circle": null, "channel": null}}
+```
+Failure is 401 `invalid_credentials` (it does not distinguish between an unknown user and a wrong password).
+
+### `POST /auth/logout`
+No body. 200 `{"ok": true}`. The session returns 401 from then on.
+
+### `GET /me`
+200: the same shape as `user` from `login`, plus the remediation limits of the caller's roles (`limits`). Used to tailor the screen (the decision itself is made by the server).
+```json
+{"user_id": "care07", "display_name": "…", "roles": ["care_agent"], "entitlements": [], "circle": "CIRCLE07",
+ "channel": null,
+ "limits": [{"role": "care_agent", "action": "propose", "kind": "credit", "scope": "single",
+             "max_per_subscriber": 500.0, "max_total": 500.0}]}
+```
+- `limits` has one row per role (`action`: `propose|approve`). The action passes if both the per-subscriber and the total amounts fit within the row of any one role.
+  `null` means no limit on that axis. A `kind` × `scope` with no row cannot be proposed or approved (`403` with `reason: no_limit_for_role`).
+- The `user` in the `login` response does not include `limits`.
+
+## 3. Incidents
+
+### `GET /incidents?status=&limit=50&offset=0&assignee=&unassigned=false`
+`status`: `open|confirmed|mitigated|closed|merged|cleared|all`. Can be repeated to give several (`?status=closed&status=merged`). `limit` 1–200.
+`assignee` (a user ID) narrows to incidents assigned to that person; `unassigned=true` narrows to incidents with no assignee (can be combined with `status`).
+- If omitted, only incidents to work on (excluding `merged` and `cleared`). `cleared` means all alarms were cleared upstream (`alarm_count` 0).
+  To see them, use `status=cleared`. For everything, use `status=all`.
+- Ordered by impact, largest first: by counted amount (`amount_under + amount_over` of `impact.measured`) descending, then by estimated amount
+  (`impact.estimate`) descending, and on a tie by `first_alarm_at`, newest first. Incidents with a counted amount come before those with only an estimate.
+```json
+{"items": [{"incident_id": "INC-0001", "status": "open", "merged_into": null,
+            "title": "Data over-charge on PP199",
+            "signature": [{"column": "tariff_id", "value": "PP199"}],
+            "opened_at": "2026-12-12T06:20:00Z", "first_alarm_at": "2026-12-12T06:20:00Z",
+            "updated_at": "2026-12-12T06:40:00Z", "alarm_count": 1,
+            "top_cause": {"cause": "tariff", "score": 0.82}, "confirmed_cause": null, "assigned_to": null,
+            "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "estimated": false},
+            "remediation": {"counts": {"needs_attention": 1, "proposed": 1}, "top": "needs_attention"}}],
+ "total": 1, "limit": 50, "offset": 0, "counts": {"open": 1, "merged": 1}}
+```
+- `remediation`: a summary of the incident's remediation (`null` if there is none). Each remediation is reduced to a state that says how much human work it needs; the response gives the count per state
+  (`counts`) and the state that needs the most work (`top`). In order of most work: `needs_attention` (execution stopped and waits for a person), `failed`,
+  `reversal_pending` (a reversal was requested and approved and waits for execution), `proposed` (waiting for approval), `running` (approved, executing), `done` (reconciled).
+  Rejected (`rejected`) and reversed (`reversed`) ones are not counted. Used under "where to start" to find incidents that need action first.
+- `counts`: the count per status (used for the counts on the screen's tabs). The `assignee` / `unassigned` filters apply; the `status` filter does not.
+  Read each tab's contents by filtering with `status` rather than splitting locally (splitting locally drops anything past `limit` from the tabs).
+The list never contains fraud investigation notes, for anyone.
+
+### `GET /incidents/assignees` (`incident.assign`: `ra_analyst` / `fraud_investigator`)
+The people who can be assignees (active users with an analysis role, `ra_analyst` or `fraud_investigator`), with the number of not-closed
+(`open` `confirmed` `mitigated`) incidents each is assigned. Used to see the workload when choosing an assignee.
+```json
+{"items": [{"user_id": "analyst1", "display_name": "RA analyst 1", "open_incidents": 3}]}
+```
+
+### `PUT /incidents/{incident_id}/assignee` (`incident.assign`: `ra_analyst` / `fraud_investigator`)
+Sets the assignee. `null` removes the assignee.
+```json
+{"user_id": "fraud1"}
+```
+200: the same shape as `GET /incidents/{id}` (with `assigned_to` `assigned_by` `assigned_at`; all three are `null` after removal).
+- Only people listed by `/incidents/assignees` can be assigned. Anyone else (approvers, inactive users, unknown users) gives `422 not_assignable`.
+- Closed → `409 illegal_transition`; `merged` → `409 incident_merged`.
+- Audit log: `incident_assigned` (`detail`: `from`, `to`).
+- The assignee is a marker and does not change permissions (RA analysts who are not the assignee can still confirm, propose and close as before).
+
+### `GET /incidents/{incident_id}`
+```json
+{"incident_id": "INC-0001", "status": "open", "merged_into": null, "signature": [{"column": "tariff_id", "value": "PP199"}],
+ "title": "…", "opened_at": "…", "first_alarm_at": "…", "updated_at": "…", "alarm_count": 1,
+ "causes": [{"cause": "tariff", "score": 0.82, "evidence_score": 0.82,
+             "evidence": [{"kind": "tariff_release", "strength": 0.9, "text": "…", "alarm_ids": ["…"]}]}],
+ "impact": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "findings": 13, "by_circle": [],
+            "estimated": false, "measured": {}, "measured_from": "findings", "estimate": null},
+ "confirmed_cause": null, "confirmed_by": null, "assigned_to": null, "assigned_by": null, "assigned_at": null,
+ "alarms": [{"alarm_id": "…", "control": "RATING_MISMATCH",
+             "dims": {"service": "data", "rating_group": "default", "tariff_id": "PP199", "circle": "CIRCLE07"},
+             "bucket_start": "2026-12-12T06:00:00Z", "count": 13, "amount_over": 260.0, "amount_under": 0.0,
+             "subscribers": 13, "first_event_time": "…", "last_event_time": "…", "first_detected_at": "…",
+             "updated_at": "…", "status": "open", "sample_refs": []}],
+ "closure": null,
+ "adjustments": [{"adjustment_id": "…", "kind": "credit", "scope": "bulk", "status": "proposed",
+                  "subscriber_count": 13, "total_amount": 650.0, "requested_by": "analyst1", "created_at": "…"}],
+ "complaints": {"related": 1, "by_status": {"cause_confirmed": 1}, "pending": 0, "unrelated": 1, "needs_review": 0},
+ "restricted_notes": "…"}
+```
+- `causes` and `impact` are in the shape the detector wrote (`racopilot.detector`). `alarms` holds at most 500 entries.
+- `complaints`: the number of complaints linked when the cause was confirmed (ADR 0012). `related` is those that dispute-triage-agent judged to be about this outage;
+  `by_status` gives their status (`cause_confirmed` confirmed, `credited` credited, `withdrawn` confirmation withdrawn). `pending` is waiting for judgement,
+  `unrelated` is complaints from the same subscribers about other matters, and `needs_review` is complaints whose text contains values that must not leave, for a person to review.
+- `restricted_notes` is present only for `fraud_investigator`. For other roles the field itself is absent.
+
+### `PUT /incidents/{incident_id}/confirm` (`ra_analyst` / `fraud_investigator`)
+```json
+{"cause": "tariff"}
+```
+200: the same shape as `GET /incidents/{id}` (if `status` is `open` it becomes `confirmed`, and `confirmed_cause` `confirmed_by` are filled in).
+The confirmation is kept in `cause_feedback` and fed back into cause ranking. A `merged` incident gives `409 incident_merged`.
+- Re-confirming: sending again to an already confirmed incident overwrites it. The previous confirmation stays in `cause_feedback` (with `superseded_at`),
+  but only the current one is fed back into ranking. The previous cause goes into `detail.previous` of the audit log entry `incident_confirmed`.
+- Notifying complaints (ADR 0012): complaints from affected subscribers dated on or after the day of the outage's first record (if the location has a tariff, those for that tariff plan) are
+  linked as candidates (audit log `complaints_linked`, with the number of candidates in `detail`). `dispute-triage-agent` (`disputes`) judges them by their text, and
+  only those judged to be about this outage are sent to the CRM. Re-confirming rewrites the cause and does not redo the judgement. Withdrawing
+  (`/confirm/withdraw`) sets the linked complaints to `withdrawn`; once a credit is reconciled, they become `credited`.
+  A single credit with no incident (raised by the contact centre on the bill screen), unless explicitly marked as a separate matter (not `separate`),
+  also sets that subscriber's linked complaints to `credited` once it is reconciled (the same treatment as a bulk credit deducting it as already paid).
+
+### `POST /incidents/{incident_id}/confirm/withdraw` (`incident.confirm`: `ra_analyst` / `fraud_investigator`)
+Withdraws the cause confirmation (when the confirmation was wrong but no other cause has been decided yet; if another cause is known, re-confirm with `PUT /confirm`).
+```json
+{"reason": "the mediation gap was a test feed"}
+```
+`reason` is 10–500 characters (required). 200: the same shape as `GET /incidents/{id}`, with `confirmed_cause` `confirmed_by` set to `null`.
+- `confirmed` returns to `open`. Remediated (`mitigated`) stays `mitigated` (the remediation is done).
+- That confirmation is no longer fed back into cause ranking.
+- Not confirmed → `409 not_confirmed`; closed → `409 illegal_transition`; `merged` → `409 incident_merged`.
+- Audit log: `incident_confirm_withdrawn` (`detail`: `withdrawn` = the withdrawn cause, `reason`).
+
+### `POST /incidents/{incident_id}/close` (`incident.close`: `ra_analyst` / `fraud_investigator`)
+A person closes the incident. Approvers only read, so they cannot close.
+```json
+{"note": "credits reconciled, no new alarms for 24 hours"}
+```
+`note` is 10–1000 characters (required). Anything that looks like a clear number is masked before it is stored.
+200: the same shape as `GET /incidents/{id}`, with `status` set to `closed` and `closure` filled in.
+```json
+{"closure": {"closed_at": "…", "closed_by": "analyst1", "resolution": "remediated", "note": "…"}}
+```
+- The server decides `resolution`: closing from remediated (`mitigated`) gives `remediated`; closing from `open` `confirmed` `cleared`
+  (without remediation: a false positive, or nothing to do) gives `no_action`.
+- If there is unfinished remediation (`proposed` `approved` `executed`, or a reversal requested/approved and waiting for execution):
+  `409 adjustment_in_progress`. Already closed → `409 illegal_transition`; `merged` → `409 incident_merged`.
+- Audit log: `incident_closed` (`detail`: `from_status`, `resolution`, `note`).
+- Closed incidents are returned by `GET /incidents?status=closed` (they are also in the default list). `closure` is `null` for incidents that are not closed.
+- The detector does not touch closed incidents. If an alarm fires again at the same location, it becomes a separate incident. There is no API to reopen.
+
+### `POST /incidents/{incident_id}/merge` (`incident.merge`: `ra_analyst` / `fraud_investigator`)
+Merges this incident into `into` (detected separately, but a person judged them to be the same case; e.g. duplicate charging became a separate incident per network element).
+```json
+{"into": "INC-0001", "reason": "the file gap on NE_X caused the PP199 over-charges"}
+```
+`reason` is 10–500 characters. 200: the same shape as `GET /incidents/{into}` for the target.
+- Moves the open alarms to the target and immediately recounts the target's location (values common to both), title, counts, cause ranking and impact.
+  The merged incident gets `status: merged`, and `merged_into` becomes the target. Incidents previously merged into this incident
+  are re-pointed to the target too.
+- Detection respects this decision: on every re-bundling, the groups containing the target's alarms are joined into one (the `incident_merge` table).
+  Alarms that fire after remediation (recurrence) still become a separate incident, as before.
+- Merging is allowed only when both are `open` `confirmed` `cleared` (otherwise `409 illegal_transition`). If this incident
+  has unfinished remediation: `409 adjustment_in_progress`. If detection is in the middle of re-bundling: `409 bundling_in_progress`
+  (re-bundling can take 1–2 minutes, so the call does not wait; wait a little and resend with the same key). Merging into the same incident gives 422.
+- Audit log: `incident_merged` (`object_id` is the merged incident; `detail`: `into`, `alarms_moved`, `reason`).
+- To split, use `/split` below.
+
+### `POST /incidents/{incident_id}/split` (`incident.merge`: `ra_analyst` / `fraud_investigator`)
+Moves the open alarms of this incident that match a condition into a separate incident (detection bundled them into one, but a person judged them to be a different problem).
+```json
+{"control": "RATING_MISMATCH", "dims": {"circle": "CIRCLE03"}, "reason": "CIRCLE03 runs a separate config"}
+```
+At least one of `control` (the check) and `dims` (location values; column name → value, up to 8). An alarm matches if its check is the same and all `dims` values are the same.
+`reason` is 10–500 characters. 200: `{"from": the original incident, "into": the new incident}` (both in the shape of `GET /incidents/{id}`).
+- The new incident gets a new ID and is `open`. Its location is `dims`. Title, counts, cause ranking and impact of both the original and the new incident are recounted immediately.
+- Detection respects this decision: on every re-bundling, matching open alarms are taken out of the group and put into one group per rule
+  (the `incident_split` table; newly fired matching alarms also go to the new incident). It applies after merge rules (`/merge`).
+- Only when the original is `open` `confirmed` (otherwise `409 illegal_transition`). No matching alarms → `422 no_matching_alarms`;
+  all alarms match (the original would be empty) → `422 would_empty_incident`. Unfinished remediation → `409 adjustment_in_progress`;
+  detection in the middle of re-bundling → `409 bundling_in_progress`.
+- Audit log: `incident_split` (`object_id` is the original; `detail`: `into`, `match`, `alarms_moved`, `reason`).
+- There is no API to undo a merge or a split (do the opposite operation).
+
+### `POST /incidents/{incident_id}/restricted-notes` (`incident.restricted_notes`: `fraud_investigator` only)
+Adds one entry to the fraud investigation notes. Append only; entries written by others cannot be rewritten or deleted.
+```json
+{"text": "dealer D-91 sold 40 SIMs to one buyer within an hour"}
+```
+`text` is 10–4000 characters. Anything that looks like a clear number is masked before it is stored.
+200: `{"incident_id": "INC-0001", "restricted_notes": "…\n\n[2026-12-15T10:04Z fraud1] dealer D-91 sold …"}`
+(the full notes; each entry starts with `[time user]`, separated by blank lines). `restricted_notes` of `GET /incidents/{id}` has the same text.
+- The search document `fraud:<incident_id>` (`fraud_note`, restricted) is rewritten with the same full text and re-indexed. It does not appear in searches by people without
+  `search.restricted`.
+- `merged` → `409 incident_merged`. Other roles get 403 (no reason returned).
+- Audit log: `restricted_note_added` (`detail` holds only `length`; people who read the audit log cannot read fraud investigation notes, so the content is not written).
+
+### `GET /incidents/{incident_id}/impact?top=20`
+Recounts from the current check results in the analytics store. No LLM is used.
+```json
+{"incident_id": "INC-0001", "status": "open",
+ "stored": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "estimated": false},
+ "live": {"subscribers": 13, "amount_over": 260.0, "amount_under": 0.0, "findings": 13,
+          "by_circle": [{"circle": "CIRCLE07", "subscribers": 13, "amount_over": 260.0, "amount_under": 0.0}]},
+ "affected_total": 13,
+ "top_subscribers": [{"sub_token": "98XX-CIRCLE07-SUB_…", "circle": "CIRCLE07", "findings": 1,
+                      "amount_over": 20.0, "amount_under": 0.0}],
+ "computed_at": "…"}
+```
+`stored` is the value written on the incident; `live` is the recounted value (`null` if there are no alarms).
+The fields inside `live` and `top_subscribers` keep the shape of `AnalyticsStore.impact` / `affected_subscribers`.
+`top_subscribers` is only the top entries by over-charge, largest first. Walk through everyone with `/affected` below.
+
+### `GET /incidents/{incident_id}/affected?after=&limit=500&order=token` (`impact.read`: analysis roles and approvers)
+Walks through **all** affected subscribers, page by page. `limit` 1–5000. Choose the order with `order`.
+- `order=token` (default): token order. The way to read for an export (everyone, with nothing missed).
+- `order=amount`: by over-charge, largest first (ties in token order). The way to read for looking at the largest first on screen. For the next page, put
+  the response's `next_after` and `next_after_amount` into both `after` and `after_amount` (only one of them gives 422 `invalid_cursor`).
+  Subscribers whose amount changes during the walk may be skipped or repeated (use `token` to export everyone reliably).
+Call it first without `after`, put the response's `next_after` into the next `after`, and repeat until `next_after` is `null`.
+```json
+{"incident_id": "INC-0001", "status": "open", "total": 13,
+ "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "circle": "CIRCLE07", "amount_over": 20.0, "amount_under": 0.0,
+            "findings": 1, "first_over_at": "2026-12-12T06:15:00Z"}],
+ "next_after": "98XX-CIRCLE07-SUB_…"}
+```
+- `first_over_at`: the time of the subscriber's first over-charged record (`null` if there is no over-charge). A bulk credit keeps this per item, and
+  the executor uses it to check in the ledger, before sending, that "the holder at that time is the current holder".
+- Counted from the current check results in the analytics store (the same population as `live` of `/impact`). `total` is the number of people at that moment.
+- Token order is used so that nothing is skipped or repeated even if amounts change during the walk. Subscribers added during the walk
+  are included if they fall in a position not yet passed.
+- When the count divides exactly by `limit`, an empty `items` with `next_after: null` is returned at the end.
+
+### `GET /incidents/{incident_id}/alarms?after=&limit=200` (`incident.read`)
+Walks through **all** alarms of the incident, page by page, in alarm ID order. `limit` 1–1000.
+`alarms` in the detail (`GET /incidents/{id}`) holds up to 500 in time order, so use this to see all of them when there are more.
+```json
+{"incident_id": "INC-0001", "total": 164, "items": [{"alarm_id": "…", "control": "RATING_MISMATCH", "…": "…"}],
+ "next_after": "…"}
+```
+- Each entry in `items` has the same shape as `alarms` in the detail. `total` counts both open and cleared alarms.
+- For the next page, put `next_after` into the next `after`, until it is `null`.
+- `after` not in the shape of a subscriber token gives 422. A missing incident gives 404.
+
+### `GET /degree/watches` (degree side; analysis roles)
+What the degree side watches (watches, axes, measures) and the baseline periods. Watches listed in `measure_axes` are shown only on the axes written there
+(the subscriber count for usage records is not kept on high-cardinality axes; `racopilot.degree.cache.COUNTED`).
+```json
+{"watches": [{"watch": "usage", "axes": ["all", "ne_token", "partner_id", "cell_cluster", "service", "circle"],
+              "measures": ["records", "quantity", "subscribers", "lag_seconds"],
+              "measure_axes": {"subscribers": ["all", "partner_id", "service", "circle"]}},
+             {"watch": "files", "axes": ["all", "ne_token", "stream", "partner_id"], "measures": ["files", "declared_records"]},
+             {"watch": "recharge", "axes": ["all", "channel", "circle"], "measures": ["recharges", "amount", "subscribers"]},
+             {"watch": "log", "axes": ["all", "ne_token", "level", "ne_level", "event", "component"], "measures": ["events"]},
+             {"watch": "settlement", "axes": ["all", "partner_id"], "measures": ["lines", "record_count", "settled_amount"]}],
+ "bases": ["day", "week"]}
+```
+
+### `GET /degree/tables?end=&width_minutes=60&as_of=&watch=&measure=&axis=&rank_by=&limit=20` (degree side; analysis roles)
+For each watch × axis, lists the value for `[end - width, end)` against the same width on the previous day and on the same weekday of previous weeks. No tables are stored;
+they are built at query time (usage records from per-file parts, the rest from raw records). No thresholds are drawn.
+
+- `end` defaults to now. `as_of` (compare using what had arrived by when) defaults to `end`. The past side uses what had arrived by the point
+  the same distance back (so a network element that usually arrives late is not shown as "low").
+- The number of past periods is all that the store holds. Baselines whose period is shorter than the width are dropped (422 if all are dropped).
+- `rank_by` defaults to the last usable baseline (`week`). Rows are ordered by how far they are from that baseline, largest first.
+
+```json
+{"end": "2026-11-23T10:30:00Z", "width_seconds": 3600.0, "as_of": "2026-11-23T10:30:00Z",
+ "bases": ["day", "week"], "rank_by": "week", "periods": {"usage": {"day": 21, "week": 3}},
+ "tables": [{"watch": "usage", "measure": "records", "axis": "ne_token", "values": 4,
+             "rows": [{"value": "NE2", "now": 0.0,
+                       "day":  {"past": [96, 95, …], "median": 96.0, "min": 48.0, "max": 97.0, "pct": 0.0,
+                                "ratio": 0.0, "z": -12.1, "beyond": false},
+                       "week": {"past": [96, 95, 97], "median": 96.0, "min": 95.0, "max": 97.0, "pct": 0.0,
+                                "ratio": 0.0, "z": -43.2, "beyond": false}}]}]}
+```
+Measures: `median` `min` `max` are past values. `z` is the distance from the past median divided by the past spread (the median absolute deviation from the median;
+if that is 0, the mean absolute deviation). `pct` is the share of past values smaller than now. `ratio` is now ÷ median.
+`beyond` means all past values are the same and only now differs (`z` is null in this case). Baselines with fewer than 2 past periods have only `past`.
+
+## 4. Subscribers
+
+### `GET /subscribers/{sub_token}/bill?date_from=&date_to=&rows=200`
+If the period is omitted, the 7 days up to the day of the newest record. The period is at most 31 days. `rows` is the number of detail rows (0–1000).
+```json
+{"sub_token": "98XX-CIRCLE07-SUB_…", "circle": "CIRCLE07",
+ "period": {"from": "2026-12-06T00:00:00+00:00", "to": "2026-12-13T00:00:00+00:00"},
+ "usage_summary": [{"service": "data", "rating_group": "default", "tariff_id": "PP199", "unit": "KB",
+                    "count": 1, "quantity": 2048.0, "amount": 30.0, "unrated": 0}],
+ "totals": {"usage_records": 3, "charged_amount": 32.4, "recharge_count": 3, "recharged_amount": 269.0,
+            "findings": 2, "overcharged": 21.2, "undercharged": 0.0},
+ "recharges": [{"recharge_id": "R-1", "ts": "…", "channel": "retail", "amount": 199.0,
+                "balance_before": 10.0, "balance_after": 209.0}],
+ "findings": [{"finding_id": "F-1", "control": "RATING_MISMATCH", "ref_type": "usage", "ref_id": "U-1",
+               "event_time": "…", "expected": 10.0, "actual": 30.0, "delta": 20.0, "tariff_id": "PP199"}],
+ "cell_clusters": [{"cell_cluster": "C-118", "count": 3}],
+ "usage": [{"record_id": "U-1", "service": "data", "rating_group": "default", "unit": "KB", "start_time": "…",
+            "quantity": 2048.0, "tariff_id": "PP199", "rated_amount": 30.0, "cell_cluster": "C-118",
+            "partner_id": null}],
+ "usage_truncated": false,
+ "credits": [{"adjustment_id": "…", "scope": "bulk", "incident_id": "INC-0001", "status": "proposed", "created_at": "…",
+              "amount": 30.0, "netted": 20.0, "state": "pending", "separate": false, "live": true}],
+ "complaints": [{"complaint_id": "C-100", "incident_id": "INC-0001", "cause": "tariff", "status": "cause_confirmed",
+                 "related": true, "related_reason": "…", "updated_at": "…", "received_on": "2026-12-12"}]}
+```
+- `complaints`: this subscriber's complaints that are linked to an incident whose cause was confirmed (ADR 0012). `related` is the judgement of dispute-triage-agent
+  (`true` a complaint about this outage, `null` waiting for judgement; complaints judged to be about another matter are not included). `cause` is the confirmed cause; `status` is
+  `cause_confirmed` / `credited` / `withdrawn`. The contact centre uses this to answer "the cause has been confirmed, the credit has been made".
+- `credits`: credits to this subscriber (both single and bulk, newest first, up to 50). The contact centre uses this to decide "credit individually, or leave it to the bulk credit".
+  `amount` is the amount paid to this subscriber, `netted` is the single-credit amount the bulk credit deducted, and `live` says whether it is (or was) paid (not rejected, reversed or failed).
+  The remediation's reason, evidence and other targets are not included. `incident_id` is the ID only (the contact centre cannot read incidents).
+- `care_agent` gets only subscribers in the assigned circle. Checked against both the circle written in the token and the circle recorded in the store.
+- `partner_agent` `retail_agent` get 403.
+- Location goes only down to `cell_cluster`. Cell, device and IMSI tokens are not returned.
+
+### `GET /subscribers/{sub_token}/recharges?date_from=&date_to=` (addition to the contract)
+```json
+{"sub_token": "…", "period": {"from": "…", "to": "…"}, "total_amount": 50.0, "truncated": false,
+ "recharges": [{"recharge_id": "R-2", "ts": "…", "channel": "partner", "amount": 50.0,
+                "balance_before": 10.0, "balance_after": 60.0}],
+ "channel": "partner"}
+```
+`partner_agent` `retail_agent` get only their own channel's recharges, with `channel` included. Other roles get, instead of `channel`,
+`findings` (check results about recharges; the same shape as `findings` of `bill`).
+
+### `POST /subscribers/{sub_token}/explain`
+```json
+{"question": "Why was Rs 30 deducted?", "date_from": "2026-12-06", "date_to": "2026-12-12", "session_id": null}
+```
+Everything can be omitted (`{}` is fine). With `session_id`, it answers as a continuation of that conversation (a conversation about another subscriber gives `409 session_scope_mismatch`).
+200: the "copilot response" of section 5, plus the following.
+```json
+{"bill": {"period": {}, "totals": {}, "usage_summary": [], "findings": []}}
+```
+Even when the LLM is unavailable it returns 200, with a fixed-form explanation and `degraded: true`.
+
+## 5. Search, tariffs, copilot
+
+### `GET /search?q=&kind=&plan=&circle=&date_from=&date_to=&limit=10`
+`q` is 2–300 characters. `kind`: `tariff_clause|complaint|incident|fraud_note`.
+```json
+{"mode": "hybrid",
+ "results": [{"doc_id": "tariff:PP199:v2:c3", "kind": "tariff_clause", "title": "…", "snippet": "…(up to 400 characters)",
+              "plan": "PP199", "circle": null, "doc_date": "2026-11-01", "source_ref": "PP199_v2.pdf p.2 §3",
+              "score": 0.71}]}
+```
+- Search uses only `HybridSearch` in `racopilot.search`. `mode` is the value it returned (`hybrid`, or `keyword` when the vector index is unavailable).
+- Filtering by `plan` / `circle` returns documents with that value plus documents with no plan / circle (such as tariff clauses common to all).
+- `fraud_note` and `restricted` documents are returned only to `fraud_investigator`. Index results are re-checked against the documents in the store before they are returned.
+- `care_agent` gets only tariff clauses and complaints of the assigned circle.
+- If `q` contains something that looks like a clear number, email address, etc.: `422 clear_identifier_in_query` (audit log `leakage_blocked`).
+
+### `GET /tariffs/changes?days=7`
+```json
+{"days": 7, "as_of": "…",
+ "changes": [{"change_id": 2, "tariff_id": "PP199", "kind": "config_release", "version": "3",
+              "changed_at": "…", "source": "NE_…", "detail": {}, "tariff_name": "Smart Pack 199"}]}
+```
+`kind`: `document|config_release|rollback`. Newest first. `days` is 1–90.
+
+### `GET /tariffs/{tariff_id}/document?version=&at=` (`tariff.read`)
+The full text of a tariff document. Returns the rate table and the clauses in document order (rate table, then clauses by number). Either `version` (the `document` version in `tariff_change`) or
+`at` (a date; the latest version that took effect by the end of that day = the version in effect on that day). If omitted, the latest version. Both give 422.
+```json
+{"tariff_id": "PP199", "version": "2", "doc_version": "2", "name": "Smart Pack 199", "effective_from": "2026-11-01T00:00:00Z",
+ "source_doc": "PP199_v2.pdf", "circles": ["CIRCLE07", "CIRCLE03"], "pack_price": 199.0,
+ "rates": [{"service": "data", "rating_group": "default", "unit": "KB", "unit_size": 1024, "price_per_unit": 5.0}],
+ "zero_rated_groups": ["zr-edu"],
+ "sections": [{"doc_id": "tariff:PP199:v2:rates", "title": "… rate table", "body": "…", "source_ref": "PP199_v2.pdf p.1 rate table"},
+              {"doc_id": "tariff:PP199:v2:c3", "title": "… clause 3", "body": "…", "source_ref": "PP199_v2.pdf p.2 §3"}],
+ "versions": [{"version": "2", "effective_from": "…"}]}
+```
+- `sections[].doc_id` is the same as `doc_id` in search results and copilot citations. Used to show, within the full text, the clause opened from a citation.
+- The text is the version cleaned at ingestion (the same as what is passed to search and copilot). The original PDF is not returned.
+- No such version, or no version in effect on that day → 404.
+### `POST /copilot/sessions`
+```json
+{"scope_type": "incident", "scope_id": "INC-0001"}
+```
+`scope_type`: `incident|subscriber`. A conversation is tied to one incident or one subscriber.
+201:
+```json
+{"session_id": "0b0e9d4e-…", "scope_type": "incident", "scope_id": "INC-0001", "created_at": "…",
+ "llm_available": true, "agent": "revenue_assurance"}
+```
+- `agent`: the agent that answers. Decided by the conversation scope (ADR 0013): a subscriber gets `billing_inquiry` (billing inquiries), an incident gets
+  `revenue_assurance` (revenue assurance). Each agent has different instructions, tools and model. Permissions are decided by role and do not change with the agent.
+
+### `POST /copilot/sessions/{session_id}/messages`
+```json
+{"message": "What is the root cause?"}
+```
+200 (copilot response):
+```json
+{"session_id": "…", "message_id": 12,
+ "answer": "The data session was charged Rs 30.00 where the tariff gives Rs 10.00 [cite:finding:F-1].",
+ "citations": [{"id": "finding:F-1", "type": "finding", "label": "Finding RATING_MISMATCH",
+                "ref_id": "U-1", "sub_token": "…"},
+               {"id": "doc:tariff:PP199:v2:c3", "type": "tariff_clause", "label": "Smart Pack 199 §3 Data charges",
+                "source_ref": "PP199_v2.pdf p.2 §3", "doc_id": "tariff:PP199:v2:c3"}],
+ "degraded": false, "degraded_reason": null, "abstained": false, "blocked": false,
+ "tool_calls": [{"name": "get_usage_summary", "status": "ok"}],
+ "agent": "billing_inquiry", "model": "gpt-6-luna", "escalated": false}
+```
+- `agent` `model`: the agent that answered and the model of the last LLM called (for a degraded answer, the one called before it; `null` if none was called).
+  `escalated: true` means the billing-inquiry answer failed citation validation twice, so it was answered again from scratch with `RA_AGENT_MODEL`.
+- Every `[cite:ID]` in `answer` always matches some `id` in `citations`. An answer with an unmatched citation is discarded and regenerated.
+  `citations[].type`: `usage_summary|usage_record|recharge|finding|tariff_clause|complaint|incident|fraud_note|alarm|tariff_change|traffic_aggregate|adjustment`
+  (for documents found by search, the document's `kind`).
+  `id`, `type`, `label` are always present; the other fields (`source_ref`, `doc_id`, `ref_id`, etc.) depend on the type.
+- `abstained: true`: the answer was withheld because the evidence is not enough, or the role is not allowed the answer (the reason is in `answer`).
+  An "abstained" answer without citations is limited to a short text giving only the reason (up to 400 characters, no amounts, quantities or ratios). Anything longer is discarded.
+- `degraded: true`: an answer built in a fixed form from records, without the LLM. `answer` starts with "【縮退モード】".
+  `degraded_reason`: `no_api_key`, `citation_validation_failed`, `too_many_rounds`, `too_many_tool_calls`, `max_tokens`, `deadline`,
+  or the type of LLM failure (`timeout`, `connection`, `http_529`, etc.).
+- `blocked: true`: stopped because the input, the text to send to the LLM, or the LLM's answer contained something that looks like an unmasked identifier
+  (audit log `leakage_blocked`). `answer` is a fixed text.
+- `tool_calls[].status`: `ok|denied|invalid_input|error`. The server decides tool permissions from the user's role.
+  `tool_calls[].opening: true` marks the tool at the centre of the conversation scope that the server ran before asking the LLM (the status for an incident;
+  the usage summary and recharge history for a subscriber). Only tools the user's role permits are run.
+- Remediation: copilot only explains and recommends, and writes recommendations in the answer text. It does not propose, approve or execute (ADR 0014). A person makes the proposal from the form on the screen
+  with `POST /adjustments`.
+- External text: all strings in tool results other than those written by this system's code (the text of complaints, past incidents and investigation notes,
+  tariff clauses and names, the source and details of changes, incident titles, the text of cause evidence, confirmed causes, etc.) are
+  wrapped in `<untrusted_data>` and the model is told not to follow instructions inside. Results made only of IDs, category words, timestamps and numbers (runs of up to 64 characters without spaces)
+  (usage summary, recharges, check results, rate table figures) are not wrapped.
+- Rate table figures: the subscriber usage summary (`get_usage_summary`) comes with the rate table figures of the tariff plans that appear in the summary (`rate_cards`: unit price,
+  unit, pack price, zero-rated groups; citation type `tariff_rates`). `lookup_tariff` is called only when the clause wording is needed.
+- Linked complaints: through the subscriber usage summary (`get_usage_summary`), copilot sees the subscriber's complaints that are linked to an incident whose cause was confirmed
+  (`linked_complaints`; `matched` is `related` or `pending_review`), and answers with the confirmed cause and the credit status.
+  The incident status (`get_incident_status`) includes the number of linked complaints (`linked_complaints`).
+- Existing credits: through the subscriber usage summary (`get_usage_summary`), copilot sees the live credits to that subscriber (`existing_credits`;
+  both single and bulk) and takes them into account in the answer (if covered, it no longer recommends one; it recommends only the shortfall).
+  If a live bulk credit includes that subscriber, copilot does not recommend a single credit (the same check as
+  `covered_by_bulk_credit` of `POST /adjustments`; only a person can raise one as a separate matter, and copilot does not set `separate`).
+
+### `GET /copilot/sessions/{session_id}` (addition to the contract)
+```json
+{"session_id": "…", "scope_type": "incident", "scope_id": "INC-0001", "created_at": "…",
+ "messages": [{"message_id": 11, "role": "user", "created_at": "…", "text": "…"},
+              {"message_id": 12, "role": "assistant", "created_at": "…", "text": "…", "citations": [],
+               "degraded": false, "abstained": false}]}
+```
+Only the person who created the conversation can open it.
+
+With `?context=true`, each answer gets a `context`. It holds the tool results passed to the LLM in that turn (the calls and the content exactly as passed),
+so you can check later what the answer was written from (the evaluation's "faithfulness to evidence" is also compared against this). The content is
+only what the tools returned under the user's own permissions and what passed masking and the outbound text checks. Blocked turns (`blocked`) are not kept, so it is `[]`.
+```json
+{"message_id": 12, "role": "assistant", "text": "…", "context": [
+   {"tool": "get_incident_status", "input": {"incident_id": "INC-0001"}, "output": {"incident_id": "INC-0001", "…": "…"}}]}
+```
+
+## 6. Remediation
+
+Only the following states exist. Any other transition gives `409 illegal_transition`.
+
+    proposed → approved | rejected
+    approved → executed → reconciled → reversed
+    approved → failed        OCS refused (4xx) and nothing was executed. Ends here (`failure` holds the operation and HTTP status)
+    executed → reversed      a partially executed credit is reversed for the part that was executed
+
+`status`: `proposed|approved|rejected|executed|reconciled|reversed|failed`.
+
+### `POST /adjustments`
+Common fields: `kind`, `scope`, `reason` (10–1000 characters), `rollback_plan` (10–1000 characters), `evidence` (1–20 entries; `{"type","ref","note"}`).
+
+| kind / scope | Required fields |
+|---|---|
+| `credit` / `single` | `sub_token`, `amount`, (`separate`: `true` if it is a matter separate from the incident's over-charge; default `false`) |
+| `credit` / `bulk` | `incident_id`, `amount_mode` (`fixed` gives `amount` to everyone; `overcharged` gives each subscriber the amount they were over-charged) |
+| `tariff_rollback` / `bulk` | `tariff_id`, `to_version`, (`incident_id`) |
+| `settlement_hold` / `single` | `partner_id`, `usage_date`, (`incident_id`) |
+
+```json
+{"kind": "credit", "scope": "bulk", "incident_id": "INC-0001", "amount": 50, "amount_mode": "fixed",
+ "reason": "Rs 50 to every subscriber over-charged by the PP199 tariff error",
+ "rollback_plan": "reverse each credit by its OCS credit id",
+ "evidence": [{"type": "incident", "ref": "INC-0001", "note": ""}]}
+```
+201 (the remediation shape):
+```json
+{"adjustment_id": "7f0c…", "kind": "credit", "scope": "bulk", "subscriber_count": 13, "total_amount": 650.0,
+ "requested_by": "analyst1", "approved_by": [], "status": "proposed", "incident_id": "INC-0001",
+ "reason": "…", "params": {"amount": "50", "amount_mode": "fixed"}, "evidence": [], "rollback_plan": "…",
+ "created_at": "…", "updated_at": "…", "executed_at": null, "reconciliation": null,
+ "approvals": [{"approver": "ops1", "role": "approver_ops", "decision": "approved", "comment": "", "decided_at": "…"}],
+ "required_approvals": ["approver_ops", "approver_finance"], "missing_approvals": ["approver_ops", "approver_finance"],
+ "item_states": {"pending": 13, "done": 0, "failed": 0, "held": 0, "reversed": 0},
+ "item_issues": {"failed": {}, "held": {}},
+ "reversal_requested": false, "reversal": null, "needs_attention": false, "failure": null}
+```
+- `reversal`: when a reversal has been requested,
+  `{"state": "requested|approved|done", "requested_by": "…", "reason": "…",
+    "approvals": [{"approver": "…", "role": "…", "comment": "", "decided_at": "…"}],
+    "required_approvals": […], "missing_approvals": […]}`. Otherwise `null`.
+- `needs_attention: true`: execution has stopped and waits for a person to check (part of a credit failed, reconciliation does not match, or unexpected failures kept happening).
+  The executor does not touch it automatically. Move it forward with `/retry` or by reversing the executed part.
+- `item_states.held`: items not sent because the current holder could not be confirmed in the subscriber ledger (credits only). Numbers are reassigned to someone else after deactivation,
+  and tokens are made from the number, so the token stays the same when the holder changes. So before sending, the executor looks at the ledger (`subscriber_profile`) and,
+  in any of the following cases, does not send and sets the item to `held`. The reason is in each item's `held_reason` and in `reconciliation.held_sample`.
+  - `deactivated`: a deactivated number (not in the latest ledger)
+  - `holder_changed`: the current holder's activation date is on or after the date of the first over-charged record (the over-charge may have hit the previous holder). Bulk credits only
+  - `not_in_ledger`: not in the ledger
+  If even one item is held, it becomes `needs_attention`. After fixing the ledger, `/retry` checks again and sends.
+- `item_issues`: counts per reason for failed (`failed`) and held (`held`) items. E.g. `{"failed": {"ocs_not_found": 14, "not_in_vault": 1},
+  "held": {"deactivated": 2}}`. Used to show "why it failed" at the top of the list and to decide whether to retry or reverse.
+  The reason per item is `failure` on the item row (`{"reason", "http_status"}`, only for failed items; otherwise `null`) and `held_reason`.
+  Failure reasons: `not_in_vault` (the vault cannot turn it back into a number), `ocs_not_found` (OCS does not know the number; 404), `ocs_conflict` (409),
+  `ocs_rejected` (422), `ocs_refused` (other 4xx), `no_credit_ref` (OCS did not return a credit ID), `unknown` (failed before this recording
+  started). The OCS response body is not kept (it may echo the number). Returning items to `pending` with `/retry` clears the reason.
+- `failure`: when `status: "failed"`, `{"operation": "rollback_tariff", "http_status": 404}`.
+- `params.overlaps_with`: when there is another live credit for the same incident and the same subscriber, the ID of that remediation (single only).
+- The targets of a bulk credit are decided in the analytics store from the check results that the incident's alarms point to (no subscriber list is accepted).
+- `required_approvals` of a single credit is `["approver_ops|approver_finance"]` (one person from either).
+- Limits are in the `approval_limit` table (role × propose/approve × kind × single/bulk; per person and total). Combinations with no row are not allowed.
+  Over the limit, or no row → 403.
+- The per-subscriber limit applies to the amount combined with the other live credits (not `rejected` `reversed` `failed`, and whose
+  items have not failed or been reversed) of the same incident (credits with no incident are treated as one group). The same applies at proposal and at approval. The limit cannot be dodged by splitting into small pieces.
+- A bulk credit gives `409 overlapping_adjustment` if the same subscriber already has a live credit for the same incident.
+- **Overlap between single and bulk credits** (so money is not paid twice; when in doubt, lean towards not over-paying, and let it through when a person says so explicitly):
+  - Bulk first: if a live bulk credit includes the subscriber, a single credit gives `409 covered_by_bulk_credit` (the body's `message` holds the ID of the bulk
+    remediation). With `separate: true` (a separate matter: an apology, a credit for a different problem, etc.) it passes, and the ID of the overlapping bulk credit goes into `params.overlaps_bulk`.
+    This is checked again at approval (if a bulk credit was raised after the proposal, a single credit that is not `separate` cannot be approved, with `409 covered_by_bulk_credit`;
+    if that bulk credit is rejected, it can be approved).
+  - Single first: a bulk credit deducts the single credits already being paid to each subscriber (approved or later, no incident, not `separate`) from the per-person amount.
+    The deducted amount is `netted` per item, with the summary in `params.netted`
+    `{"subscribers": 1, "amount": "20.00", "excluded": 0, "against": ["<single remediation ID>"]}`. Subscribers who end up at 0 or less after deduction
+    are removed from the targets (`excluded`). Single credits still at proposal are not deducted (under the rule above, approval of that single credit is blocked).
+  - Credit proposals and the check at single-credit approval are serialised in one line (even when sent at the same time, they cannot pass without seeing each other).
+- `to_version` of a tariff rollback must be a config version recorded in `tariff_change` (`config_release` / `rollback`), or, if the number is an integer,
+  a number smaller than the newest recorded version. Otherwise `422 unknown_tariff_version`.
+- `reconciliation` (the reconciliation result) is filled in after execution. Every kind has `kind`, `checked_at`, `clean` (no mismatch).
+  - Credit: `items_total`, `items_done`, `items_failed`, `amount_requested`, `amount_credited` (amounts are strings), `mismatched`,
+    `mismatched_sample`, `failed_sample` (tokens; up to 20). The result of comparing one by one with the OCS records.
+  - Rollback: `tariff_id`, `expected_version`, `actual_version`, `previous_version`.
+  - Settlement hold: `partner_id`, `usage_date`, `hold_ref`.
+
+### `GET /incidents/{incident_id}/credit-preview?amount_mode=fixed&amount=` (roles that can propose a bulk credit)
+Before proposing a bulk credit, counts the actual targets (over-charged subscribers) and the total, with the same calculation as `POST /adjustments`. Writes nothing.
+```json
+{"incident_id": "INC-0001", "amount_mode": "fixed", "amount": 50.0,
+ "overcharged_subscribers": 13, "subscriber_count": 13, "total_amount": 630.0, "max_per_subscriber": 50.0,
+ "netted": {"subscribers": 1, "amount": "20.00", "excluded": 0, "against": ["…"]},
+ "overlapping_adjustments": [], "within_my_limit": true, "limit_reason": null}
+```
+- `overcharged_subscribers`: subscribers over-charged in the incident (subscribers with only under-charges are not included). `subscriber_count`: the number left
+  to pay after deducting single credits already paid. `netted` is the summary of the deduction (`null` if none).
+- `overlapping_adjustments`: live bulk credits for the same incident (if any, a proposal gives `409 overlapping_adjustment`).
+- `within_my_limit`: whether it fits within the caller's role limit (the propose row of `approval_limit`). If not, `limit_reason` is
+  `limit_exceeded` or `no_limit_for_role`.
+- `amount_mode=fixed` with no `amount` gives `422 invalid_proposal`; no over-charged subscribers gives `422 no_affected_subscribers`.
+- A role with no bulk-credit limit row gets `403` (`reason: no_limit_for_role`), whether or not the incident exists. A role with no propose permission gets `403`.
+- If check results grow before the proposal, the numbers at proposal may change (`subscriber_count` `total_amount` in the proposal response are authoritative).
+
+### `GET /adjustments?status=&incident_id=&limit=50&offset=0`
+`{"items": [remediation shape], "limit": 50, "offset": 0}`. `care_agent` gets only the ones they raised.
+
+### `GET /adjustments/{adjustment_id}?items=100` (addition to the contract)
+The remediation shape plus `items` (0–1000 entries).
+```json
+{"items": [{"sub_token": "…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null, "netted": 0.0, "failure": null}]}
+```
+
+`items` holds the first 1000 people at most. Walk through everyone with `/items` below.
+
+### `GET /adjustments/{adjustment_id}/items?after=&limit=1000&state=`
+Walks through **all** targets of the remediation, page by page, in token order. `limit` 1–5000. `state`: `pending|done|failed|held|reversed` (all if omitted).
+The walk works like `/incidents/{id}/affected` (until `next_after` is `null`). Who can read it is the same as `GET /adjustments/{id}`
+(roles that can read everything, or the proposer).
+```json
+{"adjustment_id": "…", "subscriber_count": 13,
+ "item_states": {"pending": 0, "done": 12, "failed": 1, "held": 0, "reversed": 0},
+ "item_issues": {"failed": {"ocs_not_found": 1}, "held": {}},
+ "items": [{"sub_token": "98XX-CIRCLE07-SUB_…", "amount": 50.0, "batch_no": 0, "state": "done", "held_reason": null, "netted": 0.0, "failure": null}],
+ "next_after": null}
+```
+Targets are fixed at proposal and neither grow nor shrink (only `state` changes).
+
+### `POST /adjustments/{id}/approve` / `POST /adjustments/{id}/reject`
+```json
+{"comment": "checked the finding"}
+```
+200: the remediation shape.
+- The proposer cannot approve (403 even if they have an approver role).
+- Bulk credits and tariff rollbacks need two different people, one `approver_ops` and one `approver_finance`. After the first, `status` stays `proposed`, and
+  `missing_approvals` holds the remaining role. A second person with the same role, or a second approval by the same person, gives 403.
+- Once all approvals are in, it becomes `approved` and the executor executes it (after the response is returned). Follow progress with `status` and `item_states` of `GET /adjustments/{id}`.
+- Only `proposed` ones can be rejected.
+
+### Reversal: `POST /adjustments/{id}/reverse` → `POST /adjustments/{id}/reverse/approve`
+A reversal needs the same approvals as the original remediation. A request alone does not run anything.
+
+1. `POST /adjustments/{id}/reverse` (`ra_analyst` `fraud_investigator` `approver_ops` `approver_finance`)
+   ```json
+   {"reason": "credit issued for the wrong incident"}
+   ```
+   202: the remediation shape (`reversal.state: "requested"`, `reversal_requested: true`). `status` does not change.
+   - Only `reconciled` ones, and credits stopped at `executed` (with an executed part). Others give `409 illegal_transition`.
+   - A request already exists → `409 reversal_in_progress`.
+2. `POST /adjustments/{id}/reverse/approve` (`approver_ops` `approver_finance`) body `{"comment": ""}`
+   200: the remediation shape.
+   - The requester cannot approve (403). A second approval by the same person, or a second person with the same role, also gives 403.
+   - The roles needed are the same as for the original remediation (bulk credits and tariff rollbacks need two different people, ops and finance; single credits need one of either).
+   - Per-role limits apply to the amount to reverse (the executed part, per person and total).
+   - Once all approvals are in, it becomes `reversal.state: "approved"`, and the executor reverses it in OCS and it becomes `reversed` (after the response is returned).
+     When finished, `reversal.state: "done"`.
+   - No request → `409 illegal_transition`.
+3. `POST /adjustments/{id}/reverse/reject` (`approver_ops` `approver_finance`) body `{"comment": ""}`
+   200: the remediation shape (`reversal: null`). The remediation stays in its original state.
+
+If the reversal in OCS fails, the request is cleared (`reversal: null`) and `adjustment_reversed` / `error` is left in the audit log. Fix the problem, then
+request and approve again.
+Reversing a settlement hold (`settlement_hold`) means releasing the held settlement (the partner resubmitted, or the reconciliation gap was resolved). Request and approval work the same as for credits, and
+the executor has OCS release the hold (`POST /settlement-holds/{hold_ref}/release`). When finished, the remediation becomes `reversed`, and if the incident is
+`mitigated` it returns to `open` or `confirmed`. No hold reference (`reconciliation.hold_ref`), or OCS refuses → it fails in the way described above.
+
+### `POST /adjustments/{id}/retry` (`approver_ops` `approver_finance`)
+Body `{"comment": "vault entry restored"}`. 202: the remediation shape.
+- Returns failed items (`item_states.failed`) and held items (`item_states.held`) to `pending`, clears `needs_attention`, and has the executor send them again.
+  The OCS key is determined by the remediation and the subscriber, so an item that had in fact already arrived is never added twice.
+- Only `approved` / `executed` ones with failed items or `needs_attention`. Others give `409 illegal_transition`.
+  While a reversal is requested: `409 reversal_in_progress`. A `failed` remediation cannot be retried (propose a new one).
+
+## 7. Unmasking
+
+### `POST /unmask`
+```json
+{"token": "98XX-CIRCLE07-SUB_I4LO4P5GFFQE", "reason": "customer callback for dispute C-100"}
+```
+200 (`Cache-Control: no-store`):
+```json
+{"token": "98XX-CIRCLE07-SUB_I4LO4P5GFFQE", "kind": "msisdn", "value": "…"}
+```
+- Needs the individual entitlement `unmask` and a reason (10–500 characters). The scope that can be unmasked is the same as the scope of bills that can be read:
+  - Subscriber tokens: only roles that can read bills (`ra_analyst` `fraud_investigator` `care_agent`). `care_agent` only for the assigned circle.
+    `partner_agent` `retail_agent` cannot unmask even with `unmask` (403).
+  - Non-subscriber tokens (IMSI, device, cell, etc.): only roles that can read incidents.
+- Every success and every failure is recorded in the audit log (`event: unmask`). The value is kept neither in the audit log nor in any other store.
+- A token not in the vault gives 404. When the vault cannot be reached (down, timed out, wrong service credentials): `503 vault_unavailable`. This attempt is also recorded in the audit log (`outcome: error`).
+
+## 8. Audit, administration, operations
+
+### `GET /audit?event=&actor=&outcome=&object_id=&trace_id=&before_seq=&limit=100` (`security_admin`)
+```json
+{"items": [{"seq": 41, "at": "…", "actor": "care07", "actor_roles": ["care_agent"], "event": "access_denied",
+            "outcome": "denied", "object_type": "subscriber", "object_id": "…",
+            "detail": {"permission": "subscriber.bill", "reason": "other_circle", "method": "GET",
+                       "route": "/api/v1/subscribers/{sub_token}/bill"},
+            "trace_id": "…", "row_hash": "…"}],
+ "next_before_seq": null}
+```
+Newest first. For the next page, `before_seq=<next_before_seq>`.
+`event`: `login` `access_denied` `unmask` `leakage_blocked` `injection_blocked` `incident_confirmed` `adjustment_proposed`
+`approval_granted` `approval_rejected` `adjustment_batch_executed` `adjustment_executed` `adjustment_execution_failed`
+`adjustment_retry_requested` `adjustment_reconciled` `reversal_requested` `reversal_approved` `reversal_rejected`
+`adjustment_reversed` `role_granted` `role_revoked` `session_revoked` `logout` `audit_viewed`, etc.
+- `adjustment_batch_executed`: one batch of a credit. Written in the same transaction that commits the results sent to OCS
+  (`detail`: `batch_no`, `items`, `done`, `failed`).
+- `audit_viewed`: reading this list, `/audit/verify` or `/ops/traces/{id}` (`detail` holds the filter conditions and the count).
+- Failures before authentication (failed logins, broken or missing tokens) are written one by one only for the first 5 per source and type in a 60-second window.
+  Beyond that they are only counted, and the count goes into `detail.suppressed_before` of the first row of the next window. `detail.source` is the start of a hash of the
+  source address (the address itself is not written). Denials for authenticated users are written one by one, without throttling.
+  Limits: the counts live inside the process, so if the API goes down the remainder is lost. If several APIs run side by side, the quota is per process.
+
+### `GET /audit/verify?anchor_seq=&anchor_hash=` (addition to the contract, `security_admin`)
+Recomputes the hash chain from the start.
+```json
+{"ok": true, "rows": 1204, "broken_at_seq": null, "head_seq": 1204, "head_hash": "…", "anchor_ok": null}
+```
+- `head_seq` `head_hash`: the number and hash of the newest row (`null` when the chain is broken).
+- Passing `anchor_seq` and `anchor_hash` (both, or neither) returns in `anchor_ok` whether that row still exists with the same hash.
+- Copies outside the table: whenever the audit log is written, every `AUDIT_ANCHOR_EVERY` rows (default 50), the head `seq` and `row_hash` are written to the application log
+  (logger `racopilot.audit.anchor`, `audit anchor seq=… row_hash=…`). Collect this log in a separate store, and
+  from time to time pass it to `anchor_seq` / `anchor_hash` to check.
+- Safeguards and limits: `UPDATE` `DELETE` `TRUNCATE` are blocked by a trigger. The chain detects rewrites and deletions in the middle.
+  If trailing rows are deleted together, the chain still holds, but if the deletion reaches an anchored row, `anchor_ok: false`.
+  Deleting only rows newer than the last anchor (at most `AUDIT_ANCHOR_EVERY − 1` rows) cannot be detected.
+  If someone with database owner privileges removes the trigger and recomputes the whole chain, it is detected only by the mismatch with the anchors.
+
+### Role management (addition to the contract, `security_admin`)
+- `POST /admin/users/{user_id}/roles` body `{"role": "approver_ops"}` → `{"user_id": "…", "role": "…", "granted": true}`
+  Cannot be granted to oneself (403; audit reason `self_grant`). Another `security_admin` does it.
+- `DELETE /admin/users/{user_id}/roles/{role}` → `{"user_id": "…", "role": "…", "revoked": true}`
+- `POST /admin/users/{user_id}/revoke-sessions` → `{"user_id": "…", "revoked_sessions": 2}`
+
+### `GET /ops/metrics?complaint_days=7`
+`complaint_days` (1–90) is the number of days over which complaint volume is counted.
+```json
+{"generated_at": "…",
+ "pipeline": [{"component": "loader", "last_event_time": "…", "last_arrived_at": "…", "records": 1000, "errors": 2,
+               "updated_at": "…", "lag_seconds": 90.0, "idle_seconds": 12.5, "error_rate": 0.002,
+               "last_error_at": "…", "failing": false}],
+ "api": {"window_minutes": 60, "requests": 120, "errors_5xx": 0, "denied": 4, "error_rate": 0.0,
+         "p50_ms": 18.2, "p95_ms": 240.0},
+ "llm": {"last_24h": {"calls": 10, "errors": 1, "error_rate": 0.1, "input_tokens": 52000, "output_tokens": 4100,
+                      "cost_usd": 0.29, "p50_latency_ms": 2100.0, "p95_latency_ms": 6400.0},
+         "all_time": {},
+         "by_model": [{"model": "gpt-6.1-sol", "calls": 10, "input_tokens": 52000, "output_tokens": 4100,
+                       "cost_usd": 0.29}],
+         "copilot_turns_24h": 6, "degraded_turns_24h": 1},
+ "revenue": {"revenue_at_risk": {"undercharged": 0.0, "overcharged": 260.0, "total": 260.0, "incidents": 1,
+                                 "overcharged_outstanding": 160.0},
+             "leakage_recovered": {"undercharge_stopped": 0.0, "incidents": 0, "credits_refunded": 650.0,
+                                   "credited_subscribers": 13, "credits_paid": 750.0, "paid_items": 14},
+             "incidents_open": 1, "incidents_by_status": {"open": 1},
+             "time_to_detect_seconds": {"incidents": 1, "median": 600.0, "p95": 600.0},
+             "alarm_to_incident_seconds": {"alarms": 1, "median": 2.1, "p95": 2.1, "max": 2.1}},
+ "adjustments": {"by_status": {"reconciled": 1}},
+ "security_24h": {"access_denied:denied": 4, "login": 12, "unmask": 1, "leakage_blocked:denied": 0},
+ "complaints": {"days": 7, "from": "2026-12-06", "to": "2026-12-12", "total": 3, "previous_total": 1,
+                "by_day": [{"day": "2026-12-06", "count": 0}],
+                "by_circle": [{"circle": "CIRCLE07", "count": 2, "previous": 1}],
+                "by_plan": [{"plan": "PP199", "count": 2, "previous": 1}, {"plan": null, "count": 1, "previous": 0}]}}
+```
+- `lag_seconds`: from the event time to arrival. `idle_seconds`: from when the component last made progress until now.
+- `component` in `pipeline`: ingestion is `loader:<topic>` (`records` is records loaded, `errors` is records skipped as unreadable);
+  detection is `detector` (`records` is the number of successful "bundle" runs, `errors` is the number that failed with an exception). `records` `errors` are cumulative since counting began.
+- `last_error_at`: the time an error was last counted (`null` if none). `failing`: an error was counted at the last update
+  (`last_error_at >= updated_at`). For detection, the last "bundle" run failed and none has succeeded since.
+  The cumulative `errors` remains after recovery, so use `failing` to see whether it is failing now.
+- `revenue_at_risk` `incidents_open`: only open (`open` `confirmed`) incidents. `cleared` and `merged` are not included.
+  `revenue_at_risk` is the sum of their under-charges and over-charges.
+- `revenue_at_risk.overcharged_outstanding`: the part of open incidents' over-charges not yet refunded. For each incident,
+  the amount of executed items of that incident's credits is deducted, floored at 0, and summed. `overcharged` is the total without deduction.
+- `leakage_recovered`: under-charges of handled (`mitigated` `closed`) incidents, and the amount of credits reconciled
+  (`credits_refunded`, `credited_subscribers`). `credits_paid` `paid_items` are the amount and count of executed credit items, even before reconciliation
+  (including the part completed in executions that stopped).
+- `time_to_detect_seconds`: from the time of an alarm's first event until the incident is opened. `cleared` and `merged` incidents are
+  not in the population.
+- `alarm_to_incident_seconds`: per alarm, from when its row was created in the operational DB (`alarm.created_at`) until it first enters an incident
+  (`alarm.first_bundled_at`; set by the V9 trigger). Both use the operational DB's clock. Measures the requirement "within 5 minutes of the first alarm".
+  The time from a record's arrival until it becomes an alarm is on the `time_to_detect_seconds` side.
+  Times reassigned by re-bundling are not used (an incident with a new ID inherits earlier alarms, so the incident creation time
+  cannot measure it). Alarms that existed before V10 are not counted.
+- `complaints`: the volume of ingested complaints (`complaint` in `document`, loaded by `docintake`). Receiving and managing complaints is the job of the existing CRM;
+  here they are counted only to watch how they grow (there is no API to manage complaints). The period is the `days` days up to `to` (now = the date of the later of the newest
+  arrived record time and the clock), and dates are receipt dates. `previous_total` and `previous` on each row are for the preceding period of the same length.
+  `by_day` covers every day in the period (including days with 0); `by_circle` `by_plan` are largest first, and rows that are 0 in both periods are not included.
+  Complaints with unknown circle or plan are the `null` row. Complaints with no receipt date are not counted.
+- `all_time` has the same shape as `last_24h`. The keys of `security_24h` are `event` (allowed) or `event:outcome`.
+
+### `GET /ops/traces/{trace_id}` (addition to the contract, `ra_analyst` / `security_admin`)
+`trace_id` is 32 hex digits (`X-Trace-Id` of a response, `trace_id` of an error, `trace_id` of the audit log).
+```json
+{"trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+ "spans": [{"span_id": "00f067aa0ba902b7", "parent": null, "name": "http.request",
+            "started_at": "…", "ended_at": "…", "duration_ms": 412,
+            "attrs": {"method": "POST", "route": "/api/v1/copilot/sessions/{session_id}/messages", "status": 200,
+                      "duration_ms": 412}},
+           {"span_id": "…", "parent": "00f067aa0ba902b7", "name": "copilot.turn", "started_at": "…", "ended_at": "…",
+            "duration_ms": 398, "attrs": {}}],
+ "audit": [{"seq": 41, "at": "…", "actor": "care07", "event": "access_denied", "outcome": "denied",
+            "object_type": "subscriber", "object_id": "…"}],
+ "llm_calls": [{"call_id": 7, "at": "…", "purpose": "copilot_chat", "model": "gpt-6.1-sol",
+                "input_tokens": 5200, "output_tokens": 410, "cost_usd": 0.029, "latency_ms": 2100,
+                "outcome": "end_turn"}]}
+```
+- `spans` are in start order. `name`: `http.request`, `copilot.turn`, `copilot.tool`, `llm.call`, executor processing, etc.
+  `parent` is the parent `span_id` (a parent that came from the request's `traceparent` may not be in this list).
+- `attrs` holds the route template, status, duration, counts, etc. It never holds request bodies or clear values.
+- `audit` is returned only to people who can read the audit log (`security_admin`). For `ra_analyst` it is `null`
+  (the caller can choose the trace id via `traceparent`, so the trace API must not be a way to pull other people's audit log entries).
+- Reading is recorded in the audit log (`audit_viewed`, `object_type: trace`).
+- 404 if there is no record at all for that trace id.
+
+## 9. Environment variables
+
+Besides the fields of `racopilot.config.Settings` (`PG_DSN`, `VAULT_PG_DSN`, `ANALYTICS_URL`, `QDRANT_URL`, `JWT_KEY_FILE`, `MASK_KEY_FILE`,
+`VAULT_KEY_FILE`, `VAULT_URL`, `VAULT_SERVICE_TOKEN_FILE`, `OPENAI_API_KEY`, `KEY_VAULT_URL`, `OCS_URL`), it reads the following.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `API_HOST` `API_PORT` | `127.0.0.1` `8080` | Listen address |
+| `API_PG_POOL` | `16` | Maximum PostgreSQL connections |
+| `CONSOLE_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Origins allowed by CORS |
+| `INQUIRY_AGENT_MODEL` `RA_AGENT_MODEL` | `gpt-6-luna` `gpt-6.1-sol` | Models of the copilot agents. Subscriber cases go to the billing-inquiry agent, incidents to the revenue-assurance agent (ADR 0013). If a billing-inquiry answer fails citation validation, it is answered again with `RA_AGENT_MODEL`. Complaint judgement (`disputes`) also uses `INQUIRY_AGENT_MODEL` |
+| `COPILOT_EFFORT` `COPILOT_TIMEOUT_S` | `low` `30` | Reasoning effort of the copilot LLM (OpenAI Responses API), and the timeout of one call |
+| `VAULT_URL` `VAULT_SERVICE_TOKEN_FILE` | none | URL of the vault service (`python -m racopilot.vault`) and the file with its service credentials. The API uses the vault only through this service (without `VAULT_URL` there is no vault, and `/unmask` gives 503). Remediation is not executed inside the API; `python -m racopilot.executor` does it on receiving the approval notification |
+| `VAULT_HOST` `VAULT_PORT` | `127.0.0.1` `8091` | Listen address of the vault service (`VAULT_HOST=0.0.0.0` in containers) |
+| `AUDIT_ANCHOR_EVERY` | `50` | Every how many audit log rows the head `seq` and hash are written to the log (`racopilot.audit.anchor`) |
+| `DEMO_USERS_FILE` | `.secrets/demo-users.json` | Where `python -m racopilot.auth.seed` writes the demo users' passwords (not committed, not displayed) |
+
+If `OPENAI_API_KEY` is missing and cannot be read from the Key Vault at `KEY_VAULT_URL` either, copilot runs in degraded mode (the other APIs are unchanged).
+
+---
+
+<a id="japanese"></a>
+
 # API(`/api/v1`)
 
 `docs/contracts.md` 8章の実装の形。コンソール(`console/`)はこの文書だけを見て作れる。
@@ -99,16 +973,6 @@
           "entitlements": [], "circle": null, "channel": null}}
 ```
 失敗は 401 `invalid_credentials`(利用者がいないのか、パスワードが違うのかは区別しない)。
-
-### `GET /auth/demo-users`・`POST /auth/demo-login`(クイックログイン)
-
-利用者を選び、全員共通の合言葉で入る口。データは合成で、本番の水準の認証ではない(2026-12-16、本人の判断)。
-合言葉は数文字で、`.secrets/demo.passphrase`(`deploy/secrets.sh` が作る。api には `DEMO_PASSPHRASE_FILE`)。無い環境では閉じる。
-
-- `GET /auth/demo-users` → `{"users": [{"user_id", "display_name", "roles"}]}`(使える利用者。閉じていれば空)
-- `POST /auth/demo-login` `{"user_id": "analyst1", "passphrase": "…"}` → `POST /auth/login` と同じ形。監査記録の `login` の
-  `detail` に `{"method": "demo"}` を残す。合言葉が違えば 401(`invalid_credentials`、監査の理由 `bad_passphrase`)。
-  送り元ごとに 10 分で 5 回間違えたら、その間は正しくても 429(`too_many_attempts`)。閉じていれば 404。
 
 ### `POST /auth/logout`
 本文なし。200 `{"ok": true}`。そのセッションは以後 401 になる。

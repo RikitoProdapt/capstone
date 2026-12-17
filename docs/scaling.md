@@ -1,3 +1,92 @@
+# Scale and configuration (toward 20,000 per second)
+
+_Japanese version below: [日本語](#japanese)_
+
+For each receiving component, this lists the current throughput and what to add to handle 20,000 usage records per second.
+**Measured** means values measured locally (4 cores, 15GB), **estimated** means calculated values, and **not measured** means not yet measured.
+The measurement records are `evidence/load/2026-12-15-checks-bottleneck.md`, `evidence/load/2026-12-15-checks-throughput.md`,
+`evidence/load/2026-12-15-checks-vm-20k.md` (all stages running at once on the VM), `evidence/load/2026-12-15-store-loader-20k.md`, `evidence/load/2026-12-16-night-20k.md`.
+As of 2026-12-15. Update this when re-measured.
+
+Assumptions:
+
+- "With headroom" means enough to handle twice the normal load, to catch up on the backlog after a stop.
+- The checks keep per-subscriber state for the lateness tolerance (window, `CHECKS_SUBSCRIBER_WINDOW_MINUTES`) (ADR 0011).
+  The production window value is not known (`_scratch/to-confirm.md`). The amount of state scales with window × records per second.
+
+## Architecture diagram
+
+The path that carries 20,000 per second is file-inbox → file-collector → raw-queue → parse-and-mask → masked-queue → revenue-assurance-checks → store-loader → analytics-store. The other components (tariff-complaint-ingest,
+incident-builder, case-db, document-search, analyst-api, copilot-agent, remediation-executor) do not work in proportion to the number of records.
+
+The diagram and component names are in `docs/architecture.md` (measured numbers are written for each component).
+
+## Per component
+
+### file-collector
+
+- Measured: one process hands about 180,000 lines per second to Kafka.
+- To add: nothing.
+
+### Kafka
+
+- Measured: 0.2–0.8 cores at 25,000–30,000 records per second in and out. One broker is enough.
+- To add:
+  - **Partitions from 4 → 16 or more**. One partition can be read by only one reader, so to have more than 4 readers for the checks or ingestion,
+    the partitions must be increased. Increasing them in operation changes which partition a subscriber goes to, so do it at a quiet time.
+  - Retention disk: the current limit (about 50GB in total) is about 1 hour of raw records at 20,000 per second. Increase it in proportion to the time you want to be able to recover from an outage
+    (about 260GB for 6 hours).
+
+### parse-and-mask
+
+- Measured: about 28,000 per second on 1 core (parsing lines, hiding numbers, validating shape).
+- To add: 1 core (2 cores with headroom). To add readers, also increase the Kafka partitions.
+
+### revenue-assurance-checks ― the first bottleneck
+
+- Measured: per-subscriber checks run at 6,000–8,000 per second per core after state has plateaued (parallelism 2). The other checks (files, logs, settlement,
+  rejected lines, adding up alarms) are light.
+- Measured (VM, parallelism 4, all stages at once): about 28,000 per second (3.6–4.5 cores). The synchronous phase of a checkpoint stalls about 2.2 s each time, so
+  the interval was set to 60 s (at 10 s it took about 20% of the time and did not reach 20,000 per second). RocksDB background threads: 4.
+- To add: **3–4 cores (6–7 cores with headroom), parallelism 4 or more**. State is split per subscriber, so raising parallelism splits it across
+  workers.
+- State (estimated): about 25GB with a 1-hour window (about 22GB determined by the window, about 3GB per-subscriber for 50 million subscribers). About 135GB with a 6-hour window.
+  About 2× the state on the workers' SSDs, and about the same as the state for checkpoint storage.
+- Memory: with 2GB per worker, speed dropped as state grew; even with 10GB it dropped slowly. Memory alone does not decide it, so aim for
+  8–10GB per worker and split the state across machines.
+- To decide before production: Flink's maximum parallelism (the number of units that state is split into by key; default 128). Changing it after start-up means rebuilding the state.
+
+### store-loader → analytics-store (ClickHouse)
+
+- Measured (VM): about 11,000 per second per process (1 core). Running 4 processes in the same consumer group gave about 45,000
+  (`evidence/load/2026-12-15-store-loader-20k.md`). Records read per batch: 20,000 (ClickHouse is slow with many small inserts).
+- To add: processes (1 core each, about 11,000). Up to the number of partitions.
+- ClickHouse (estimated): keeping 14 days of usage at 20,000 per second is about 24 billion rows. Assuming 30–50 bytes per row compressed, about 1TB of disk.
+
+## Overall estimate (estimated)
+
+| | Normal | With headroom |
+|---|---|---|
+| Cores | file-collector 1 + Kafka 1 + parse-and-mask 1 + revenue-assurance-checks 3–4 + store-loader/analytics-store 2–3, about 8–10 | About 13–16 |
+| Memory | revenue-assurance-checks 10–20GB + ClickHouse/Kafka/other around 16GB, about 32–40GB | Proportional to the number of check machines |
+| Disk | revenue-assurance-checks 50GB + Kafka 50GB+ + ClickHouse about 1TB | Same |
+
+On 2026-12-15 the VM was changed from Standard_E4as_v5 (4 cores, 32GB) to Standard_E8s_v5 (8 cores, 64GB). revenue-assurance-checks runs at parallelism 4 with 10GB per worker. 8 cores meet the target for running 20,000 per second normally, but are expected to fall short of the catch-up headroom (2×).
+
+## Not yet confirmed
+
+- Whether the checks' throughput stays constant after state plateaus (feed input without gaps until all 50 million subscribers have been seen; several hours).
+- The checks' speed when running for many hours after the window (1 hour) has filled. In the 30 minutes after the window filled, the per-core speed did not drop
+  (`evidence/load/2026-12-16-night-20k.md`). The sender falls over after 6–30 minutes, so many hours has not been measured yet.
+- The synchronous phase of a checkpoint (flushing the memtable) is bound by disk speed. On a disk shared with other components it stalls 2–13 s
+  (`evidence/load/2026-12-16-checks-rocksdb.md`). Putting RocksDB on a separate disk is expected to reduce this.
+- Catching up a backlog in all stages at once leaves 8 cores short of CPU (ClickHouse merges take 3+ cores). For catch-up headroom, move ClickHouse to
+  a separate machine or add cores.
+
+---
+
+<a id="japanese"></a>
+
 # 規模と構成(毎秒 2 万件に向けて)
 
 受ける側のコンポーネントごとに、いまの throughput と、利用記録を毎秒 2 万件さばくために増やすものを書く。

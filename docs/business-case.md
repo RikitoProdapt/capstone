@@ -1,3 +1,82 @@
+# Market position, goals and KPIs (`_scratch/plan.md` 21.1, 21.2)
+
+_Japanese version below: [日本語](#japanese)_
+
+Instructor: "The question you will get most is market fit. How will you sell it, and why is it better than what exists?" We show it as time saved → days → money.
+The numbers here come from public sources and from assumptions I (Claude) made. The assumptions are to be re-checked with the operator, and they are shown in the tables.
+
+## 1. The current way of working and existing products
+
+| | Current manual work (the brief) | Existing revenue assurance products | This system |
+|---|---|---|---|
+| Main examples | RA analysts manually cross-check CDR files, recharge records, tariff PDFs and complaint tickets | Subex (revenue assurance; also offers an LLM investigation copilot), Mobileum, Amdocs (GenAI agent that explains bills), and others | Checks records on arrival, groups them into incidents, and the copilot explains them with evidence |
+| Detection | Takes days to notice (the brief: leakage continues "for days") | Runs predefined checks and raises alarms and dashboards | Checks every record as it arrives |
+| Cause and impact | People search across separate screens and files | Alarms and dashboards exist, but narrowing down the cause across them is left to people | Groups alarms by location (tariff, network element, region, partner), ranks candidate causes, and computes the affected subscribers and amounts |
+| Explanation | Contact centre agents read the records and explain to the subscriber | Some products have an AI that explains bills | Explains by citing usage, rating and recharge records and tariff clauses. Claims without a citation are dropped |
+| Remediation | Weak controls on balance corrections (the brief) | Remediation is done separately on the online charging system (OCS) side | Proposal → per-role limits → second approval → idempotent batch execution → reconciliation. Everything is kept in the audit log |
+| Subscriber data | Staff see it in clear (unmasked) form | Depends on the product | Tokenized at ingestion. No clear data goes to the LLM, indexes or logs. Only authorized people can unmask, and it is recorded |
+
+The difference from existing products in one sentence: **detection through remediation is one continuous flow, and no stage lets clear subscriber data out.**
+Large vendors' products have many more check types. This system assumes the existing 150 checks are migrated step by step (ADR 0008); we state this as a weakness.
+
+## 2. Goals and KPIs
+
+### Assumptions
+
+| Item | Value | Source |
+|---|---|---|
+| Subscribers | 50 million (prepaid) | The brief |
+| Average monthly revenue per user (ARPU) | 210 rupees | Middle of the 2026 values for India's three large operators (186–264 rupees) |
+| Annual revenue | About 126 billion rupees (50 million × 210 × 12) | Calculated from the above |
+| Revenue leakage | 1.5–1.9% of revenue (about 1.9–2.4 billion rupees a year) | TM Forum revenue assurance surveys (1.9% in 2017/18, 1.5% in 2019/20). Self-reported estimates |
+| Current time to notice and stop | 3 days | I set "for days" in the brief to 3 days |
+| Time to notice and stop with this system | Half a day | Target. Detection and incident within 5 minutes (the brief). Confirming and approving a rating rollback takes people's time, so I set half a day |
+| RA analyst investigation per case | Now 2 person-days → 0.5 person-days | A value I set. Grouping, ranking and impact calculation replace most of the manual cross-checking time |
+
+### Money at stake in one incident (example: sample question 1 in the brief)
+
+For "data revenue dropped 9% in 4 circles":
+
+- Daily revenue: 126 billion ÷ 365 ≈ 345 million rupees
+- If data is 80% and 4 of 22 circles (about 18%) are affected, data revenue in that scope is about 50 million rupees a day
+- A 9% drop is under-charging of **about 4.5 million rupees** a day
+- Cutting time to stop from 3 days to half a day saves 2.5 days = **about 11 million rupees per incident**
+
+For over-charging (sample question 5: 50 rupees for 82,000 subscribers), the refund of 4.1 million rupees itself does not change (it is owed).
+What changes is how many days the over-charging continues (each day adds subscribers and refunds), the number of complaints reaching the contact centre, and the regulatory response (TRAI requires
+correction of excess billing and refunds).
+
+### KPIs (watched every day in operation)
+
+| KPI | Now (assumed) | Target | Where this system measures it |
+|---|---|---|---|
+| Time to detection (first mismatched record → alarm) | Days | Within 5 minutes | "Time to detection" on the operations screen |
+| Alarm → incident | People group them by hand | Within 5 minutes (the brief) | Incident creation time |
+| Time to stop (incident → remediation executed) | 3 days | Half a day | Timestamps of remediation states (proposed → approved → executed) |
+| Leakage amount recovered | Not measured | Reported monthly | Revenue metrics on the operations screen |
+| RA analyst investigation time per case | 2 person-days | 0.5 person-days | Measured with the operator (this system alone cannot measure it) |
+| Remediation controls | Weak | 0 executions without approval; audit log for every case | Audit log |
+
+### Comparison with cost
+
+- Copilot LLM cost and production-scale machine count: `docs/capacity-cost.md` (about $0.008 per question; about $2,800 a month if 400 people ask 30 questions a day.
+  About $250 with the lighter model)
+- The amount saved by one incident in the example above (about 11 million rupees) far exceeds the annual LLM cost. However, the amount saved depends heavily on the assumptions.
+  Confirm the operator's current "time to stop" and the number of incidents per year, and redo the numbers
+
+## Sources
+
+- TM Forum Revenue Assurance Survey Report 2017/18: https://www.tmforum.org/wp-content/uploads/2018/03/TMF_Revenue-Assurance_Survey_201718_v1_1.pdf
+- Ericsson (cites 1.5% from TM Forum 2019/20): https://www.ericsson.com/en/blog/2020/9/an-ai-use-case-for-reducing-revenue-leakages
+- Subex revenue assurance (LLM investigation copilot): https://www.subex.com/revenue-assurance/
+- Omdia telecom billing market radar 2025 (Amdocs GenAI agent that explains bills): https://pages.netcracker.com/rs/937-BYM-547/images/omdia_telecom_billing_market_radar_2025_Netcracker.pdf
+- ARPU in India (Q3 FY26 and Q1 FY27): https://telecomtalk.info/airtel-reliance-jio-vodafone-idea-arpu-q1fy27/1010651/
+- TRAI regulation on correcting excess billing (draft, 2023): https://www.trai.gov.in/sites/default/files/Draft_Regulation_24022023_0.pdf
+
+---
+
+<a id="japanese"></a>
+
 # 市場での位置づけと、目標・KPI(`_scratch/plan.md` 21.1、21.2)
 
 講師: 「いちばん聞かれるのは market fit。どう売るのか、なぜ既存より良いのか」。減らせる時間 → 日数 → 金額で示す。

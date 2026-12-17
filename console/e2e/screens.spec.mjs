@@ -94,11 +94,10 @@ async function session(user, { width = 1440, height = 900, query = '', reducedMo
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   await page.goto(`${BASE}/${query}`);
   if (user) {
-    // クイックログイン: 合言葉を入れてから選ぶ(合成データ版は何でも通る)。主の流れで使わない役割は「Other roles」に畳んである
-    await page.getByLabel('Passphrase').fill('fixture');
-    const pick = page.getByRole('button', { name: new RegExp(`^${user}`) });
-    if (!(await pick.isVisible())) await page.getByText('Other roles').click();
-    await pick.click();
+    // 合成データ版は、見本の利用者ならパスワードに何を入れても通る
+    await page.getByLabel('User ID').fill(user);
+    await page.getByLabel('Password').fill('fixture');
+    await page.getByRole('button', { name: 'Sign in' }).click();
     await page.getByRole('navigation', { name: 'Screens' }).waitFor();
   }
   const shot = async (name) => {

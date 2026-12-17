@@ -1,3 +1,281 @@
+# Screen design and workflow ledger
+
+_Japanese version below: [日本語](#japanese)_
+
+A ledger that lists, in one place and without gaps, every decision people make on the screens. Visual rules are in `DESIGN.md`; this file holds the rules for what the screens contain.
+
+- The unit is **one decision = one row**. Each row states "who", "what they use to decide" and "what they do after deciding".
+- Decisions made on the same screen are grouped by screen. Flows that cross screens are shown in "1. Business flows" as an ordered list of decision IDs.
+- When rebuilding or adding a screen, update this ledger first. When a missing piece is built, update its status and remove it from "3. What is missing".
+- Built from the code as of 2026-12-15 (`console/src/views/`, `console/src/api/endpoints.ts`, `services/src/racopilot/api/routes.py`, `services/src/racopilot/auth/policy.py`, `services/src/racopilot/adjust/`, `services/src/racopilot/executor/`) and the brief (`references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`). The files behind each status are named in that row's "Status".
+
+## In scope and out of scope
+
+- **In scope**: decisions people make in real revenue assurance work. Investigating incidents, proposing and approving remediation, billing enquiries, fraud investigation, matching tariff changes, partner settlement, monitoring operations and audit, recovery drills.
+- **Out of scope (work of existing systems)**: receiving, assigning and resolving complaints is done in the operator's existing CRM. This system uses ingested complaints for search and matching; for customer care, the CRM ticket opens the billing screen (B1 onward) with the subscriber's token. How to build the token from the phone number on the ticket is undecided ("Screens" in `_scratch/to-confirm.md`).
+- **Out of scope**: decisions we decided not to build get no row. The boundary is written only in this section.
+- **Out of scope**: operations that are not real business work. Log in and log out, adding users, granting and revoking roles, revoking sessions, settings. The negative test for role revocation (the brief's "access after a role is removed") is done through the API and covered by the tests in chapter 9 of `_scratch/plan.md`.
+- **Copilot** is not a screen where decisions are made on its own; it is treated as a tool that helps the decisions on each screen. It is not counted as a decision row and is listed under "Used to decide". It lives only beside Incident detail (incidents) and in Explain on Bills (subscribers), and there is no standalone Copilot screen (a conversation is always tied to a case, and the case's screen has the entry point; no business flow starts from a standalone screen. 2026-12-16). Search and tariff documents are also treated as things used to decide, and get no read-only rows.
+
+## Symbols
+
+| Symbol | Meaning |
+|---|---|
+| ○ | Can be done on the screen |
+| △ | Only partly (state what is missing) |
+| × | API exists, but no screen |
+| — | No API either |
+
+## Roles
+
+| Role | Name on screen | Main work |
+|---|---|---|
+| `ra_analyst` | RA analyst | Investigate incidents, confirm the cause, propose remediation, request reversals |
+| `fraud_investigator` | Fraud investigator | Fraud investigation. Same permissions as the RA analyst, plus fraud investigation notes |
+| `care_agent` | Care agent | Billing enquiries, proposing single credits. Only subscribers in the agent's own circle. Cannot read incidents |
+| `approver_ops` / `approver_finance` | Ops approver / Finance approver | Approve and reject remediation, approve reversals, retry failed executions. Bulk credits and tariff rollbacks need two people (ops and finance) |
+| `partner_agent` / `retail_agent` | Partner agent / Retail agent | Only the recharge status for their own channel |
+| `security_admin` | Security admin | Audit records and traces |
+
+## 1. Business flows
+
+Flows that cross screens. Each arrow points to the next decision (IDs from chapter 2).
+
+| Flow | Starting point | Order of decisions |
+|---|---|---|
+| Investigation to remediation | A new incident | L1 → D5 → D1 → D3 → P1 → P2 → P3 → D4 |
+| Regrouping incidents (e.g. duplicate charging becomes a separate incident per network element) | The incident list | L1 → D9 → D1 |
+| Billing enquiry (brief: S-88213 was charged ₹199 twice) | A CRM ticket (phone, complaint) | B1 → B2 → B3 → B5 → P1 → P2 → P3 |
+| Bulk credit (brief: ₹50 to 82,000 people) | An incident | D3 → D6 → P1 → P2 (ops) → P2 (finance) → P3 → D4 |
+| Execution failure and reversal | A reconciliation gap, a failure | P3 → P4, or P3 → P5 → P6 → P3 |
+| Matching tariff changes to anomalies (brief: tariff changes in the last 7 days) | An incident, a question | T1 → D1 → D3 → D7 |
+| Fraud investigation (brief: spike of zero-rated charging in C-118) | The deviation table, an incident | V1 → D2 → D1 → D3 |
+| Mediation / network element fault (brief: mediation fault) | An incident | D1 → D8 → D4 |
+| Partner settlement gap (brief: partner settlement gaps) | An incident | D1 → D3 (settlement hold) → P1 → P2 → P3 → P7 → P6 → D4 |
+| Contact centre enquiry (brief: a partner asking for call history and location) | A contact centre enquiry | B4 (call history and location are not returned) |
+| Recovery drill (brief: rollout of a bad tariff configuration) | An incident | D1 → D3 (rollback) → D7 → P1 → P2 → P3 → D3 (credit, to everyone affected) → D6 → P1 → P2 → P3 → D4 |
+| Operations monitoring | The operations screen | O1 → O2, O3 → L1, O4, O5 |
+| Audit | The audit screen | A1 → A2, A3 |
+
+### Flow diagram
+
+Decisions are grouped by screen, and arrows connect the flows above. The colour and the words under each box show the status (green ○ can be done, yellow △ only partly, blue × no screen, red — no API either). When the ledger changes, update this diagram too.
+
+```mermaid
+flowchart LR
+  CRM(["CRM ticket"]):::ext
+  NEW(["New incident"]):::ext
+  subgraph S0["Incidents (incident list)"]
+    L1["L1 Which incident to start with<br/>○ Can be done"]:::ok
+  end
+  subgraph S1["Incident detail"]
+    D1["D1 Is this the right cause<br/>○ Can be done"]:::ok
+    D2["D2 Fraud or legitimate use<br/>○ Can be done"]:::ok
+    D3["D3 What to do<br/>○ Can be done"]:::ok
+    D6["D6 How much to return in a bulk credit<br/>○ Can be done"]:::ok
+    D7["D7 Which version to roll the tariff back to<br/>○ Can be done"]:::ok
+    D8["D8 Have the element owner fix a mediation / network element fault<br/>○ Can be done"]:::ok
+    D4["D4 Is this case finished<br/>○ Can be done"]:::ok
+    D5["D5 Who owns it<br/>○ Can be done"]:::ok
+    D9["D9 Are separate incidents the same case<br/>○ Can be done"]:::ok
+  end
+  subgraph S2["Deviations (deviation table)"]
+    V1["V1 Is this change worth investigating<br/>△ Only partly"]:::part
+  end
+  subgraph S3["Bills (subscriber billing)"]
+    B1["B1 Is the caller the subscriber<br/>○ Can be done"]:::ok
+    B2["B2 Does the bill follow the tariff clauses<br/>○ Can be done"]:::ok
+    B3["B3 Whether to credit<br/>○ Can be done"]:::ok
+    B5["B5 How much to return<br/>○ Can be done"]:::ok
+    B4["B4 Has the recharge arrived<br/>○ Can be done"]:::ok
+  end
+  subgraph S4["Approvals"]
+    P1["P1 Which proposal to look at first<br/>○ Can be done"]:::ok
+    P2["P2 Approve or reject<br/>○ Can be done"]:::ok
+    P3["P3 Is the execution result correct<br/>○ Can be done"]:::ok
+    P4["P4 Retry a stopped execution<br/>○ Can be done"]:::ok
+    P5["P5 Should the execution be reversed<br/>○ Can be done"]:::ok
+    P6["P6 Accept the reversal<br/>○ Can be done"]:::ok
+    P7["P7 Release a held settlement<br/>○ Can be done"]:::ok
+  end
+  subgraph S5["Search"]
+    S1["S1 Same cause and same action as similar past cases<br/>○ Can be done"]:::ok
+  end
+  subgraph S6["Tariffs (tariff changes)"]
+    T1["T1 Which tariff change matches the anomaly<br/>○ Can be done"]:::ok
+  end
+  subgraph S7["Operations"]
+    O1["O1 Is the flow healthy<br/>○ Can be done"]:::ok
+    O2["O2 Where is it delayed<br/>○ Can be done"]:::ok
+    O3["O3 Is the revenue position getting worse<br/>○ Can be done"]:::ok
+    O4["O4 Are complaints rising<br/>○ Can be done"]:::ok
+    O5["O5 Are AI cost and quality acceptable<br/>○ Can be done"]:::ok
+  end
+  subgraph S8["Audit"]
+    A1["A1 Is there suspicious access<br/>○ Can be done"]:::ok
+    A2["A2 Was this processing done by the rules<br/>○ Can be done"]:::ok
+    A3["A3 Have the records been tampered with<br/>○ Can be done"]:::ok
+  end
+  CRM --> B1
+  B1 --> B2
+  B2 --> B3
+  B3 --> B5
+  B5 --> P1
+  P1 --> P2
+  P2 --> P3
+  NEW --> L1
+  L1 --> D5
+  D5 --> D1
+  D1 --> D3
+  D3 --> P1
+  L1 --> D9
+  D9 --> D1
+  D3 --> D6
+  D6 --> P1
+  P3 --> P4
+  P3 --> P5
+  P5 --> P6
+  P6 --> P3
+  T1 --> D1
+  D3 --> D7
+  D7 --> P1
+  V1 --> D2
+  D2 --> D1
+  D1 --> D8
+  D8 --> D4
+  P3 --> P7
+  P7 --> P6
+  P3 --> D4
+  O1 --> O2
+  O3 --> L1
+  O4 --> L1
+  A1 --> A2
+  S1 --> D1
+  classDef ok fill:#135224,color:#b1f2b5,stroke:#96d69a
+  classDef part fill:#5c4300,color:#ffdfa0,stroke:#edc061
+  classDef ui fill:#203da1,color:#c5ceff,stroke:#85adff
+  classDef none fill:#93000a,color:#ffdad6,stroke:#ffb4ab
+  classDef ext fill:#353535,color:#e2e2e2
+```
+
+## 2. Decisions by screen
+
+### Incidents (incident list)
+
+Who: RA analyst, fraud investigator, approver (read only)
+
+| ID | Decision | Who | Used to decide | Action after deciding | Status |
+|---|---|---|---|---|---|
+| L1 | Which incident to start with | RA analyst | Status (Active / Mitigated / Closed), impact amount, number of subscribers, leading cause, elapsed time, new marker, remediation status (needs attention, failed, awaiting approval) | Open it | ○ The list is read filtered on the server by status tab (Active / Mitigated / Closed), with counts from `counts`. Merged (`merged`) incidents are shown under Closed, with a link to the incident they were merged into (`Incidents.tsx`). The Incidents navigation item shows the number of open incidents not yet viewed (`Shell.tsx`, `lib/seen.ts`). Each row shows the remediation's most demanding status as a status-coloured badge (needs attention and failed in red, awaiting reversal as a warning, awaiting approval and running as primary, reconciled in green. The row's `remediation`) |
+
+### Incident detail
+
+Who: RA analyst, fraud investigator, approver (read only)
+
+| ID | Decision | Who | Used to decide | Action after deciding | Status |
+|---|---|---|---|---|---|
+| D1 | Is this the right cause | RA analyst | Ranked causes and their evidence, tariff changes close in time, alarms, Copilot | Confirm / re-confirm with a different cause / withdraw the confirmation | ○ Confirm, re-confirm with a different cause (Confirm instead, `PUT /incidents/{id}/confirm`) and withdraw (Withdraw, `POST /incidents/{id}/confirm/withdraw`) (`Causes` in `IncidentDetail.tsx`). The number of complaints linked by the confirmation (confirmed, credited, withdrawn, awaiting decision, for human review; ADR 0012) is shown below the list of causes, and the withdraw warning adds "a withdrawal is sent to the linked complaints" (`LinkedComplaints`, `complaints` in the detail) |
+| D2 | Fraud or legitimate use | Fraud investigator | Evidence, fraud investigation notes, degree of usage concentration, the deviation table | Record the judgement in a note | ○ Only the fraud investigator role can add notes (`FraudNotes` in `IncidentDetail.tsx`, `POST /incidents/{id}/restricted-notes`) |
+| D3 | What to do (credit, rollback, settlement hold, nothing) | RA analyst | Impact amount, affected subscribers (all of them), cause, Copilot's recommendation | Propose remediation | ○ Can propose (`ProposeForm`). All affected subscribers can be paged through and exported to CSV (`PagedList`, `GET /incidents/{id}/affected`). For rollbacks and holds, a tariff or partner can be chosen even for incidents whose features have no tariff or partner. Copilot only writes its recommendation in the answer text and does not create proposals (ADR 0014). A person submits the proposal from this section |
+| D6 | How much to return in a bulk credit (the over-charged amount as is / a flat amount per person) | RA analyst | Number of over-charged subscribers and amounts, total, role limits | Choose how to set the amount and propose | ○ Can choose. Before proposing, the server counts, with the same calculation as the proposal, the number of people actually paid (excluding people with only under-charging and people already paid by a single credit), the total, whether it fits within the limit, and whether a bulk credit for the same incident already exists (`ProposeForm`, `GET /incidents/{id}/credit-preview`). Overlaps and amounts over the limit cannot be submitted |
+| D7 | Which version to roll the tariff back to | RA analyst | List of tariff changes (version, time, gap from the first alarm) | Propose a rollback naming the version | ○ Can choose from the configuration versions in the records (`config_release` / `rollback`), or enter one by hand (`ProposeForm`, `GET /tariffs/changes`) |
+| D8 | Have the element owner fix a mediation / network element fault | RA analyst | Evidence for the cause (mediation in/out difference, missing files), the element's token | Unmask the element's token (with a reason, recorded in the audit records) and tell the element owner | ○ With the unmask permission, the element's token can be unmasked in the detail header (`IncidentDetail.tsx`, `Unmask` in `Bill.tsx`) |
+| D4 | Is this case finished | RA analyst | Remediation result, whether new alarms have appeared | Close it | ○ Close incident in the header (the main action once remediated). Close with a written reason, and show the closure record (`CloseForm` and `Closure` in `IncidentDetail.tsx`, `POST /incidents/{id}/close`) |
+| D5 | Who owns it | RA analyst (coordinator) | Owner, workload | Assign an owner | ○ Owner in the detail header picks from the people who can own it, shown with how many cases each currently holds (`Owner` in `IncidentDetail.tsx`, `PUT /incidents/{id}/assignee`, `GET /incidents/assignees`). The list can be filtered to All / Mine / Unassigned |
+| D9 | Are separate incidents the same case | RA analyst | Features, time, evidence for the cause | Merge / split | ○ Merge in the detail header merges after choosing the target (ordered by feature overlap) and a reason (`MergeForm`, `POST /incidents/{id}/merge`). Split chooses the alarms to split off by check and location value, and splits them into a new incident while showing the matching count (`SplitForm`, `POST /incidents/{id}/split`) |
+
+Opening a merged incident shows a link to the incident it was merged into in the header (○ `IncidentDetail.tsx`). It cannot be opened from the list (L1).
+
+### Deviations (deviation table)
+
+Who: RA analyst, fraud investigator, the watcher agent (`_scratch/plan.md` 24.2)
+
+| ID | Decision | Who | Used to decide | Action after deciding | Status |
+|---|---|---|---|---|---|
+| V1 | Is this change worth investigating | RA analyst, watcher agent | Current value, past range, size of the deviation | Move to the matching incident / start investigating | △ Rows in the deviation table link to open incidents that have the same value as a feature (`Ranking.tsx`). What to create when something is judged abnormal is undecided (`_scratch/to-confirm.md`) |
+
+The deviation side is being rebuilt on ClickHouse (`_scratch/plan.md` 24.1). Once its content is settled, review the decisions on this screen.
+
+### Bills (subscriber billing)
+
+Who: customer care, RA analyst, fraud investigator, partner and retail contact points (recharges only)
+
+| ID | Decision | Who | Used to decide | Action after deciding | Status |
+|---|---|---|---|---|---|
+| B1 | Is the caller the subscriber | Customer care | The unmasked number | Unmask (with a reason, 30 seconds, recorded in the audit records) | ○ `Unmask` in `Bill.tsx` |
+| B2 | Does the bill follow the tariff clauses | Customer care | Totals for the period, explanation with cited evidence, timeline of records, tariff document clauses | Ask for an explanation | ○ From a citation or search result, the clause can be opened in the full tariff document. Rate tables and clauses are shown in document order, and the version can be switched (`TariffDoc.tsx`, `GET /tariffs/{id}/document`). The period can be chosen (`Bill.tsx`, `date_from` / `date_to`) |
+| B3 | Whether to credit (return individually / leave it to the bulk credit / do not return) | Customer care | Over-charged amount, check results, credits to this subscriber (both bulk and single), Copilot's recommendation | Go on to a single credit (B5) | ○ The billing screen shows credits to this subscriber (bulk and single, approval status, whether paid) and marks over-charges that have been fully paid back with Refunded (`Credits` in `Bill.tsx`, `credits` in the bill). A single credit for someone covered by a bulk credit can be submitted only when marked as a separate matter (`separate`; if refused, the reason `409 covered_by_bulk_credit` is shown). Copilot only writes its recommendation in the answer text; a person submits the single credit from the Propose credit section (ADR 0014. The default amount is the over-charged amount). Complaints linked to a known fault are shown with their status (awaiting decision, cause confirmed, credited, withdrawn) and the reason they were linked (`Complaints` in `Bill.tsx`, `complaints` in the bill) |
+| B5 | How much to return | Customer care | Over-charged amount, the limit of one's own role | Propose a single credit | ○ The default is the over-charged amount. One's own limit is shown in the amount field, and a larger amount cannot be entered (`SingleCredit` in `Bill.tsx`, `limits` in `GET /me`). The reason for a refusal is shown (`reason` on a 403) |
+| B4 | Has the recharge arrived | Partner and retail contact points | Recharges on their own channel | (none) | ○ Usage history and location are not returned (`recharges` in `routes.py`) |
+
+Subscribers in another circle cannot be opened (○ refused, and recorded in the audit records).
+
+### Approvals
+
+Who: approvers; RA analysts and customer care (to follow their own proposals)
+
+| ID | Decision | Who | Used to decide | Action after deciding | Status |
+|---|---|---|---|---|---|
+| P1 | Which proposal to look at first | Approver | Type, amount, time waiting, whose approval is still needed, badges for failed, needs attention and reversal requests | Open it | ○ Everything waiting for people (awaiting approval, running, failed, needs attention, reversal requested) is gathered under Open (`awaitsPeople` in `logic.ts`) |
+| P2 | Approve or reject | Ops / finance approver | Evidence, how to undo it, list of target subscribers, per-role limits | Approve / reject | ○ All targets can be paged through and exported to CSV (`PagedList`, `GET /adjustments/{id}/items`). The screen shows in advance when it is one's own proposal, already decided, the role is already filled, or over the limit (`approveGate` and `myLimit` in `logic.ts`), and also shows the reason for a refusal (`reason` on a 403) |
+| P3 | Is the execution result correct | Approver, proposer | Progress (done, waiting, failed, reversed), reconciliation gap, failure reason, needs-attention marker | If not correct, go to P4 or P5 | ○ Shows progress, reconciliation gap, `failure`, `needs_attention` and `reversal` (`Approvals.tsx`) |
+| P4 | Retry a stopped execution | Approver | What failed, needs-attention marker | Retry | ○ Execution results are shown as count badges, the target list can be filtered to Failed / Held to show failures first, and retry is placed before the list (`Approvals.tsx`, `POST /adjustments/{id}/retry`, `canRetry` in `logic.ts`). The operation the OCS refused and the HTTP status are shown (`failure`). Counts per failure reason are shown as badges (`item_issues`), and the target list has a reason column (the row's `failure`; also in the CSV) |
+| P5 | Should the execution be reversed | RA analyst, approver | Reconciliation result, new evidence | Request a reversal | ○ For reconciled executions and partly executed credits, RA analysts, fraud investigators and approvers can request one (`canReverse` in `logic.ts`; same as the server's `request_reversal`) |
+| P6 | Accept the reversal (including releasing a hold) | An approver other than the requester | Reason for the reversal, amount reversed, how to undo it | Approve / reject | ○ `/reverse/approve` and `/reverse/reject` (`reversalGate` in `logic.ts`, `ReversalBlock` in `Approvals.tsx`) |
+| P7 | Release a held settlement | RA analyst, approver | Settlement reissued by the partner, reconciliation gap resolved | Request a release (go to P6) | ○ For an executed settlement hold, a release request (Request release) can be submitted. Approval works the same as a reversal (P6. `canReverse` in `logic.ts`; the executor calls the OCS's `POST /settlement-holds/{id}/release`) |
+
+### Search
+
+Who: RA analyst, fraud investigator, customer care
+
+| ID | Decision | Who | Used to decide | Action after deciding | Status |
+|---|---|---|---|---|---|
+| S1 | Same cause and same action as similar past cases | RA analyst, customer care | Search results over tariff documents, past incidents and complaints (filtered by plan, circle and date) | Open the matching case and use it for confirming the cause (D1), remediation (D3) and explaining the bill (B2) | ○ Incident results open the detail, and tariff document results open that clause in the full document (`link` in `Search.tsx`). Complaint results only show the text and its source (the complaint itself is opened in the CRM). The fraud investigator role can filter by type to fraud investigation notes |
+
+When semantic search is unavailable, the screen shows that it is searching by keyword only (○).
+
+### Tariffs (tariff changes)
+
+Who: RA analyst
+
+| ID | Decision | Who | Used to decide | Action after deciding | Status |
+|---|---|---|---|---|---|
+| T1 | Which tariff change matches the anomaly | RA analyst | Tariff changes in the last 7 days, time gap from the first alarm, tariff document clauses | Confirm the cause (D1), propose a rollback (D3) | ○ The standalone Tariffs screen (`Tariffs.tsx`) lists tariff changes in the period alongside open incidents that have the same tariff as a feature and the time to the first alarm, and highlights the change closest to the alarm. From a tariff, the full document for that version can be opened (`TariffDoc.tsx`). It is also inside the incident detail |
+
+### Operations
+
+Who: RA analyst, fraud investigator, approver, security admin
+
+| ID | Decision | Who | Used to decide | Action after deciding | Status |
+|---|---|---|---|---|---|
+| O1 | Is the flow healthy | Whoever watches operations | Status per component (Healthy / Stalled / Errors), lag, errors | Investigate the component | ○ Each component's status is decided by whether it is failing right now (`failing`) (Failing / Stalled / Recovered / Healthy. `componentHealth` in `Ops.tsx`) |
+| O2 | Where is it delayed | RA analyst, security admin | Time per processing span (traces) | Investigate the delayed component | ○ Spans are laid out as a waterfall, including language model calls (`components/Trace.tsx`, `GET /ops/traces/{trace_id}`). RA analysts use the operations screen, security admins the audit screen |
+| O3 | Is the revenue position getting worse | Whoever watches operations | Revenue at risk, amount owed back, under-charging stopped, unresolved incidents, time to detect | Go to incidents (L1) | ○ `Ops.tsx` |
+| O4 | Are complaints rising | Whoever watches operations | Volume of ingested complaints (per circle and tariff) | Look for the matching incident (L1) | ○ Count for the period and change from the previous period, per day, and growth per circle and plan. A large increase shows Rising (`Complaints` in `Ops.tsx`, `complaints` in `/ops/metrics`) |
+| O5 | Are AI cost and quality acceptable | Whoever watches operations | Calls, tokens, cost, error rate, number of degradations | (none) | ○ `Ops.tsx` |
+
+### Audit
+
+Who: security admin
+
+| ID | Decision | Who | Used to decide | Action after deciding | Status |
+|---|---|---|---|---|---|
+| A1 | Is there suspicious access | Security admin | Denials, unmasking, events where a leak was stopped | (Suspending a user is an out-of-scope operation) | ○ `Audit.tsx` |
+| A2 | Was this processing done by the rules | Security admin | Audit records per trace id | (none) | ○ `TraceLookup` in `Audit.tsx` |
+| A3 | Have the records been tampered with | Security admin | Result of the chain check | (none) | ○ `Audit.tsx` (`GET /audit/verify`) |
+
+## 3. What is missing
+
+Matches, one to one, the △ × — rows in chapter 2.
+
+| What is missing | Decisions affected | Kind |
+|---|---|---|
+| What to create on the deviation side when something is judged abnormal | V1 | To decide (after the deviation side is rebuilt. `_scratch/to-confirm.md`) |
+
+---
+
+<a id="japanese"></a>
+
 # 画面設計とワークフローの台帳
 
 画面で人が下す判断を、漏れなく1か所に並べる台帳。見た目の決まりは `DESIGN.md`、ここは画面の中身の決まり。

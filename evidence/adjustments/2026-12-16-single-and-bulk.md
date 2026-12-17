@@ -1,3 +1,27 @@
+# Single and bulk credits run end to end on a live environment (2026-12-16)
+
+_Japanese version below: [日本語](#japanese)_
+
+The brief: "a remediation flow with approval, limit checks and an audit trail, for both single and bulk". Environment: compose in a Claude cloud container
+(default volume of `ci/stack_up.sh`). All operations went through the API, as users with the same roles as on the screens.
+
+## Bulk (credit for a tariff error)
+Done inside the recovery drill (`evidence/drills/2026-12-15-tariff-release.md`): 128 subscribers, Rs 5,160 (matches the ground truth). Two people, operations and finance, approved;
+all 128 were sent, and each paid amount was reconciled one by one against the online charging system (OCS) records (clean).
+
+## Single (credit for a duplicate charge)
+- Subscriber `76XX-CIRCLE22-SUB_ISPJJD3K5YAC` (one subscriber in the duplicate-charge ground truth INC-GT-3. Ground-truth over-charge Rs 199. Same shape as sample question 2 in the brief).
+- analyst1 proposed a single credit of Rs 199 (evidence: incident INC-20261215-43038416). Required approval: one person, from either operations or finance.
+- ops1 approved → the executor sent it to the OCS stub → reconciliation: requested 199.00 = paid 199.00 (clean).
+- Audit trail: adjustment_proposed (analyst1) → approval_granted (ops1) → adjustment_batch_executed → adjustment_executed →
+  adjustment_reconciled (system:executor).
+
+Limits, the ban on requesters approving their own proposals, the second approval, idempotency and cancellation are covered by tests (`services/tests/api_adjust_test.py`, run in the gates).
+
+---
+
+<a id="japanese"></a>
+
 # 単発と一括の補償を、動いている環境で通しで動かした(2026-12-16)
 
 課題文: 「承認、上限の確かめ、監査の記録つきの是正の流れを、単発と一括の両方で」。環境は Claude のクラウドのコンテナの compose

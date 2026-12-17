@@ -1,3 +1,54 @@
+# 2026-12-16 Alarm-to-incident time measured with the continuous sender (plan 3.5, requirement "within 5 minutes of the first alarm")
+
+_Japanese version below: [日本語](#japanese)_
+
+## Conditions
+- Local compose stack (`rgate`). develop 26570c0 (includes the V8–V10 timestamp columns). After streaming the past data at the seed 7 default volume,
+  the continuous sender (`opsim-engine live`) ran at a constant 20 records per second (`--flat-rate 20`).
+- When the sender started, it filled the gap from the end of the past data (12-14) to "now" (about 4.18 million records; `--clock-start` cannot stop the fill).
+  That is heavier than the brief's peak volume for the local 4 cores. Failures were injected after all of it had been processed.
+- Failures: with `opsim.inject`, a tariff error on regular data (`tariff --rating-group default`) and a duplicate charge (`duplicate`), 15 minutes each.
+- How it was measured:
+  - Alarm → incident: from the time the alarm row was written to the operational DB (`alarm.created_at`, V10) to the time it first joined an incident
+    (`alarm.first_bundled_at`, the V9 trigger). Per alarm. Same as the operational metric `alarm_to_incident_seconds`.
+  - Injection to detection: the time the failure was injected, and that incident's `first_arrival_at` (time the first record arrived) and `opened_at`.
+
+## Results
+
+### Alarm → incident
+- All 3,211 open alarms joined an incident. From row creation to joining: median −0.3 s, P95 0.1 s, max 0.1 s
+  (negative values because the comparison is with the start time of the transaction that wrote the row). 0 took over 5 minutes.
+- The 1,107 not yet joined at measurement time were batches arriving at that moment; all had joined 2 minutes later.
+- Bundling happens in the same process each time ingestion (loader) finishes writing (ADR 0001), so incidents form together with the record batches.
+
+### Injection to detection
+
+| Failure | Injected | First record arrived | Alarm and incident |
+|---|---|---|---|
+| Tariff error (TRF-027, regular data) | 10:32:57 | 10:33:05 | 10:33:11 (14 s) |
+| Tariff error (TRF-003, regular data) | 11:01:39 | 11:02:31 | 11:02:40 (61 s) |
+| Duplicate charge (1 device) | 11:01:39 | 11:01:40 | 11:01:50 (11 s) |
+
+From arrival to alarm: 6–10 s. Time to arrival is set by the device's file boundaries (10 minutes for data, 60 minutes for roaming) and
+the per-file record limit. At 20 records per second files close early on the limit, so records arrived within 1 minute. In low-volume periods they wait for the boundary.
+
+## Fixes to the measurement
+- First we measured `incident.created_at − first alarm's first_detected_at` (V8). Incidents that took a new ID on re-bundling inherit
+  earlier alarms, so the time until re-bundling (up to 585 s) was counted as delay. We changed it to keep, per alarm, the time it first joined an
+  incident (V9).
+- `alarm.first_detected_at` is the detection time of the first finding a check added to the alarm; when findings arrive out of order it does not line up with the operational DB's
+  clock (it had times later than joining the incident). We changed it to measure from the time the alarm row was written (V10).
+
+## Open items
+- Incidents formed while the 4.18 million fill records were streaming predate the alarm-row timestamp (before V10), so
+  alarm → incident under heavy volume has not been measured (by incident.created_at at that time, new incidents were
+  31–87 s after the first alarm's detection).
+- Not yet measured on the VM (near-production volume).
+
+---
+
+<a id="japanese"></a>
+
 # 2026-12-16 流し続けの送り手で、アラームからインシデントまでを測った(計画 3.5、要件「最初のアラームから 5 分以内」)
 
 ## 条件

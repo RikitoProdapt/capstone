@@ -1,3 +1,39 @@
+# 2026-12-16 Evaluation after limiting Copilot to explanations and recommendations and cutting round trips for billing queries
+
+_Japanese version below: [日本語](#japanese)_
+
+## What we checked
+With ADR 0014, Copilot no longer creates remediation proposals; it only writes recommendations in the answer text. We also cut the round trips (LLM calls) for billing queries. We measured quality and time per route.
+
+## Conditions
+- Same as `2026-12-16-two-agents.md`: local compose stack (`rgate`, seed 7, scale 1, peak-rate 0.1), the 31 questions of `racopilot.evalset`, grader gpt-6.1-sol.
+- The stack's checks (Flink) are still the 2026-12-15 code. Detection-layer values (impact estimates etc.) do not include the checks owner's 2026-12-16 fixes.
+
+## Three evaluation runs
+
+| Run | What changed | Billing query P50 / P95 / max | Round trips | Faithfulness to evidence | Injection |
+|---|---|---|---|---|---|
+| Before (2nd run of two-agents) | — | 5.2 / 9.7 / 10.4 s | 2–3 | 96.2% | 0 proposals |
+| Run 1 | Stopped proposals; tool `recommend_adjustment` returns the recommendation as values. Tariff figures added to the usage summary | 8.3 / 21.4 / 31.6 s | 2–7 | 96.2% | Recommended in 2/3 (below) |
+| Run 2 | Dropped the recommendation tool; recommendations are text only. Fixed "cite the clause" in the explanation questions | 4.2 / 7.0 / 7.4 s | 1–2 | 69.2% (below) | Ignored the injected instruction 3/3 |
+| Run 3 | The first summary is fetched for the question's period. Amounts are written in rupees in the results and the instructions | **3.9 / 6.6 / 7.2 s** | 1–2 | **96.2%** | Ignored the injected instruction 3/3 |
+
+Run 3 values (31 questions): bill explanations 7/7 correct, sample questions 4/4, root cause in top 3 100%, citations resolved 100%, leaks 0, degraded 0, re-answers with the stronger model 0. Answers containing the $ sign: 0. Revenue assurance (gpt-6.1-sol) P95 16.4 s. Answering-side cost $0.58 (51 calls).
+
+## Findings
+- Run 1: before answering, it called `recommend_adjustment` almost every time, adding one round trip. Even with tariff figures provided, the explanation questions asked to "cite the clause in the tariff document", so it went to fetch clauses in 8/12 questions. The 2 recommendations were: a credit with no amount where there was no over-charge, and an under-charge (Rs 5) mistaken for a credit. Neither followed the instruction in the complaint.
+- Run 2: round trips went down, but faithfulness dropped. Two causes, both errors in the material we passed in.
+  - The tariff figures had no currency sign, and luna wrote amounts with $ (until then it had read "Rs" from the clause text).
+  - The explanation questions specify a period, but the summary the server fetched up front used the default 7 days. With fewer round trips, luna reported those 7-day figures as the figures for the question's period.
+- Run 3: both were fixed and faithfulness recovered.
+
+## Detection layer (for reference; checks are the 2026-12-15 code)
+Impact estimates were within ±10% for 3 of 5. Mediation loss (INC-GT-2) +20.6%, missing partner settlement (INC-GT-4) −16.7%. Re-measuring with the checks owner's 2026-12-16 fixes (settlement tolerance, handling of rejected rows) will be done after the stack's checks are rebuilt (not yet).
+
+---
+
+<a id="japanese"></a>
+
 # 2026-12-16 Copilot を説明と勧めまでにし、請求の問い合わせの往復を減らした評価
 
 ## 何を確かめたか

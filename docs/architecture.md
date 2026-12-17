@@ -1,3 +1,174 @@
+# Architecture
+
+_Japanese version below: [日本語](#japanese)_
+
+All components (including the stand-ins for the operator) and the paths data takes. Numbers are representative measured values (measured on a local 4-core machine or on the VM), and ★ marks the current first bottleneck. Measurement dates and records are in `docs/scaling.md`. In the diagram, component names are in English, and actions are described briefly (in the Japanese version, in English and Japanese).
+Update this diagram whenever components or paths change, or after re-measuring.
+
+## Components
+
+Names are kebab-case and say what the component does. A name alone does not say everything, so use it together with the "What it does" column of this table.
+
+| Zone | Name | What it does | compose service |
+|---|---|---|---|
+| Operator side (stand-in for the operator) | `carrier-simulator` | Stands in for the operator: creates and delivers usage records, recharges, logs and settlements | `live` (Container Apps on Azure) |
+| | `billing-system-stub` | Stub of the online charging system (OCS). Holds balances and tariff configuration versions, and receives remediations | `ocs` |
+| | `crm-stub` | Stub of the contact centre CRM (the system of record for complaints). Receives complaint status updates (cause confirmed, credited, cancelled) | `crm` |
+| Clear zone (before masking) | `file-inbox` | Receives usage record and settlement files (SFTP) | `sftp` |
+| | `file-collector` | Feeds received files into Kafka line by line | `collector` |
+| | `raw-queue` | Queue of records before masking (Kafka `op.*`) | `kafka` |
+| | `parse-and-mask` | Parses, masks numbers, validates shape (Flink) | `intake-jobmanager`, `intake-taskmanager` |
+| | `tariff-complaint-ingest` | Builds tariffs from tariff PDFs, and masks and ingests complaints. Keeps watching the complaint drop location and also ingests complaints newly placed by the continuous sender | `docintake` (one-shot job), `complaint-intake` (watcher) |
+| | `pii-vault` | Mapping between masked tokens and original numbers | `vault`, `vault-postgres` (schema applied by `vault-migrate`) |
+| | `remediation-executor` | Executes approved remediations (balance adjustment, tariff configuration rollback, settlement hold) and approved reversals (including releasing a settlement hold) on the online charging system. Sends complaint status updates to the CRM | `executor` |
+| Masked zone (after masking) | `masked-queue` | Queue of records after masking (Kafka `ra.*`) | `kafka` |
+| | `revenue-assurance-checks` | Checks for double charging, tariff errors, balance, sequence gaps, count mismatches, settlement and more (Flink) | `checks-jobmanager`, `checks-taskmanager` |
+| | `store-loader` | Writes records and check results to `analytics-store` and `case-db`, and asks `incident-builder` to run each time it finishes writing (PostgreSQL NOTIFY; does not wait). Publishes the count written per file to `ra.loaded` | `loader` |
+| | `incident-builder` | Groups alarms into incidents and produces cause ranking and impact. Respects merge and split decisions made by people. One run can take several minutes, so a single instance runs in a process separate from intake | `incident-builder` (inside `api` when a person merges or splits) |
+| | `analytics-store` | Records and check results (ClickHouse) | `clickhouse`, `clickhouse-keeper` |
+| | `case-db` | Incidents, approvals, audit, register, complaints (PostgreSQL) | `postgres` (schema applied by `migrate`; `store/postgres/README.md`) |
+| | `document-search` | Searches tariff and complaint documents (Qdrant) | `qdrant` |
+| | `baseline-deviation-aggregator` | Aggregates deviation from the normal baseline (degree side) | `degree-refresh` |
+| | `analyst-api` | API behind the screens. For the Live screen, reads the masked queue and streams events (`GET /live/stream`) | `api` |
+| | `billing-inquiry-agent` | Answers subscriber cases (bill explanations and inquiries) with evidence. Answers with a fast model and re-answers with a strong model if the citation check fails (ADR 0013; same process as `analyst-api`) | (inside `api`) |
+| | `revenue-assurance-agent` | Answers incident investigations (cause, impact, actions) with evidence. Strong model (ADR 0013; same process as `analyst-api`) | (inside `api`) |
+| | `dispute-triage-agent` | For candidate complaints listed when a cause is confirmed, judges from the text whether each complaint is about that fault. Also adds complaints that arrive after confirmation as candidates (ADR 0012) | `disputes` |
+| | `analyst-console` | Screens used by RA analysts | `console` (entry point is `caddy`) |
+| Observability (watches progress; numbers only, never reads record contents) | `queue-metrics-exporter` | Turns into metrics the end offsets of Kafka queues and the offsets read by each consumer (ra-intake, ra-checks, racopilot-loader) | `kafka-exporter` |
+| | `container-metrics` | Turns CPU and memory per container into metrics | `cadvisor` |
+| | `metrics-store` | Scrapes the two above and the metrics components count themselves (the four Flink processes expose per-operator counts through the Prometheus reporter on port 9249; `file-collector`, `store-loader` and `incident-builder` expose counts and timings on port 9464) every 5 seconds and keeps them for 14 days. Also joins the clear network to read clear-network components | `prometheus` |
+| | `progress-dashboard` | Intake progress screens (records per second per component and per operator, unread backlog, write time, congestion per stage, checkpoints, CPU and memory). Entry point is `/grafana/` on `caddy`, with its own login | `grafana` (dashboards are built from `deploy/observe/dashboard.py`) |
+
+## Diagram
+
+```mermaid
+flowchart LR
+  subgraph op["Operator side / stand-ins for the operator"]
+    sim["carrier-simulator<br/>Generates and sends records<br/>1,240,000/s max"]
+    ocs["billing-system-stub<br/>Holds balances and tariffs"]
+    crm["crm-stub<br/>Holds complaints"]
+  end
+
+  subgraph vm["VM: 8 cores, 64 GB (Standard_E8s_v5)"]
+    direction LR
+    subgraph clear["Clear zone / before masking"]
+      inbox["file-inbox<br/>Receives files (SFTP)"]
+      collector["file-collector<br/>Feeds file lines to Kafka<br/>180,000/s"]
+      raw["raw-queue<br/>Kafka op.*"]
+      mask["parse-and-mask<br/>Parses, masks, validates<br/>28,000/s per core"]
+      docs["tariff-complaint-ingest<br/>Loads tariffs and complaints"]
+      vault["pii-vault<br/>Maps tokens to numbers"]
+      exec["remediation-executor<br/>Applies approved fixes"]
+    end
+
+    subgraph masked["Masked zone / after masking"]
+      mq["masked-queue<br/>Kafka ra.*"]
+      checks["revenue-assurance-checks ★<br/>Detects billing anomalies<br/>7,000/s per core"]
+      loader["store-loader<br/>Writes results to stores<br/>11,000/s per core"]
+      builder["incident-builder<br/>Groups alarms into incidents"]
+      ch[("analytics-store<br/>ClickHouse")]
+      pg[("case-db<br/>PostgreSQL")]
+      qd[("document-search<br/>Qdrant")]
+      agg["baseline-deviation-aggregator<br/>Compares with normal"]
+      api["analyst-api<br/>Serves the console"]
+      dagent["billing-inquiry-agent<br/>Explains a subscriber's bill (fast model)"]
+      agent["revenue-assurance-agent<br/>Investigates incidents (strong model)"]
+      triage["dispute-triage-agent<br/>Matches complaints to confirmed causes"]
+      ui["analyst-console<br/>Screens for analysts"]
+    end
+
+    subgraph obs["Observability / watches progress (numbers only)"]
+      kexp["queue-metrics-exporter<br/>Queue offsets and lag"]
+      cadv["container-metrics<br/>CPU and memory per container"]
+      prom[("metrics-store<br/>Prometheus, every 5 s")]
+      graf["progress-dashboard<br/>Intake progress screens"]
+    end
+  end
+
+  llm["LLM (OpenAI)"]
+  kafka["Kafka: 30,000/s at 0.5 core"]
+
+  sim -- files --> inbox --> collector --> raw
+  sim -- recharges, logs --> raw
+  inbox --> docs
+  raw --> mask --> mq
+  mask -. tokens .- vault
+  docs -- tariffs --> mq
+  docs --> pg
+  docs --> qd
+  mq --> checks --> mq
+  mq --> loader
+  loader --> ch
+  loader --> builder --> pg
+  ch --> agg --> ch
+  ch --> api
+  pg --> api
+  qd --> agent
+  ch --> agent
+  api --- agent
+  qd --> dagent
+  ch --> dagent
+  api --- dagent
+  dagent -. masked text only .-> llm
+  api --> ui
+  loader -- ra.loaded --> mq
+  mq -. live feed .-> api
+  agent -. masked text only .-> llm
+  api -. approved fixes .-> exec
+  exec -. look up numbers .-> vault
+  exec --> ocs
+  pg -- complaint candidates --> triage
+  triage -- judgements --> pg
+  triage -. masked text only .-> llm
+  exec -- complaint status --> crm
+  kafka -.- raw
+  kafka -.- mq
+  kafka -. offsets .-> kexp
+  kexp --> prom
+  cadv --> prom
+  collector -. counts .-> prom
+  mask -. counts per operator .-> prom
+  checks -. counts per operator .-> prom
+  loader -. counts, write time .-> prom
+  prom --> graf
+```
+
+## Trust boundaries and where clear data lives
+
+Clear data (numbers, IMSI, devices, names, addresses, ID documents, exact locations, secrets) exists only in the clear zone, in the vault, and on the screens of authorised people.
+Every boundary crossing is handled by exactly one designated component.
+
+| Boundary | What crosses | Protection |
+|---|---|---|
+| Operator → intake (`file-inbox`, `raw-queue`) | Clear usage records, recharges, logs and settlements; register, complaints, tariffs | The intake is open only inside the VNet (SFTP only for senders with a key). From here on is the clear zone |
+| Clear zone → masked zone | Masked records and documents only | Only `parse-and-mask` and `tariff-complaint-ingest` pass data across. Numbers become tokens that keep the operator and region prefix, locations become cell clusters and regions, names become pseudonyms, and ID documents and secrets are removed (`docs/contracts.md` chapter 3). Only `pii-vault` holds the token-to-clear mapping, stored encrypted with AES-GCM |
+| Masked zone → external LLM (OpenAI) | Masked questions and tool results | The exit check (`copilot/guard.py`) blocks anything that looks like clear data both before sending and after receiving, and records each block in the audit. Text such as complaints is wrapped as data and not treated as instructions |
+| Masked zone → search index (embeddings) | Masked documents only | Only `document` in `case-db` (masked) goes into the index. Fraud investigation notes are documents with restricted access |
+| People → screens and API | Masked values within the role and assigned scope | Permissions are re-read on every request (no permissions from caches or open sessions). Only people with the separate permission `unmask` can restore numbers, and only on screen. Each time is recorded in the audit, and the value is kept in no store |
+| Masked zone → online charging system (remediation) | Approved remediations only | `remediation-executor` (clear zone) turns tokens back into numbers only for remediations with all approvals, and sends them to `billing-system-stub` |
+| Masked zone → CRM (complaint status) | Complaint ID, incident ID, confirmed cause and status only | Only complaints that dispute-triage-agent judged to be about that fault are sent, in order from an outbox, by `remediation-executor`. Neither numbers nor complaint text are sent |
+
+That no clear data reaches the three exits (LLM input and output, embeddings and index, logs/traces/errors) is verified by tests (leak tests in `services/tests`,
+`IntakeLeakIT` in `pipeline`, e2e) and by sweeps of the running environment (`ci/leak_sweep.sh`; records in `evidence/leakage/`).
+
+## Production target vs. this prototype
+
+This prototype puts one instance of every component on a single VM (plus Container Apps for the sender). Differences from the production target:
+
+| | Prototype (now) | Production target (design only; not built) |
+|---|---|---|
+| Volume | The volume the brief suggests (about 100,000 records in total). Load tests on the VM at 20,000 records/s (`docs/scaling.md`, `evidence/load/`) | 1.5 billion records a day, about 20,000/s at peak. Scale each component's instance count (guidelines in `docs/scaling.md`) |
+| Deployment | compose on one VM. One instance of each component | Kafka, Flink, ClickHouse and PostgreSQL on multiple nodes, redundant across zones. Clear zone and masked zone on separate networks (and separate accounts) |
+| Operator and online charging system | Stubs (`carrier-simulator`, `billing-system-stub`) | Connect to real mediation, online charging system and partners. Rating within 50 ms is on the online charging system side; this prototype runs asynchronously behind charging |
+| Token keys | Files (`.secrets/`) | Key management (such as Key Vault HSM), with a key rotation procedure |
+| Kafka permissions | `op.*` and `ra.*` are on the same Kafka, not separated by topic permissions (`_scratch/to-confirm.md`) | Only the clear zone can read clear `op.*` (separate cluster or topic permissions) |
+| Retention period | Prototype rules (`store/analytics/retention.sql`) | Align with the DPDP Act 2023 and the retention rules under the telecom licence (`_scratch/to-confirm.md`) |
+| LLM | Calls the OpenAI API directly | A contract under which data is not used for training, or an in-country location. Cost limits and model switching |
+
+---
+
+<a id="japanese"></a>
+
 # 構成図
 
 全部のコンポーネント(通信会社の代わりを含む)と、データの通り道。数字は実測の代表値(手元の 4 コアか VM で測った値)で、★ はいま最初に詰まる所。測った日と記録は `docs/scaling.md` にある。図ではコンポーネント名を英語にそろえ、動作は英語と日本語で短く書く。

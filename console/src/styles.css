@@ -1247,17 +1247,6 @@ body.ai-working .energy-edge {
   background: var(--md-surface-container-low);
   border-radius: var(--r-xl);
 }
-.fixture-users {
-  margin-top: 20px;
-  display: grid;
-  gap: 8px;
-}
-.fixture-users .btn {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
-  margin-left: -10px;
-}
 
 /* ---- 幅 1024px まで ---- */
 @media (max-width: 1240px) {
@@ -2074,12 +2063,6 @@ input[type='checkbox'] {
 }
 label.check {
   min-height: 24px;
-}
-.fixture-users .tag {
-  justify-self: start;
-}
-.fixture-users .passphrase {
-  max-width: 240px;
 }
 .scroll-box {
   margin-bottom: 16px;

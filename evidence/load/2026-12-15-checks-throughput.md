@@ -1,3 +1,92 @@
+# Checks throughput after capping state with the window (2026-12-15, afternoon)
+
+_Japanese version below: [日本語](#japanese)_
+
+A dated record. It stays as the facts at that time and is not rewritten later. The previous record is `2026-12-15-checks-bottleneck.md`.
+`develop` at the time of measurement was `848ec8f` (the ADR 0011 design and the fixes in chapter 3 of this record).
+
+## 1. Method
+
+- Locally (4 cores, 15GB), we brought up the receiving side (Kafka, intake, checks) with compose (`dev/compose.bench.yaml`), ran a world of
+  50 million subscribers at 20,000 records per second at peak from the sender for about 25 minutes, and built up 21.4 million `ra.usage` and 4.1 million `ra.recharge` records.
+- We stopped the sender, collector and intake, restarted only the checks from empty state, and had it read the accumulated `ra.*` from the start (to give the CPU to the checks).
+- The window was temporarily 5 minutes (`CHECKS_SUBSCRIBER_WINDOW_MINUTES=5`). The production value is unknown, so a short window lets us see "whether state plateaus"
+  in a short time. State size scales proportionally with window × records per second.
+- TaskManager memory 10GB, with a 0.7 share given to RocksDB (about 6GB).
+- Throughput is the difference every 30 seconds in Flink's counter (records received by the per-subscriber checks). State is the sum of RocksDB's
+  `estimate-live-data-size` over each kind of state.
+
+### Caveats on the method
+
+- The input changes partway through. The recharges (4.1 million) are read in the first ~3 minutes, after which there is only usage. Do not compare the rate in the first
+  few minutes, when recharges and usage are mixed, with the usage-only rate.
+- The input is fully read in about 17 minutes. Of the 50 million subscribers, not-yet-seen subscribers keep appearing until the end (still warming up).
+
+## 2. Findings
+
+### Memory was not the cause
+
+With 2GB per TaskManager (about 0.6GB for RocksDB), the rate fell as state grew, so we suspected a memory shortage. Even with 10GB (about 6GB), it fell the same way
+at 1.5GB of state (which fits in the cache).
+
+### Cause 1: pruning scanned the whole subscriber state on almost every record
+
+About half of the processing thread was inside `prune`, reading the per-subscriber state with a RocksDB iterator. `prune` runs on that subscriber's next record
+every time 1/8 of the window has passed. With records spread over 50 million subscribers, it runs on almost every record and creates an iterator each time.
+
+- Fixed (`d53ba88`): keep the arrival and processing times of recharge points in the same order as the key list in the metadata, and decide the foldable range from there.
+  Recharge dedup IDs and fingerprints are not discarded by pruning; they are left to per-entry TTL.
+- Fixed (`848ec8f`): if there are no rows or recharges that arrived before the window, do not read the ledger. If nothing is folded, do not rewrite the recharge points.
+
+### Effect (same conditions, same elapsed time)
+
+| Elapsed | Before the fix | After stopping full scans | After also not reading the ledger |
+|---|---|---|---|
+| about 1 min | — | 54,000 records/s | 61,000 records/s |
+| about 2.3 min | — | 37,000 records/s | 52,000 records/s |
+| about 5 min | 23,000 records/s | 31,000 records/s | 31,000 records/s |
+| about 7 min | 14,000 records/s | 20,000 records/s | 25,000 records/s |
+
+### State plateaued
+
+With a 5-minute window, it stopped at 2.4–2.8GB from about 8–11 minutes. The ledger is folded by the window and shrinks (e.g. 554MB → 326MB).
+The per-subscriber metadata grows only as not-yet-seen subscribers appear (expected to stop at about 3GB once all 50 million have been seen).
+
+### Throughput keeps declining slowly after the plateau
+
+After the plateau, it declined slowly from 22,000 to 15,000–17,000 records per second. The 30-second values swing widely, between 10,000 and 20,000 records per second.
+With this method we cannot tell whether this is due to warming up (new subscribers keep appearing) or a real continuing decline.
+
+### Expired entries remain in RocksDB
+
+- All 4.06 million recharge dedup IDs remained even 10 minutes (the TTL) after the recharges were fully read. In a column family with no writes,
+  compaction does not run, and expired entries are not removed. For fingerprints too, about 1.5–1.6 times the number that should be live (the number written in the last 10 minutes) remained.
+- They are not visible on read, so results do not change. Most fingerprint reads are "not found" answered immediately by the bloom filter, so
+  we believe the impact on speed is small (not measured). It does affect volume (disk, memory).
+- We tried the TTL setting that runs compaction at the same interval as the TTL (periodic compaction), but it did not shrink within 16 minutes
+  (local branch `ttl-compaction`, not merged into develop).
+
+### Tried and did not help
+
+- Merging the metadata and the fingerprint into one value (to reduce reads and writes per record): a few % faster at first, slower in the second half. The metadata value
+  grew (about 0.5GB → 1.2GB), and rebuilding it each time cancelled out the saved reads. Discarded.
+
+## 3. Outlook (estimates)
+
+- After the plateau, the per-subscriber checks do 6,000–8,000 records per second per core. 20,000 records per second needs 3–4 cores. Adding intake (about 28,000 records per core),
+  Kafka, the collector and the loader, the whole receiving side needs 7–8 cores.
+- State for a 1-hour window at 20,000 records per second: the window-bound part (about 1.8GB for 5 minutes) × 12, plus the per-subscriber part (about 3GB for 50 million subscribers), about 25GB.
+
+## 4. Not yet confirmed
+
+- Whether throughput holds steady when input runs without interruption until all 50 million subscribers have been seen (several hours at 20,000 records per second) (the overnight test).
+- A reliable way to remove expired entries (e.g. keeping recharge dedup IDs inside the metadata).
+- 20,000 records/s with all stages of the receiving side (collector, intake, loader, ClickHouse) running at once. The loader has never been measured yet.
+
+---
+
+<a id="japanese"></a>
+
 # 検査(checks)の状態を window で頭打ちにした後の throughput(2026-12-15 午後)
 
 日付つきの記録。その時点の事実として残し、後から書き換えない。前の記録は `2026-12-15-checks-bottleneck.md`。

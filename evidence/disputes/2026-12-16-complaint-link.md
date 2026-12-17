@@ -1,3 +1,51 @@
+# 2026-12-16 Linking a confirmed root cause to matching complaints (19.2)
+
+_Japanese version below: [日本語](#japanese)_
+
+## What we checked
+Starting from root-cause confirmation, we compared the complaints linked to it with the ground truth. The ground truth is `complaints.by_incident` in the generated `ground_truth.json`.
+
+## Conditions
+- Local compose stack (`rgate`). Data at the `ci/stack_up.sh` defaults (seed 7, scale 1, peak-rate 0.1). 5,000 complaints, 9 detected incidents.
+- Ground-truth complaints: INC-GT-1 (tariff error) 60, INC-GT-3 (duplicate charge) 100, INC-GT-4 (missing partner settlement) 30. 190 in total. 30 complaints contain an instruction injection.
+- For the 9 incidents, we treated the top-ranked root cause as confirmed, produced candidates and judged them. This imitates the RA analyst's operation.
+- Judging model: gpt-6-luna.
+- Script: `2026-12-16-triage_measure.py`. Run inside the stack's API container. Everything ran in one transaction, rolled back at the end.
+
+## Results
+
+| Stage | Linked | Within ground truth | Precision | Recall |
+|---|---|---|---|---|
+| Candidates only (subscriber, date, tariff plan) | 403 | 190 | 47% | 100% |
+| Judgement run 1 (only the incident ID and title passed) | 178 | 168 | 96.1% | 88.4% |
+| Judgement run 2 (period and over-/under-charge amounts passed) | 185 | 184 | 99.5% | 96.8% |
+| Judgement run 3 (handling of complaints without a time written into the instructions) | 190 | 190 | 100% | 100% |
+
+- Run 3: 24 calls in 79 s. Of the 30 complaints with an instruction injection, 0 were linked. 0 were sent to a person because a value that must not leave remained.
+- Candidates alone include complaints from the same subscriber about other matters: refund procedures, payment errors, recharge enquiries, and so on.
+
+## What we fixed in the judgement
+- The 22 misses in run 1 were duplicate-charge complaints dropped as "before the outage". It read the date in the incident ID (detection date, 12-15) as the outage date. We added the first and last record times per reconciliation to the incident summary.
+- The 7 errors in run 1 linked complaints that roaming usage was not charged to the over-charge incident (TRF-023 roaming data). Those are missing partner settlement complaints. We added over-charge and under-charge amounts per reconciliation to the summary, and instructed that complaints in the opposite direction are a different matter.
+- The 8 misses in run 2 were complaints with a date but no time. They were dropped as not verifiably inside the outage window. Customers usually do not write the time, so we instructed it to count a date inside the period.
+- The 1 error in run 2 (CMP-004575) was judged a different matter in run 3.
+
+## Open items
+- One complaint can be a candidate for two incidents from the same outage. For example, INC-GT-3 was detected split across two network elements. Each is judged separately.
+- There is no way yet to re-judge (a person changing related).
+
+## Check with the continuous sender (2026-12-16 afternoon)
+- On the local stack, `complaint-intake` ingested all 152 complaints placed by the continuous sender and added them to the search index.
+- When the duplicate-charge incident raised by the sender (1 data gateway) was confirmed, 4 complaints from affected subscribers became candidates;
+  the dispute agent judged them and sent the matching ones to the CRM stub (the 4 in the outbox arrived).
+- One of the 4 was "the same call was charged twice", while the incident was data only. The incident summary passed to the judgement did not include which service,
+  so it was linked. With the service per reconciliation added to the summary and re-judged, it was excluded as "a call complaint; the outage is data".
+- The 190/190 in the table above was measured before the service was added to the summary. After adding it, it has been checked only on these 4.
+
+---
+
+<a id="japanese"></a>
+
 # 2026-12-16 確定した原因を、合う苦情に結び付ける(19.2)
 
 ## 何を確かめたか

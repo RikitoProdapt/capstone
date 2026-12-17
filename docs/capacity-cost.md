@@ -1,3 +1,55 @@
+# Capacity, token and cost estimates
+
+_Japanese version below: [日本語](#japanese)_
+
+The machines needed at production scale (the brief: 1.5 billion records a day, about 20,000 per second at peak, 50 million subscribers, 400 concurrent users), and the copilot's LLM cost.
+Measured values (with records) are kept apart from assumptions (marked **assumption**). As of 2026-12-16.
+
+## 1. Ingestion to detection
+
+The machine sizing is the "Overall estimate" in `docs/scaling.md` (estimated from measured values). Key points:
+
+- To run 20,000 per second in normal operation: about 8–10 cores (about 13–16 with headroom for catching up), about 32–40GB of memory, and about 1TB of disk for ClickHouse.
+- Measured: on the VM (8 cores), the checks handled about 28,000 per second, and store-loader with 4 processes about 45,000 per second (`evidence/load/`).
+- The first bottleneck is the checks (reading and writing per-subscriber state), then store-loader.
+
+## 2. Copilot
+
+### Measured values (`evidence/eval/2026-12-15.md`, `evidence/copilot/2026-12-16-model-comparison.md`, `evidence/load/2026-12-16-copilot-50.md`)
+| | gpt-6.1-sol (default) | gpt-6-luna |
+|---|---|---|
+| Input / output tokens per call (average) | 5,736 / 296 | 5,641 / 262 |
+| Cost per call (average) | $0.0056 | $0.0004 |
+| Calls per answer (average) | 1.37 | 1.74 |
+| **Cost per answer** | **About $0.0077** | **About $0.0007** |
+| LLM time per answer P50 / P95 | 10.1 / 20.2 s | 2.5 / 8.4 s |
+
+Unit prices are `PRICES` in `services/src/racopilot/copilot/llm.py` (a third-party price compilation; not yet checked against OpenAI's pricing page).
+
+### 400 concurrent users
+- One API process produced 32 copilot answers concurrently and returned 160–180 questions per minute (load test with 50 users; 0 errors).
+- For 400 users asking at once, about **13 API processes** (32 × 13). Each process uses little CPU and memory (most of the answer time is waiting
+  for the LLM), so the number of processes, not machines, is what matters.
+- The LLM side's limits (requests and tokens per minute) were not hit in the test. If 400 users ask non-stop (the next question every 10 s after an answer),
+  sol would need about 3,300 calls and about 20 million tokens per minute (400 users × 6 questions × 1.37 calls × 6,030 tokens). Real usage
+  is far lower, but **confirm the contract limits before production**.
+
+### Daily cost (**assumption**: 400 RA analysts and contact centre agents, 30 questions per person per day)
+| | gpt-6.1-sol | gpt-6-luna |
+|---|---|---|
+| Answers per day | 12,000 questions | 12,000 questions |
+| Tokens per day | About 100 million (12,000 × 1.37 × 6,030) | About 130 million (12,000 × 1.74 × 5,900) |
+| Cost per day | About $92 | About $8 |
+| Per month (30 days) | About $2,800 | About $250 |
+
+- The grader (evaluation) costs extra. One AI-quality gate run at release costs about $2–4 (31 evaluation questions plus grading).
+- Ways to lower cost: use the light model for questions with short answers and the heavy model for questions that need investigation. Shorten the results of the initial tools (most of the input
+  is tool results).
+
+---
+
+<a id="japanese"></a>
+
 # キャパシティと、トークン・費用の見積もり
 
 本番の規模(課題文: 1日 15 億件・山で毎秒 約2万件、5,000 万加入者、同時に 400 人)に要る台数と、copilot の LLM の費用。

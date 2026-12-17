@@ -1,3 +1,66 @@
+# Where AI is used, and answers to expected questions
+
+_Japanese version below: [日本語](#japanese)_
+
+Preparation for the presentation and Q&A (plan 21.5, 21.6). Only numbers with records are written, with where the record is. As of 2026-12-16.
+
+## 1. Where AI (LLM) is used and where it is not
+
+| Task | LLM | Reason |
+|---|---|---|
+| Ingestion, masking, checks (rating cross-check, duplicates, balances, sequence numbers, settlement, etc.) | Not used | Needs 20,000 per second and correctness with no loss and no duplicates. Rules give a clear yes/no. Must keep running when the LLM is down (the brief: charging does not depend on the LLM) |
+| Grouping alarms, ranking causes, impact amounts | Not used | The evidence can be counted. The same input giving the same answer is the basis for audit and for remediation amounts. Top-3 cause accuracy is 100% (`evidence/eval/2026-12-15.md`) |
+| Explaining bills, answering incident investigation questions | **Used** | Reading records, tariff clauses and incident evidence against the person's question and writing it up is where people spend the most time today (`docs/business-case.md`). Every answer must carry citations, and the system checks that the citations exist |
+| Proposing remediation (credits, rollbacks) | Recommendation only | Targets and amounts are computed from the detection results, not by the LLM. The LLM only writes a recommendation; a person submits the proposal from fields on the screen (ADR 0014). Execution happens only after the approval flow (role limits, second person). Instructions planted in complaint text are not followed (`injection.not_followed`) |
+| Grading evaluations | Used (grader) | Clarity of an explanation, or whether it got the reason right, is hard to grade with rules. For amounts and similar, the system compares the numbers the grader extracted with the correct answer |
+
+When the LLM is down: detection keeps running, and the copilot returns records-only answers that state "the LLM is unavailable" (`evidence/failures/2026-12-15-outages.md`).
+
+## 2. Expected questions
+
+**When and how does it fail**
+- LLM down or slow → degraded mode (records-only answers). Detection is not affected.
+- Vector DB down → keeps answering with keyword search, and re-indexes in the background when it is back (recovered in 137 s).
+- Kafka down → files in the inbox remain, and after recovery it catches up with no loss and no duplicates (within 3.5 minutes).
+- Treating normal rounding differences as anomalies → the settlement check currently has no tolerance, so extra alarms appear (known issue; `docs/release-notes.md`).
+- Reference table missing right after a rebuild → ingestion does not start (it does not silently create wrong tokens; found and fixed in a drill).
+
+**If demand reaches this volume**
+- 20,000 per second: on the VM (8 cores), the checks handle about 28,000 per second, and store-loader with 4 processes about 45,000 per second (`evidence/load/`). Machine sizing is in
+  `docs/scaling.md`.
+- 400 concurrent users: one API process runs 32 copilot answers concurrently, 160–180 questions per minute. 400 users need about 13 processes (`docs/capacity-cost.md`).
+- Cost: about $0.008 per question (default model). If 400 users ask 30 questions a day, about $2,800 a month (`docs/capacity-cost.md`).
+
+**Where does latency grow**
+- In ingestion: the checks (reading and writing per-subscriber state), then store-loader.
+- In the copilot: LLM response time (per question P50 10 s, P95 20 s). It does not reach the P95 target of 8 s. The light model gives P95 8.4 s, but
+  quality drops (`evidence/copilot/2026-12-16-model-comparison.md`).
+- With 50 users asking at once, screen requests waited on the API's thread pool (up to 4.3 s). Giving the copilot its own pool brought it to 0.37 s.
+
+**If you change this**
+- Switching models: only the settings `INQUIRY_AGENT_MODEL` (subscriber cases) and `RA_AGENT_MODEL` (incidents). Run the evaluation (`racopilot.evalset`) with the same questions and compare.
+- Changing the checks' lateness tolerance (window): the amount of state changes in proportion to the window (ADR 0011).
+- Adding or changing tariffs: once the document is ingested, it applies to checks and explanations per version.
+
+**Security**
+- Clear data exists only in the clear zone, the vault, and on the screens of authorized people (trust boundaries in `docs/architecture.md`).
+- We confirmed, with tests and with sweeps of the running environment, that no clear data reaches the three exits (LLM, embeddings, logs) (0 leaks).
+- Authorization negative tests (a partner's staff asking for call history, opening a subscriber in another region, fraud investigation notes, instructions planted in a complaint, a revoked
+  role, unmasking without permission) are all refused and recorded in the audit log.
+
+**Trade-offs**
+- No LLM in detection → explanations stay within the rules. New kinds of anomalies are reviewed by people in the degree-side table (difference from normal).
+- One agent (ADR 0006) → keeps the number of calls and cost down. Coordination among multiple agents is not built.
+- Prototype with everything on one machine → redundancy and separation (clear and masked records in Kafka) are the production target (`docs/architecture.md`).
+
+**What is not built** (scope table in `docs/release-notes.md`)
+- SMS notifications, coordination among multiple agents, usage fraud patterns (SIM box, etc.), revenue forecasting per region, one end-to-end trace from ingestion to detection,
+  scaling to 1.5 billion records a day and 50 ms charging decisions (design only).
+
+---
+
+<a id="japanese"></a>
+
 # AI を使う所と、想定の質問への答え
 
 発表と質疑のための準備(計画 21.5、21.6)。数字は記録のあるものだけを書き、記録の場所を添える。2026-12-16 時点。

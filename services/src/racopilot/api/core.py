@@ -85,31 +85,6 @@ def audit_unauthenticated(deps: "Deps", request: Request, *, actor: str, event: 
     audit.write_now(deps.pool, actor=actor, event=event, outcome="denied", detail={**detail, "source": source})
 
 
-class AttemptLimiter:
-    """送り元ごとに、窓(`window_s`)の中で間違えてよい回数を絞る。クイックログインの合言葉は数文字なので、
-    総当たりを止める(通常のログインのパスワードは長く、照合も遅いので使わない)。"""
-
-    def __init__(self, failures: int = 5, window_s: float = 600.0, max_keys: int = 10000):
-        self._failures, self._window, self._max = failures, window_s, max_keys
-        self._state: dict[str, list[float]] = {}      # 送り元 -> [窓の始まり, 間違えた回数]
-        self._lock = threading.Lock()
-
-    def blocked(self, source: str) -> bool:
-        with self._lock:
-            st = self._state.get(source)
-            return bool(st and time.monotonic() - st[0] < self._window and st[1] >= self._failures)
-
-    def failed(self, source: str) -> None:
-        now = time.monotonic()
-        with self._lock:
-            st = self._state.get(source)
-            if st is None or now - st[0] >= self._window:
-                if st is None and len(self._state) >= self._max:
-                    self._state.pop(next(iter(self._state)))
-                st = self._state[source] = [now, 0]
-            st[1] += 1
-
-
 @dataclass
 class Deps:
     """API が使うコンポーネント。テストでは差し替える。"""
@@ -123,9 +98,6 @@ class Deps:
     tracer: tracing.Tracer
     engine: Any
     denials: DenialLimiter = field(default_factory=lambda: DenialLimiter())
-    # クイックログインの全員共通の合言葉(無ければ閉じる)と、送り元ごとの間違いの回数
-    demo_passphrase: str | None = None
-    demo_attempts: AttemptLimiter = field(default_factory=AttemptLimiter)
     # ライブの画面の出来事(racopilot.api.live.Hub)。無ければ /live/stream は 503
     live: Any = None
 

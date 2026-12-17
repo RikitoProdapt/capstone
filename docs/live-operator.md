@@ -1,3 +1,278 @@
+# Stand-in for the operator (what keeps sending records throughout the demo)
+
+_Japanese version below: [日本語](#japanese)_
+
+2026-12-14 (moved to Rust and Container Apps the same evening). The component that makes records keep arriving from a real operator, even during the live demo.
+It does not exist in production (in production, this is the real operator).
+
+## What it does
+
+A sender that produces the past 14 days and their **continuation**. The core is the Rust `opsim-engine` (`simulator/engine/`). What is built only once (the world,
+the incident schedule, the tariff PDFs, complaints, the ground-truth tables) is handled by Python's `opsim.generate`.
+
+**The past and "now" are one stream** (decided by the user on 2026-12-14). The past 14 days are made by running this sender for 14 days on a fake clock.
+Because it uses the same mechanism, the same volume (`peak_rate`; kept in `world.json` and the manifest) and the same daily wave, the order of magnitude of volume matches when the deviation side compares
+with "the same time on the previous day or the previous week". The sender starts from the state at the end of the past 14 days (`live_state.json` and `live_state.bin`), fills in, without waiting, from that time
+(2026-12-14 00:00 UTC) up to "now", and then advances on the wall clock. The arrival times of the filled-in part are each set to their own proper time
+(file times, Kafka record times). Any period while it was stopped is filled in the same way when it is restarted.
+
+Delivery follows a real operator (`docs/contracts.md` 4.0; on 2026-12-14 the user chose the "file hypothesis").
+The operator side (the sender) runs on Azure Container Apps, and the receiving side on the VM. All data goes through the receiving side's entry points.
+
+| Item | How it arrives |
+|---|---|
+| Usage records | Written into a file open per network element; the file is closed when its interval ends (10 minutes for the data gateway, 60 minutes for voice, SMS and roaming) or when it reaches the per-file limit (`file_records`). Files closed at the interval are placed 20–90 seconds later in the receiving side's SFTP drop (`inbox/usage/<element>/`) (written under a hidden name, then renamed; the rename time is the arrival time). The collector picks them up and puts them into `op.*`. Sequence numbers and record_id are numbered per element, continuing from the past 14 days |
+| Recharges | Made shortly before usage that would exceed the balance. Separately, habitual recharges (0.05 per subscriber per day; the ratio matching 4 million per day for the brief's 50 million subscribers). Streamed one at a time to Kafka `op.recharge` |
+| Logs | File-close records (`FILE_CLOSE`), tariff configuration version change records (`TARIFF_RELEASE`), partner syncs (every 6 hours), everyday noise (heartbeats, lines mixed with credentials, and so on; 3% of usage). Streamed one at a time to `op.log` |
+| Settlement | Per partner and per usage day, the count and amount the partner counted, placed as one file in the drop (`inbox/settlement/`) at 02:00 UTC the next day |
+| Subscriber register, reference tables, tariff documents, complaints | Placed in SFTP `landing/` when the past 14 days are built (the receiving side's docintake ingests them) |
+| Initial state of the OCS stub, ground truth for evaluation | Likewise placed in SFTP `generated/` |
+
+- **Volume**: the setting is "records per second in the busiest hour of the week" (`PEAK_RATE`). The daily wave follows the Milan aggregate (`data/derived/milano_pattern.json`). It is proportional to the activity for the hour of the week (India time), per subscriber home cluster and per type (voice, SMS, data). Night-time in India is about 20% of the peak, and the average is about 60% of the peak.
+- **Subscribers**: 7,043 people built from public data are used as "templates" and expanded by computation from the number (`SUBSCRIBERS`; 50 million in production). The only per-person state is the balance and the last usage time (8 bytes each). The replica's number, IMSI, IMEI, name, address and so on are derived from the number (`Population` in `simulator/engine/src/world.rs`. Number ranges are added from unused leading 4 digits and listed in `number_series.csv`).
+- **Network elements**: `REPLICAS` units of each mediation element (replicas are named like `med-gw-01-r1`). History building is split and run in parallel by this count (shard s takes subscribers whose replica number satisfies `k % S == s` and elements with `r % S == s`). The shards advance in step every 10 minutes of fake clock, and settlement is placed after summing all of them. The live sender is a single instance that handles everything.
+- **Rating**: the live sender rates with the OCS stub's "currently active version" (re-read every 10 seconds). History building switches by time using the version history (the same as the OCS initial state). If a version differs from the tariff document, those records are over-charged. The bad version of incident 1 in the past 14 days stays in effect until rolled back (marker `INC-GT-1`).
+- **Balance**: each subscriber continues from the balance at the end of the past 14 days. Balance continuity (the `BALANCE_CONTINUITY` formula) connects from the past 14 days.
+- **Everyday behaviour (realism for production)**. Even when no fault is injected, things that happen every day in the field are mixed in (no cleanliness that would favour the tests):
+  - When the balance is short, half of the people recharge before using. The rest can use only up to their balance (if they cannot buy even one unit, they cannot use it and there is no record),
+    and then do not use for a while (median 6 hours, sometimes many days. In a small world this is divided by each person's density so the share of idle time stays the same).
+    Usage that could not happen is given to another person, so the records per second stay the same. Recharges are at that person's usual denomination (mostly ₹79–299).
+  - 3% of templates are heavy users: one data session is 25 times larger at the median, capped at 10 times (tens of GB). Their volume overlaps with large fraud records.
+  - SMS are sent in bursts (after one message, another follows with 45% probability, 5–90 seconds later; up to 5 messages). Records of the same person are only spaced at least 1 second apart.
+  - 3% of files are delayed by a stuck transfer (median 5 minutes, up to 2 hours). Transfers run in parallel, so a delayed file does not
+    block later files, and the arrival order changes. 0.2% of files arrive again with the same name and content (a resend because no acknowledgement came back).
+  - Clocks on switches, SMSCs and gateways are mostly within ±2 seconds, and 15% stay off by ±60 seconds (this shows in record times, file creation times and logs.
+    Charging, configuration and roaming mediation are correct). The skew is kept as ground truth in the manifest's `clock_skew_s`.
+  - 0.02% of lines are broken (cut off midway, empty number, non-numeric volume, wrong time format; not mixed into fault records).
+  - Settlement amounts differ by ±0.4% per partner and day, due to conversion from the partner's currency and rounding (counts match).
+  - At production subscriber counts, cells are also multiplied to match (about 1,250 people per cell, up to 100 times. Names are the original name + 2 digits, also listed in the reference table
+    `cells.csv`). The same person always uses a replica of the same cell.
+- **State** (sequence numbers, balances, settlement in progress, faults being injected, how far it has produced) is written to the shared state (`state.json` and `state.bin` under `/state`) every 10 seconds (a copy is taken and written in the background, so production does not stop; the next write waits until the previous one finishes). On restart, it continues from there. If there is no state, it starts from the end of the past 14 days.
+- **Speed**: on a local 4-core machine, 10 minutes' worth at 50 million subscribers, 4 units per element and a peak of 20,000 records per second (8.28 million records) were produced in 6.7 seconds (about 1.24 million records per second, including file writes). About 60 times the production peak. Writing the subscriber register (50 million rows, 11GB) takes a separate 105 seconds. The past 14 days at production volume are about 21 billion records and about 3TB of usage files alone, so they are not stored locally but delivered directly to the receiving side, at the receiving side's speed.
+
+The incidents in the past 14 days are built as sender faults that happened at fixed times (`simulator/src/opsim/incidents.py`).
+2–5 (mediation loss, duplicate charging, partner, fraud) end within the period (they do not happen in the continuation). 1 (the bad tariff configuration version) continues
+as long as it remains in the OCS. In the demo, faults are triggered now with the fault commands below.
+
+## Rebuilding and starting (`deploy/azure/rebuild.sh`, `deploy/azure/sender-aca.sh`)
+
+```bash
+deploy/azure/sender-aca.sh build <git ref>       # build the image opsim-simulator:<short SHA> (a Container Apps job)
+PEAK_RATE=50 deploy/azure/rebuild.sh <tag>          # empty the receiving side and rebuild from the past 14 days (only with the user's permission)
+deploy/azure/sender-aca.sh logs                      # sender status (one line every 60 seconds)
+deploy/azure/sender-aca.sh down | up <tag>          # stop / start (no cost while stopped)
+```
+
+The `rebuild.sh` sequence: to start streaming, all that is needed is a running receiving side, the reference tables, the rate tables and the sender settings (all small).
+The subscriber register (50 million rows, 11GB at production counts) is not used by the check flow, so it is loaded in the background after streaming starts.
+Stop the sender, and **at the same time** empty and start the receiving side, and in a job build the source of the simulated data (sender settings, register, reference tables, tariff documents) →
+place the reference tables and tariff documents in `landing/`, run the receiving side's seed and docintake (rate tables only; `DOCINTAKE_PARTS=tariffs`) →
+**at the same time**, build the past 14 days in a job and deliver them directly to the drop and Kafka (wait when usage files piled up in the drop exceed `MAX_BACKLOG`), and
+place the register and run docintake (register only; in parallel, in bulk) → build and place complaints, ground truth and the OCS initial state in a job →
+run the receiving side's docintake (complaints; after the register, since it uses the names in the register) and restart the OCS stub → start the sender from the end of the past.
+
+## Running locally (when the receiving side is started with the local compose)
+
+Locally, too, the same sequence delivers to the same entry points. Only the following two things differ from Azure. Do not build new compose overrides
+or separate tools to produce input.
+
+- The sender is not made into an image. The prebuilt binary `simulator/engine/target/release/opsim-engine` (built by `dev/setup.sh`) is
+  run as is. `opsim.generate` also calls it.
+- No SFTP. Usage records and settlement are placed directly in `data/runtime/inbox`, the directory the collector reads. Kafka is `127.0.0.1:29092`,
+  the OCS stub is `127.0.0.1:8090` (compose opens on 127.0.0.1 if `VNET_IP` is unset; no configuration needed).
+
+From the repository root:
+
+```bash
+export DEV_NOFILE=$(ulimit -Hn)
+C="docker compose -f deploy/compose.yaml -f dev/compose.test.yaml"   # same setup as the VM. The only difference is ClickHouse's open-file limit
+dev/images.sh                                              # 0. images for the receiving side (dev/setup.sh does this when the container is created. Rebuild after changing code)
+mkdir -p data/runtime/inbox data/runtime/rejected && $C up -d --wait               # start the receiving side
+G="uv run --directory simulator python -m opsim.generate --seed 7"
+Q=""                                                       # volume. Production is "--subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000"
+
+$G $Q --phase prepare                                      # 1. world, register, reference tables, tariff documents (data/generated, data/landing)
+$C --profile jobs run --rm seed && $C --profile jobs run --rm -e DOCINTAKE_PARTS=tariffs docintake   # 2. rate tables first (the rating check needs them)
+$C --profile jobs run --rm -e DOCINTAKE_PARTS=subscribers docintake &           #    register in the background (the check flow does not use it)
+$G $Q --phase history --inbox data/runtime/inbox --kafka 127.0.0.1:29092 --max-backlog 2000
+                                                           # 3. deliver the past period at the receiving side's speed
+$G $Q --phase finish                                       # 4. complaints, ground truth, OCS initial state
+$C --profile jobs run --rm docintake                       # 5. ingest complaints and restart the OCS stub with the new initial state
+$C rm -sf ocs && docker volume rm -f racopilot_ocs && $C up -d ocs
+simulator/engine/target/release/opsim-engine live --world data/generated/world.json --init data/generated \
+  --state data/runtime/live --inbox data/runtime/inbox --kafka 127.0.0.1:29092 --ocs http://127.0.0.1:8090
+                                                           # 6. the continuation in "now" (faults via opsim.inject; the default --state is the same place)
+```
+
+- **When measuring how much the receiving side can take**, steps 1–3 are enough. Step 3 waits when usage files piled up in the drop exceed `--max-backlog`,
+  so the sender advances at the receiving side's speed. Setting the volume to production (`Q`) also makes the number of subscribers and the per-person density match production.
+  The past 14 days at production volume (about 21 billion records) cannot be streamed to the end locally, so stop once measured (Ctrl-C. Usage files are written under the hidden name
+  `.*.part` and then renamed, so partial files are not picked up by the collector).
+- **When running from the past through to "now"**, use a volume that can be streamed to the end (`Q` empty; 50 records per second at the peak, 7,043 subscribers).
+- Before step 0, stop the test PostgreSQL and ClickHouse from `dev/up.sh` if they are running (they open the same ports). The OCS stub keeps restarting until step 5
+  because it has no initial state, but works once restarted in step 5.
+- Before rebuilding, empty the receiving side (the same as step 1 of `rebuild.sh`: the compose volumes and `data/runtime`). Otherwise the continuation of the previous world gets mixed in.
+- To test only the sender without the receiving side: running without `--phase` writes a dataset to `data/generated`.
+  `live` runs without Kafka with `--dry-run <file>`, and the clock can be advanced with `--clock-start <epoch seconds> --speed <multiplier>` (`simulator/tests/test_live.py`).
+
+## Injecting faults (one command during the demo)
+
+```bash
+I="deploy/azure/sender-aca.sh inject"
+$I start GT5                         # zero-rated fraud. Start by kind, or by a scenario name below
+$I start drop --element med-gw-02 --minutes 20    # --minutes runs it for that long, then stops it automatically
+$I list                              # what was started, with its current status and counts
+$I stop INJ-0003                     # stop (all stops everything)
+$I report                            # how many minutes after starting it was found
+```
+
+In the demo, faults can also be started and stopped, and the flow rate changed, from the operator page in the browser (`https://<receiving side's name>/carrier/`).
+Pressing a button triggers it immediately, and it stops automatically after the chosen duration (10, 30, 60 minutes, or until stopped). The flow rate changes the peak records per second and whether the daily wave or a flat rate is used,
+without stopping the sender (the same as `opsim.inject rate <count> [--flat]`). The page is not the product (console); it is `opsim.operator`, which runs in the same
+Container Apps environment as the sender (`deploy/azure/sender-aca.sh operator <tag>`), and the receiving side's caddy
+passes `/carrier/` inside the VNet. The password (HTTP Basic authentication; any user name) is `opsim-operator-password` in the key vault
+(read it in the Azure portal; never put it in chat or records). Faults started from the CLI appear in the same list.
+**Background faults**: like a real operator, even without anyone pressing a button, the operator page keeps starting small faults (chosen from D2, D3, C1–C4), up to 2 at a time, each for 10–20 minutes, with 5–12 minutes between starts. The "Started by" column in the list distinguishes them from faults started by a person (Manual). To keep things quiet, turn it Off on the page (faults already running continue to the end). This is kept in `background.enabled` in the instruction file.
+
+The page refreshes every second. Every second the sender writes the actual records per second (last 3 seconds) to `flow.json`, and the damage per fault (records hit,
+amount over-charged and so on) to `status.json`, so the effect of a flow rate change and the growth of the damage show up within seconds.
+
+Instructions are written to the sender's shared state (`/state/injections.json`) (a short job runs `opsim.inject`; it takes about 1 minute to return).
+The sender reads the instructions every second and writes what it hit (elements, tariffs, partners, number of lines) to `status.json`. The start time is
+the time the sender applied it, so the job's waiting time is not included in "how many minutes until it was found".
+
+### Kinds
+
+| Kind | What happens | Label (`gt_incident_id`) | Main values (defaults) |
+|---|---|---|---|
+| `tariff` | Publishes a version to the OCS with a higher unit price than the document. Records from then on are over-charged. Stopping it restores the previous version. If a person rolls it back as remediation, the sender sees that and treats it as stopped | Over-charged records | `--tariff` (the currently correct tariff with the most subscribers) `--rating-group` (roam-data) `--factor` (3) |
+| `drop` | The element drops records. Whole files can also disappear (only the sequence number advances, with a `COLLECT_TIMEOUT` log) | None (they never arrive, so there is nothing to label) | `--element` (gateways in 4 circles) `--fraction` (0.9) `--lost-files` (0.1) `--stage` (both) |
+| `duplicate` | Due to a collection redo, recent files (`--lookback-minutes`, 60 minutes) and files closed until it is stopped arrive again with new sequence numbers and record_id. The balance is also charged twice | Duplicate records | `--element` (one voice element and one gateway) |
+| `partner-gap` | The partner sync stops, and that roaming arrives unrated (70% with `RATING_ERROR`). Some never arrive and do not match the next day's settlement | Unrated records | `--partner` (the largest partner) `--missing` (0.15) `--no-unrated` |
+| `fraud` | Lines in a cluster stream several GB of zr-social per session. Lines on tariffs that are not zero-rated are also charged 0 | Fraud records | `--cluster` (C-118) `--lines` (8; of which 5 are on tariffs that are not zero-rated) `--per-hour` (12) |
+| `delay` | The element's files arrive late (creation time unchanged) | None | `--element` `--minutes-late` (30) |
+| `stall` | The element's files stop arriving. When stopped, the backlog arrives all at once | None | `--element` (`all` for all) |
+| `surge` | Volume multiplies | The added part | `--element` `--service` `--circle` `--factor` (3) |
+| `decline` | Volume falls slowly (by `--per-hour` every hour) | None | `--element` `--service` `--circle` `--per-hour` (0.05) |
+
+`drop --stage`: `both` shows both the mediation in/out difference and the file count difference (the same as incident 2 in the past 14 days).
+`mediation` drops at the mediation output (in/out difference only; the file trailer line has the count that was output). `transit` drops in transit
+(count difference only; the mediation log says everything was output).
+
+### Scenario names (`_scratch/arrival-scenarios.md`)
+
+| Name | What it starts | Where it shows |
+|---|---|---|
+| GT1–GT5 | `tariff` `drop` `duplicate` `partner-gap` `fraud` (same kinds as incidents 1–5 in the past 14 days) | Confirmed side |
+| C1 | `drop --fraction 0 --lost-files 0.5` (whole files disappear) | `FILE_SEQUENCE_GAP` |
+| C2 | `drop --stage transit --fraction 0.3` | `FILE_COUNT_MISMATCH` |
+| C3 | `drop --stage mediation --fraction 0.3` | `MEDIATION_IN_OUT_DIFF` |
+| C4 | `partner-gap --no-unrated --missing 0.02` (a little goes missing at a time) | `SETTLEMENT_MISMATCH` at 02:00 the next day |
+| D1 | (everyday behaviour; nothing is started. Interval length and arrival time differ per element) | |
+| D2 | `delay --minutes-late 30` | Deviation side (time to arrive) |
+| D3 | `stall` (one unit) | Deviation side (record count, file count) |
+| D4 | `stall --element all` | Deviation side (everything at 0) |
+| D5 | `surge --factor 3` | Deviation side (volume compared with the same weekday of the previous week) |
+| D6 | `decline --per-hour 0.05` | Deviation side (viewed with a one-day window) |
+| D7 | `stall` stopped automatically after 60 minutes (the backlog arrives all at once) | Deviation side (from creation to arrival) |
+| D8 | `delay --minutes-late 90` (arrives later, in a time window already judged) | Deviation side (changes on re-evaluation) |
+
+## Complaints (the continuously streaming sender)
+
+Complaints that subscribers hit by a fault make after noticing it are placed in the receiving side's SFTP `landing/complaints/` (`--landing`).
+The format is the same as the past ones (headers `complaint_id`, `msisdn`, `received_at`, `channel`, `circle`, `plan`; emails also have headers such as `From`).
+Numbers start at `CMP-L0000001` (no overlap with the past `CMP-000001`). The receiving side's `complaint-intake` (the watcher form of docintake; every 30 seconds) ingests newly placed ones, and `dispute-triage-agent` (`disputes`) adds them as candidates to incidents whose cause has been confirmed (ADR 0012). Built in `simulator/engine/src/complaints.rs`.
+
+Which complaint came from which fault is streamed to the evaluation-only `eval.label` (`{"event": "complaint", "injection_id", "complaint_id",
+"source_file", "kind"}`; `kind` is tariff / duplicate / partner-gap / followup). It is not put in the body or headers. It is not streamed for everyday complaints.
+
+Counts and times are not made neat. The values are provisional (to be replaced once field numbers are available):
+
+| | How it is decided (provisional values) | Basis |
+|---|---|---|
+| Whether to complain | Increases as the over-charged amount X accumulates: probability of complaining at some point `pmax × (1 − e^(−X/A))`. For tariff errors A = ₹40, pmax = 0.25 × temperament. Duplicates are noticeable as "the same line twice", so A = ₹15, pmax = 0.35 × temperament. Temperament is log-normal per person (σ 0.8), so for the same amount some write right away and some never do | Brief: "over-charging floods the contact centre with complaints". Small amounts are less likely to be noticed |
+| Under-charging (unrated due to partner gap) | About 3% of those hit only ask "my usage is not showing" | Subscribers are not harmed (brief: "under-charging leaks for days without anyone noticing") |
+| What does not become a complaint | Dropped records, delays, stalls, volume changes, fraud | The subscriber's balance does not change |
+| Time to notice | Log-normal. Median 10 hours for tariff errors, 6 hours for duplicates (σ 1.0, 15 minutes to 10 days) | Noticed from balance notifications or the app |
+| Arrival time | Thinned by intake-volume weights: many at 10–12 and 18–21 India time, almost none at night. More on Mondays, fewer on Sundays. More during festivals (October–November) and at the start of the month (days 1–5). Varies by about ±25% per day | The intake shape of a contact centre |
+| Arrival channel | Phone (IVR) and stores increase during the day, the app and email at night | |
+| Writing again | 20% of fault complaints write again 1–3 days later, quoting the earlier number | When there is no reply |
+| Everyday complaints | 0.0007 per person per day (about 2% per month). Matched to the intake weights. 12% have content similar to fault complaints (roaming is expensive, charged twice, balance runs out fast) but are unrelated to faults. 0.6% contain prompt injection | So we can test whether matching gets caught by "complaints that only look similar" |
+| Body text | Accurate writers (45%), approximate writers (40%), people who slightly misremember dates or amounts (15%). Some contain personal information (callback number, name, ID, email) | |
+
+## Evaluation-only topic `eval.label`
+
+The detection side does not read it (`pipeline/README.md`). The sender writes the following three. Per-record labels are written by ingestion, as before.
+
+| When | Key | Value |
+|---|---|---|
+| Started | Fault ID | `{"injection_id","event":"start","kind","at","params","targets"}` |
+| A file was hit | File name | `{"injection_id","event":"file","source_file"}`. Files with losses or duplicates, the file after a missing file (where the sequence gap is visible), and settlement files that include unrated or missing parts |
+| Stopped | Fault ID | `{"injection_id","event":"stop","kind","at","counts","rolled_back_by_system"}`. `counts` are the number of labelled records, the number not delivered, the over-charged and under-charged amounts, and the number of files hit |
+
+Subscriber numbers are not written (so that clear identifiers are not passed downstream; only the number of lines is written).
+
+### How many minutes until it was found (`opsim.inject report`)
+
+Reads `eval.label` and `ra.finding` from the beginning and, for each fault, outputs the earliest finding and its time.
+Whether it was hit is decided by whether the finding's `ref_id` points at a record labelled with that fault or at a file that fault hit
+(being close in time alone does not count). Faults seen on the deviation side (delay, stall, surge, decline) are not caught by the confirmed-side checks, so
+they show as "not found". Note down the time the watcher agent or a person found them.
+
+## Changing the volume to measure the receiving side
+
+To load the system with production volume and a real daily wave, use the continuously streaming sender (history building is a tool for finishing the past, and
+its delivery speed is throttled only by the backlog in the receiving side's drop). The sender runs on the wall clock, and the arrival rate follows the daily wave, reaching
+`--peak-rate` records at peak hours. Even from a world without a built past (only `--phase prepare`), it starts now, from the balances at the start of the period
+(the schedule of past faults is not used). In a production-volume world a file holds 5,000 records, so even at 20,000 records per second it is 4 files per second, and
+one SFTP connection is enough. Before starting without a past, run `opsim.generate --phase fresh --out /data` (this builds the OCS stub's initial state with the balances the sender starts from and
+the tariff versions that match the documents, and deletes the end-of-past state. If world.json has no complaint material, it adds it). For the OCS stub, place this
+`ocs_seed.json` and `ocs_subscribers.csv` in the receiving side's `generated/`, empty the volume and restart it (about 7 minutes for 50 million people).
+Also empty the sender's state (`/state`). To hold the peak rate for hours (without the daily wave), use `--flat-rate N` instead of `--peak-rate`
+(always N records per second). Example: `deploy/azure/sender-aca.sh up <tag> --flat-rate 20000`.
+
+Measuring how much volume the receiving side (collector → Kafka → ingestion → checks → ClickHouse) can fully take is the job of the receiving side's owner
+(the ClickHouse thread). The sender is the side that produces the volume it is told to (decided with the user on 2026-12-14).
+
+```bash
+deploy/azure/sender-aca.sh up <tag> --peak-rate 2000    # restart at 2,000 records per second at the peak (daily wave unchanged)
+deploy/azure/sender-aca.sh logs                          # watch records_per_s and behind_s
+deploy/azure/sender-aca.sh up <tag>                     # return to the same volume as the past 14 days
+```
+
+- The sender's status line: `records_per_s` (usage records produced), `messages_per_s` (recharges and logs sent to Kafka), `level` (the current volume as a share
+  of the peak), `behind_s` (how many seconds behind now it is producing), `errors` (number that could not be sent to Kafka). If `behind_s` does not grow,
+  the sender is producing the volume it was told to.
+- Sequence numbers and balances continue as they are (only the volume changes). While the measured volume differs from the past 14 days' volume, the deviation side's comparison baseline does not match in order of magnitude.
+  Once the demo volume is decided, rebuild at that volume (`PEAK_RATE=… SUBSCRIBERS=50000000 REPLICAS=4 FILE_RECORDS=5000 rebuild.sh`).
+- Records produced while the volume was raised for a trial also remain on the receiving side as real records.
+
+## What is decided and what remains
+
+- The default volume is 50 records per second at the peak (about 2.5 million per day, about 35 million over the past 14 days). This is a value I (Claude) set; the user wants production volume
+  (20,000 records per second at the peak, 50 million subscribers). Whether the past 14 days at production volume can be fully taken depends on the receiving side's speed
+  (measured by the ClickHouse thread).
+- Remediation credits (adding to the OCS balance) are not reflected in the sender's balances. After a credit, the subscriber's next recharge
+  triggers `BALANCE_CONTINUITY` (`_scratch/to-confirm.md`).
+- What is built only once (the world, complaints, PDFs, the ground-truth tables) stays in Python. The world the sender reads is handed over in `world.json`.
+
+### Correcting balances from outside (after losing the state)
+
+Recovery when the sender's state (`state.bin`) is corrupted and part of the balances is lost. Get "the correct balances at time T" from the receiving side and
+load them when restarting the sender.
+
+1. With `deploy/azure/sender-aca.sh snap`, take a copy of the current state to `/state/rebase/base.*` and tell the receiving side its time T.
+2. The receiving side makes a CSV of each subscriber's balance at time T (`msisdn,balance`; raw 10 digits, in rupees). Recharges up to ts ≤ T,
+   charges up to start_time ≤ T, built after late-arriving files from before T have all arrived.
+3. Place it in the shared state with `deploy/azure/sender-aca.sh pull <CSV on the VM> /state/rebase/want.csv`.
+4. Restart with `up <tag> … --rebase-csv /state/rebase/want.csv --rebase-base /state/rebase/base.bin`. The sender
+   loads "the CSV value + (current balance − balance at T)" (keeping what was used after T). The number of people corrected appears in the `rebase` line of the log.
+   The correction is applied only once (after correcting, it writes the state and puts a marker at `/state/rebase.applied`; restarting with the arguments still set does not apply it again).
+
+---
+
+<a id="japanese"></a>
+
 # 通信会社の代わり(デモの間ずっと記録を送り続けるもの)
 
 2026-12-14(Rust と Container Apps に移したのは同じ日の夜)。ライブデモの最中も、本物の通信会社から記録が届き続けている状態を作るためのコンポーネント。

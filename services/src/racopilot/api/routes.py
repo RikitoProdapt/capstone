@@ -3,7 +3,6 @@
 どの経路も、最初に利用者を確かめ(`P`)、権限を判定してから動く。書き込みは `idempotent` を通す。
 """
 
-import hmac
 import os
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -21,7 +20,7 @@ from racopilot.api import metrics
 from racopilot.api.core import ApiError, Deps, audit_unauthenticated, current_principal, idempotent, request_source
 from racopilot.api.ports import search_for
 from racopilot.api.schemas import (ID_PATTERN, SUB_TOKEN_PATTERN, USER_PATTERN, AdjustmentIn, AssignIn, CloseIn, ConfirmIn,
-                                   CopilotMessageIn, CopilotSessionIn, DecisionIn, DemoLoginIn, ExplainIn, LoginIn, ReverseIn,
+                                   CopilotMessageIn, CopilotSessionIn, DecisionIn, ExplainIn, LoginIn, ReverseIn,
                                    MergeIn, NoteIn, RoleIn, SplitIn, UnmaskIn, WithdrawIn)
 from racopilot import disputes
 from racopilot.auth import service as auth_service
@@ -77,39 +76,6 @@ def build_router(deps: Deps) -> APIRouter:
         except auth_service.AuthError as exc:
             audit_unauthenticated(deps, request, actor=body.user_id, event="login", detail={"reason": exc.reason})
             raise ApiError(401, "invalid_credentials", "利用者 ID かパスワードが違う") from None
-        return {"access_token": token, "token_type": "Bearer", "expires_at": expires,
-                "user": auth_service.user_view(principal)}
-
-    # クイックログイン: 利用者を選び、全員共通の合言葉で入る口(データは合成。本番の水準ではない。入ったことは監査記録に残る)。
-    # 合言葉が設定されていない環境では閉じる(利用者の一覧は空、入る口は 404)。合言葉は数文字なので、送り元ごとに
-    # 間違えてよい回数を絞る(core.AttemptLimiter)
-    @r.get("/auth/demo-users")
-    def demo_users() -> dict[str, Any]:
-        if deps.demo_passphrase is None:
-            return {"users": []}
-        with deps.pool.connection() as conn:
-            return {"users": auth_service.demo_users(conn)}
-
-    @r.post("/auth/demo-login")
-    def demo_login(request: Request, body: DemoLoginIn) -> dict[str, Any]:
-        if deps.demo_passphrase is None:
-            raise ApiError(404, "not_found", "クイックログインは閉じている")
-        source = request_source(request)
-        if deps.demo_attempts.blocked(source):
-            audit_unauthenticated(deps, request, actor=body.user_id, event="login",
-                                  detail={"reason": "too_many_attempts", "method": "demo"})
-            raise ApiError(429, "too_many_attempts", "合言葉を間違えすぎた。しばらくしてからやり直す")
-        if not hmac.compare_digest(body.passphrase.encode(), deps.demo_passphrase.encode()):
-            deps.demo_attempts.failed(source)
-            audit_unauthenticated(deps, request, actor=body.user_id, event="login",
-                                  detail={"reason": "bad_passphrase", "method": "demo"})
-            raise ApiError(401, "invalid_credentials", "合言葉が違う")
-        try:
-            with deps.pool.connection() as conn:
-                token, expires, principal = auth_service.demo_login(conn, deps.jwt_key, body.user_id)
-        except auth_service.AuthError as exc:
-            audit_unauthenticated(deps, request, actor=body.user_id, event="login", detail={"reason": exc.reason, "method": "demo"})
-            raise ApiError(401, "invalid_credentials", "この利用者では入れない") from None
         return {"access_token": token, "token_type": "Bearer", "expires_at": expires,
                 "user": auth_service.user_view(principal)}
 

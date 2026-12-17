@@ -1,3 +1,48 @@
+# Contents of the checks RocksDB, and checkpoint stalls (2026-12-16, VM)
+
+_Japanese version below: [日本語](#japanese)_
+
+A dated record. It stays as the facts at that time and is not rewritten later.
+
+## Method
+
+- VM (E8s_v5, one P40 disk). Checks at parallelism 4, window 1 hour, checkpoint every 60 seconds, 4 RocksDB background threads.
+- Exported RocksDB internal counters to Prometheus (`5122221`, `state.backend.rocksdb.metrics.*`). At 06:30 UTC, summed the 4 subtasks
+  per column family. History data has been flowing since 04:33, in the middle of processing the backlog (about 100 million raw records) at 14,000–28,000 records per second.
+  At the same time, a load of 50 million ledger rows into PostgreSQL (docintake) was also running on the same disk.
+
+## Contents of the state
+
+| State | Entries (estimate) | Size (live) | memtable |
+|---|---|---|---|
+| fingerprint (duplicate detection) | 98 million | 6.5GB | 112MB |
+| per-subscriber metadata | 47 million | 2.4GB | 128MB |
+| ledger rows | 51.5 million | 2.2GB | 2MB |
+| recharges | 6.4 million | 0.5GB | 3MB |
+| recharge resend check | 8.4 million | 0.3GB | 0MB |
+
+- The largest is the fingerprint. One per usage record, with a TTL of twice the window (2 hours). 14,000 records per second × 2 hours ≈ 100 million, which
+  matches the estimated count. Whether expired entries remain undeleted cannot be told from this one sample (only 2 hours have passed since 04:33).
+- The entry estimate (estimate-num-keys) also counts overwrite and delete markers, so it comes out high (the check for rejected rows showed 9.5 million,
+  while the rows actually rejected were about 89,000).
+
+## Synchronous phase of the checkpoint
+
+- 8–13 seconds each time (per subtask; with a 60-second interval, 15–22% of the time). On 2026-12-15 (without the ledger load) it was about 2.2 seconds.
+- The synchronous phase flushes the memtables (about 250MB in total) to disk. The disk is one P40 (limit 250MB/s), shared with Kafka, ClickHouse and
+  PostgreSQL. When the ledger load made the disk busy, the synchronous phase grew 4–6 times longer. Its length is set by the disk write speed.
+
+## Findings and next steps
+
+- To reduce the checks stalls, put RocksDB on a disk separate from the others (local NVMe on E8ds_v5, or a dedicated data disk).
+  This is a cost and VM-configuration decision, so we will ask the user.
+- Keeping fingerprints for twice the window takes more than half of the state. The TTL of twice the window is a margin for pruning delay (ADR 0011). If the margin is
+  reduced to 1× the window + the pruning interval (1/8 of the window), fingerprints are expected to shrink by about 40% (estimate).
+
+---
+
+<a id="japanese"></a>
+
 # 検査の RocksDB の中身と、チェックポイントの止まり(2026-12-16、VM)
 
 日付つきの記録。その時点の事実として残し、後から書き換えない。

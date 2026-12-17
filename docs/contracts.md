@@ -1,3 +1,417 @@
+# Contracts between components
+
+_Japanese version below: [日本語](#japanese)_
+
+This document defines what is passed across component boundaries. The implementation follows this document. To change something, change this document first.
+
+## 1. Overview
+
+```
+Operator side (stub: simulator/)
+  ├─ Kafka op.*  ……… clear data. Owned by the operator
+  ├─ landing/ ………… clear-data files (subscriber register, complaints, tariff PDFs, reference tables)
+  └─ OCS stub ……… balance, tariff configuration and credit APIs
+
+Where clear data is handled (clear zone)
+  ├─ pipeline/intake (Flink) …… op.* → mask → ra.*
+  ├─ racopilot.docintake ………… landing/ → vault, ra.tariff, document search
+  ├─ racopilot.vault ……………… token ↔ clear data. Unmasking happens only here
+  └─ racopilot.executor ………… sends approved remediations to the OCS
+
+Where only masked data flows
+  ├─ Kafka ra.*
+  ├─ pipeline/checks (Flink) …… checks on arrival → ra.finding, ra.alarm
+  ├─ racopilot.loader …………… ra.* → analytics store
+  ├─ racopilot.degree ………… refresh of the degree-side cache, and tables (built at query time)
+  ├─ racopilot.detector ………… groups alarms, impact
+  ├─ racopilot.api ……………… API for the screens and the copilot
+  └─ console/ ………………… screens
+```
+
+Languages: `pipeline/` is Java 17 + Flink 2.3. `simulator/` and `services/` are Python 3.12. `console/` is TypeScript.
+
+## 2. How it runs
+
+Only the container setup (`deploy/compose.yaml`). Kafka, Flink (1 job manager, 1 task manager), ClickHouse, PostgreSQL and Qdrant run in containers.
+There is no mechanism to start everything without containers.
+
+Environment variables:
+
+| Name | Example |
+|---|---|
+| `KAFKA_BOOTSTRAP` | `localhost:9092` |
+| `PG_DSN` | `postgresql://ra:…@localhost:5432/ra` |
+| `VAULT_PG_DSN` | PostgreSQL dedicated to the vault |
+| `ANALYTICS_URL` | `clickhouse://host:8123/ra` (required) |
+| `QDRANT_URL` | `http://qdrant:6333` (if absent, search answers with keywords only) |
+| `MASK_KEY_FILE` | Key file for masking (clear zone only) |
+| `VAULT_KEY_FILE` | Encryption key file for the vault (vault only) |
+| `VAULT_URL` | URL of the vault service (the public API uses it to unmask. The API uses the vault only through this and does not hold `VAULT_PG_DSN` or `VAULT_KEY_FILE`) |
+| `VAULT_SERVICE_TOKEN_FILE` | File with the vault's service credential (public API and vault) |
+| `JWT_KEY_FILE` | API signing key |
+| `LANDING_DIR` | `data/landing` |
+| `REF_DIR` | Location of the reference tables (`number_series.csv`, `cells.csv`) |
+| `OPENAI_API_KEY` / `KEY_VAULT_URL` | OpenAI API key. Passed directly, or read from the Key Vault secret `openai-api-key` (the VM reads it with its managed identity). If neither is present, the copilot runs in degraded mode |
+| `OCS_URL` | `http://localhost:8090` |
+
+Keys are passed as files or environment variables. They are not written in code or configuration files.
+
+## 3. Masking (Java and Python must give the same result)
+
+```
+h(domain, value) = first 12 characters of BASE32( HMAC_SHA256(key, domain + 0x1F + value) ) (upper case, no padding)
+```
+
+| Kind | Normalisation | Token |
+|---|---|---|
+| MSISDN | Keep digits only, drop a leading `91` or `0`, 10 digits | `{first 2 digits}XX-{circle}-SUB_{h("msisdn", 10 digits)}` |
+| IMSI | Digits only | `IMSI_{h("imsi", v)}` |
+| IMEI | Digits only | `IMEI_{h("imei", v)}` |
+| Account number | As is | `ACC_{h("account", v)}` |
+| Cell ID | As is | `CELL_{h("cell", v)}`. A separate `cell_cluster` (e.g. `C-118`) is added |
+| Host name | Lower case | `NE_{h("ne", v)}` |
+| IPv4 a.b.c.d | As is | `NET_{first 8 of h("subnet","a.b.c")}.{first 4 of h("host","a.b.c.d")}`. The same /24 gives the same first half |
+
+- `circle` is looked up from the first 4 digits in the number-series table (`number_series.csv`: `prefix4,circle`). If not found, `CIRCLE00`.
+- `cell_cluster` and circle are looked up in `cells.csv` (`cell_id,lat,lon,cell_cluster,circle`). If not found, `C-000`. Latitude and longitude never leave the clear zone.
+- KYC (name, address) is kept only in the vault. ID document numbers are dropped at intake.
+- Secrets in logs (`api_key=…`, `password=…`, `secret=…`, `token=…`, `Authorization: Bearer …`) have their values replaced with `[REMOVED]`.
+- In free text (complaints, log message bodies), digit runs of 10 or more, email addresses, IPv4 addresses and host names (`*.opnet.example`) are tokenised with the rules above or replaced with `[REMOVED]`. 12 digits (Aadhaar) and the PAN format (`[A-Z]{5}[0-9]{4}[A-Z]`) become `[REMOVED]`.
+
+Values with the test key `test-key-not-for-production` (UTF-8). Included in both the Java and the Python tests:
+
+| Input | Result |
+|---|---|
+| `h("msisdn","9820012345")` | `I4LO4P5GFFQE` |
+| MSISDN `+91 98200 12345`, circle `CIRCLE07` | `98XX-CIRCLE07-SUB_I4LO4P5GFFQE` |
+| IMSI `404200123456789` | `IMSI_RPLK5R3BBULH` |
+| Cell `MH-MUM-04512` | `CELL_7JQENLK6T53B` |
+| Host `med-gw-01.blr.opnet.example` | `NE_ORGYTPFI2TTR` |
+| IP `10.12.3.4` | `NET_2BDR2ZW4.XAY2` |
+| IP `10.12.3.99` | `NET_2BDR2ZW4.4NMI` |
+
+## 4. What the operator side sends (clear data)
+
+### 4.0 How data arrives (decided by the owner on 2026-12-14: the file hypothesis)
+
+Match a real telecom operator.
+
+- **Usage records and settlement arrive as files.** The mediation system (usage records) and partners (settlement) place files in the
+  receiving side's inbox (the equivalent of an SFTP inbox; in this setup `data/runtime/inbox/`). A file is written under a hidden name (`.<name>.part`)
+  and then renamed to its real name. The rename is the arrival, and the file time (mtime) is that time.
+  Locations are `usage/<element>/USG_….csv|.dat` and `settlement/STL_<partner>_<usage date>.csv`.
+- **The receiving side's collector** (`racopilot.collector`, clear zone) picks up completed files in arrival order (file time, name)
+  and puts them line by line into `op.usage.csv` `op.usage.fw` `op.settlement`. The Kafka record time is the file time. Files that have
+  been sent are deleted (the content is in Kafka). Files with unknown names are not sent; they are moved to `data/runtime/rejected/` and kept.
+- **Recharges and logs stream in one by one.** The recharge system and each network element write directly to `op.recharge` `op.log`.
+- The operator-side stub is the sender `opsim-engine` (Azure Container Apps). It generates the past 14 days on a fake clock and delivers them, then
+  keeps generating the continuation in "now" (`docs/live-operator.md`). Both are delivered in the way above (files are placed in the receiving side's SFTP drop).
+
+### 4.1 Kafka `op.*`
+
+The value is a single-line string. Header `line_no` (1-based). Usage records and settlement are written by the collector; the key is the file name for usage records
+(to keep the order within a file) and the partner for settlement. For recharges it is the msisdn, for logs the host name. The Kafka record time is the arrival time
+(the file time for files, the event time for recharges and logs).
+
+**`op.usage.csv`** File name `USG_<first label of ne_host>_<YYYYMMDD>_<seq, 6 digits>.csv`
+
+```
+#HDR,<file>,<ne_host>,<seq>,<created_utc>
+<record_id>,<msisdn>,<imsi>,<imei>,<service>,<start_time>,<quantity>,<cell_id>,<tariff_id>,<rated_amount>,<rating_group>,<partner_id>,<gt_incident_id>
+#TRL,<file>,<record_count>
+```
+
+**`op.usage.fw`** File name `…_<seq, 6 digits>.dat`. Fixed width. The first character is the record type.
+
+| Type | Fields (width) |
+|---|---|
+| `H` | file(40) ne_host(40) seq(6) created_utc(20) |
+| `D` | record_id(20) msisdn(13) imsi(15) imei(15) service(7) start_time(20) quantity(12) cell_id(14) tariff_id(8) rated_amount(10) rating_group(12) partner_id(8) gt_incident_id(8) |
+| `T` | file(40) record_count(8) |
+
+Text is left-aligned and space-padded; numbers are right-aligned and space-padded. An empty `rated_amount` means unrated.
+
+- `service`: `voice` `sms` `data` `roaming`
+- `rating_group` and unit: `local` `std` (voice, seconds), `sms` (count), `default` `zr-social` `zr-edu` (data, KB), `roam-voice` (seconds) `roam-data` (KB) `roam-sms` (count)
+- `start_time` is UTC `YYYY-MM-DDTHH:MM:SSZ`
+- `partner_id` only for roaming
+- `gt_incident_id` is for evaluation only. Intake strips it and sends it to `eval.label`. Detection does not read it
+
+**`op.recharge`** Key is msisdn. Value is JSON:
+`{"recharge_id","msisdn","channel":"retail|wallet|partner","amount","balance_before","balance_after","timestamp"}`
+
+**`op.log`** Key is the host name. Value is one line:
+`<ts> host=<fqdn> ip=<ipv4> level=<L> comp=<mediation|charging> event=<E> <k=v …> msg="<free text>"`
+
+| event | Attributes |
+|---|---|
+| `FILE_CLOSE` | `file` `seq` `records_in` `records_out` |
+| `TARIFF_RELEASE` | `tariff` `config_version` `released_by` |
+| `RATING_ERROR` | `record` `reason` |
+| `PARTNER_SYNC` | `partner` `status` |
+| Other | Free |
+
+**`op.settlement`** Key is partner_id. File name `STL_<partner>_<YYYYMMDD>.csv`
+```
+#HDR,<file>,<partner_id>,<usage_date>
+<partner_id>,<usage_date>,<service>,<rating_group>,<record_count>,<settled_amount>
+#TRL,<file>,<line_count>
+```
+
+### 4.2 `landing/` (clear-data files)
+
+- `subscribers.csv`: `msisdn,imsi,imei,account_no,name,address,id_doc_no,circle,tariff_id,activation_date,status,…`
+  Delivered in full (not as a delta). `activation_date` is the activation date of the current holder and changes when the number is reassigned to another person. A number that was
+  in the previous register and is not in this one is treated as churned.
+- `complaints/*.txt` `*.eml`: header lines at the top (`complaint_id:` `msisdn:` `received_at:` `channel:` `circle:` `plan:`), then a blank line, then the body
+- `tariffs/*.pdf`: tariff documents. One file is one version
+- `ref/number_series.csv` `ref/cells.csv` `ref/network_elements.csv`
+
+### 4.3 OCS stub (HTTP)
+
+- `GET /balances/{msisdn}`
+- `POST /credits` `{idempotency_key, msisdn, amount, reason}` → the same key returns the same result
+- `POST /credits/{id}/reverse`
+- `GET /tariff-config/{tariff_id}` / `POST /tariff-config/{tariff_id}/rollback` `{to_version}`
+- `POST /settlement-holds` `{partner_id, usage_date}` → `{hold_id, partner_id, usage_date, status: "held", created_at}`. The same partner and date give the same hold (after a release, it holds again)
+- `POST /settlement-holds/{hold_id}/release` → releases the hold (`status: "released"`. Same result however many times it is called. An unknown hold returns 404)
+- `POST /faults` fault injection (for testing)
+
+## 5. Masked records (Kafka `ra.*`, values are JSON)
+
+All times are UTC ISO 8601. Amounts are numbers with 2 decimal places. Flink writes in transactions, and readers use `read_committed`.
+
+**`ra.usage`** (key `sub_token`)
+```
+record_id, sub_token, imsi_token, imei_token, circle, service, rating_group, unit,
+start_time, quantity, cell_token, cell_cluster, tariff_id, rated_amount (nullable),
+partner_id (nullable), ne_token, source_file, file_seq, line_no, format("csv"|"fw"), arrived_at
+```
+
+**`ra.recharge`** (key `sub_token`)
+`recharge_id, sub_token, circle, channel, amount, balance_before, balance_after, ts, arrived_at`
+
+**`ra.file`** (key `source_file`)
+`source_file, stream("usage.csv"|"usage.fw"|"settlement"), ne_token (nullable), partner_id (nullable), file_seq (nullable), kind("HEADER"|"TRAILER"), declared_count (nullable), arrived_count (nullable), created_at (nullable), arrived_at`
+
+`created_at` is the `created_utc` of the first line of a usage-record file (set on both the first and the last line). It is null for settlement files and for files with no first line.
+
+**`ra.log`** (key `ne_token`)
+`ts, ne_token, net_token, level, component, event, attrs{…}, message (masked), arrived_at`
+`attrs.file` and `attrs.record` are kept as is if they have the form of an ID or file name and not the form of an identifier (digit-only runs such as phone numbers, IPs, host names, cell IDs). Otherwise they are tokenised with the free-text rules of chapter 3, and if they still look like an identifier they become `[REMOVED]`. Attributes of a known kind are tokenised by key name before any other rule: a key containing `msisdn` → MSISDN token, a key containing `imsi` / `imei` → the matching token, a key containing `cell` (`cell_id`, `target_cell`, ...) → `CELL_…` (and `attrs.cell_cluster` is added), a key containing `account` / `acct` → `ACC_…`. Values of other attributes, and places where the same value appears in the body, are removed with the free-text rules of chapter 3.
+
+**`ra.settlement`** (key `partner_id`)
+`partner_id, usage_date, service, rating_group, record_count, settled_amount, source_file, line_no, arrived_at`
+
+**`ra.reject`** (key is the input kind)
+`source, source_file, line_no, reason, arrived_at, ne_token` (token of the element that produced the file; null if unknown). The line content is not included.
+Fields that can be read from a rejected usage line are added (null if none can): `record_id, sub_token` (the number is tokenised) `, event_time,
+partner_id, usage_date, service, rating_group, rated_amount`. The operator's online charging system (OCS) still charges rejected lines and the partner still counts them in settlement,
+so the checks include them in the balance ledger and the settlement reconciliation (otherwise a gap caused only by our rejection looks like a balance or settlement mismatch).
+Device, IMSI and cell fields are not read. For a line whose field count (length, for fixed width) does not match, nothing is added, because the field positions are unknown.
+
+**`eval.label`** Read only by evaluation. The detection side does not read it. There are two kinds of writer.
+- Intake (key `record_id`): `record_id, gt_incident_id`. One per labelled record.
+- The operator stand-in `opsim-engine live` (key is the fault ID or file name): `injection_id, event("start"|"stop"|"file"), …`.
+  Faults started, faults stopped, and the files each fault hit (`docs/live-operator.md`).
+
+**`ra.tariff`** (key `tariff_id`, produced by docintake. Compacted topic)
+```
+tariff_id, doc_version, effective_from, name, circles[], pack_price,
+rates[{service, rating_group, unit, unit_size, price_per_unit}],
+zero_rated_groups[], source_doc, clauses[{clause_id, page, text}]
+```
+Charge calculation: `ceil(quantity / unit_size) * price_per_unit`. 0 if the `rating_group` is in `zero_rated_groups`.
+
+**`ra.finding`** (key `sub_token`; if absent, `source_file` or `partner_id`)
+```
+finding_id, control, ref_type("usage"|"recharge"|"file"|"log"|"settlement"), ref_id,
+sub_token (nullable), dims{service, rating_group, tariff_id, ne_token, circle, cell_cluster, partner_id, source_file},
+event_time, expected, actual, delta, detail{…}, detected_at
+```
+`delta` is an amount. Positive means over-charging the subscriber; negative means under-charging. Null for findings that are not an amount.
+
+**`ra.alarm`** (key `alarm_id`. A later value with the same ID replaces the earlier one)
+```
+alarm_id, control, dims{…}, bucket_start,
+count, amount_over, amount_under, subscribers (approximate), first_event_time, last_event_time,
+first_detected_at, updated_at, status("open"|"cleared"), sample_refs[up to 5]
+```
+`alarm_id` is a hash of `control + dims + bucket_start (1 hour)`. Findings for the same place and the same hour are added into one alarm.
+Only the definite side (Flink) creates alarms. The degree side does not create alarms (5.2).
+
+**`ra.loaded`** (key `source_file`. Emitted by store-loader after it has written to the store and advanced the offset)
+```
+source_file, count (usage and settlement records of that file written to the store in this batch), loaded_at
+```
+Used for "to store" on the live screen. If the loader crashes and rereads the same batch, the same count is emitted again, so the reader caps it by the file's count.
+
+### 5.1 Definite-side checks (control)
+
+| control | Trigger | Rule |
+|---|---|---|
+| `UNRATED_USAGE` | Usage record | `rated_amount` is empty, or `tariff_id` is not in the tariff |
+| `RATING_MISMATCH` | Usage record | The amount calculated from the tariff differs from `rated_amount` |
+| `INVALID_ZERO_RATING` | Usage record | Charged at 0 but the tariff does not make it zero-rated |
+| `DUPLICATE_CHARGE` | Usage record | A different `record_id` already exists with the same subscriber, service, start time and quantity |
+| `RECHARGE_ARITHMETIC` | Recharge | `balance_before + amount ≠ balance_after` |
+| `BALANCE_CONTINUITY` | Recharge | Balance after the previous recharge − total charges since then ≠ this `balance_before` |
+| `FILE_SEQUENCE_GAP` | File HEADER | The sequence number skipped for the same element and the same stream |
+| `FILE_COUNT_MISMATCH` | File TRAILER | The declared count differs from the arrived count |
+| `MEDIATION_IN_OUT_DIFF` | Log `FILE_CLOSE` | `records_in ≠ records_out` |
+| `SETTLEMENT_MISMATCH` | Settlement line | The partner's count or amount differs from our total |
+| `PARSE_REJECT` | `ra.reject` | A line that cannot be parsed arrived |
+
+When the same `record_id` arrives again, it is dropped as a resend (no alarm).
+
+### 5.2 Degree side
+
+The degree side looks only at what the definite side (where one record is enough to decide) cannot catch: things that cannot be decided from one record
+and show only as a change in volume or arrival pattern ("data records from one element dropped by 90%", and so on). It does not create alarms automatically. A person or a monitoring
+agent queries and reads the tables (`GET /degree/tables` and the copilot tool `get_degree_tables` read the same thing).
+
+**Storage (ClickHouse)**
+- Raw records (`usage` and others) are kept, so investigation can query any slice and any width. Records that have an event time are ordered by "event time, ID".
+- Usage records also have a cache of computed results, `usage_bucket` (`racopilot.degree.cache`). The key is (event-time bucket,
+  arrival-time bucket, dimension, dimension value). The bucket width is `BUCKET_SECONDS` (currently 60 seconds). It is the storage granularity, not the comparison width.
+  The width is chosen by the querying side. If the bucket width changes, the whole cache is rebuilt (`rebuild_all`).
+- For each bucket, the cache recounts that range of the raw records, collapsing the same ID to one record (`FINAL`), and replaces it. It does not add
+  incrementally. The same ID is a resend of the same record with the same event time (5.1), so it always collapses to one record in the same bucket. The version is the time the rebuild
+  started, and the newest version wins. Keys that disappear on recount are replaced with a "deleted" marker. Readers read with `FINAL`.
+- Which buckets to rebuild: the refresh (`python -m racopilot.degree.refresh`, a process separate from intake) rebuilds the buckets of raw rows whose
+  `loaded_at` (time written to the store) is later than the previous refresh. Rows that are written again also get a new write time, so they
+  are picked up. The refresh interval (`DEGREE_REFRESH_SECONDS`) is how stale the cache may be, not a detection
+  threshold.
+- Idempotent: "at least once" delivery is enough (operator resends, loader restarts, Kafka replays). Writes only
+  replace by key. The cache can be rebuilt from the raw records at any time (checked by `check_against_raw`). We do not use aggregation that
+  runs on ClickHouse writes (Incremental Materialized View), because the same record written twice in different blocks would be added twice.
+- Values in the cache: count, usage volume, total time to arrive, number of subscribers (`uniq` approximation). Charged amount and unrated share are
+  not kept (the definite side checks them per record).
+- Recharges, logs, files and settlement have no cache; they are counted directly from the raw records (`FINAL`).
+
+**Tables (`racopilot.degree.tables`)**
+- Chosen by the querying side: end `end`, width `width`, point in time `as_of` (default `end`), comparison `bases`
+  (`day` = previous day, `week` = same weekday of the previous week), ranking basis `rank_by`, filters, number of rows.
+- Now: what happened in `[end − width, end)` and had arrived by `as_of`.
+- Past: the same width shifted back k times the comparison period, counting what had arrived by `as_of − k × period`. It compares "what was
+  known at that point" with each other (an element that usually arrives late is not compared as 0 only now). The number of past periods is all of them back to the oldest
+  data in the store. Comparisons where the width is longer than the period are not used.
+- What is watched and the dimensions:
+
+| What is watched | Table read | Dimensions | Values |
+|---|---|---|---|
+| `usage` | `usage_bucket` | all, ne_token, partner_id, cell_cluster, service, circle | Count, usage volume, number of subscribers, average time to arrive |
+| `files` | `file_event` (HEADER and TRAILER) | all, ne_token, stream, partner_id | Number of files that started to arrive (HEADER), number of files that arrived up to the closing line (TRAILER), count declared in the closing line, average time from creation to arrival (`created_at` → `arrived_at`) |
+| `recharge` | `recharge` | all, channel, circle | Count, amount, number of subscribers |
+| `log` | `log_event` | all, ne_token, level, ne_token×level, event, component | Count |
+| `settlement` | `settlement_line` | all, partner_id | Line count, record count, settled amount |
+
+- Measures (no thresholds; returned side by side): past `median` `min` `max`, `z` (distance from the centre ÷ spread; the spread is
+  the median absolute deviation from the centre × 1.4826, or if that is 0, the mean absolute deviation × 1.2533), `pct` (share of past values smaller than now),
+  `ratio` (now ÷ past median). If all past values are equal and only now differs, `beyond: true`. For a comparison with fewer than 2 past periods,
+  no measures are given. Time to arrive is "no value" (not 0) when no records arrived.
+- Order: by `|z|` of the `rank_by` comparison, largest first (`beyond` first).
+
+**Not yet decided** (`_scratch/to-confirm.md`): the interval and permissions of the monitoring agent, what to create when it judges a table abnormal,
+and how to add complaints to what is watched.
+
+### 5.3 Incidents (grouping of alarms)
+
+- **Incident state**: an incident's count, title, impact and cause ranking are built only from open alarms. An `open` incident with no open alarms left becomes `cleared` (the row and the alarm history are kept; it drops out of "open" in the list). Its title, impact and causes are then rewritten to values meaning "no open alarms", and the state before that is kept in `last_open{title, alarm_count, impact, causes, cleared_at}`. If the same alarm opens again, it returns to `open`.
+- **Count impact once**: a finding on a settlement line (partner × day × service × rating_group) and the per-record findings for records in that line point at the same money, so the per-record findings are counted as they are (`measured`), and from the line's difference only the remainder after subtracting the total of the record findings for the same line is added. The remainder is the part for records that did not arrive and cannot be counted, so it is given as an estimate (`estimated: true`, `estimate.lines`).
+- **Records lost in our own elements**: add the count of the mediation in/out difference (`lost` of `MEDIATION_IN_OUT_DIFF`), the file count difference (`missing_count` of `FILE_COUNT_MISMATCH`; if both appear for the same file, the larger one), and files that did not arrive (`missing_count` of `FILE_SEQUENCE_GAP` × records per file for that element). Multiply it by that element's charged amount per record in the same hour of day over the 7 days before the loss, and add the result as an under-charging estimate (`estimate.elements`). Lost records were not charged, so this does not double-count other findings. The partner part (findings with a `partner_id`) is estimated from the settlement lines and is not counted here.
+- **Time to detect**: from `incident.first_arrival_at` (the `arrived_at` of the earliest-arriving record that a finding points at) to `incident.opened_at` (the time the first alarm was detected).
+- **When detection is called**: when the loader has finished loading what has arrived (not while it is still loading a backlog).
+
+## 6. Stores
+
+- Business store: `store/postgres/migrations/ra/` (Flyway versions. Applied by `migrate` in compose)
+- Vault: `store/postgres/migrations/vault/` (applied the same way by `vault-migrate`)
+- To change a schema, add a new version file (`V<next number>__<description>.sql`). Do not rewrite versions that have already been applied. The rules are in `store/postgres/README.md`.
+- Analytics store: `store/analytics/clickhouse.sql`. Tables are `usage` `recharge` `finding` `file_event` `settlement_line` `log_event`. Columns are the same as the records in chapter 5. Duplicates are removed by IDs such as `record_id` (a record that arrives twice is one record). The degree-side cache `usage_bucket` is also here (5.2).
+
+## 7. Roles and permissions
+
+| Role | Can do |
+|---|---|
+| `ra_analyst` | Incidents, degree-side tables, impact, search, proposing remediation |
+| `care_agent` | Bill explanations for subscribers in their own circle, proposing one-off credits |
+| `partner_agent` `retail_agent` | Recharge status for their own channel only. No call history or location |
+| `fraud_investigator` | The above plus fraud investigation notes |
+| `approver_ops` | Approving remediation (first approver) |
+| `approver_finance` | Approving bulk credits and tariff rollbacks (second approver) |
+| `security_admin` | Viewing the audit log, granting and removing roles |
+| `unmask` permission | Granted separately from roles. Every unmask is recorded in the audit log |
+
+- The proposer cannot approve.
+- Bulk credits and tariff rollbacks need two people: `approver_ops` and `approver_finance`.
+- When a role is removed, open sessions are also refused from the next request (checked against the business store on every request).
+- Every refusal is recorded in the audit log.
+
+## 8. API (`racopilot.api`)
+
+All under `/api/v1`. JSON. Writes require an `Idempotency-Key` header. Input is validated for type and range.
+
+| | |
+|---|---|
+| `POST /auth/login` `POST /auth/logout` `GET /me` | |
+| `GET /incidents` `GET /incidents/{id}` | Cause ranking, evidence, impact, alarms |
+| `GET /degree/watches`, `GET /degree/tables` | What the degree side watches, and tables ranked against the past for a given width |
+| `GET /incidents/{id}/impact` | Subscriber count, amount, breakdown |
+| `GET /subscribers/{sub_token}/bill` | Usage, recharges, check results |
+| `POST /subscribers/{sub_token}/explain` | Bill explanation (with cited evidence) |
+| `GET /search` | Search over documents, past incidents and complaints. `plan` `circle` `date_from` `date_to` |
+| `GET /tariffs/changes?days=7` | Tariff change history |
+| `POST /adjustments` `GET /adjustments` `POST /adjustments/{id}/approve` `/reject` `/reverse` | |
+| `POST /unmask` | Requires the permission and a reason |
+| `POST /copilot/sessions` `POST /copilot/sessions/{id}/messages` | Tied to an incident or a subscriber case |
+| `GET /audit` | |
+| `GET /ops/metrics` | Lag, error rate, token count and cost, money metrics |
+| `GET /live/stream?after=<seq>` | Events for the live screen (8.1 below). Same permission as `ops.metrics` |
+
+### 8.1 Live screen events (`GET /live/stream`)
+
+`application/x-ndjson` (one JSON per line). The key is sent in a header like the other APIs, so the screen reads it with a fetch stream, not EventSource.
+It reads only the post-masking topics (`ra.file` `ra.reject` `ra.loaded` `ra.finding` `ra.alarm`) and the incidents in the business store.
+It emits only file names, counts, check names and IDs. It emits only what happened after the API started (the screen shows "now").
+
+First one flow-summary line, then, if `after` is given, the continuation (the API keeps the latest 2,000 events; if older, from now), then one line per event as it comes.
+A flow summary is mixed in every 2 seconds (it also serves as a connection liveness check).
+
+Event:
+```
+{"type":"event","seq":1234,"t":"2026-12-16T10:00:03.200Z","stage":"arrived","file":"USG_..._000341.csv","count":null}
+```
+| stage | Fields | When |
+|---|---|---|
+| `arrived` | `file` | Intake emitted the file's start marker (`ra.file` HEADER). `t` is the time the file was placed in the inbox |
+| `masked` | `file`, `count` (data lines read), `rejected` (lines rejected) | The file's end marker (TRAILER). Emitted after waiting 2 seconds for rejected lines |
+| `stored` | `file`, `count`, `expected` (= count − rejected) | The total of `ra.loaded` reached `expected`. A file that stalls short of it is not emitted and stays waiting at `stored` in the flow summary (`oldest_wait_s` grows). It is not called "missing": the loader reads with 4 consumers split by partition and each partition progresses differently, so neither the waiting time nor a later file finishing first proves a loss. Files that were mid-way when the API started are not counted as waiting, because the part before the start was not counted |
+| `detected` | `control`, `count`, `file` (null if not from a file) | New detections (`ra.finding` with status open), grouped every second by check and file |
+| `alarm` | `alarm_id`, `control`, `state` (`opened`/`cleared`) | The first time an alarm opens, and once when it clears |
+| `incident` | `incident_id`, `title` | An incident seen for the first time |
+
+Flow summary:
+```
+{"type":"summary","t":"…","stages":{"arrived":{"per_min":240,"waiting":0,"oldest_wait_s":0},"masked":{…},…}}
+```
+`per_min` is the count in the last minute (for `detected`, the number of detections; otherwise the number of events). `arrived`, `masked` and `stored` also have `rows_per_min` (lines in the last minute).
+Lines for `arrived` are the count the sender wrote in the file's end marker (`declared_count`; unknown at arrival, so counted at the end marker),
+lines for `masked` are the lines actually read (including rejected lines), and `stored` is the lines written to the store. The difference between `arrived` and `masked` is lines that should have been sent but did not arrive.
+`per_min` and `rows_per_min` cover only the time since the API started, so they are low for the first minute after a restart.
+
+`open` is the number currently unresolved, and it is the same whoever opens it and even after the API restarts (counted from the business store every 5 seconds).
+`{"findings":…,"alarms":…,"incidents":…}`. incidents are open and confirmed (same as incidents_open in `/ops/metrics`),
+alarms are open alarms, and findings are detections inside open alarms (the alarm count; detections resolved by the check are subtracted). `waiting` and `oldest_wait_s` are the number of
+files that have reached the previous stage but not yet this stage, and the waiting seconds of the oldest of them (`masked` and `stored` only; 0 for the others).
+
+Intake commits results every checkpoint (10 seconds) and the checks every 60 seconds, so `arrived` and `masked` arrive in batches every 10 seconds, and
+`detected`, `alarm` and `incident` every 60 seconds.
+
+---
+
+<a id="japanese"></a>
+
 # コンポーネントどうしの取り決め
 
 この文書は、コンポーネントの境目で受け渡すものを決める。実装はこの文書に従う。変えるときは、先にこの文書を直す。

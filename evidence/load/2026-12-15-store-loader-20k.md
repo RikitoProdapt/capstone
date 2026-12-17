@@ -1,3 +1,45 @@
+# Bringing store-loader to 20,000 records per second (2026-12-15, evening, VM)
+
+_Japanese version below: [日本語](#japanese)_
+
+A dated record. It stays as the facts at that time and is not rewritten later. The previous record is `2026-12-15-checks-vm-20k.md`.
+
+## 1. Before the fix
+
+- On the VM (E8s_v5), ra.* at about 9,800 records per second (usage 5,800, check results 2,000, alarms 2,000). The usage backlog kept growing.
+- CPU 0.45 cores. One process, one thread: reads 2,000 records at a time, inserts into ClickHouse, writes to PostgreSQL, and advances the offset.
+
+## 2. Breakdown measured locally (no Kafka, `apply_batch` only, 100,000 usage records)
+
+| Records per batch | Rate | ClickHouse insert | PostgreSQL | Python |
+|---|---|---|---|---|
+| 2,000 | 14,560/s | 4.9 s | 0.5 s | 1.4 s |
+| 20,000 | 28,966/s | 2.0 s | 0.1 s | 1.4 s |
+
+ClickHouse creates a part for each insert, so many small inserts are slow.
+
+## 3. What we fixed
+
+1. Records read per batch 2,000 → 20,000 (`9a282de`). On the VM, ra.* at about 14,500 records per second (usage 12,800). CPU used one full core,
+   and 98% of the time went to decoding and writing to the stores (`apply_batch`).
+2. 4 processes in the same consumer group (`4e1bebf`, compose `scale: 4`; there are 4 partitions).
+   - Duplicates are removed by ID, so running them side by side gives the same result. "Bundling" runs one at a time under a PostgreSQL lock (as before).
+   - Progress (`pipeline_progress`) and alarms are now written in stream order and ID order (no deadlock when several processes write).
+
+## 4. Result (17:00–17:01)
+
+- About 11,000 records per second per process, about 45,000 for the 4 (values from the logs). CPU 0.8–0.97 cores per process, ClickHouse 0.8 cores.
+- The usage backlog started to shrink, from 23.8 million to 19.1 million.
+
+## 5. Not yet confirmed
+
+- The delay of "bundling" (detection) once the backlog is fully drained and the loader keeps up with 20,000 records per second.
+- Whether ClickHouse part counts and merges settle at 20,000 records per second.
+
+---
+
+<a id="japanese"></a>
+
 # store-loader を毎秒 2 万件に(2026-12-15 夕方、VM)
 
 日付つきの記録。その時点の事実として残し、後から書き換えない。前の記録は `2026-12-15-checks-vm-20k.md`。

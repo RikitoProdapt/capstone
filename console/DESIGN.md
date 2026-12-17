@@ -1,3 +1,58 @@
+# Screen design
+
+_Japanese version below: [日本語](#japanese)_
+
+We follow Google's design system **Material 3 Expressive** (m3.material.io, published 2025-05). We build the dark theme only.
+Only the light gradient (energy) is taken from Google's new look (design.google "Designing Google for the AI Era").
+
+## How colours are made
+
+- We do not pick colour values by hand. Values generated with Google's official tool **Material Color Utilities** (npm `@material/material-color-utilities` 0.4.0, spec `2025`) go in `:root` of `src/styles.css`.
+- Background, surfaces, text: `SchemeMonochrome` (source colour #4285F4, dark theme). Achromatic.
+- Primary colour: primary / secondary-container / primary-container / tertiary of `SchemeVibrant` (source colour #4285F4, dark theme).
+- Series colours: the primary of a `SchemeVibrant` built from each colour (#FF8A3D, #24C1E0) as the source colour.
+- Status colours: error is the error of `SchemeMonochrome`. Warning (hue of #FBBC04) and success (hue of #34A853) take the same tones as error (colour 80, text on it 20, container 30, text on the container 90) from a TonalPalette.
+- When colours change, regenerate them with the same tool.
+
+## Where colour is used
+
+Background, surfaces and text are achromatic. Colour is used for these four kinds only.
+
+| Kind | Used on | Colour |
+|---|---|---|
+| Primary | Main actions (filled buttons), the selected navigation item, links, the stage in progress, the most important block on each screen (`.block.lead`, a surface lightly mixed with the primary colour), the next-step block (`.block.next`, a primary-colour surface) | Blue (Vibrant primary family) |
+| Series | Only the two money series (over-charging and under-charging). Always shown with their names. Cause categories are told apart by name and get no colour (green, red, yellow or blue would be misread as status or primary colours). In the cause ranking, only the bar of the most likely candidate gets the primary colour | Orange, cyan |
+| Status | Needs action (failed, rejected, error, new), warning (stale data, degraded AI answers), done (confirmed, reconciled, approved) | Red, yellow, green |
+| AI | The Copilot panel (a surface lightly mixed with tertiary). Only while it is thinking, a light (energy) on the input border and the bottom edge of the screen. A light passes once over a new incident row | Pink (tertiary) and energy |
+
+- Do not add a colour each time a new business distinction appears. There are many screens, so a colour means the same thing on every screen.
+- energy follows "in tool products, show it only when the AI is helping" (design.google) and is not shown all the time.
+
+## Surfaces
+
+- The background is surface and the left navigation is surface-container (the pairing in m3.material.io "Color roles": surface for the body, surface-container for navigation).
+- Content goes into a surface (container) per block. Do not place content directly on the background. This follows Expressive's "put content in groups and give the most important one the brightest surface".
+- Normal blocks are surface-container-low, side panels are surface-container-high, and parts inside a surface (inputs, chips) are surface-container-highest.
+- Do not stack the same surface inside itself.
+
+## Type
+
+- The typeface is Google Sans Flex, with system-ui if it cannot load. Numbers use tabular figures (tabular-nums).
+- Headings use the emphasized styles (Expressive emphasized), which are the M3 styles (headline small 28/36, title medium 16/24) in bold. Numbers in the primary block are 36/44 bold.
+- Text is on-surface, supporting text is on-surface-variant, and weaker text is outline. On a coloured surface, use the matching on- colour.
+
+## Corners
+
+Taken from the M3 corner scale: chips 8 (small), inputs and small surfaces 12 (medium), blocks 28 (extra large), buttons and the navigation selection full (full).
+
+## Motion
+
+Stop it under `prefers-reduced-motion`.
+
+---
+
+<a id="japanese"></a>
+
 # 画面のデザイン
 
 Google のデザインの決まり **Material 3 Expressive**(m3.material.io、2025-05 公開)に従う。暗い表示だけを作る。

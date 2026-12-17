@@ -1,3 +1,59 @@
+# Recovery drill: rolling back a faulty tariff release (over-charging) (2026-12-15)
+
+_Japanese version below: [日本語](#japanese)_
+
+The brief: "Cause an incident where a faulty tariff release over-charges some subscribers; detect → roll back the tariff → identify every affected
+subscriber → run verified credits through the approval flow → verify after recovery. Record it in a short postmortem." Target: rollback within 15 minutes, with verification.
+
+## Environment
+- Compose in a Claude cloud container (project rgate). develop 7d4ccf0. Not the VM.
+- Data: default volume of `ci/stack_up.sh` (7,043 subscribers, about 100,000 records in total). The incident is ground truth INC-GT-1: the tariff
+  release at 2026-12-10 04:35 (version 9 of TRF-023) raised the roaming data (roam-data) rate from 1.00 to 3.00.
+- All operations went through the API, as users with the same roles as on the screens (proposal analyst1, approval ops1 and fin1). The steps ran as one script.
+
+## Timeline (UTC)
+| Time | What happened |
+|---|---|
+| 19:10:23 | Start delivering the past period (including the incident) to the landing zone and Kafka |
+| 19:10:49 | Detection: incident INC-20261215-3D5A2664 "Rating mismatch · rating group roam-data · tariff TRF-023" opens. Top root cause: tariff |
+| 19:16:15 | RA analyst proposes a tariff rollback (TRF-023 to version 8). Evidence: the incident; back-out: "return to version 9 with the same approval" |
+| 19:16:15–20 | Operations (ops1) and finance (fin1) approve → the executor rolls back on the OCS stub → reconciliation: expected version 8 = actual version 8 (clean). **5.2 s from proposal to reconciliation** |
+| 19:16:20 | Trace every affected subscriber (paging through `/incidents/{id}/affected`): **128 subscribers, over-charge Rs 5,160.00. The same 128 as the ground-truth table, 0 missing and 0 extra** |
+| 19:16:21 | Credit preview (`credit-preview`, the over-charged amount for each): 128 subscribers, Rs 5,160.00, within the proposer's limit |
+| 19:16:21–26 | Propose bulk credit → ops1 and fin1 approve → sent to 128 subscribers → reconciliation: requested 5,160.00 = paid 5,160.00, all 128 done (clean). 5.0 s |
+| 19:16:26 | Incident is "mitigated". The tariff change record shows "rollback version 8" |
+| 19:17 | After recovery: the TRF-023 roam-data rate on the OCS stub is 1.00 (version 8, baseline). The faulty version 9 was 3.00 |
+
+## What we verified
+- Rollback within 15 minutes (5.2 s; excludes the time for people to press approve), with the version confirmed by reconciliation.
+- Identification of affected subscribers exactly matches the ground-truth table (128 subscribers, Rs 5,160).
+- Credits passed two approvers (operations and finance), were paid to everyone, and each paid amount was reconciled one by one against the OCS records.
+- Proposal, approval, execution and reconciliation are in the audit log (`audit_log`).
+
+## Postmortem
+- **What happened**: a tariff release (TRF-023 version 9) tripled the roaming data rate. Over 4 days, 128 subscribers were over-charged a total of
+  Rs 5,160.
+- **How it was found**: the check that matches arriving usage records against the tariff document's rates (RATING_MISMATCH) fired and formed an incident grouped by tariff and
+  rating group. The top-ranked root cause was the tariff (its time matches the tariff change record).
+- **How it was rolled back**: the tariff rollback and a bulk credit of each over-charged amount, both run through the two-approver flow.
+- **What went well**: identification of the impact exactly matched the ground truth, and the credit amounts matched the over-charges exactly. Rollback and credits took seconds.
+- **Found and fixed during the drill** (both matter in a real incident):
+  1. Right after a rebuild, ingestion could not read the reference tables (number ranges, cells) and silently tokenised everyone with region "unknown".
+     As a result, the same subscriber got a different token from the subscriber ledger, and in the first drill every credit was held as "not in the ledger".
+     Ingestion now refuses to start without the reference tables (b2c3921).
+  2. The data rebuild deleted and recreated the reference-table directory, so the ingestion container could not see the new reference tables.
+     Changed to delete only the contents (7d4ccf0).
+- **Open items**:
+  - The time from detection to the rollback proposal is human decision time and was not measured in this drill (the script proposed immediately).
+  - Time to detection is not real streaming time, because 4 days of past data were delivered in tens of seconds ("incident within 5 minutes" in `docs/nfr.md`).
+  - Post-recovery verification used the OCS rate. That new usage arriving after the rollback does not trigger the tariff error will be confirmed by keeping the sender
+    running (on the VM's continuous-streaming environment).
+  - Rollback from a copilot release that leaks identifiers (removing leaked values from logs, rebuilding the index) has no tooling and was not drilled.
+
+---
+
+<a id="japanese"></a>
+
 # 復旧の訓練: 料金設定の誤ったリリース(取りすぎ)から戻す(2026-12-15)
 
 課題文: 「料金設定の誤ったリリースで一部の加入者を取りすぎる事故を起こし、検知 → 料金を巻き戻す → 影響を受けた加入者を全員

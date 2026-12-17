@@ -1,3 +1,48 @@
+# 2026-12-17 Changed how impact is measured: ±10% on the arrived part, and whether the unarrived part is shown as an "estimate"
+
+_Japanese version below: [日本語](#japanese)_
+
+## Decision (approved by the owner: option A)
+- The ±10% impact requirement is compared on **the part counted from records that arrived**. The part from records that never arrived is removed from both the ground truth and the system.
+  - Ground-truth side: subtract the sum of amounts in `detail.dropped_records` (records that never arrived) in the ground-truth table.
+  - System side: subtract the incident impact's `estimate.elements` (records lost on our own devices × amount per record).
+- **The part from records that never arrived** is not held to ±10%, because only counts are declared and the amount cannot, in principle, be counted. Instead, we check whether the system
+  shows it as an "estimate" (`impact.estimated` is true and there is an estimate for the unarrived part). Metric
+  `detector.unarrived_marked_estimated`, threshold 1.0. Data with no unarrived records passes, since there is nothing to check.
+- Code: `services/src/racopilot/evalset/truth.py` (`unarrived`, `expected_arrived`, `unarrived_estimate`), `run.py`.
+
+## Passing example (real data)
+- Brought up the local compose stack at the seed 7 default volume (counts per check match the ground truth for all 9 types),
+  and measured with `racopilot.evalset --detector-only` (no LLM). Results are `report.md`, `rows.json`, `summary.json` in the same folder.
+
+| Ground truth | Total (ground truth / system) | Arrived part (ground truth / system / difference) | Unarrived part (ground truth / shown as estimate?) |
+|---|---|---|---|
+| INC-GT-1 tariff error | 5,434.00 / 5,434.00 | 5,434.00 / 5,434.00 / 0% | none |
+| INC-GT-2 mediation loss | 4,229.95 / 1,833.97 | 0 / 0 / not applicable | 4,229.95 / shown |
+| INC-GT-3 duplicate charge | 2,047.65 / 2,047.65 | 2,047.65 / 2,047.65 / 0% | none |
+| INC-GT-4 missing partner | 6,663.38 / 6,233.17 | 6,663.38 / 6,233.17 / 6.5% | none |
+| INC-GT-5 fraud | 141,806.00 / 141,806.00 | 141,806.00 / 141,806.00 / 0% | none |
+
+`detector.impact_within_10pct` 1.0 (4 cases), `detector.unarrived_marked_estimated` 1.0 (1 case), root cause in top 3 1.0.
+With the previous method (comparing the total), mediation loss was −57% on the same data and the ai-quality gate failed (PR RikitoProdapt/capstone#4, f6d8b2e).
+
+## Failing examples (fixed in tests)
+`services/tests/api_evalset_test.py`. Measures by calling the API of the test environment as the real thing would. Results in `tests.txt`.
+1. `test_evalset_impact_passes_when_counted_part_is_within_10pct_and_unarrived_part_is_marked_estimated` (passing example):
+   the arrived part, 260, matches the ground truth; the unarrived part is shown as an estimate of 40 (ground truth 100) → passes. The difference in the unarrived amount is not checked.
+2. `test_evalset_impact_fails_when_unarrived_part_is_not_marked_or_counted_part_is_off` (two failing examples):
+   - There are unarrived records, but the system did not mark them as an estimate and reported everything as firm figures → `detector.unarrived_marked_estimated` 0, the gate fails.
+   - The arrived amount is 200 (ground truth 260, 23% off) → `detector.impact_within_10pct` fails.
+
+## Trade-off
+- The gate does not check whether the unarrived amount is correct. Whether the estimate is built correctly (count × amount per record) is checked by
+  the rule in `docs/contracts.md` and unit tests. RA analysts are shown that it is an estimate, and that re-collecting from the device's original records
+  gives an exact count (we asked the main backend owner for the estimate range and guidance on the fix).
+
+---
+
+<a id="japanese"></a>
+
 # 2026-12-17 影響額の測り方を変えた: 届いた分は ±10%、届かなかった分は「見積もり」と示すか
 
 ## 決めたこと(本人の了承: 案A)

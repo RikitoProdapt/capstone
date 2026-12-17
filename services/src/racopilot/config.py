@@ -83,8 +83,6 @@ class Settings:
     ocs_url: str
     vault_url: str | None = None                 # 公開 API が保管庫のサービスを呼ぶ先(設定されていれば、API は保管庫を直接開かない)
     vault_service_token_file: str | None = None  # 保管庫のサービス用の資格情報のファイル
-    # クイックログイン(利用者を選ぶだけで入る口)の、全員共通の合言葉。無ければクイックログインは閉じる
-    demo_passphrase: str | None = None
 
     @staticmethod
     def from_env() -> "Settings":
@@ -103,5 +101,4 @@ class Settings:
             ocs_url=_env("OCS_URL", "http://localhost:8090"),
             vault_url=_env("VAULT_URL"),
             vault_service_token_file=_env("VAULT_SERVICE_TOKEN_FILE"),
-            demo_passphrase=_secret_file("DEMO_PASSPHRASE"),
         )
