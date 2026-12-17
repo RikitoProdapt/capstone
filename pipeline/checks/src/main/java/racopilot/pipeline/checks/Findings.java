@@ -85,7 +85,7 @@ public final class Findings {
 
     /**
      * アラームをまとめる軸。control ごとに、原因の場所を表す項目だけを使う。
-     * 加入者やファイルのように細かすぎる項目は入れない(PARSE_REJECT だけはファイル単位)。
+     * 加入者やファイルのように細かすぎる項目は入れない。
      */
     public static Map<String, String> alarmDims(Finding f) {
         Map<String, String> d = new LinkedHashMap<>();
@@ -110,7 +110,9 @@ public final class Findings {
                 put(d, "rating_group", f.ratingGroup);
                 break;
             case PARSE_REJECT:
-                put(d, "source_file", f.sourceFile);
+                // 装置と入力の種類ごと。ファイルごとにすると、壊れた行のあるファイルの数だけアラームが立つ(本番の量では
+                // 1 日に約 8 万件。どのファイルかは finding が持つ)
+                put(d, "ne_token", f.neToken);
                 put(d, "stream", f.stream);
                 break;
             default:

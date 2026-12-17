@@ -158,6 +158,15 @@ public final class Records {
         r.sourceFile = Json.text(n, "source_file");
         r.lineNo = Json.integer(n, "line_no");
         r.reason = Json.text(n, "reason");
+        r.neToken = Json.text(n, "ne_token");
+        r.recordId = Json.text(n, "record_id");
+        r.subToken = Json.text(n, "sub_token");
+        r.eventMs = Json.instantMs(Json.text(n, "event_time"));
+        r.partnerId = Json.text(n, "partner_id");
+        r.usageDate = Json.text(n, "usage_date");
+        r.service = Json.text(n, "service");
+        r.ratingGroup = Json.text(n, "rating_group");
+        r.ratedAmount = Json.decimal(n, "rated_amount");
         Long arrived = Json.instantMs(Json.text(n, "arrived_at"));
         if (r.source == null || arrived == null) {
             return null;

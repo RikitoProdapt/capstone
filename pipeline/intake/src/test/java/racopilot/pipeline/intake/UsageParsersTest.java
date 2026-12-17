@@ -139,4 +139,21 @@ class UsageParsersTest {
         RejectException e = assertThrows(RejectException.class, c::run);
         assertEquals(reason, e.reason());
     }
+
+    @Test
+    void rejectedLineKeepsOnlyTheFieldsTheChecksNeed() {
+        // 時刻の形が違って退ける行でも、相手先・利用日・サービス・rating_group・課金額は拾う(番号や端末の欄は拾わない)
+        String bad = "R1261209000004146,+918694568731,404922160514972,867542034528821,roaming,2026/12/09 06:36:41,256,"
+                + "XTH-BKK-99253,TRF-023,9.95,roam-voice,THAX5,";
+        assertThrows(RejectException.class, () -> UsageParsers.parseCsv(bad));
+        UsageParsers.RejectHint h = UsageParsers.rejectHint(bad, true);
+        assertEquals(new UsageParsers.RejectHint("R1261209000004146", "+918694568731", "2026-12-09T06:36:41Z", "THAX5",
+                "2026-12-09", "roaming", "roam-voice", new BigDecimal("9.95")), h);
+        // 番号が空の行は、番号を拾わない(加入者が分からない)
+        UsageParsers.RejectHint noNumber = UsageParsers.rejectHint(TestData.csv("R-1", "", "1.00", ""), true);
+        assertNull(noNumber.msisdn());
+        assertEquals(new BigDecimal("1.00"), noNumber.ratedAmount());
+        // 欄の数が合わない行は、欄の位置が分からないので何も拾わない
+        assertNull(UsageParsers.rejectHint("R-1,9820012345,404200123456789", true));
+    }
 }

@@ -391,6 +391,15 @@ impl Engine {
         }
         let Ok(doc) = std::fs::read(&p).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ())) else { return };
         *last_mtime = m;
+        // 流量(操作ページか opsim.inject rate が書く): 山の毎秒の件数と、1日の波を使うか。止めずにその場で変える
+        if let Some(r) = doc["rate"].as_object() {
+            if let Some(p) = r.get("peak_rate").and_then(|v| v.as_f64()) {
+                self.peak_rate = p.max(0.0) / self.shards as f64;
+            }
+            if let Some(f) = r.get("flat").and_then(|v| v.as_bool()) {
+                self.flat = f;
+            }
+        }
         for item in doc["items"].as_array().cloned().unwrap_or_default() {
             let id = item["id"].as_str().unwrap_or("").to_string();
             let stop_req = !item["stop_requested_at"].is_null();
@@ -406,11 +415,16 @@ impl Engine {
     }
 
     pub fn write_status(&self, dir: &Path) {
+        atomic_write(&dir.join("status.json"), self.status_json().as_bytes());
+    }
+
+    /// 障害ごとの状態(被害の数を含む)。操作ページが毎秒読む
+    pub fn status_json(&self) -> String {
         let mut v = Map::new();
         for inj in &self.injections {
             v.insert(inj.id.clone(), inj.view());
         }
-        atomic_write(&dir.join("status.json"), Value::Object(v).to_string().as_bytes());
+        Value::Object(v).to_string()
     }
 
     // ---------------------------------------------------------------- 状態
@@ -428,7 +442,8 @@ impl Engine {
         json!({"time": self.gen_until, "seq": self.seq, "counter": self.counter, "last_created": self.last_created,
                "recharge_no": self.recharge_no, "id_tag": self.id_tag, "log_no": self.log_no, "settle": settle, "ours": ours,
                "next_sync": self.next_sync, "tariff_label": tl, "carry": self.carry, "injections": injections,
-               "subscribers": self.pop.n, "replicas": self.pop.r, "shard": self.shard, "shards": self.shards})
+               "subscribers": self.pop.n, "replicas": self.pop.r, "shard": self.shard, "shards": self.shards,
+               "complaints": self.complaints_state()})
     }
 
     pub fn load_state(&mut self, st: &Value) {
@@ -464,6 +479,9 @@ impl Engine {
             }
         }
         self.carry = m("carry").into_iter().map(|(k, v)| (k, v.as_f64().unwrap())).collect();
+        if !st["complaints"].is_null() {
+            self.load_complaints(&st["complaints"]);
+        }
         self.gen_until = st["time"].as_f64();
         self.injections.clear();
         self.inj_ix.clear();
@@ -496,12 +514,22 @@ impl Engine {
     }
 
     pub fn load_arrays(&mut self, raw: &[u8]) {
-        let n = raw.len() / 16;
-        assert_eq!(n, self.bal.len(), "残高の配列の大きさが、加入者の数と合わない");
-        for i in 0..n {
-            self.bal[i] = i64::from_le_bytes(raw[i * 8..i * 8 + 8].try_into().unwrap());
-            self.last[i] = i64::from_le_bytes(raw[(n + i) * 8..(n + i) * 8 + 8].try_into().unwrap());
+        let n = self.bal.len();
+        if raw.len() == n * 16 {
+            for i in 0..n {
+                self.bal[i] = i64::from_le_bytes(raw[i * 8..i * 8 + 8].try_into().unwrap());
+                self.last[i] = i64::from_le_bytes(raw[(n + i) * 8..(n + i) * 8 + 8].try_into().unwrap());
+            }
+            return;
         }
+        // 途中までしか書かれていない(書き込みが届く前に落ちた)。読める分の残高だけ使い、残りは期間の始まりの残高で
+        // 続ける(その加入者は、受ける側で残高のつながりが切れて見える)。止まり続けるよりよい
+        let k = (raw.len() / 8).min(n);
+        for i in 0..k {
+            self.bal[i] = i64::from_le_bytes(raw[i * 8..i * 8 + 8].try_into().unwrap());
+        }
+        eprintln!("{}", serde_json::json!({"warning": "state.bin が途中まで", "bytes": raw.len(), "expected": n * 16,
+                                           "balances_kept": k, "balances_reset": n - k}));
     }
 }
 
@@ -514,6 +542,11 @@ pub fn atomic_write(p: &Path, data: &[u8]) {
         std::fs::create_dir_all(d).unwrap();
     }
     let tmp = p.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, data).unwrap();
+    // 中身を置き場まで書き切ってから名前を替える(共有(SMB)は書いた分を手元に溜める。溜めたまま落ちると、
+    // 名前だけ替わって中身が途中までのファイルが残る)
+    let mut f = std::fs::File::create(&tmp).unwrap();
+    std::io::Write::write_all(&mut f, data).unwrap();
+    f.sync_all().unwrap();
+    drop(f);
     std::fs::rename(&tmp, p).unwrap();
 }

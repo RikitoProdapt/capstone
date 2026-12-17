@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -42,6 +44,7 @@ ON CONFLICT (doc_id) DO UPDATE SET
 class IntakeReport:
     subscribers: int = 0
     subscribers_rejected: int = 0
+    subscribers_deactivated: int = 0                # 今回の台帳に無かった(解約した)加入者
     tariffs: int = 0
     tariff_clauses: int = 0
     complaints: int = 0
@@ -114,9 +117,14 @@ def store_complaints(pg_dsn: str, complaints: list[Complaint]) -> None:
         } for c in complaints])
 
 
+def complaint_files(folder: Path) -> list[Path]:
+    return sorted(p for p in folder.iterdir() if p.suffix.lower() in (".txt", ".eml")) if folder.is_dir() else []
+
+
 def load_complaints(folder: Path, masker: Masker, vault: Vault, pg_dsn: str, vocabulary: set[str],
-                    report: IntakeReport) -> None:
-    files = sorted(p for p in folder.iterdir() if p.suffix.lower() in (".txt", ".eml")) if folder.is_dir() else []
+                    report: IntakeReport, files: list[Path] | None = None) -> None:
+    """`files` を渡せばそれだけ(見張りで、新しく置かれたもの)。渡さなければ置き場の全部。"""
+    files = complaint_files(folder) if files is None else files
     for at in range(0, len(files), 500):
         # 500 件ずつ。保管庫の KYC はバッチごとに1回で読む(1件ずつ読むと、接続を開く時間が件数の分だけかかる)
         parsed = []
@@ -134,17 +142,57 @@ def load_complaints(folder: Path, masker: Masker, vault: Vault, pg_dsn: str, voc
             store_complaints(pg_dsn, batch)
 
 
+PARTS = ("tariffs", "subscribers", "complaints")
+SETTLE_SECONDS = 3.0
+
+
+def watch_complaints(landing_dir: str | Path, *, masker: Masker, vault: Vault, pg_dsn: str,
+                     reindex: Callable[[], int] | None, every: float,
+                     stop: Callable[[], bool] = lambda: False) -> None:
+    """苦情の置き場を見張り、新しく置かれたファイルを取り込み続ける(流し続けの送り手は、苦情を時々置く)。
+
+    最初の回は置き場の全部を取り込む(何度入れても同じ結果)。そのあとは、まだ取り込んでいないファイルだけ。
+    台帳の氏名の語は最初に1回だけ読む(本番の人数では台帳が大きい。台帳を入れ直したら、見張りを起こし直す)。"""
+    landing = Path(landing_dir)
+    vocabulary = name_vocabulary(landing / "subscribers.csv")
+    seen: set[str] = set()
+    while not stop():
+        # 書き終わったばかりかもしれないもの(この数秒に変わったもの)は、次の回に読む
+        settled = time.time() - SETTLE_SECONDS
+        new = [p for p in complaint_files(landing / "complaints")
+               if p.name not in seen and p.stat().st_mtime <= settled]
+        if new:
+            report = IntakeReport()
+            load_complaints(landing / "complaints", masker, vault, pg_dsn, vocabulary, report, files=new)
+            seen.update(p.name for p in new)
+            if reindex is not None:
+                try:
+                    reindex()
+                except Exception as exc:  # noqa: BLE001 索引に入らなかった文書は indexed_at が NULL のまま。次の回に入る
+                    log.warning("search index unavailable, documents stay pending: %s", type(exc).__name__)
+            log.info("docintake watch: complaints=%d rejected=%d", report.complaints, len(report.rejected))
+        time.sleep(every)
+
+
 def run_intake(landing_dir: str | Path, *, masker: Masker, vault: Vault, pg_dsn: str, publisher: Publisher,
-               reindex: Callable[[], int] | None = None) -> IntakeReport:
-    """landing/ を1回取り込む。`reindex` は検索の索引に入れる関数(落ちていても取り込みは止めない)。"""
+               reindex: Callable[[], int] | None = None, parts: tuple[str, ...] = PARTS, workers: int = 1,
+               worker_args: tuple | None = None) -> IntakeReport:
+    """landing/ を1回取り込む。`reindex` は検索の索引に入れる関数(落ちていても取り込みは止めない)。
+
+    料金表を先に入れる(検査がすぐ要る。数十秒)。加入者台帳は件数が多く(本番の人数で 5,000 万行)、検査の流れは
+    台帳を使わないので、`parts` で分けて、流し始めた後に裏で入れられる。苦情は台帳の氏名を使うので台帳の後。
+    """
     landing = Path(landing_dir)
     report = IntakeReport()
     subscribers = landing / "subscribers.csv"
-    if subscribers.exists():
-        counts = load_subscribers(subscribers, masker, vault, pg_dsn)
+    if "tariffs" in parts:
+        load_tariffs(landing / "tariffs", masker, pg_dsn, publisher, report)
+    if "subscribers" in parts and subscribers.exists():
+        counts = load_subscribers(subscribers, masker, vault, pg_dsn, workers=workers, worker_args=worker_args)
         report.subscribers, report.subscribers_rejected = counts["loaded"], counts["rejected"]
-    load_tariffs(landing / "tariffs", masker, pg_dsn, publisher, report)
-    load_complaints(landing / "complaints", masker, vault, pg_dsn, name_vocabulary(subscribers), report)
+        report.subscribers_deactivated = counts["deactivated"]
+    if "complaints" in parts:
+        load_complaints(landing / "complaints", masker, vault, pg_dsn, name_vocabulary(subscribers), report)
     if reindex is not None:
         try:
             report.indexed = reindex()
@@ -166,8 +214,24 @@ def main() -> None:
     settings = Settings.from_env()
     if not settings.vault_pg_dsn:
         raise RuntimeError("VAULT_PG_DSN が設定されていない")
-    masker = Masker.from_files(read_key(settings.mask_key_file, "マスク"), settings.ref_dir)
-    vault = Vault(settings.vault_pg_dsn, load_vault_key(settings.vault_key_file), masker)
+    mask_key = read_key(settings.mask_key_file, "マスク")
+    vault_key = load_vault_key(settings.vault_key_file)
+    masker = Masker.from_files(mask_key, settings.ref_dir)
+    vault = Vault(settings.vault_pg_dsn, vault_key, masker)
     search = open_search(settings.pg_dsn, settings.qdrant_url)
+    # DOCINTAKE_PARTS: 取り込む物(既定は全部)。DOCINTAKE_WORKERS: 台帳を並列に入れるプロセスの数(既定は CPU の数)
+    parts = tuple(p.strip() for p in os.environ.get("DOCINTAKE_PARTS", ",".join(PARTS)).split(",") if p.strip())
+    unknown = set(parts) - set(PARTS)
+    if unknown:
+        raise RuntimeError(f"DOCINTAKE_PARTS に知らない物がある: {sorted(unknown)}")
+    workers = int(os.environ.get("DOCINTAKE_WORKERS", str(os.cpu_count() or 1)))
+    # DOCINTAKE_WATCH_SECONDS: あれば、1回流して終わらず、苦情の置き場を見張り続ける(この間隔で見る)
+    watch = os.environ.get("DOCINTAKE_WATCH_SECONDS")
+    if watch:
+        watch_complaints(settings.landing_dir, masker=masker, vault=vault, pg_dsn=settings.pg_dsn,
+                         reindex=search.reindex, every=float(watch))
+        return
     run_intake(settings.landing_dir, masker=masker, vault=vault, pg_dsn=settings.pg_dsn,
-               publisher=KafkaPublisher(settings.kafka_bootstrap), reindex=search.reindex)
+               publisher=KafkaPublisher(settings.kafka_bootstrap), reindex=search.reindex, parts=parts,
+               workers=workers, worker_args=(mask_key, str(settings.ref_dir), settings.vault_pg_dsn, vault_key,
+                                             settings.pg_dsn))

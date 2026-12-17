@@ -47,22 +47,84 @@ export interface ApproveGate {
   reason: string | null;
 }
 
+export interface MyLimit {
+  /** null は上限なし。 */
+  per: number | null;
+  total: number | null;
+}
+
+/**
+ * 自分の上限(サーバーの adjust._check_limit と同じ: どれか1つの役割の行に収まれば通る)。
+ * 上限を読めていない(me.limits が空)ときは undefined で、画面では止めない。行が無い種類は null(できない)。
+ */
+export function myLimit(me: Me, action: 'propose' | 'approve', kind: AdjustmentKind, scope: 'single' | 'bulk'): MyLimit | null | undefined {
+  if (!me.limits.length) return undefined;
+  const rows = me.limits.filter((l) => l.action === action && l.kind === kind && l.scope === scope && me.roles.includes(l.role as Role));
+  if (!rows.length) return null;
+  const pick = (xs: (number | null)[]) => (xs.some((x) => x === null) ? null : Math.max(...(xs as number[])));
+  return { per: pick(rows.map((r) => r.max_per_subscriber)), total: pick(rows.map((r) => r.max_total)) };
+}
+
 /** このユーザーがこの提案を承認・却下できるか。最終の判定はサーバーが行う。 */
 export function approveGate(a: Adjustment, me: Me): ApproveGate {
   if (a.status !== 'proposed') return { allowed: false, reason: null };
-  if (a.requested_by === me.user_id) return { allowed: false, reason: '自分で出した提案は承認できません。別の承認者に回ります。' };
-  if (a.approvals.some((x) => x.approver === me.user_id)) return { allowed: false, reason: 'この提案にはすでに判断を出しています。' };
+  if (a.requested_by === me.user_id) return { allowed: false, reason: 'You proposed this' };
+  if (a.approvals.some((x) => x.approver === me.user_id)) return { allowed: false, reason: 'You already decided' };
   if (!a.missing_approvals.some((r) => satisfies(r, me.roles)))
-    return { allowed: false, reason: `残りの承認は ${a.missing_approvals.map(roleLabel).join('・')} が行います。` };
+    return { allowed: false, reason: `Waiting for ${a.missing_approvals.map(roleLabel).join(', ')}` };
+  if (a.kind === 'credit') {
+    const lim = myLimit(me, 'approve', a.kind, a.scope);
+    if (lim === null) return { allowed: false, reason: 'Your role cannot approve this kind of adjustment' };
+    if (lim && lim.total !== null && a.total_amount > lim.total)
+      return { allowed: false, reason: `Over your approval limit (₹${lim.total.toLocaleString('en-US')} total)` };
+  }
   return { allowed: true, reason: null };
 }
 
+const APPROVERS = ['approver_ops', 'approver_finance'];
+
+/** 取り消しを依頼できるか(サーバーの adjustment.reverse と同じ: 分析担当・不正調査・承認者)。 */
 export function canReverse(a: Adjustment, me: Me): boolean {
+  // サーバーの adjust.request_reversal と同じ: 照合済み、または一部だけ実行できた補償(実行できた分)
+  // 精算の保留の取り消しは、止めた精算を解くこと(P7)
+  const reversible =
+    a.status === 'reconciled' ||
+    (a.status === 'executed' && a.kind === 'credit' && a.item_states.done > 0) ||
+    (a.status === 'executed' && a.kind === 'settlement_hold');
   return (
-    a.status === 'reconciled' &&
-    a.kind !== 'settlement_hold' &&
+    reversible &&
     !a.reversal_requested &&
-    me.roles.some((r) => r === 'approver_ops' || r === 'approver_finance')
+    me.roles.some((r) => r === 'ra_analyst' || r === 'fraud_investigator' || APPROVERS.includes(r))
+  );
+}
+
+/** 取り消しの依頼を承認・却下できるか。依頼した本人はできない。最終の判定はサーバーが行う。 */
+export function reversalGate(a: Adjustment, me: Me): ApproveGate {
+  const r = a.reversal;
+  if (!r || r.state !== 'requested') return { allowed: false, reason: null };
+  if (!me.roles.some((x) => APPROVERS.includes(x))) return { allowed: false, reason: null };
+  if (r.requested_by === me.user_id) return { allowed: false, reason: 'You requested this reversal' };
+  if (r.approvals.some((x) => x.approver === me.user_id)) return { allowed: false, reason: 'You already decided' };
+  if (r.missing_approvals.length && !r.missing_approvals.some((m) => satisfies(m, me.roles)))
+    return { allowed: false, reason: `Waiting for ${r.missing_approvals.map(roleLabel).join(', ')}` };
+  return { allowed: true, reason: null };
+}
+
+/** 失敗・要確認の実行をやり直せるか(承認の役割だけ。取り消しの依頼がある間はできない)。 */
+export function canRetry(a: Adjustment, me: Me): boolean {
+  // サーバーの adjust.retry と同じ: approved か executed で、失敗した対象か保留の対象か要確認の印があるとき
+  const stuck = a.needs_attention || a.item_states.failed > 0 || a.item_states.held > 0;
+  return stuck && !a.reversal && (a.status === 'approved' || a.status === 'executed') && me.roles.some((r) => APPROVERS.includes(r));
+}
+
+/** 人の手を待っているか(承認待ち、実行中、失敗、要確認、取り消しの依頼)。 */
+export function awaitsPeople(a: Adjustment): boolean {
+  return (
+    a.status === 'proposed' ||
+    a.status === 'approved' ||
+    a.status === 'failed' ||
+    a.needs_attention ||
+    a.reversal?.state === 'requested'
   );
 }
 
@@ -80,29 +142,30 @@ export function statusTimeline(status: Adjustment['status']): TimelineStep[] {
   const idx = reversed ? STATUS_FLOW.length - 1 : STATUS_FLOW.indexOf(status as (typeof STATUS_FLOW)[number]);
   const steps: TimelineStep[] = STATUS_FLOW.map((key, i) => ({
     key,
-    state: reversed || i < idx ? 'done' : i === idx ? 'current' : 'todo',
+    // 最後の段(照合済み)まで来たら、それも済み
+    state: reversed || i < idx || (i === idx && key === 'reconciled') ? 'done' : i === idx ? 'current' : 'todo',
   }));
   if (reversed) steps.push({ key: 'reversed', state: 'current' });
   return steps;
 }
 
 export const ROLE_LABELS: Record<string, string> = {
-  ra_analyst: '収益保証アナリスト',
-  care_agent: 'お客様対応',
-  partner_agent: 'パートナー窓口',
-  retail_agent: '販売店窓口',
-  fraud_investigator: '不正調査',
-  approver_ops: '運用の承認者',
-  approver_finance: '財務の承認者',
-  security_admin: 'セキュリティ管理',
+  ra_analyst: 'RA analyst',
+  care_agent: 'Care agent',
+  partner_agent: 'Partner agent',
+  retail_agent: 'Retail agent',
+  fraud_investigator: 'Fraud investigator',
+  approver_ops: 'Ops approver',
+  approver_finance: 'Finance approver',
+  security_admin: 'Security admin',
 };
 export const roleLabel = (r: string): string =>
   r
     .split('|')
     .map((x) => ROLE_LABELS[x] ?? x)
-    .join(' または ');
+    .join(' or ');
 
-export type ViewKey = 'incidents' | 'ranking' | 'bill' | 'search' | 'approvals' | 'copilot' | 'ops';
+export type ViewKey = 'incidents' | 'ranking' | 'bill' | 'search' | 'tariffs' | 'approvals' | 'ops' | 'live' | 'audit';
 
 // サーバーの権限の表(racopilot.auth.policy.PERMISSIONS)に合わせてある。
 const VIEW_ROLES: Record<ViewKey, Role[]> = {
@@ -110,9 +173,11 @@ const VIEW_ROLES: Record<ViewKey, Role[]> = {
   ranking: ['ra_analyst', 'fraud_investigator'], // degree.read
   bill: ['care_agent', 'ra_analyst', 'fraud_investigator', 'partner_agent', 'retail_agent'], // subscriber.bill / subscriber.recharge
   search: ['ra_analyst', 'fraud_investigator', 'care_agent'], // search.read
+  tariffs: ['ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance', 'care_agent'], // tariff.read
   approvals: ['ra_analyst', 'care_agent', 'fraud_investigator', 'approver_ops', 'approver_finance'], // adjustment.read
-  copilot: ['ra_analyst', 'care_agent', 'fraud_investigator', 'partner_agent', 'retail_agent'], // copilot.*
-  ops: ['ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance', 'security_admin'], // ops.metrics / audit.read
+  ops: ['ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance', 'security_admin'], // ops.metrics
+  live: ['ra_analyst', 'fraud_investigator', 'approver_ops', 'approver_finance', 'security_admin'], // ops.metrics(流れを見る)
+  audit: ['security_admin'], // audit.read
 };
 
 /** 役割に応じて出す画面。隠すのは案内のためで、守るのはサーバー。 */

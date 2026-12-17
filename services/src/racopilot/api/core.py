@@ -98,6 +98,8 @@ class Deps:
     tracer: tracing.Tracer
     engine: Any
     denials: DenialLimiter = field(default_factory=lambda: DenialLimiter())
+    # ライブの画面の出来事(racopilot.api.live.Hub)。無ければ /live/stream は 503
+    live: Any = None
 
 
 class ApiError(Exception):
@@ -106,17 +108,27 @@ class ApiError(Exception):
         self.status, self.code, self.message, self.fields = status, code, message, fields
 
 
-def error_body(code: str, message: str, fields: list[dict[str, str]] | None = None) -> dict[str, Any]:
+def error_body(code: str, message: str, fields: list[dict[str, str]] | None = None,
+               reason: str | None = None) -> dict[str, Any]:
     """エラーの形は1つ。対象の中身や入力の値は入れない。"""
     err: dict[str, Any] = {"code": code, "message": message, "trace_id": tracing.current_trace_id()}
     if fields:
         err["fields"] = fields
+    if reason:
+        err["reason"] = reason
     return {"error": err}
 
 
 def error_response(status: int, code: str, message: str, fields: list[dict[str, str]] | None = None,
-                   headers: dict[str, str] | None = None) -> JSONResponse:
-    return JSONResponse(error_body(code, message, fields), status_code=status, headers=headers)
+                   headers: dict[str, str] | None = None, reason: str | None = None) -> JSONResponse:
+    return JSONResponse(error_body(code, message, fields, reason), status_code=status, headers=headers)
+
+
+# 403 の本文で利用者に返してよい拒否の理由。どれも、役割の判定を通った後の、本人の権限の範囲(上限、本人の承認、
+# 同じ役割の2人目)についての理由で、対象の中身も、読めない対象があるかどうかも表さない。
+# ここに無い理由(役割が無い、担当の circle の外、本人の分でない、など)は返さない(監査記録にだけ書く)。
+EXPLAINED_DENIALS = frozenset({"limit_exceeded", "no_limit_for_role", "self_approval",
+                               "already_approved_by_same_person", "role_already_covered"})
 
 
 FORBIDDEN_MESSAGE = "この操作は許可されていない"

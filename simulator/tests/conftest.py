@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
@@ -11,12 +12,23 @@ from pathlib import Path
 import pytest
 
 from opsim import formats as fmt
-from opsim.common import repo_root, resolve
+from opsim.common import repo_root, resolve, to_epoch, ts
 from opsim.generate import generate
 
 SEED = 7
 SCALE = 0.2  # 加入者と苦情の倍率
 PEAK = 0.3  # 週でいちばん多い時間の、毎秒の利用記録の件数(縮小版)
+
+
+def usage_line(line: str, kind: str) -> tuple[str, dict]:
+    """1行を読む。壊れた行(途中で切れた、番号が空、量が数でない、時刻の形が違う)は ("BAD", {})。"""
+    try:
+        k, v = fmt.parse_usage_line(line, kind)
+    except ValueError:
+        return "BAD", {}
+    if k == "RECORD" and (not v["msisdn"] or not v["quantity"].isdigit() or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", v["start_time"])):
+        return "BAD", {}
+    return k, v
 
 
 class Dataset:
@@ -29,17 +41,23 @@ class Dataset:
         self.tariffs = {t["tariff_id"]: t for t in json.loads((out / "tariffs.json").read_text(encoding="utf-8"))}
         self.sensitive = json.loads((out / "seeded_sensitive.json").read_text(encoding="utf-8"))
         self.files = []  # {name, fmt, header, trailer, records, path}
+        self.bad_lines = 0  # ふだんから混ざる壊れた行(受ける側ははじく)
         for path in sorted((out / "usage").glob("*/*")):
             kind = "csv" if path.suffix == ".csv" else "fw"
             lines = path.read_bytes().decode("utf-8").splitlines()
-            parsed = [fmt.parse_usage_line(line, kind) for line in lines]
+            parsed = [usage_line(line, kind) for line in lines]
             assert parsed[0][0] == "HEADER" and parsed[-1][0] == "TRAILER"
+            self.bad_lines += sum(1 for p in parsed if p[0] == "BAD")
             self.files.append(
                 {"name": path.name, "fmt": kind, "header": parsed[0][1], "trailer": parsed[-1][1],
-                 "records": [p[1] for p in parsed[1:-1]], "lines": lines, "path": path}
+                 "records": [p[1] for p in parsed[1:-1] if p[0] == "RECORD"], "lines": lines, "path": path,
+                 "bad": sum(1 for p in parsed[1:-1] if p[0] == "BAD")}
             )
         self.records = [dict(r, file=f["name"], ne_host=f["header"]["ne_host"]) for f in self.files for r in f["records"]]
+        skew = self.manifest["clock_skew_s"]
         for r in self.records:
+            # 装置の時計のずれを除いた、本当の時刻(正解と比べるとき)
+            r["true_start"] = ts(to_epoch(r["start_time"]) - skew.get(r["ne_host"].split(".")[0], 0))
             d = "".join(ch for ch in r["msisdn"] if ch.isdigit())
             r["msisdn10"] = d[2:] if len(d) == 12 and d.startswith("91") else d
         self.recharges = [

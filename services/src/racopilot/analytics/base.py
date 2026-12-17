@@ -7,6 +7,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Iterable, Sequence
 
 Row = dict[str, Any]
@@ -94,12 +95,26 @@ class AnalyticsStore(ABC):
     def affected_subscribers(self, scopes: Iterable[Scope]) -> list[Row]:
         """[{sub_token, circle, amount_over, amount_under, findings}] 取りすぎの大きい順"""
 
+    def affected_page(self, scopes: Iterable[Scope], after: str | None, limit: int, *,
+                      by_amount: bool = False, after_amount: Decimal | None = None) -> list[Row]:
+        """影響を受けた加入者を `after` の次から `limit` 人。形は `affected_subscribers` と同じ。
+
+        既定はトークンの順。全員を書き出すための読み方で、読む間に額が変わっても抜けも重なりも出さない。
+        `by_amount` は取りすぎの大きい順(同じ額はトークンの順)で、画面で大きい人から見るための読み方。
+        続きは最後の人の `(after_amount, after)` から。読む間に額が変わった人は、抜けるか重なることがある。
+        """
+        raise NotImplementedError
+
     @abstractmethod
     def usage_summary(self, start: datetime, end: datetime, group_by: Sequence[str],
                       path: Sequence[tuple[str, str]] = ()) -> list[Row]:
         """集計だけを返す(LLM に明細を渡さないため)。[{<group_by…>, count, quantity, amount, subscribers}]"""
 
     # --- 以下は追加(既定の実装つき。既存の呼び出しは変わらない) ---
+    def usage_counts(self, start: datetime, end: datetime, group_by: Sequence[str]) -> list[Row]:
+        """件数だけの集計。[{<group_by…>, count}]。加入者の数などを数えないぶん軽い。"""
+        return [{**{c: r[c] for c in group_by}, "count": r["count"]} for r in self.usage_summary(start, end, group_by)]
+
     def close(self) -> None:
         """接続を閉じる。"""
 

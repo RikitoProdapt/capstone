@@ -57,6 +57,10 @@ def login(conn, jwt_key: bytes, user_id: str, password: str) -> tuple[str, datet
         raise AuthError("bad_credentials", user_id)
     if not row["active"]:
         raise AuthError("user_inactive", user_id)
+    return _open_session(conn, jwt_key, user_id, {})
+
+
+def _open_session(conn, jwt_key: bytes, user_id: str, detail: dict[str, Any]) -> tuple[str, datetime, Principal]:
     session_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
     expires = now + timedelta(hours=SESSION_HOURS)
@@ -67,7 +71,7 @@ def login(conn, jwt_key: bytes, user_id: str, password: str) -> tuple[str, datet
     principal = _load_principal(conn, user_id, session_id)
     assert principal is not None
     audit.write(conn, actor=user_id, roles=principal.roles, event="login", outcome="allowed",
-                object_type="session", object_id=session_id)
+                object_type="session", object_id=session_id, detail=detail or None)
     return token, expires, principal
 
 

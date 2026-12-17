@@ -147,3 +147,39 @@ def test_reindex_only_pending_and_rebuilds_lost_collection(docs, index):
 def test_keyword_only_when_no_index(docs):
     out = HybridSearch(docs, None).search("roaming charges", limit=5)
     assert out["mode"] == "keyword" and ids(out)[0] in ("complaint:C3", "tariff:PP499:v1:c1")
+
+
+def test_search_rebuilds_an_index_that_lost_its_data(docs):
+    """Qdrant がデータごと失われて戻った(空の入れ物)。次の検索で全部を入れ直し、意味の検索がまた当たる。
+    入れ物を作る呼び出しが先に走っても(作ったかどうかの合図に頼らない)、一部だけ失っても入れ直す。"""
+    client = open_qdrant("local:///:memory:")
+    search = HybridSearch(docs, VectorIndex(client, HashingEmbedder()))
+    assert search.search("charged twice for data session")["mode"] == "hybrid"
+    full = VectorIndex(client, HashingEmbedder()).count()
+    assert full == len(DOCS)
+
+    client.delete_collection("ra_documents")                  # データごと失った
+    VectorIndex(client, HashingEmbedder()).ensure_collection()  # 別の呼び出しが先に空の入れ物を作った
+    out = search.search("charged twice for data session")
+    assert out["mode"] == "hybrid" and "semantic" in out["results"][0]["matched"]
+    assert VectorIndex(client, HashingEmbedder()).count() == full
+
+    from qdrant_client import models                           # 一部だけ失った
+    client.delete("ra_documents", points_selector=models.PointIdsList(points=[VectorIndex.point_id("complaint:C1")]))
+    search.search("charged twice for data session")
+    assert VectorIndex(client, HashingEmbedder()).count() == full
+
+
+def test_large_reindex_runs_in_the_background_and_search_answers_by_keyword_meanwhile(docs, monkeypatch):
+    """索引がデータを失って戻った後の入れ直しが多いと、検索の要求の中では入れない(利用者の検索が時間切れになる)。
+    裏で入れ直し、その間はキーワードだけで答える。終われば意味の検索に戻る。"""
+    import racopilot.search.query as q
+
+    monkeypatch.setattr(q, "INLINE_LIMIT", 1)          # 試験の文書は少ないので、「多い」の線を下げる
+    client = open_qdrant("local:///:memory:")
+    search = HybridSearch(docs, VectorIndex(client, HashingEmbedder()))
+    first = search.search("charged twice for data session")
+    assert first["mode"] == "keyword" and first["results"]           # 待たずに、キーワードで答える
+    search._rebuilding.join(timeout=30)
+    assert VectorIndex(client, HashingEmbedder()).count() == len(DOCS)
+    assert search.search("charged twice for data session")["mode"] == "hybrid"

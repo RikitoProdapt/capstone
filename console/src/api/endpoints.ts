@@ -3,6 +3,12 @@
 // 応答は normalize* を通して、欠けた値を既定で埋める(画面側で undefined を踏まないため)。
 import { ApiClient } from './client';
 import type {
+  ComplaintCounts,
+  CreditPreview,
+  RemediationState,
+  TariffDocument,
+  IncidentStatus,
+  BillCredit,
   Adjustment,
   AdjustmentProposal,
   Alarm,
@@ -21,7 +27,6 @@ import type {
   LoginResponse,
   Me,
   OpsMetrics,
-  ProposalNote,
   DegreeQuery,
   DegreeTables,
   DegreeYardstick,
@@ -31,6 +36,12 @@ import type {
   SearchResponse,
   TariffChange,
   UnmaskResult,
+  Reversal,
+  TraceView,
+  Page,
+  AffectedSubscriber,
+  AdjustmentItem,
+  Limit,
 } from './types';
 import { requiredApprovals } from '../lib/logic';
 
@@ -102,6 +113,21 @@ export function normalizeIncident(v: unknown): Incident {
     impact: normalizeImpact(o.impact),
     confirmed_cause: strOrNull(o.confirmed_cause),
     confirmed_by: strOrNull(o.confirmed_by),
+    merged_into: strOrNull(o.merged_into),
+    remediation: o.remediation
+      ? (() => {
+          const r = obj(o.remediation);
+          return { counts: Object.fromEntries(Object.entries(obj(r.counts)).map(([k, v]) => [k, num(v)])), top: str(r.top) as RemediationState };
+        })()
+      : null,
+    assigned_to: strOrNull(o.assigned_to),
+    assigned_at: strOrNull(o.assigned_at),
+    closure: o.closure
+      ? (() => {
+          const c = obj(o.closure);
+          return { closed_at: str(c.closed_at), closed_by: str(c.closed_by), resolution: str(c.resolution), note: str(c.note) };
+        })()
+      : null,
   };
 }
 
@@ -130,6 +156,7 @@ function normalizeIncidentDetail(v: unknown): IncidentDetail {
   const detail: IncidentDetail = {
     ...normalizeIncident(r),
     alarms: arr(r.alarms).map(normalizeAlarm),
+    complaints: normalizeComplaintCounts(r.complaints),
     adjustments: arr(r.adjustments).map((a) => {
       const ao = obj(a);
       return {
@@ -148,6 +175,18 @@ function normalizeIncidentDetail(v: unknown): IncidentDetail {
   return detail;
 }
 
+export function normalizeComplaintCounts(v: unknown): ComplaintCounts {
+  const o = obj(v);
+  const by = obj(o.by_status);
+  return {
+    related: num(o.related),
+    by_status: { cause_confirmed: num(by.cause_confirmed), credited: num(by.credited), withdrawn: num(by.withdrawn) },
+    pending: num(o.pending),
+    unrelated: num(o.unrelated),
+    needs_review: num(o.needs_review),
+  };
+}
+
 /** {id, type, label, source_ref?, doc_id?, ref_id?}。id は "usage:REC…" のように種類が頭に付く。 */
 export function normalizeCitation(v: unknown): Citation {
   const o = obj(v);
@@ -158,7 +197,29 @@ export function normalizeCitation(v: unknown): Citation {
     label: str(o.label) || id,
     source_ref: strOrNull(o.source_ref),
     ref_id: strOrNull(o.ref_id ?? o.doc_id) ?? (id.includes(':') ? id.slice(id.indexOf(':') + 1) : id || null),
+    doc_id: strOrNull(o.doc_id),
   };
+}
+
+function normalizeReversal(v: unknown): Reversal {
+  const o = obj(v);
+  return {
+    state: o.state === 'approved' ? 'approved' : 'requested',
+    requested_by: str(o.requested_by),
+    reason: str(o.reason),
+    approvals: arr(o.approvals).map((a) => {
+      const ao = obj(a);
+      return { approver: str(ao.approver), role: str(ao.role), decision: 'approved' as const, comment: str(ao.comment), decided_at: str(ao.decided_at) };
+    }),
+    required_approvals: arr(o.required_approvals).map((r) => str(r)),
+    missing_approvals: arr(o.missing_approvals).map((r) => str(r)),
+  };
+}
+
+function itemFailure(v: unknown): AdjustmentItem['failure'] {
+  if (!v) return null;
+  const f = obj(v);
+  return { reason: str(f.reason, 'unknown'), http_status: f.http_status == null ? null : num(f.http_status) };
 }
 
 export function normalizeAdjustment(v: unknown): Adjustment {
@@ -205,8 +266,32 @@ export function normalizeAdjustment(v: unknown): Adjustment {
       : status === 'proposed'
         ? required_approvals.filter((r) => !r.split('|').some((x) => have.has(x)))
         : [],
-    item_states: { pending: num(st.pending), done: num(st.done), failed: num(st.failed), reversed: num(st.reversed) },
+    item_states: { pending: num(st.pending), done: num(st.done), failed: num(st.failed), held: num(st.held), reversed: num(st.reversed) },
     reversal_requested: o.reversal_requested === true,
+    reversal: o.reversal ? normalizeReversal(o.reversal) : null,
+    needs_attention: o.needs_attention === true,
+    item_issues: (() => {
+      const ii = obj(o.item_issues);
+      const m = (x: unknown) => Object.fromEntries(Object.entries(obj(x)).map(([k, v]) => [k, num(v)]));
+      return { failed: m(ii.failed), held: m(ii.held) };
+    })(),
+    failure: o.failure ? obj(o.failure) : null,
+    ...(Array.isArray(o.items)
+      ? {
+          items: o.items.map((x) => {
+            const io = obj(x);
+            const state = str(io.state, 'pending');
+            return {
+              sub_token: str(io.sub_token),
+              amount: num(io.amount),
+              batch_no: num(io.batch_no),
+              state: (['pending', 'done', 'failed', 'held', 'reversed'].includes(state) ? state : 'pending') as AdjustmentItem['state'],
+              held_reason: io.held_reason == null ? null : str(io.held_reason),
+              failure: itemFailure(io.failure),
+            };
+          }),
+        }
+      : {}),
   };
 }
 
@@ -219,18 +304,17 @@ function normalizeMe(v: unknown): Me {
     entitlements: arr(o.entitlements).map((r) => str(r)),
     circle: strOrNull(o.circle),
     channel: strOrNull(o.channel),
-  };
-}
-
-function normalizeProposalNote(v: unknown): ProposalNote {
-  const o = obj(v);
-  return {
-    adjustment_id: strOrNull(o.adjustment_id),
-    kind: str(o.kind),
-    scope: str(o.scope),
-    status: strOrNull(o.status),
-    subscriber_count: numOrNull(o.subscriber_count),
-    total_amount: numOrNull(o.total_amount),
+    limits: arr(o.limits).map((x) => {
+      const lo = obj(x);
+      return {
+        role: str(lo.role),
+        action: lo.action === 'approve' ? 'approve' : 'propose',
+        kind: str(lo.kind, 'credit') as Limit['kind'],
+        scope: lo.scope === 'bulk' ? 'bulk' : 'single',
+        max_per_subscriber: numOrNull(lo.max_per_subscriber),
+        max_total: numOrNull(lo.max_total),
+      };
+    }),
   };
 }
 
@@ -246,9 +330,10 @@ export function normalizeReply(v: unknown, traceId: string | null = null): Copil
     degraded_reason: strOrNull(o.degraded_reason),
     abstained: o.abstained === true,
     blocked: o.blocked === true,
-    proposals: arr(o.proposals).map(normalizeProposalNote),
-    proposal_drafts: arr(o.proposal_drafts).map(normalizeProposalNote),
     trace_id: traceId,
+    agent: o.agent === 'billing_inquiry' || o.agent === 'revenue_assurance' ? o.agent : null,
+    model: strOrNull(o.model),
+    escalated: o.escalated === true,
   };
 }
 
@@ -325,6 +410,35 @@ export function normalizeBill(v: unknown, subToken: string, rechargesOnly = fals
     recharges: arr(o.recharges).map(normalizeRecharge),
     findings: arr(o.findings).map(normalizeFinding),
     recharges_only: rechargesOnly,
+    complaints: arr(o.complaints).map((c) => {
+      const co = obj(c);
+      const st = str(co.status);
+      return {
+        complaint_id: str(co.complaint_id),
+        incident_id: str(co.incident_id),
+        cause: str(co.cause),
+        status: st === 'credited' || st === 'withdrawn' ? st : 'cause_confirmed',
+        related: co.related === true ? true : null,
+        related_reason: strOrNull(co.related_reason),
+        updated_at: str(co.updated_at),
+        received_on: strOrNull(co.received_on),
+      };
+    }),
+    credits: arr(o.credits).map((c) => {
+      const co = obj(c);
+      return {
+        adjustment_id: str(co.adjustment_id),
+        scope: co.scope === 'bulk' ? 'bulk' : 'single',
+        incident_id: strOrNull(co.incident_id),
+        status: str(co.status) as BillCredit['status'],
+        created_at: str(co.created_at),
+        amount: num(co.amount),
+        netted: num(co.netted),
+        state: str(co.state) as BillCredit['state'],
+        separate: co.separate === true,
+        live: co.live === true,
+      };
+    }),
   };
 }
 
@@ -350,12 +464,26 @@ export function normalizeMetrics(v: unknown): OpsMetrics {
   const risk = obj(rev.revenue_at_risk);
   const rec = obj(rev.leakage_recovered);
   const ttd = obj(rev.time_to_detect_seconds);
+  const cp = o.complaints ? obj(o.complaints) : null;
+  const complaints = cp
+    ? {
+        days: num(cp.days),
+        total: num(cp.total),
+        previous_total: num(cp.previous_total),
+        by_day: arr(cp.by_day).map((x) => ({ day: str(obj(x).day), count: num(obj(x).count) })),
+        by_circle: arr(cp.by_circle).map((x) => ({ circle: strOrNull(obj(x).circle), count: num(obj(x).count), previous: num(obj(x).previous) })),
+        by_plan: arr(cp.by_plan).map((x) => ({ plan: strOrNull(obj(x).plan), count: num(obj(x).count), previous: num(obj(x).previous) })),
+      }
+    : null;
   return {
+    complaints,
     generated_at: strOrNull(o.generated_at),
     pipeline: arr(o.pipeline).map((c) => {
       const co = obj(c);
       return {
         component: str(co.component),
+        last_error_at: strOrNull(co.last_error_at),
+        failing: co.failing === true,
         last_event_time: strOrNull(co.last_event_time),
         records: num(co.records),
         errors: num(co.errors),
@@ -384,12 +512,20 @@ export function normalizeMetrics(v: unknown): OpsMetrics {
       degraded_turns_24h: num(llm.degraded_turns_24h),
     },
     revenue: {
-      revenue_at_risk: { undercharged: num(risk.undercharged), overcharged: num(risk.overcharged), total: num(risk.total), incidents: num(risk.incidents) },
+      revenue_at_risk: {
+        undercharged: num(risk.undercharged),
+        overcharged: num(risk.overcharged),
+        total: num(risk.total),
+        incidents: num(risk.incidents),
+        overcharged_outstanding: num(risk.overcharged_outstanding),
+      },
       leakage_recovered: {
         undercharge_stopped: num(rec.undercharge_stopped),
         incidents: num(rec.incidents),
         credits_refunded: num(rec.credits_refunded),
         credited_subscribers: num(rec.credited_subscribers),
+        credits_paid: num(rec.credits_paid),
+        paid_items: num(rec.paid_items),
       },
       incidents_open: num(rev.incidents_open),
       incidents_by_status: counts(rev.incidents_by_status),
@@ -416,6 +552,8 @@ function normalizeAudit(a: unknown): AuditEvent {
   };
 }
 
+export type AdjustmentAction = 'approve' | 'reject' | 'reverse' | 'reverse/approve' | 'reverse/reject' | 'retry';
+
 export function makeApi(c: ApiClient) {
   return {
     /** POST /auth/login → {access_token, token_type, expires_at, user} */
@@ -424,6 +562,10 @@ export function makeApi(c: ApiClient) {
       const token = str(r.access_token);
       c.setToken(token);
       return { token, user: normalizeMe(r.user) };
+    },
+    /** GET /live/stream: 流れの出来事と要約を、1行ずつ受け取る。after は最後に受けた seq(つなぎ直したときに続きから)。 */
+    liveStream(after: number | null, onLine: (line: unknown) => void, signal: AbortSignal): Promise<void> {
+      return c.stream('/live/stream', { after: after ?? undefined }, onLine, signal);
     },
     async logout(): Promise<void> {
       try {
@@ -440,6 +582,56 @@ export function makeApi(c: ApiClient) {
     async incidents(signal?: AbortSignal): Promise<Incident[]> {
       const r = obj(await c.request('/incidents', { query: { limit: 200 }, signal }));
       return arr(r.items).map(normalizeIncident);
+    },
+    /** 状態・担当で絞った一覧と、状態ごとの件数(タブの数)。counts は担当の絞り込みだけが効く。 */
+    async incidentPage(
+      f: { status: IncidentStatus[]; assignee?: string; unassigned?: boolean },
+      signal?: AbortSignal,
+    ): Promise<{ items: Incident[]; counts: Partial<Record<IncidentStatus, number>> }> {
+      const r = obj(
+        await c.request('/incidents', { query: { limit: 200, status: f.status, assignee: f.assignee, unassigned: f.unassigned || undefined }, signal }),
+      );
+      const counts = obj(r.counts);
+      return { items: arr(r.items).map(normalizeIncident), counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, num(v)])) };
+    },
+    async creditPreview(id: string, mode: 'fixed' | 'overcharged', amount: number | null, signal?: AbortSignal): Promise<CreditPreview> {
+      const o = obj(await c.request(`/incidents/${enc(id)}/credit-preview`, { query: { amount_mode: mode, amount: mode === 'fixed' ? amount : undefined }, signal }));
+      const n = o.netted ? obj(o.netted) : null;
+      return {
+        overcharged_subscribers: num(o.overcharged_subscribers),
+        subscriber_count: num(o.subscriber_count),
+        total_amount: num(o.total_amount),
+        netted: n && { subscribers: num(n.subscribers) },
+        overlapping_adjustments: arr(o.overlapping_adjustments).map((x) => str(x)),
+        within_my_limit: o.within_my_limit !== false,
+        limit_reason: strOrNull(o.limit_reason),
+      };
+    },
+    /** タリフ文書の全文。version か at(その日に効いていた版)。省けば最新の版。 */
+    async tariffDocument(id: string, pick: { version?: string; at?: string }, signal?: AbortSignal): Promise<TariffDocument> {
+      const o = obj(await c.request(`/tariffs/${enc(id)}/document`, { query: pick, signal }));
+      return {
+        tariff_id: str(o.tariff_id, id),
+        version: str(o.version),
+        name: strOrNull(o.name),
+        effective_from: strOrNull(o.effective_from),
+        source_doc: strOrNull(o.source_doc),
+        circles: arr(o.circles).map((x) => str(x)),
+        pack_price: o.pack_price === null || o.pack_price === undefined ? null : num(o.pack_price),
+        rates: arr(o.rates).map((r) => {
+          const ro = obj(r);
+          return { service: str(ro.service), rating_group: str(ro.rating_group), unit: str(ro.unit), unit_size: num(ro.unit_size), price_per_unit: num(ro.price_per_unit) };
+        }),
+        zero_rated_groups: arr(o.zero_rated_groups).map((x) => str(x)),
+        sections: arr(o.sections).map((x) => {
+          const so = obj(x);
+          return { doc_id: str(so.doc_id), title: str(so.title), body: str(so.body), source_ref: strOrNull(so.source_ref) };
+        }),
+        versions: arr(o.versions).map((x) => {
+          const vo = obj(x);
+          return { version: str(vo.version), effective_from: strOrNull(vo.effective_from) };
+        }),
+      };
     },
     async incident(id: string, signal?: AbortSignal): Promise<IncidentDetail> {
       return normalizeIncidentDetail(await c.request(`/incidents/${enc(id)}`, { signal }));
@@ -459,8 +651,18 @@ export function makeApi(c: ApiClient) {
       };
     },
     /** PUT /incidents/{id}/confirm {cause} */
+    /** 確定。確定済みなら確定し直し(上書き)。 */
     async confirmCause(id: string, cause: string): Promise<void> {
       await c.request(`/incidents/${enc(id)}/confirm`, { method: 'PUT', body: { cause } });
+    },
+    /** 不正調査のメモに1件足す(不正調査だけ)。返るのはメモの全文。 */
+    async addFraudNote(id: string, text: string): Promise<string> {
+      const o = obj(await c.request(`/incidents/${enc(id)}/restricted-notes`, { method: 'POST', body: { text } }));
+      return str(o.restricted_notes);
+    },
+    /** 確定の取り消し(別の原因がまだ決まらないとき)。reason は 10〜500 字。 */
+    async withdrawCause(id: string, reason: string): Promise<void> {
+      await c.request(`/incidents/${enc(id)}/confirm/withdraw`, { method: 'POST', body: { reason } });
     },
 
     /** GET /degree/tables → 見るもの × 軸 ごとに、過去と比べて並べた表 */
@@ -535,8 +737,9 @@ export function makeApi(c: ApiClient) {
       });
     },
 
-    async bill(subToken: string, signal?: AbortSignal): Promise<Bill> {
-      return normalizeBill(await c.request(`/subscribers/${enc(subToken)}/bill`, { signal }), subToken);
+    /** 期間を省くとサーバーの既定(直近 7 日)。 */
+    async bill(subToken: string, signal?: AbortSignal, period?: { date_from?: string; date_to?: string }): Promise<Bill> {
+      return normalizeBill(await c.request(`/subscribers/${enc(subToken)}/bill`, { query: period, signal }), subToken);
     },
     /** チャージの状況だけ(partner / retail は自分の経路の分だけが返る)。 */
     async recharges(subToken: string, signal?: AbortSignal): Promise<Bill> {
@@ -553,15 +756,88 @@ export function makeApi(c: ApiClient) {
       return { kind: strOrNull(o.kind), clear: str(o.value) };
     },
 
-    async adjustments(signal?: AbortSignal): Promise<Adjustment[]> {
-      const r = obj(await c.request('/adjustments', { query: { limit: 200 }, signal }));
+    async adjustments(signal?: AbortSignal, incidentId?: string): Promise<Adjustment[]> {
+      const r = obj(await c.request('/adjustments', { query: { limit: 200, incident_id: incidentId }, signal }));
       return arr(r.items).map(normalizeAdjustment);
     },
     async propose(p: AdjustmentProposal): Promise<Adjustment> {
       return normalizeAdjustment(await c.request('/adjustments', { method: 'POST', body: p }));
     },
-    /** approve / reject は {comment}、reverse は {reason}(10 文字以上)。 */
-    async decide(id: string, action: 'approve' | 'reject' | 'reverse', comment: string): Promise<void> {
+    /**
+     * 影響を受けた加入者の全員を、ページ送りでたどる。order=amount は取りすぎの大きい順(画面で見る)、token はトークンの順(書き出し)。
+     * 額の順の続きは(額, トークン)の組なので、1つの文字列(`額|トークン`)にして返し、受け取ったら分けて送る。
+     */
+    async incidentAffected(id: string, after: string | null, limit: number, signal?: AbortSignal, order: 'amount' | 'token' = 'token'): Promise<Page<AffectedSubscriber>> {
+      const [afterAmount, afterToken] = order === 'amount' && after ? (after.split('|', 2) as [string, string]) : [undefined, after ?? undefined];
+      const o = obj(await c.request(`/incidents/${enc(id)}/affected`, { query: { after: afterToken, after_amount: afterAmount, limit, order }, signal }));
+      const next = strOrNull(o.next_after);
+      return {
+        total: num(o.total),
+        next_after: next && order === 'amount' ? `${num(o.next_after_amount)}|${next}` : next,
+        items: arr(o.items).map((x) => {
+          const io = obj(x);
+          return { sub_token: str(io.sub_token), circle: strOrNull(io.circle), amount_over: num(io.amount_over), amount_under: num(io.amount_under), findings: num(io.findings) };
+        }),
+      };
+    },
+    /** インシデントのアラームの全部を、アラーム ID の順にページ送りでたどる(詳細の alarms は 500 件まで)。 */
+    async incidentAlarms(id: string, after: string | null, limit: number, signal?: AbortSignal): Promise<Page<Alarm>> {
+      const o = obj(await c.request(`/incidents/${enc(id)}/alarms`, { query: { after: after ?? undefined, limit }, signal }));
+      return { total: num(o.total), next_after: strOrNull(o.next_after), items: arr(o.items).map(normalizeAlarm) };
+    },
+    /** 是正の対象の全員を、ページ送りでたどる。 */
+    /** state を渡すと、その状態の対象だけ(例: failed)。total もその件数。 */
+    async adjustmentItems(id: string, after: string | null, limit: number, signal?: AbortSignal, state?: AdjustmentItem['state']): Promise<Page<AdjustmentItem>> {
+      const o = obj(await c.request(`/adjustments/${enc(id)}/items`, { query: { after: after ?? undefined, limit, state }, signal }));
+      const counts = obj(o.item_states);
+      return {
+        total: state ? num(counts[state]) : num(o.subscriber_count),
+        next_after: strOrNull(o.next_after),
+        items: arr(o.items).map((x) => {
+          const io = obj(x);
+          const state = str(io.state, 'pending');
+          return {
+            sub_token: str(io.sub_token),
+            amount: num(io.amount),
+            batch_no: num(io.batch_no),
+            state: (['pending', 'done', 'failed', 'held', 'reversed'].includes(state) ? state : 'pending') as AdjustmentItem['state'],
+            held_reason: io.held_reason == null ? null : str(io.held_reason),
+            failure: itemFailure(io.failure),
+          };
+        }),
+      };
+    },
+    /** 担当にできる人と、それぞれが担当している閉じていないインシデントの数。 */
+    async assignees(signal?: AbortSignal): Promise<{ user_id: string; display_name: string; open_incidents: number }[]> {
+      const o = obj(await c.request('/incidents/assignees', { signal }));
+      return arr(o.items).map((x) => {
+        const io = obj(x);
+        return { user_id: str(io.user_id), display_name: str(io.display_name) || str(io.user_id), open_incidents: num(io.open_incidents) };
+      });
+    },
+    /** 担当を決める。null で外す。 */
+    async assign(id: string, userId: string | null): Promise<void> {
+      await c.request(`/incidents/${enc(id)}/assignee`, { method: 'PUT', body: { user_id: userId } });
+    },
+    /** 人がインシデントを閉じる(incident.close)。note は 10〜1000 字。 */
+    /** このインシデントを into にまとめる(人が同じ件と判断した)。 */
+    async mergeIncident(id: string, into: string, reason: string): Promise<void> {
+      await c.request(`/incidents/${enc(id)}/merge`, { method: 'POST', body: { into, reason } });
+    },
+    /** 条件(検査・場所の値)に合う開いたアラームを、別のインシデントに分ける。分けた先の ID を返す。 */
+    async splitIncident(id: string, match: { control?: string; dims?: Record<string, string> }, reason: string): Promise<string> {
+      const o = obj(await c.request(`/incidents/${enc(id)}/split`, { method: 'POST', body: { ...match, reason } }));
+      return str(obj(o.into).incident_id);
+    },
+    async closeIncident(id: string, note: string): Promise<void> {
+      await c.request(`/incidents/${enc(id)}/close`, { method: 'POST', body: { note } });
+    },
+    /** 1件と、対象の加入者(items 件まで)。 */
+    async adjustment(id: string, items: number, signal?: AbortSignal): Promise<Adjustment> {
+      return normalizeAdjustment(await c.request(`/adjustments/${enc(id)}`, { query: { items }, signal }));
+    },
+    /** reverse は {reason}(10 文字以上)、ほかは {comment}。 */
+    async decide(id: string, action: AdjustmentAction, comment: string): Promise<void> {
       const body = action === 'reverse' ? { reason: comment } : { comment };
       await c.request(`/adjustments/${enc(id)}/${action}`, { method: 'POST', body });
     },
@@ -601,6 +877,24 @@ export function makeApi(c: ApiClient) {
     async audit(query: { event?: string; outcome?: string; trace_id?: string; limit?: number }, signal?: AbortSignal): Promise<AuditEvent[]> {
       const r = obj(await c.request('/audit', { query, signal }));
       return arr(r.items).map(normalizeAudit);
+    },
+    /** 1つの trace id の区間と、言語モデルの呼び出し(ops.traces: 分析担当とセキュリティ管理)。 */
+    async trace(traceId: string, signal?: AbortSignal): Promise<TraceView> {
+      const o = obj(await c.request(`/ops/traces/${enc(traceId)}`, { signal }));
+      return {
+        trace_id: str(o.trace_id),
+        spans: arr(o.spans).map((x) => {
+          const so = obj(x);
+          return { span_id: str(so.span_id), parent: strOrNull(so.parent), name: str(so.name), started_at: str(so.started_at), duration_ms: numOrNull(so.duration_ms), attrs: obj(so.attrs) };
+        }),
+        llm_calls: arr(o.llm_calls).map((x) => {
+          const lo = obj(x);
+          return {
+            call_id: str(lo.call_id), at: str(lo.at), purpose: str(lo.purpose), model: str(lo.model),
+            input_tokens: num(lo.input_tokens), output_tokens: num(lo.output_tokens), latency_ms: numOrNull(lo.latency_ms), outcome: str(lo.outcome),
+          };
+        }),
+      };
     },
     async auditVerify(signal?: AbortSignal): Promise<AuditVerify> {
       const o = obj(await c.request('/audit/verify', { signal }));

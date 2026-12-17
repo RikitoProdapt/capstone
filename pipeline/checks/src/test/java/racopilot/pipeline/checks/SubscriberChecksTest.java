@@ -194,6 +194,21 @@ class SubscriberChecksTest {
     }
 
     @Test
+    void resendOfTheOriginalOrOfACopyIsDroppedWithoutASeparateIdSet() throws Exception {
+        tariff(Fixtures.t100());
+        in(ev(voice("O1", "2026-12-11T10:00:00Z", "125", "1.50")));
+        in(ev(voice("C1", "2026-12-11T10:00:00Z", "125", "1.50")));
+        assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(fresh()));
+        // 元の再送も、複製の再送も、fingerprint の項目の ID で見分けて捨てる(もう一度重複課金にしない)
+        in(ev(voice("O1", "2026-12-11T10:00:00Z", "125", "1.50")));
+        in(ev(voice("C1", "2026-12-11T10:00:00Z", "125", "1.50")));
+        assertEquals(List.of(), fresh(), "再送はアラームにしない");
+        // 3件目の別の複製は、重複課金
+        in(ev(voice("C2", "2026-12-11T10:00:00Z", "125", "1.50")));
+        assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(fresh()));
+    }
+
+    @Test
     void duplicateIsTheRecordFromTheLaterFileEvenWhenItArrivesFirst() throws Exception {
         tariff(Fixtures.t100());
         // やり直しで作られたファイル(連番 200)の記録が、元のファイル(連番 123)の記録より先に届く
@@ -205,6 +220,38 @@ class SubscriberChecksTest {
         assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(out));
         assertEquals("R-copy", out.get(0).finding.refId);
         assertEquals("R-orig", out.get(0).finding.detail.get("first_record_id"));
+    }
+
+    @Test
+    void resendAndDuplicateAreRememberedOnlyWithinTheWindow() throws Exception {
+        tariff(Fixtures.t100());
+        long hour = 3_600_000L;
+        h.setStateTtlProcessingTime(0);
+        progress(0);
+        in(ev(voice("W1", "2026-12-11T10:00:00Z", "125", "1.50")), 0);
+        // 窓(6時間)の中: 再送は捨て、同じ内容で別の ID は重複課金
+        in(ev(voice("W1", "2026-12-11T10:00:00Z", "125", "1.50")), 5 * hour);
+        assertEquals(List.of(), fresh(), "再送はアラームにしない");
+        in(ev(voice("W2", "2026-12-11T10:00:00Z", "125", "1.50")), 5 * hour);
+        assertEquals(List.of("DUPLICATE_CHARGE:open"), controls(fresh()));
+        // window の2倍の実時間(12時間)がたつと、再送の確かめも fingerprint も TTL で捨てる(ADR 0011。遅れた複製は
+        // 流れの中では拾わない)
+        h.setStateTtlProcessingTime(19 * hour);
+        progress(19 * hour);
+        in(ev(voice("W3", "2026-12-11T10:00:00Z", "125", "1.50")), 19 * hour);
+        assertEquals(List.of(), fresh(), "窓より遅れて届いた複製は、流れの中では重複課金にしない");
+    }
+
+    @Test
+    void perRecordStateExpiresEvenWhenTheSubscriberStaysQuiet() throws Exception {
+        tariff(Fixtures.t100());
+        long hour = 3_600_000L;
+        h.setStateTtlProcessingTime(0);
+        in(ev(voice("Q1", "2026-12-11T10:00:00Z", "125", "1.50")), 0);
+        // 進み具合は止めたまま(窓で捨てる作業は動かない)。実時間だけが窓の2倍(12時間)を過ぎる
+        h.setStateTtlProcessingTime(13 * hour);
+        in(ev(voice("Q2", "2026-12-11T10:00:00Z", "125", "1.50")), 0);
+        assertEquals(List.of(), fresh(), "fingerprint は実時間の TTL で捨てられていて、重複課金にしない");
     }
 
     // --- チャージ ---
@@ -256,6 +303,25 @@ class SubscriberChecksTest {
         assertEquals(bd("8.50"), f.delta, "記録のない引き落とし 8.50");
         assertEquals("RC1", f.detail.get("previous_recharge_id"));
         assertEquals("1.50", f.detail.get("usage_sum"));
+    }
+
+    @Test
+    void chargeOnALineWeRejectedCountsTowardsTheBalance() throws Exception {
+        // 事業者は課金したが、こちらは取り込みで退けた行(量が N/A)。拾えた加入者・時刻・課金額で台帳に入れ、残高は合う
+        tariff(Fixtures.t100());
+        in(recharge("RC1", "2026-12-11T09:00:00Z", "100.00", "0.00", "100.00"));
+        in(ev(voice("R1", "2026-12-11T09:10:00Z", "125", "1.50")));
+        Model.Reject r = new Model.Reject();
+        r.source = "usage.csv";
+        r.reason = "BAD_QUANTITY";
+        r.recordId = "R2";
+        r.subToken = voice("R1", "2026-12-11T09:10:00Z", "125", "1.50").subToken;
+        r.eventMs = java.time.Instant.parse("2026-12-11T09:20:00Z").toEpochMilli();
+        r.ratedAmount = bd("8.50");
+        in(Model.SubEvent.unreadableOf(r));
+        in(Model.SubEvent.unreadableOf(r));      // 同じ行の再送は一度だけ
+        in(recharge("RC2", "2026-12-11T10:00:00Z", "50.00", "90.00", "140.00"));
+        assertEquals(List.of(), fresh());
     }
 
     @Test
@@ -340,7 +406,9 @@ class SubscriberChecksTest {
         in(recharge("RC3", "2026-12-10T14:00:00Z", "50.00", "130.00", "180.00"), 9 * DAY + 1);
         progress(9 * DAY + 2);
         assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()));
-        // 保持期間より前に届いた record_id は忘れている(同じ ID がもう一度届くと、新しい記録として検査される)
+        // window の2倍の実時間がたつと、record_id(fingerprint の項目)は TTL で忘れている(同じ ID がもう一度届くと、
+        // 新しい記録として検査される)
+        h.setStateTtlProcessingTime(9 * DAY);
         in(ev(voice("R1", "2026-12-01T10:00:00Z", "125", "9.00")), 9 * DAY);
         assertEquals(true, controls(fresh()).contains("RATING_MISMATCH:open"));
     }
@@ -387,6 +455,22 @@ class SubscriberChecksTest {
     }
 
     @Test
+    void pendingRechargesShareOneTimerPerSubscriber() throws Exception {
+        progress(0);
+        // 利用の読み取りが遅れていて、進み具合が止まっている間にチャージが3件届く(溜まりを読むとき)
+        in(recharge("RC1", "2026-12-01T09:00:00Z", "100.00", "0.00", "100.00"), 1000);
+        in(recharge("RC2", "2026-12-02T09:00:00Z", "50.00", "100.00", "150.00"), 2000);
+        in(recharge("RC3", "2026-12-03T09:00:00Z", "50.00", "140.00", "190.00"), 3000);
+        assertEquals(1, h.numEventTimeTimers(), "判定待ちのタイマーは、いちばん早い待ちの1つだけ");
+        progress(2500);
+        assertEquals(List.of(), fresh(), "RC2 はつながっている");
+        assertEquals(1, h.numEventTimeTimers(), "残りの待ち(RC3)の分を立て直す");
+        progress(3500);
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()), "RC3 は 10.00 合わない");
+        assertEquals(0, h.numEventTimeTimers());
+    }
+
+    @Test
     void findingStaysOpenWhenTheMissingUsageNeverArrivesWithinRetention() throws Exception {
         tariff(Fixtures.t100());
         progress(0);
@@ -408,6 +492,24 @@ class SubscriberChecksTest {
     }
 
     @Test
+    void usageArrivingAfterTheWindowStillCorrectsTheFindingOfItsRecharge() throws Exception {
+        tariff(Fixtures.t100());
+        progress(0);
+        in(recharge("RC1", "2026-12-01T09:00:00Z", "100.00", "0.00", "100.00"), 0);
+        in(recharge("RC2", "2026-12-02T09:00:00Z", "50.00", "98.50", "148.50"), DAY);
+        in(recharge("RC3", "2026-12-03T09:00:00Z", "50.00", "148.50", "198.50"), 2 * DAY);
+        progress(2 * DAY + 1);
+        assertEquals(List.of("BALANCE_CONTINUITY:open"), controls(fresh()), "RC1 から RC2 の間の 1.50 がまだ届いていない");
+        // 窓(1時間)を過ぎ、RC1 は畳まれる。課金は台帳に入れられないが、保持期間の内なので RC2 の差額は直す
+        progress(3 * DAY);
+        in(recharge("RC4", "2026-12-04T09:00:00Z", "50.00", "198.50", "248.50"), 3 * DAY);
+        progress(3 * DAY + 1);
+        assertEquals(List.of(), fresh());
+        in(ev(voice("U1", "2026-12-01T10:00:00Z", "125", "1.50")), 3 * DAY);
+        assertEquals(List.of("BALANCE_CONTINUITY:resolved"), controls(fresh()));
+    }
+
+    @Test
     void tariffVersionArrivingAfterTheUsageRejudgesIt() throws Exception {
         tariff(Fixtures.t100()); // v1: 60秒ごとに 0.50
         // 10:00 から有効な v2(0.80)が、まだ届いていない。10:05 の利用は v2 どおりに 0.80 で課金されている。
@@ -420,13 +522,19 @@ class SubscriberChecksTest {
 
         tariff(Fixtures.tariff("T100", "v2", "2026-12-11T10:00:00Z", "0.80"));
         out = fresh();
-        // v2 の有効期間に入る利用だけを判定し直す: AFTER は合っていた(解消)。WRONG は v1 の金額のままなので不一致。
-        assertEquals(List.of("RATING_MISMATCH:resolved", "RATING_MISMATCH:open"), controls(out).stream().sorted(
-                java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList()));
-        FindingUpdate resolved = out.stream().filter(u -> u.countDelta < 0).findFirst().get();
+        // finding を出している AFTER は、状態にあるのでここで判定し直す: v2 では合っていた(解消)。
+        assertEquals(List.of("RATING_MISMATCH:resolved"), controls(out));
+        FindingUpdate resolved = out.get(0);
         assertEquals("AFTER", resolved.finding.refId);
         assertEquals(bd("0.30"), resolved.prevDelta);
-        FindingUpdate opened = out.stream().filter(u -> u.countDelta > 0).findFirst().get();
+
+        // 正常と判定して捨てた利用は、流し直しの係が ClickHouse から引いて流し直す(v2 の有効開始より後のもの全部)。
+        // WRONG は v1 の金額のままなので不一致になる。AFTER はもう正常なので何も出ない。
+        in(SubEvent.rerateOf(voice("AFTER", "2026-12-11T10:05:00Z", "60", "0.80")));
+        in(SubEvent.rerateOf(voice("WRONG", "2026-12-11T10:06:00Z", "60", "0.50")));
+        out = fresh();
+        assertEquals(List.of("RATING_MISMATCH:open"), controls(out));
+        FindingUpdate opened = out.get(0);
         assertEquals("WRONG", opened.finding.refId);
         assertEquals(bd("-0.30"), opened.finding.delta);
         assertEquals("v2", opened.finding.detail.get("doc_version"));

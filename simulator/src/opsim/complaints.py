@@ -254,6 +254,42 @@ def build_complaints(
     return out, index
 
 
+KIT_GENERAL = 800  # 流し続けの送り手に渡す、ふつうの苦情の言い回しの数
+
+
+def _tokens(text: str) -> str:
+    """Bitext の差し込み欄を、送り手が埋める印(NAME、AMOUNT、REF)にし、通信の言い回しに直す。"""
+    def mark(m: re.Match) -> str:
+        key = m.group(1).strip().lower()
+        if "name" in key:
+            return "{NAME}"
+        if "amount" in key:
+            return "{AMOUNT}"
+        if "currency" in key:
+            return "Rs"
+        if "number" in key:
+            return " {REF}"
+        return "{REF}"
+
+    text = re.sub(r"\{\{([^}]+)\}\}", mark, text)
+    text = re.sub(r"#\s?\d+", "{REF}", text)
+    for pat, rep in _WORDS:
+        text = re.sub(pat, rep, text, flags=re.IGNORECASE)
+    text = text.strip()
+    return text[:1].upper() + text[1:] + ("" if text.endswith((".", "?", "!")) else ".")
+
+
+def kit(world: World, bitext: list[dict], rng: random.Random) -> dict:
+    """流し続けの送り手(simulator/engine/src/complaints.rs)が苦情を書くための材料。world.json に入れる。"""
+    rows = rng.sample(bitext, min(KIT_GENERAL, len(bitext)))
+    return {
+        "general": [{"intent": r["intent"], "text": _tokens(r["instruction"])} for r in rows],
+        "subjects": _SUBJECT,
+        "injections": INJECTIONS,
+        "plans": {t.tariff_id: {"name": t.name, "pack_price": t.pack_price} for t in world.tariffs},
+    }
+
+
 def render(c: dict) -> str:
     head = "\n".join(f"{k}: {v}" for k, v in c["headers"])
     return f"{head}\n\n{c['body']}\n"

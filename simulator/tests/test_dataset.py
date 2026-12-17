@@ -14,7 +14,7 @@ from opsim import formats as fmt
 from opsim.common import resolve, to_epoch
 from opsim.generate import generate
 
-from conftest import PEAK, SCALE, _raw
+from conftest import PEAK, SCALE, _raw, usage_line
 
 
 def _tree_hash(*roots) -> dict[str, str]:
@@ -39,17 +39,22 @@ def test_deterministic(tmp_path):
 
 
 def test_volumes_small(small):
-    """量は山の毎秒の件数 × 1日の波(平均は山の 6 割ほど)× 14日。チャージは利用の 1 割ほど。"""
+    """量は山の毎秒の件数 × 1日の波(平均は山の 6 割ほど)× 14日。チャージは利用の数 %(ふだんの額面で入れるので、
+    数日に1回。課題文の 5,000 万人で1日 400 万件は、利用の 0.4% ほど)。"""
     c = small.manifest["counts"]
     expected = PEAK * 0.58 * 14 * 86400
     assert abs(c["usage_records"] - expected) < expected * 0.15
-    assert 0.03 * c["usage_records"] < c["recharges"] < 0.2 * c["usage_records"]
+    assert 0.004 * c["usage_records"] < c["recharges"] < 0.06 * c["usage_records"]
     assert c["complaints"] == 5_000 * SCALE
     assert abs(c["subscribers"] - 7043 * SCALE) <= 1
     assert c["tariff_pdfs"] == 30
     assert small.manifest["peak_rate"] == PEAK
     assert c["usage_files_csv"] > 0 and c["usage_files_fw"] > 0
-    assert len(small.records) == c["usage_records"] and len(small.recharges) == c["recharges"]
+    assert len(small.records) + small.bad_lines == c["usage_records"] and len(small.recharges) == c["recharges"]
+    assert 0 < small.bad_lines == c["usage_bad_lines"] == len(small.gt["bad_lines"]) < c["usage_records"] * 0.001  # 壊れた行はごくまれ
+    for b in small.gt["bad_lines"]:  # 正解の一覧は、ファイルの中の壊れた行を指す
+        f = next(x for x in small.files if x["name"] == b["file"])
+        assert usage_line(f["lines"][b["line"] - 1], f["fmt"])[0] == "BAD"
     assert len(small.log_lines) == c["log_lines"]
 
 
@@ -66,9 +71,13 @@ def test_format_round_trip(ds):
         assert hosts[h["ne_host"]]["format"] == f["fmt"] == ("csv" if m.group(3) == "csv" else "fw")
         assert ts_re.match(h["created_utc"])
         assert len(f["records"]) <= 200
-        for line, r in zip(f["lines"][1:-1], f["records"]):
+        for line in f["lines"][1:-1]:
+            k, r = usage_line(line, f["fmt"])
+            if k != "RECORD":
+                continue  # ふだんから混ざる壊れた行
             again = fmt.csv_record(r) if f["fmt"] == "csv" else fmt.fw_record(r)
             assert again == line
+            assert r["start_time"] <= h["created_utc"]  # まだ起きていない記録は入らない
             assert ts_re.match(r["start_time"]) and int(r["quantity"]) > 0
             assert r["service"] in ("voice", "sms", "data", "roaming")
             assert (r["partner_id"] != "") == (r["service"] == "roaming")
@@ -77,7 +86,7 @@ def test_format_round_trip(ds):
             ids.add(r["record_id"])
         if f["fmt"] == "fw":
             assert len(f["lines"][0]) == 107 and len(f["lines"][-1]) == 49
-            assert all(len(x) == 163 for x in f["lines"][1:-1])
+            assert all(len(x) == 163 for x in f["lines"][1:-1] if usage_line(x, "fw")[0] == "RECORD")
     kinds = {e["kind"]: e["format"] for e in ds.elements}
     assert kinds["voice-mediation"] == kinds["sms-mediation"] == "fw"
     assert kinds["data-gateway"] == kinds["roaming-mediation"] == "csv"
@@ -127,7 +136,7 @@ def test_first_ten_days_are_clean(ds):
         host = f["header"]["ne_host"]
         assert f["header"]["seq"] == last_seq.get(host, 0) + 1
         last_seq[host] = f["header"]["seq"]
-        assert f["trailer"]["record_count"] == len(f["records"])
+        assert f["trailer"]["record_count"] == len(f["records"]) + f["bad"]
         for r in f["records"]:
             key = (r["msisdn10"] if "msisdn10" in r else r["msisdn"], r["service"], r["start_time"], r["quantity"])
             assert key not in seen
@@ -147,7 +156,10 @@ def test_balance_arithmetic_and_continuity(ds):
     usage = defaultdict(list)
     for r in ds.records:
         if r["rated_amount"]:
-            usage[r["msisdn10"]].append((r["start_time"], Decimal(r["rated_amount"])))
+            usage[r["msisdn10"]].append((r["true_start"], Decimal(r["rated_amount"])))
+    for b in ds.gt["bad_lines"]:  # 壊れた行も課金はされている(正解の一覧から足す)
+        if b["rated"] is not None:
+            usage[b["msisdn"]].append((b["start"], Decimal(str(b["rated"])).quantize(Decimal("0.01"))))
     by_sub = defaultdict(list)
     for rc in ds.recharges:
         assert rc["balance_before"] + rc["amount"] == rc["balance_after"]
@@ -157,6 +169,7 @@ def test_balance_arithmetic_and_continuity(ds):
     assert len({rc["recharge_id"] for rc in ds.recharges}) == len(ds.recharges)
     assert {rc["channel"] for rc in ds.recharges} == {"retail", "wallet", "partner"}
     checked = 0
+    broken = 0  # 壊れた行で読めなかった利用が、間に挟まっているもの
     for msisdn, rcs in by_sub.items():
         rcs.sort(key=lambda x: x["timestamp"])
         times = [x["timestamp"] for x in rcs]
@@ -164,16 +177,17 @@ def test_balance_arithmetic_and_continuity(ds):
         assert not set(times) & {t for t, _ in usage[msisdn]}  # チャージと利用が同じ秒に並ばない
         for prev, nxt in zip(rcs, rcs[1:]):
             spent = sum(a for t, a in usage[msisdn] if prev["timestamp"] < t < nxt["timestamp"])
-            assert prev["balance_after"] - spent == nxt["balance_before"], (msisdn, prev, nxt)
+            if prev["balance_after"] - spent != nxt["balance_before"]:
+                broken += 1
             checked += 1
-    assert checked > len(ds.recharges) * 0.2
+    assert checked > len(ds.recharges) * 0.2 and broken == 0
 
 
 def test_settlement_matches_usage_except_incident(ds):
     ours = defaultdict(lambda: [0, Decimal(0)])
     for r in ds.records:
         if r["partner_id"] and r["gt_incident_id"] != "INC-GT-3":
-            cell = ours[(r["partner_id"], r["start_time"][:10], r["rating_group"])]
+            cell = ours[(r["partner_id"], r["true_start"][:10], r["rating_group"])]
             cell[0] += 1
             cell[1] += Decimal(r["rated_amount"] or "0")
     bad = set()
@@ -186,10 +200,13 @@ def test_settlement_matches_usage_except_incident(ds):
         for row in body:
             n += 1
             mine = ours[(row["partner_id"], row["usage_date"], row["rating_group"])]
-            if mine[0] != row["record_count"] or mine[1] != Decimal(row["settled_amount"]):
+            # 相手先の額は為替と端数で ±0.4% ずれる(ふだんのこと)。それを超えるか、件数が違えば食い違い
+            if mine[0] != row["record_count"] or abs(mine[1] - Decimal(row["settled_amount"])) > mine[1] * Decimal("0.0041") + Decimal("0.01"):
                 bad.add((row["partner_id"], row["usage_date"], row["rating_group"]))
     listed = {(m["partner_id"], m["usage_date"], m["rating_group"]) for m in ds.gt["settlement_mismatch"]}
-    assert n > 50 and bad == listed and bad
+    roam_bad = sum(f["bad"] for f in ds.files if f["header"]["ne_host"].startswith("med-roam"))
+    assert n > 50 and listed <= bad and listed and len(bad - listed) <= roam_bad  # 壊れた行で読めなかった分だけ
+    bad = listed
     assert {p for p, _, _ in bad} == {ds.incident(4)["dims"]["partner_id"]}
 
 
@@ -224,7 +241,8 @@ def test_incident_2_mediation_drop(ds):
     assert len(gaps) == i["expected_controls"]["FILE_SEQUENCE_GAP"] > 0
     lost = {x["seq"] for x in i["detail"]["lost_files"]}
     assert lost == {s for a, b in gaps for s in range(a + 1, b)}
-    mism = {f["name"]: (f["trailer"]["record_count"], len(f["records"])) for f in files if f["trailer"]["record_count"] != len(f["records"])}
+    present = {f["name"]: len(f["records"]) + f["bad"] for f in files}
+    mism = {f["name"]: (f["trailer"]["record_count"], present[f["name"]]) for f in files if f["trailer"]["record_count"] != present[f["name"]]}
     assert mism == {x["file"]: (x["declared"], x["present"]) for x in i["detail"]["files_with_count_mismatch"]}
     closes = {x["attrs"]["file"]: x for x in ds.logs if x["event"] == "FILE_CLOSE" and x["attrs"]["records_in"] != x["attrs"]["records_out"]}
     assert set(closes) == set(mism)
@@ -330,7 +348,9 @@ def test_logs(ds):
     assert {x["attrs"]["file"] for x in closes} == files and len(closes) == len(files)
     hosts = {e["ne_host"]: e["ip"] for e in ds.elements}
     assert all(hosts[x["host"]] == x["ip"] and x["comp"] in ("mediation", "charging") for x in ds.logs)
-    assert [x["ts"] for x in ds.logs] == sorted(x["ts"] for x in ds.logs)
+    skew = ds.manifest["clock_skew_s"]
+    true = [to_epoch(x["ts"]) - skew.get(x["host"].split(".")[0], 0) for x in ds.logs]  # 装置の時計のずれを除くと、時刻の順
+    assert true == sorted(true)
     text = "\n".join(ds.log_lines)
     for pat in (r"api_key=\S+", r"password=\S+", r"secret=\S+", r"token=\S+", r"Authorization: Bearer \S+"):
         assert re.search(pat, text)
@@ -406,3 +426,25 @@ def test_usage_follows_daily_pattern(ds):
     """ミラノの形が効いている: インド時間の深夜(2〜4時台)は、夕方(18〜20時台)よりずっと少ない。"""
     hours = Counter(((to_epoch(r["start_time"]) + 19800) % 86400) // 3600 for r in ds.records if not r["gt_incident_id"])
     assert sum(hours[h] for h in (2, 3, 4)) * 3 < sum(hours[h] for h in (18, 19, 20))
+
+
+def test_fresh_start_state(small, tmp_path):
+    """過去を作らずに始めるとき: OCS の残高は期間の始まりの残高、料金の版は文書どおりだけ、過去の終わりの状態は消す。"""
+    import json, shutil, subprocess, sys
+    out = tmp_path / "g"
+    out.mkdir()
+    shutil.copy(small.out / "world.json", out / "world.json")
+    (out / "live_state.json").write_text("{}")
+    subprocess.run([sys.executable, "-m", "opsim.generate", "--seed", "7", "--scale", str(SCALE), "--out", str(out), "--phase", "fresh"],
+                   check=True, capture_output=True)
+    w = json.loads((out / "world.json").read_text(encoding="utf-8"))
+    seed = json.loads((out / "ocs_seed.json").read_text(encoding="utf-8"))
+    rows = (out / "ocs_subscribers.csv").read_text(encoding="utf-8").splitlines()[1:]
+    assert not (out / "live_state.json").exists()
+    assert len(rows) == seed["subscribers"] == len(w["types"])
+    assert [int(round(float(r.split(",")[1]) * 100)) for r in rows] == w["opening"]  # 型の加入者は期間の始まりの残高
+    doc = {t["tariff_id"]: t["rates"] for t in w["tariffs"]}
+    assert seed["tariff_config"] and all(
+        {rg: [v["unit_size"], round(float(v["price_per_unit"]) * 100)] for rg, v in r["rates"].items()} == doc[r["tariff_id"]]
+        for r in seed["tariff_config"])
+    assert len(seed["tariff_config"]) == len(w["releases"]) - 1  # 過去の料金の誤り(INC-GT-1)の版だけを外す

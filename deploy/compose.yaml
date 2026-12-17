@@ -6,7 +6,7 @@
 #   docker compose -f deploy/compose.yaml run --rm seed      # 利用者と上限の初期値
 #   docker compose -f deploy/compose.yaml run --rm docintake # 台帳・料金表・苦情の取り込み
 #   (事業者側の代役: 過去14日と、その続きの送り手は Container Apps で動かし、SFTP と Kafka で届く。deploy/azure/rebuild.sh、
-#    docs/live-operator.md。手元で動かすなら --profile live の live)
+#    docs/live-operator.md。手元では送り手のバイナリをそのまま動かし、127.0.0.1 の口に届ける。docs/live-operator.md の「手元で動かす」)
 #   画面: http://localhost:8080
 #   外に出すとき(VM): PUBLIC_HOST=<名前> docker compose -f deploy/compose.yaml --profile public up -d caddy
 #     → https://<名前>。HTTPS を終える caddy だけが 443 を開ける(deploy/docker/Caddyfile)
@@ -16,13 +16,19 @@
 #   clear   平文を扱う。事業者側の代役、collector、intake(マスクする)、文書の取り込み、保管庫、是正の実行
 #   masked  マスク済みだけを扱う。検査、ストア、検知、API、画面
 # Kafka は両方のゾーンから届く。平文の op.* とマスク済みの ra.* をトピックの権限で分けるのは、
-# この構成ではしていない(docs/to-confirm.md「全体の作り」)。
+# この構成ではしていない(_scratch/to-confirm.md「全体の作り」)。
 
 name: racopilot
 
 x-services: &services
   build: { context: .., dockerfile: deploy/docker/services.Dockerfile }
   restart: unless-stopped
+
+# PostgreSQL の形を当てる(Flyway。版は store/postgres/migrations、決まりは store/postgres/README.md)。
+# 1回流して終わる。DB を使う部品は、これが成功してから起きる(depends_on: service_completed_successfully)。
+x-migrate: &migrate
+  build: { context: .., dockerfile: deploy/docker/migrate.Dockerfile }
+  restart: "no"
 
 x-flink: &flink
   restart: unless-stopped
@@ -39,6 +45,7 @@ secrets:
   vault_service_token: { file: ../.secrets/vault-service.token }
   pg_password: { file: ../.secrets/pg.password }
   vault_pg_password: { file: ../.secrets/vault-pg.password }
+  grafana_password: { file: ../.secrets/grafana.password }
 
 networks:
   clear:
@@ -56,11 +63,20 @@ volumes:
   ckpt_intake: {}
   ckpt_checks: {}
   ocs: {}
+  crm: {}
+  prometheus: {}
+  grafana: {}
   caddy: {}   # 証明書と ACME のアカウント(作り直しのたびに取り直すと Let's Encrypt の回数の上限に当たる)
+
+# コンテナのログは 1 つ 50MB × 3 本まで(上限が無いと、動かし続けるとディスクを食い続ける)
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "50m", max-file: "3" }
 
 services:
   # ---------- 運ぶ ----------
   kafka:
+    logging: *logging
     image: apache/kafka:4.4.0
     restart: unless-stopped
     networks: [clear, masked]
@@ -79,7 +95,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-      # 時間では消さない。量の上限はトピックごとに kafka-topics が付ける(合計 約50GB。仮、docs/to-confirm.md)
+      # 時間では消さない。量の上限はトピックごとに kafka-topics が付ける(合計 約50GB。仮、_scratch/to-confirm.md)
       KAFKA_LOG_RETENTION_MS: -1
       KAFKA_LOG_DIRS: /var/lib/kafka/data
     ports: ["${VNET_IP:-127.0.0.1}:29092:29092"]
@@ -92,12 +108,15 @@ services:
 
   # 読む側が先に起きても落ちないよう、先に作る。量の上限(1区画あたりの retention.bytes)もここで付け、既にある
   # トピックにも付け直す。Kafka は区画ごとに、古い区切り(segment)から丸ごと消すので、1区画の最大は上限 + 区切り1つ。
-  # 4区画 × (上限 + 区切り) の合計が 約50GB(本番相当の量で、利用記録が数時間分たまる)。
+  # 4区画 × (上限 + 区切り) の合計が 約75GB(本番相当の量で、利用記録と検査の結果が数時間分たまる)。
   # - 利用記録(op.usage.*, ra.usage): 1区画 3GB + 256MB → 3トピックで 約39GB
-  # - チャージ・ログ・はじいた記録: 1区画 384MB + 64MB → 5トピックで 約9GB
-  # - ファイル・精算・検知・アラーム・評価の的: 1区画 64MB + 16MB → 6トピックで 約2GB
+  # - 検知・アラーム(ra.finding, ra.alarm): 1区画 3GB + 256MB → 2トピックで 約26GB。本番相当の量でそれぞれ毎秒 約2,000 件
+  #   出る(2026-12-15、VM)。64MB では数分の遅れで、store-loader が読む前に消えた
+  # - チャージ・ログ・はじいた記録・流し直し(ra.rerate): 1区画 384MB + 64MB → 6トピックで 約11GB
+  # - ファイル・精算・評価の的・ストアに入れた件数(ra.loaded): 1区画 64MB + 16MB → 5トピックで 約1.6GB
   # - ra.tariff は消さない(検査は起きるたびに先頭から読み、料金表を作る。消えると全部が料金表なしになる)
   kafka-topics:
+    logging: *logging
     image: apache/kafka:4.4.0
     networks: [clear]
     depends_on: { kafka: { condition: service_healthy } }
@@ -113,13 +132,14 @@ services:
             --add-config "retention.ms=-1,retention.bytes=$$2,segment.bytes=$$3" || exit 1
         }
         G=1073741824; M=1048576
-        for t in op.usage.csv op.usage.fw ra.usage; do topic $$t $$((3*G)) $$((256*M)); done
-        for t in op.recharge ra.recharge op.log ra.log ra.reject; do topic $$t $$((384*M)) $$((64*M)); done
-        for t in op.settlement ra.settlement ra.file ra.finding ra.alarm eval.label; do topic $$t $$((64*M)) $$((16*M)); done
+        for t in op.usage.csv op.usage.fw ra.usage ra.finding ra.alarm; do topic $$t $$((3*G)) $$((256*M)); done
+        for t in op.recharge ra.recharge op.log ra.log ra.reject ra.rerate; do topic $$t $$((384*M)) $$((64*M)); done
+        for t in op.settlement ra.settlement ra.file eval.label ra.loaded; do topic $$t $$((64*M)) $$((16*M)); done
         topic ra.tariff -1 $$((16*M))
 
   # ---------- 取り込み(clear)と検査(masked)。ジョブごとに JobManager と TaskManager を1台ずつ ----------
   intake-jobmanager:
+    logging: *logging
     <<: *flink
     build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: intake } }
     networks: [clear]
@@ -130,11 +150,17 @@ services:
       <<: *flink-env
       MASK_KEY_FILE: /run/secrets/mask_key
       REF_DIR: /ref
+      # 作り直したら、置き場にある最新のチェックポイントから続ける(無ければ先頭から)。読みかけのファイルの件数
+      # (ヘッダからの数え)を状態に持つので、状態なしで始めると件数の差の誤検知になる
+      INTAKE_RESTORE_PATH: latest
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: intake-jobmanager
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
         execution.checkpointing.dir: file:///checkpoints
     volumes: [ckpt_intake:/checkpoints, ../data/landing/ref:/ref:ro]
   intake-taskmanager:
+    logging: *logging
     <<: *flink
     build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: intake } }
     networks: [clear]
@@ -147,11 +173,14 @@ services:
       REF_DIR: /ref
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: intake-jobmanager
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
         taskmanager.numberOfTaskSlots: 2
         taskmanager.memory.process.size: 1600m
     volumes: [ckpt_intake:/checkpoints, ../data/landing/ref:/ref:ro]
 
   checks-jobmanager:
+    logging: *logging
     <<: *flink
     build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: checks } }
     networks: [masked]
@@ -161,11 +190,22 @@ services:
       <<: *flink-env
       # 作り直したら、置き場にある最新のチェックポイントから続ける(無ければ先頭から)。
       CHECKS_RESTORE_PATH: latest
+      # revenue-assurance-checks が最初に詰まる(docs/scaling.md)。VM の 8 コアのうち 4 を使う。並列度は Kafka の
+      # パーティションの数(4)を超えても伸びないので、それ以上にするときはパーティションも増やす。
+      PIPELINE_PARALLELISM: "4"
+      # チェックポイントのたびに、同期の段階(RocksDB の memtable の flush)で検査が約 2.2 秒止まる。10 秒ごとでは
+      # 時間の 2 割を取られ、毎秒 2 万件に届かなかった(2026-12-15、VM)。60 秒ごとにする。検査の結果が下流に
+      # 見えるのはチェックポイントの確定のとき(Kafka のトランザクション)なので、検知は最大 60 秒遅れる
+      # (要求は、最初のアラームから 5 分以内にインシデント)。
+      CHECKPOINT_INTERVAL_MS: "60000"
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: checks-jobmanager
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
         execution.checkpointing.dir: file:///checkpoints
     volumes: [ckpt_checks:/checkpoints]
   checks-taskmanager:
+    logging: *logging
     <<: *flink
     build: { context: .., dockerfile: deploy/docker/pipeline.Dockerfile, args: { JOB: checks } }
     networks: [masked]
@@ -173,49 +213,101 @@ services:
     command: taskmanager
     environment:
       <<: *flink-env
+      PIPELINE_PARALLELISM: "4"
+      # 状態(RocksDB)は window の分だけ持つ(ADR 0011)。2g では RocksDB に回るのが約 0.6GB で、状態の増加とともに遅くなった。
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: checks-jobmanager
-        taskmanager.numberOfTaskSlots: 2
-        taskmanager.memory.process.size: 2g
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
+        taskmanager.numberOfTaskSlots: 4
+        taskmanager.memory.process.size: 10g
+        taskmanager.memory.managed.fraction: 0.7
+        # RocksDB の裏の flush と compaction の手。既定の 2 では compaction に取られ、チェックポイントの同期の段階
+        # (memtable の flush を待つ)が 1 回 2.5〜7.6 秒かかって、検査が止まった(2026-12-15、VM)。
+        state.backend.rocksdb.thread.num: 4
+        # RocksDB の中の数(Prometheus に出る)。チェックポイントの同期の段階の長さ(memtable の flush)と、
+        # TTL で切れた項目がどれだけ残るか(estimate-num-keys と live data の差)を測るため
+        state.backend.rocksdb.metrics.cur-size-all-mem-tables: true
+        state.backend.rocksdb.metrics.num-running-flushes: true
+        state.backend.rocksdb.metrics.num-running-compactions: true
+        state.backend.rocksdb.metrics.compaction-pending: true
+        state.backend.rocksdb.metrics.estimate-num-keys: true
+        state.backend.rocksdb.metrics.estimate-live-data-size: true
+        state.backend.rocksdb.metrics.total-sst-files-size: true
     volumes: [ckpt_checks:/checkpoints]
 
   # ---------- ストア ----------
   postgres:
+    logging: *logging
     image: postgres:17
     restart: unless-stopped
     networks: [masked, clear]   # clear からは、文書の取り込みと是正の実行だけが書く
     secrets: [pg_password]
     environment: { POSTGRES_DB: ra, POSTGRES_USER: ra, POSTGRES_PASSWORD_FILE: /run/secrets/pg_password }
-    volumes: [pg:/var/lib/postgresql/data, ../store/postgres/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro]
+    volumes: [pg:/var/lib/postgresql/data]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U ra -d ra"], interval: 5s, timeout: 5s, retries: 20 }
 
+  migrate:   # 業務のストアの形を、まだ当たっていない版まで当てる
+    logging: *logging
+    <<: *migrate
+    networks: [masked]
+    depends_on: { postgres: { condition: service_healthy } }
+    secrets: [pg_password]
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/ra
+      FLYWAY_USER: ra
+      FLYWAY_PASSWORD_FILE: /run/secrets/pg_password
+      FLYWAY_LOCATIONS: filesystem:/flyway/migrations/ra
+
   vault-postgres:
+    logging: *logging
     image: postgres:17
     restart: unless-stopped
     networks: [clear]
     secrets: [vault_pg_password]
     environment: { POSTGRES_DB: vault, POSTGRES_USER: vault, POSTGRES_PASSWORD_FILE: /run/secrets/vault_pg_password }
-    volumes: [vault_pg:/var/lib/postgresql/data, ../store/postgres/vault.sql:/docker-entrypoint-initdb.d/10-vault.sql:ro]
+    volumes: [vault_pg:/var/lib/postgresql/data]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U vault -d vault"], interval: 5s, timeout: 5s, retries: 20 }
 
+  vault-migrate:   # 保管庫の形を、まだ当たっていない版まで当てる
+    logging: *logging
+    <<: *migrate
+    networks: [clear]
+    depends_on: { vault-postgres: { condition: service_healthy } }
+    secrets: [vault_pg_password]
+    environment:
+      FLYWAY_URL: jdbc:postgresql://vault-postgres:5432/vault
+      FLYWAY_USER: vault
+      FLYWAY_PASSWORD_FILE: /run/secrets/vault_pg_password
+      FLYWAY_LOCATIONS: filesystem:/flyway/migrations/vault
+
+  # 設定ファイルは、bind で渡さずイメージに焼く(clickhouse、caddy、prometheus、grafana も同じ)。vm-deploy.sh は載せるたびに
+  # コードのフォルダを置き換えるので、bind だと、作り直されなかったコンテナは古いフォルダの設定を読み続ける
+  # (設定を変えても効かず、フォルダは次の次に載せると消える)。焼けば、中身が変わったときだけ作り直される
   clickhouse-keeper:
-    image: clickhouse/clickhouse-keeper:26.9.55
+    logging: *logging
+    build:
+      context: ./clickhouse
+      dockerfile_inline: "FROM clickhouse/clickhouse-keeper:26.9.55\nCOPY keeper-server.xml /etc/clickhouse-keeper/keeper_config.d/keeper.xml\n"
     restart: unless-stopped
     networks: [masked]
-    volumes: [keeper:/var/lib/clickhouse, ./clickhouse/keeper-server.xml:/etc/clickhouse-keeper/keeper_config.d/keeper.xml:ro]
+    volumes: [keeper:/var/lib/clickhouse]
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.9.55
+    logging: *logging
+    build:
+      context: ./clickhouse
+      dockerfile_inline: "FROM clickhouse/clickhouse-server:26.9.55\nCOPY keeper.xml system-logs.xml /etc/clickhouse-server/config.d/\n"
     restart: unless-stopped
     networks: [masked]
     depends_on: [clickhouse-keeper]
     environment: { CLICKHOUSE_DB: ra, CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "0", CLICKHOUSE_SKIP_USER_SETUP: "1" }
     ulimits: { nofile: { soft: 262144, hard: 262144 } }
-    volumes: [clickhouse:/var/lib/clickhouse, ./clickhouse/keeper.xml:/etc/clickhouse-server/config.d/keeper.xml:ro,
-              ./clickhouse/system-logs.xml:/etc/clickhouse-server/config.d/system-logs.xml:ro]
+    volumes: [clickhouse:/var/lib/clickhouse]
     healthcheck: { test: ["CMD-SHELL", "clickhouse-client -q 'select 1' >/dev/null 2>&1"], interval: 5s, timeout: 5s, retries: 30 }
 
   qdrant:
+    logging: *logging
     image: qdrant/qdrant:v1.19.2
     restart: unless-stopped
     networks: [masked, clear]   # clear からは、文書の取り込みがマスク済みの本文を索引に入れる
@@ -223,9 +315,10 @@ services:
 
   # ---------- 平文のゾーンのコンポーネント ----------
   vault:
+    logging: *logging
     <<: *services
     networks: [clear, masked]   # masked からは API だけが呼ぶ(サービス用のトークンが要る)
-    depends_on: { vault-postgres: { condition: service_healthy } }
+    depends_on: { vault-migrate: { condition: service_completed_successfully } }
     command: python -m racopilot.vault
     secrets: [vault_key, vault_pg_password, vault_service_token]
     environment:
@@ -236,13 +329,14 @@ services:
       VAULT_HOST: 0.0.0.0
 
   docintake:   # 1回流して終わる。何度流しても同じ結果になる
+    logging: *logging
     <<: *services
     profiles: [jobs]
     restart: "no"
     networks: [clear]
     depends_on:
-      postgres: { condition: service_healthy }
-      vault-postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+      vault-migrate: { condition: service_completed_successfully }
       kafka-topics: { condition: service_completed_successfully }
     command: python -m racopilot.docintake
     secrets: [mask_key, vault_key, pg_password, vault_pg_password]
@@ -259,7 +353,31 @@ services:
       REF_DIR: /landing/ref
     volumes: [../data/landing:/landing:ro]
 
+  complaint-intake:   # 苦情の置き場(landing/complaints)を見張り、流し続けの送り手が新しく置いた苦情を取り込み続ける
+    logging: *logging
+    <<: *services
+    restart: unless-stopped
+    networks: [clear]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      vault-migrate: { condition: service_completed_successfully }
+    command: python -m racopilot.docintake
+    secrets: [mask_key, vault_key, pg_password, vault_pg_password]
+    environment:
+      PG_HOST: postgres
+      PG_PASSWORD_FILE: /run/secrets/pg_password
+      VAULT_PG_HOST: vault-postgres
+      VAULT_PG_PASSWORD_FILE: /run/secrets/vault_pg_password
+      MASK_KEY_FILE: /run/secrets/mask_key
+      VAULT_KEY_FILE: /run/secrets/vault_key
+      QDRANT_URL: http://qdrant:6333
+      LANDING_DIR: /landing
+      REF_DIR: /landing/ref
+      DOCINTAKE_WATCH_SECONDS: "30"
+    volumes: [../data/landing:/landing:ro]
+
   collector:   # collector。通信会社が inbox(data/runtime/inbox。SFTP の inbox に当たる場所)に置いた利用記録と精算の
+    logging: *logging
                # ファイルを、届いた順に拾って op.* に入れる。Kafka に入れたものは消す。名前の分からないものは data/runtime/rejected に残す
     <<: *services
     networks: [clear]
@@ -273,6 +391,7 @@ services:
     volumes: [../data/runtime/inbox:/inbox, ../data/runtime/rejected:/rejected]
 
   sftp:   # 受け口(inbox)の SFTP。Container Apps の送り手(sender-aca.sh)が、利用記録と精算のファイルを置く。VM のプライベート IP にだけ開き、
+    logging: *logging
           # 入れるのは鍵(data/runtime/sftp/authorized_keys)を置いた送り手だけ。置いたものは collector が拾う
     image: atmoz/sftp:alpine
     restart: unless-stopped
@@ -286,9 +405,12 @@ services:
     profiles: [sender]
 
   executor:   # 承認された是正だけを実行する。平文の電話番号を保管庫から引いて、課金システムを呼ぶ
+    logging: *logging
     <<: *services
     networks: [clear]
-    depends_on: { postgres: { condition: service_healthy }, vault-postgres: { condition: service_healthy } }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      vault-migrate: { condition: service_completed_successfully }
     command: python -m racopilot.executor
     secrets: [vault_key, pg_password, vault_pg_password]
     environment:
@@ -298,13 +420,18 @@ services:
       VAULT_PG_PASSWORD_FILE: /run/secrets/vault_pg_password
       VAULT_KEY_FILE: /run/secrets/vault_key
       OCS_URL: http://ocs:8090
+      CRM_URL: http://crm:8091   # 苦情の状態の更新(原因の確定・補償済み・取り消し)を窓口の CRM に送る
 
   # ---------- マスク済みのゾーンのコンポーネント ----------
-  loader:   # ra.* をストアに入れ、入れ終わるたびに検知を呼ぶ(時計では動かない)
+  loader:   # ra.* をストアに入れ、入れ終わるたびに incident-builder に頼む(時計では動かない)
+    logging: *logging
     <<: *services
+    # 1 プロセスでは毎秒約 1.4 万件で 1 コアを使い切った(2026-12-15、VM)。同じ consumer group で 4 つ動かし、
+    # パーティション(4)を分けて読む。ID で重複を除くので並べても結果は同じ。「まとめる」は incident-builder が動かす。
+    scale: 4
     networks: [masked]
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       clickhouse: { condition: service_healthy }
       kafka-topics: { condition: service_completed_successfully }
     command: python -m racopilot.loader
@@ -314,9 +441,24 @@ services:
       PG_HOST: postgres
       PG_PASSWORD_FILE: /run/secrets/pg_password
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
-      ANALYTICS_RETENTION: "on"   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる
+      ANALYTICS_RETENTION: ${ANALYTICS_RETENTION:-on}   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる。日付の決まったデータを置く所(画面の確かめ用の環境)は off
+
+  incident-builder:   # アラームをインシデントにまとめる。1 つだけ動かす。loader が取り込み終えるたびに NOTIFY で頼む
+    logging: *logging
+    <<: *services
+    networks: [masked]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      clickhouse: { condition: service_healthy }
+    command: python -m racopilot.loader.builder
+    secrets: [pg_password]
+    environment:
+      PG_HOST: postgres
+      PG_PASSWORD_FILE: /run/secrets/pg_password
+      ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
 
   degree-refresh:   # 程度側のキャッシュのリフレッシュ。取り込みとは別に、新しく入った行の区切りを作り直す
+    logging: *logging
     <<: *services
     networks: [masked]
     depends_on:
@@ -324,14 +466,15 @@ services:
     command: python -m racopilot.degree.refresh
     environment:
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
-      ANALYTICS_RETENTION: "on"   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる
+      ANALYTICS_RETENTION: ${ANALYTICS_RETENTION:-on}   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる。日付の決まったデータを置く所(画面の確かめ用の環境)は off
       DEGREE_REFRESH_SECONDS: "60"
 
   api:
+    logging: *logging
     <<: *services
     networks: [masked]
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       clickhouse: { condition: service_healthy }
     command: python -m racopilot.api
     secrets: [jwt_key, pg_password, vault_service_token]
@@ -340,21 +483,42 @@ services:
       PG_HOST: postgres
       PG_PASSWORD_FILE: /run/secrets/pg_password
       ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra
-      ANALYTICS_RETENTION: "on"   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる
+      ANALYTICS_RETENTION: ${ANALYTICS_RETENTION:-on}   # 古い記録を消す決まり(store/analytics/retention.sql)を当てる。日付の決まったデータを置く所(画面の確かめ用の環境)は off
       QDRANT_URL: http://qdrant:6333
       JWT_KEY_FILE: /run/secrets/jwt_key
       VAULT_URL: http://vault:8091
       VAULT_SERVICE_TOKEN_FILE: /run/secrets/vault_service_token
       FORWARDED_ALLOW_IPS: 172.16.0.0/12,10.0.0.0/8,192.168.0.0/16   # console(nginx)の付けた送り元を信用する。api には Docker の中からしか届かない
       KEY_VAULT_URL: ${KEY_VAULT_URL:-}            # OpenAI の API キー(秘密 openai-api-key)のストア。無ければ copilot は縮退モード
-      CONSOLE_ORIGINS: http://localhost:8080
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}         # 直接渡すとき(PR の関門の Actions の秘密)。空なら Key Vault から読む
+      INQUIRY_AGENT_MODEL: ${INQUIRY_AGENT_MODEL:-}   # 請求の問い合わせの担当(加入者の案件)のモデル。空なら gpt-6-luna(copilot/agents.py)
+      RA_AGENT_MODEL: ${RA_AGENT_MODEL:-}             # 収益保証の担当(インシデント)と答え直しのモデル。空なら gpt-6.1-sol
+      KAFKA_BOOTSTRAP: kafka:9092                  # ライブの画面の出来事(隠した後の列だけを読む。racopilot.api.live)
+      CONSOLE_ORIGINS: ${CONSOLE_ORIGINS:-http://localhost:8080}   # 別のオリジンから API を呼ぶ画面(VM では確認用の置き場も。vm-deploy.sh)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 12
 
+  disputes:   # dispute-triage-agent。原因の確定で並んだ候補の苦情を、本文でその障害の苦情か判定する(合うものを CRM へ)
+    logging: *logging
+    <<: *services
+    networks: [masked]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    command: python -m racopilot.disputes
+    secrets: [pg_password]
+    environment:
+      PG_HOST: postgres
+      PG_PASSWORD_FILE: /run/secrets/pg_password
+      ANALYTICS_URL: clickhouse://default@clickhouse:8123/ra   # 確定のあとに届いた苦情の加入者が、影響を受けたか引く
+      KEY_VAULT_URL: ${KEY_VAULT_URL:-}            # OpenAI の API キーのストア(api と同じ)。鍵が無ければ候補は判定待ちのまま
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      INQUIRY_AGENT_MODEL: ${INQUIRY_AGENT_MODEL:-}   # 請求の問い合わせの担当と同じ。空なら gpt-6-luna(本文を読んで分けるだけ)
+
   console:
+    logging: *logging
     build: { context: .., dockerfile: deploy/docker/console.Dockerfile }
     restart: unless-stopped
     networks: [masked, edge]
@@ -362,7 +526,8 @@ services:
     ports: ["127.0.0.1:8080:8080"]   # 手元(と SSH のトンネル)から見る口。外からは caddy を通す。ほかのコンポーネントはポートを公開しない
 
   caddy:   # 外からの入り口。HTTPS を終えて console に渡す。PUBLIC_HOST(公開する名前)が要るので、VM でだけ起こす
-    image: caddy:2.11.9-alpine
+    logging: *logging
+    build: { context: ./docker, dockerfile_inline: "FROM caddy:2.11.9-alpine\nCOPY Caddyfile /etc/caddy/Caddyfile\n" }
     profiles: [public]
     restart: unless-stopped
     networks: [edge]
@@ -370,16 +535,77 @@ services:
     ports: ["443:443"]
     environment:
       PUBLIC_HOST: ${PUBLIC_HOST:-}   # profile public を起こさないときは使わない(手元では空のまま)
+      # 通信会社の側の操作ページ(sender-aca.sh operator)。無い所では /carrier/ は 502 になるだけ
+      CARRIER_UPSTREAM: ${CARRIER_UPSTREAM:-127.0.0.1:9}
+      CARRIER_HOST: ${CARRIER_HOST:-localhost}
+    volumes: [caddy:/data]
+
+  # ---------- 取り込みの進み具合を眺める(読むだけ。profile observe、VM では起こす) ----------
+  # Kafka の列の末尾と、係が読み終えた位置を数える。画面は Grafana(https://<名前>/grafana/、deploy/observe/)
+  kafka-exporter:
+    logging: *logging
+    image: danielqsj/kafka-exporter:v1.9.0
+    profiles: [observe]
+    restart: unless-stopped
+    networks: [masked]
+    depends_on: { kafka: { condition: service_healthy } }
+    command: ["--kafka.server=kafka:9092", "--kafka.version=3.9.0", "--group.filter=^(ra-intake|ra-checks|racopilot-loader)$$"]
+
+  # コンテナごとの CPU とメモリ
+  cadvisor:
+    logging: *logging
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    profiles: [observe]
+    restart: unless-stopped
+    networks: [masked]
+    privileged: true
+    devices: [/dev/kmsg]
+    command: ["--docker_only=true", "--housekeeping_interval=10s", "--store_container_labels=false",
+              "--whitelisted_container_labels=com.docker.compose.service",
+              "--disable_metrics=disk,diskIO,network,tcp,udp,percpu,sched,process,hugetlb,referenced_memory,cpu_topology,resctrl"]
+    volumes: [/:/rootfs:ro, /var/run:/var/run:ro, /sys:/sys:ro, /var/lib/docker/:/var/lib/docker:ro, /dev/disk/:/dev/disk:ro]
+
+  prometheus:   # 設定とダッシュボードはイメージに焼く(clickhouse-keeper の上の説明)
+    logging: *logging
+    build: { context: ./observe, dockerfile_inline: "FROM prom/prometheus:v3.8.1\nCOPY prometheus.yml /etc/prometheus/prometheus.yml\n" }
+    profiles: [observe]
+    restart: unless-stopped
+    networks: [masked, clear]   # clear: 取り込み(parse-and-mask)の Flink の数字を読む。数字だけで、番号は入らない
+    depends_on: [kafka-exporter]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=14d"]
+    volumes: [prometheus:/prometheus]
+
+  grafana:
+    logging: *logging
+    build:
+      context: ./observe/grafana
+      dockerfile_inline: "FROM grafana/grafana:12.3.1\nCOPY provisioning /etc/grafana/provisioning\nCOPY dashboards /etc/grafana/dashboards\n"
+    profiles: [observe]
+    restart: unless-stopped
+    networks: [masked, edge]   # edge: caddy から /grafana/ で届く
+    depends_on: [prometheus]
+    secrets: [grafana_password]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000/grafana/}   # VM では https://<PUBLIC_HOST>/grafana/(vm-deploy.sh)
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"   # 外の plugin を取りに行かない(使うのは同梱の Prometheus だけ)
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/intake.json
+    ports: ["127.0.0.1:3000:3000"]   # 手元(と SSH のトンネル)から見る口
     volumes:
-      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy:/data
+      - grafana:/var/lib/grafana
 
   seed:   # 利用者と承認の上限の初期値。パスワードは .secrets/demo-users.json に書き、表示しない
+    logging: *logging
     <<: *services
     profiles: [jobs]
     restart: "no"
     networks: [masked]
-    depends_on: { postgres: { condition: service_healthy } }
+    depends_on: { migrate: { condition: service_completed_successfully } }
     command: python -m racopilot.auth.seed
     user: "0"
     secrets: [pg_password]
@@ -388,25 +614,20 @@ services:
 
   # ---------- 事業者側の代役(本番には無い) ----------
   ocs:
+    logging: *logging
     build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
     restart: unless-stopped
     networks: [clear]
     command: uvicorn opsim.ocs:app --host 0.0.0.0 --port 8090 --log-level warning
-    ports: ["${VNET_IP:-127.0.0.1}:8090:8090"]   # 別の VM の送り手が料金の版を読み、料金の誤りを起こす(VNet の中だけ)
+    ports: ["${VNET_IP:-127.0.0.1}:8090:8090"]   # 送り手(Container Apps)が料金の版を読み、料金の誤りを起こす(VNet の中だけ)
     environment: { OPSIM_DATA_DIR: /generated, OPSIM_OCS_DB: /state/ocs_state.sqlite }
     volumes: [../data/generated:/generated:ro, ocs:/state]
 
-  live:   # 通信会社の代わり(opsim-engine live)を手元で動かすとき。Azure では Container Apps で動かす(deploy/azure/sender-aca.sh)。
-          # データセットの続きを壁時計の「いま」で作り続け、利用記録と精算は inbox に置き、チャージとログは流す。
-          # 障害は opsim.inject(--state /state)で起こす
+  crm:   # 窓口の CRM(苦情の正本)の代役。実行役から苦情の状態の更新を受ける
+    logging: *logging
     build: { context: .., dockerfile: deploy/docker/simulator.Dockerfile }
-    profiles: [live]
     restart: unless-stopped
-    stop_grace_period: 60s   # 止める時に、開いているファイルを閉じて inbox に置いてから止まる
     networks: [clear]
-    depends_on: { kafka-topics: { condition: service_completed_successfully }, ocs: { condition: service_started } }
-    command: opsim-engine live --world /generated/world.json --init /generated --state /state --kafka kafka:9092 --ocs http://ocs:8090 --inbox /inbox --report-every 60
-    environment:
-      OPSIM_LIVE_STATE: /state                  # opsim.inject もここを読む
-      KAFKA_BOOTSTRAP: kafka:9092
-    volumes: [../data/generated:/generated:ro, ../data/runtime/live:/state, ../data/runtime/inbox:/inbox]
+    command: uvicorn opsim.crm:app --host 0.0.0.0 --port 8091 --log-level warning
+    environment: { OPSIM_CRM_DB: /state/crm_state.sqlite }
+    volumes: [crm:/state]

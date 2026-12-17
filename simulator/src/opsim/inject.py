@@ -89,7 +89,8 @@ def statuses(state: Path) -> dict[str, list[dict]]:
     return out
 
 
-def start(state: Path, kind: str, params: dict, minutes: float | None, now: int | None = None) -> dict:
+def start(state: Path, kind: str, params: dict, minutes: float | None, now: int | None = None,
+          scenario: str | None = None, origin: str | None = None) -> dict:
     if kind not in KINDS:
         raise SystemExit(f"種類は {', '.join(KINDS)} か、場面の名前 {', '.join(SCENARIOS)}")
     with _locked(state) as ctl:
@@ -97,6 +98,10 @@ def start(state: Path, kind: str, params: dict, minutes: float | None, now: int 
             "id": f"INJ-{ctl['next_no']:04d}", "kind": kind, "params": params, "minutes": minutes,
             "requested_at": ts(now or int(time.time())), "stop_requested_at": None,
         }
+        if scenario:
+            item["scenario"] = scenario
+        if origin:
+            item["origin"] = origin   # background: 通信会社でいつも起きている小さな障害(操作ページが自分で起こす)
         ctl["next_no"] += 1
         ctl["items"].append(item)
     return item
@@ -110,6 +115,36 @@ def stop(state: Path, which: str, now: int | None = None) -> list[str]:
                 item["stop_requested_at"] = ts(now or int(time.time()))
                 stopped.append(item["id"])
     return stopped
+
+
+def set_rate(state: Path, peak_rate: float, flat: bool) -> dict:
+    """流量を変える。送り手は止めずに、1秒以内に読む(山の毎秒の件数と、1日の波を使うか。flat なら、いつもこの件数)。"""
+    if not 0 <= peak_rate <= 100_000:
+        raise SystemExit("毎秒の件数は 0〜100,000")
+    with _locked(state) as ctl:
+        ctl["rate"] = {"peak_rate": float(peak_rate), "flat": bool(flat), "requested_at": ts(int(time.time()))}
+        return dict(ctl["rate"])
+
+
+def set_background(state: Path, enabled: bool) -> dict:
+    """背景の障害(いつも 1〜2 個起きている小さな障害)を起こし続けるか。止めても、起きているものはそのまま終わりまで続く。"""
+    with _locked(state) as ctl:
+        ctl["background"] = {"enabled": bool(enabled), "requested_at": ts(int(time.time()))}
+        return dict(ctl["background"])
+
+
+def background_enabled(state: Path) -> bool:
+    path = state / CONTROL_FILE
+    ctl = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return bool((ctl.get("background") or {}).get("enabled", True))
+
+
+def flow(state: Path) -> dict | None:
+    """送り手が毎秒書く流れの様子(設定の山の件数、平らか、いまの割合、直近 3 秒の実際の毎秒の件数)。"""
+    try:
+        return json.loads((state / "flow.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
 
 
 def wait_applied(state: Path, inj_id: str, timeout: float = 8.0) -> list[dict]:
@@ -268,6 +303,9 @@ def main(argv: list[str] | None = None) -> None:
     q = sp.add_parser("stop", help="止める")
     q.add_argument("id", help="INJ-0001 など。all で全部")
     sp.add_parser("list", help="起こしたものの一覧")
+    f = sp.add_parser("rate", help="流量を変える(送り手は止めない)")
+    f.add_argument("peak_rate", type=float, help="山の毎秒の件数(--flat なら、いつもこの件数)")
+    f.add_argument("--flat", action="store_true", help="1日の波を使わない")
     r = sp.add_parser("report", help="起こしてから何分で見つかったか(eval.label と ra.finding を読む)")
     r.add_argument("--bootstrap", default=os.environ.get("KAFKA_BOOTSTRAP", "localhost:9092"))
     a = ap.parse_args(argv)
@@ -282,12 +320,14 @@ def main(argv: list[str] | None = None) -> None:
             params = dict(base)
             minutes = minutes if minutes is not None else auto
         params.update(_params(a))
-        item = start(state, kind, params, minutes)
+        item = start(state, kind, params, minutes, scenario=a.kind if a.kind in SCENARIOS else None)
         applied = wait_applied(state, item["id"])
         print(json.dumps({"requested": item, "applied": applied or "送り手がまだ読んでいない(送り手が動けば起きる)"},
                          ensure_ascii=False, indent=1))
         if any(s.get("status") == "failed" for s in applied):
             sys.exit(1)
+    elif a.cmd == "rate":
+        print(json.dumps({"rate": set_rate(state, a.peak_rate, a.flat), "flow": flow(state)}, ensure_ascii=False))
     elif a.cmd == "stop":
         ids = stop(state, a.id)
         print(json.dumps({"stop_requested": ids}, ensure_ascii=False))

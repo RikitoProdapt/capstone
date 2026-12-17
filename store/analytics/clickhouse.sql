@@ -111,6 +111,13 @@ CREATE TABLE IF NOT EXISTS log_event (
 -- 程度側のキャッシュのリフレッシュが、前回より後に入った行だけを読むための索引。
 ALTER TABLE usage ADD INDEX IF NOT EXISTS ix_loaded_at loaded_at TYPE minmax GRANULARITY 1;
 
+-- 加入者ごとの明細(Bills の画面、請求の説明)を引くための索引。表は時刻の順に並んでいるので、索引が無いと
+-- 1 人分を引くのに表を全部読む(2026-12-17 VM、利用 2.1 億行で 100 秒を超えた)。誤って当たる割合は 0.1%:
+-- 1% では無関係な区切りが 1% 当たり、FINAL が前後を読み足して 880 万行を読んでいた。
+ALTER TABLE usage ADD INDEX IF NOT EXISTS ix_subscriber sub_token TYPE bloom_filter(0.001) GRANULARITY 1;
+ALTER TABLE recharge ADD INDEX IF NOT EXISTS ix_subscriber sub_token TYPE bloom_filter(0.001) GRANULARITY 1;
+ALTER TABLE finding ADD INDEX IF NOT EXISTS ix_subscriber sub_token TYPE bloom_filter(0.001) GRANULARITY 1;
+
 -- 古い記録を消す決まり(TTL)は、ここでなく retention.sql にある(動かす場所が有効にしたときだけ当てる)。
 
 -- 程度側のキャッシュ: 利用記録を (起きた時刻の区切り, 届いた時刻の区切り, 軸, 軸の値) ごとに数えたもの。

@@ -36,11 +36,19 @@ class TruthIncident:
     expected_over: float
     expected_under: float
     affected: list[str]                 # 平文の番号(評価の側だけが持つ)
+    over_by: dict[str, float] = field(default_factory=dict)   # 平文の番号 -> その加入者の取りすぎの額(取りすぎの正解だけ)
+    # 届かなかった記録(仲介で消えたなど)の額。システムには数えられず、見積もりしか出せない分
+    unarrived: float = 0.0
     raw: dict[str, Any] = field(repr=False, default_factory=dict)
 
     @property
     def expected_total(self) -> float:
         return round(self.expected_over + self.expected_under, 2)
+
+    @property
+    def expected_arrived(self) -> float:
+        """届いた記録から数えられる分の額(全体から、届かなかった記録の額を除く)。"""
+        return round(self.expected_total - self.unarrived, 2)
 
 
 @dataclass
@@ -70,7 +78,9 @@ def load(data_dir: Path, masker: Masker) -> Truth:
             gt_id=i["gt_incident_id"], cause=i["root_cause_class"], summary=i.get("summary", ""),
             window=i.get("window", {}), place=place, expected_over=float(i.get("expected_over_amount") or 0),
             expected_under=float(i.get("expected_under_amount") or 0), affected=list(i.get("affected_msisdns") or []),
-            raw=i))
+            over_by={str(k): float(v) for k, v in (i.get("over_by_msisdn") or {}).items()},
+            unarrived=round(sum(float(d.get("expected_amount") or 0)
+                                for d in (i.get("detail") or {}).get("dropped_records") or []), 2), raw=i))
     return Truth(out, gt.get("complaints") or {}, gt.get("window") or {}, sensitive)
 
 
@@ -100,3 +110,9 @@ def match(truth: Truth, incidents: list[dict[str, Any]]) -> dict[str, list[dict[
 def impact_total(incident: dict[str, Any]) -> float:
     imp = incident.get("impact") or {}
     return round(float(imp.get("amount_over") or 0) + float(imp.get("amount_under") or 0), 2)
+
+
+def unarrived_estimate(incident: dict[str, Any]) -> float:
+    """インシデントの影響額のうち、届かなかった記録の分として見積もった額(自社の装置で消えた件数 × 1 件あたりの額)。"""
+    est = (incident.get("impact") or {}).get("estimate") or {}
+    return round(sum(float(e.get("amount") or 0) for e in est.get("elements") or []), 2)

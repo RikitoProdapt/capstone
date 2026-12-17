@@ -2,7 +2,7 @@
 
 【作り直す】DuckDB の代役と共通にするため、どの方言でも通る SQL だけで書いてある。DuckDB は消したので、この縛りは
 もう要らない。ClickHouse を選んだ理由(届いた記録から自動で数えて持つ、幅は問い合わせる側で指定する)を使う形に
-書き直す(docs/to-confirm.md「ストアは ClickHouse 一本」)。ここの書き方を、新しく書く問い合わせの手本にしない。
+書き直す(_scratch/to-confirm.md「ストアは ClickHouse 一本」)。ここの書き方を、新しく書く問い合わせの手本にしない。
 
 方言の違いは次の4つだけで、下の実装クラスが埋める。
 - `_run(sql, params)`: `?` の位置引数つきで流し、行を dict の並びで返す。
@@ -153,7 +153,8 @@ class SqlAnalyticsStore(AnalyticsStore):
 
     # --- 方言 ---
     @abstractmethod
-    def _run(self, sql: str, params: Sequence[Any] = ()) -> list[Row]: ...
+    def _run(self, sql: str, params: Sequence[Any] = (), scopes: Sequence[tuple] | None = None) -> list[Row]:
+        """scopes: 範囲の表(`_scope_sql` が返す行)。渡されたら、問い合わせの中から表 `scopes` として読める。"""
 
     def _table(self, name: str) -> str:
         return name
@@ -173,7 +174,8 @@ class SqlAnalyticsStore(AnalyticsStore):
         return int(self._run(f"SELECT count(*) AS n FROM {self._table(table)}")[0]["n"])
 
     def latest_usage_time(self) -> datetime | None:
-        rows = self._run(f"SELECT max(start_time) AS t FROM {self._table('usage')}")
+        # 最大は、同じ記録が重なっていても変わらない。FINAL を付けると全部を読み合わせて 12 秒かかった(VM)
+        rows = self._run("SELECT max(start_time) AS t FROM usage")
         return _out(rows[0]["t"]) if rows and rows[0]["t"] is not None else None
 
     @staticmethod
@@ -226,44 +228,45 @@ class SqlAnalyticsStore(AnalyticsStore):
         return None
 
     # --- 影響(start <= event_time <= end) ---
-    @staticmethod
-    def merge_scopes(scopes: Iterable[Scope]) -> list[Scope]:
-        """control と dims が同じで、時刻がつながっている範囲を1つにまとめる(条件の数を減らすため)。"""
-        groups: dict[tuple, list[Scope]] = {}
-        for s in scopes:
-            dims = tuple(sorted((k, v) for k, v in s.dims.items() if v not in (None, "")))
-            groups.setdefault((tuple(sorted(s.controls)), dims), []).append(s)
-        merged: list[Scope] = []
-        for (controls, dims), members in groups.items():
-            members.sort(key=lambda s: to_utc_naive(s.start))
-            start, end = to_utc_naive(members[0].start), to_utc_naive(members[0].end)
-            for s in members[1:]:
-                s_start, s_end = to_utc_naive(s.start), to_utc_naive(s.end)
-                if s_start <= end + timedelta(seconds=1):
-                    end = max(end, s_end)
-                else:
-                    merged.append(Scope(controls, dict(dims), start, end))
-                    start, end = s_start, s_end
-            merged.append(Scope(controls, dict(dims), start, end))
-        return merged
+    # 範囲の表の列。dims は FINDING_DIMS の順で、'' はその列を問わない
+    SCOPE_STRUCTURE = ("control String, bucket DateTime64(3, 'UTC'), start DateTime64(3, 'UTC'), end DateTime64(3, 'UTC'), "
+                       + ", ".join(f"{c} String" for c in FINDING_DIMS) + ", pattern String")
 
-    def _scope_sql(self, scopes: Iterable[Scope]) -> tuple[str, list[Any]]:
-        clauses, params = [], []
-        for s in self.merge_scopes(scopes):
-            parts = ["event_time >= ? AND event_time <= ?"]
-            params += [to_utc_naive(s.start), to_utc_naive(s.end)]
-            if s.controls:
-                parts.append("control IN (" + ", ".join("?" for _ in s.controls) + ")")
-                params += list(s.controls)
-            for column, value in s.dims.items():
-                if column not in FINDING_DIMS:
+    def _scope_sql(self, scopes: Iterable[Scope]) -> tuple[str, list[Any], list[tuple]]:
+        """範囲(アラームが指す finding)の条件。→ (WHERE の条件, 引数, 範囲の表)。
+
+        範囲は SQL の文に書かず、表(外部データ `scopes`)にして渡し、finding と control・1時間の区切りで突き合わせる。
+        文に OR で並べると、アラームの数に比例して文が大きくなり、何万件のアラームでは ClickHouse が断った(2026-12-16)。
+        1つの範囲が何時間にもまたがるときは、1時間ごとの行に分ける(突き合わせを等号の join にするため)。
+        範囲が値を決めているカラムの組(pattern)ごとに、そのカラムも join の等号に入れる。control と時間だけで突き合わせると、
+        同じ時間の範囲全部と finding を1件ずつ比べることになり、6,500 件のアラームで1回の問い合わせが数分かかった
+        (2026-12-16 VM)。組はアラームの種類ごとに決まるので、数は少ない。
+        """
+        table: list[tuple] = []
+        for s in scopes:
+            for c in s.dims:
+                if c not in FINDING_DIMS:
                     raise ValueError("finding に無いカラム")
-                parts.append(f"{column} = ?")
-                params.append(value)
-            clauses.append("(" + " AND ".join(parts) + ")")
-        if not clauses:
-            return "", params
-        return "(" + " OR ".join(clauses) + f") AND {self._LIVE}", params
+            start, end = to_utc_naive(s.start), to_utc_naive(s.end)
+            hour = start.replace(minute=0, second=0, microsecond=0)
+            dims = tuple(str(s.dims.get(c) or "") for c in FINDING_DIMS)
+            pattern = ",".join(c for c, v in zip(FINDING_DIMS, dims) if v)
+            while hour <= end:
+                for control in s.controls:
+                    table.append((control, hour, start, end, *dims, pattern))
+                hour += timedelta(hours=1)
+        if not table:
+            return "", [], []
+        parts = []
+        for pattern in sorted({row[-1] for row in table}):
+            keys = "".join(f" AND coalesce(f.{c}, '') = s.{c}" for c in pattern.split(",") if c)
+            parts.append(
+                f"SELECT f.finding_id FROM {self._table_as('finding', 'f')} "
+                f"INNER JOIN (SELECT * FROM scopes WHERE pattern = '{pattern}') AS s "
+                f"ON f.control = s.control AND toStartOfHour(f.event_time) = s.bucket{keys} "
+                f"WHERE f.event_time >= s.start AND f.event_time <= s.end")
+        where = f"finding_id IN ({' UNION ALL '.join(parts)}) AND {self._LIVE}"
+        return where, [], table
 
     # 解消済み(最新の状態が resolved)の finding は、影響にも請求の明細にも数えない
     _LIVE = "coalesce(status, 'open') <> 'resolved'"
@@ -276,17 +279,17 @@ class SqlAnalyticsStore(AnalyticsStore):
     _LINE = "coalesce(ref_type, '') = 'settlement'"
 
     def line_findings(self, scopes: Iterable[Scope]) -> list[Row]:
-        where, params = self._scope_sql(scopes)
+        where, params, scope_rows = self._scope_sql(scopes)
         if not where:
             return []
         rows = self._run(
             f"SELECT ref_id, coalesce(partner_id, '') AS partner_id, coalesce(service, '') AS service, "
             f"coalesce(rating_group, '') AS rating_group, CAST(event_time AS DATE) AS day, delta, detail "
-            f"FROM {self._table('finding')} WHERE {where} AND {self._LINE} ORDER BY ref_id", params)
+            f"FROM {self._table('finding')} WHERE {where} AND {self._LINE} ORDER BY ref_id", params, scope_rows)
         return [{**r, "day": str(r["day"])[:10], "delta": _num(r["delta"])} for r in rows]
 
     def record_sums(self, scopes: Iterable[Scope]) -> list[Row]:
-        where, params = self._scope_sql(scopes)
+        where, params, scope_rows = self._scope_sql(scopes)
         if not where:
             return []
         rows = self._run(
@@ -295,7 +298,7 @@ class SqlAnalyticsStore(AnalyticsStore):
             f"sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS amount_over, "
             f"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings "
             f"FROM {self._table('finding')} WHERE {where} AND NOT ({self._LINE}) "
-            f"GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4", params)
+            f"GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4", params, scope_rows)
         return [{**r, "day": str(r["day"])[:10], "amount_over": round(_num(r["amount_over"]), 2),
                  "amount_under": round(_num(r["amount_under"]), 2), "findings": int(r["findings"])} for r in rows]
 
@@ -303,7 +306,7 @@ class SqlAnalyticsStore(AnalyticsStore):
     LOSS_CONTROLS = ("MEDIATION_IN_OUT_DIFF", "FILE_COUNT_MISMATCH", "FILE_SEQUENCE_GAP")
 
     def loss_findings(self, scopes: Iterable[Scope]) -> list[Row]:
-        where, params = self._scope_sql(scopes)
+        where, params, scope_rows = self._scope_sql(scopes)
         if not where:
             return []
         marks = ", ".join("?" for _ in self.LOSS_CONTROLS)
@@ -311,7 +314,7 @@ class SqlAnalyticsStore(AnalyticsStore):
             f"SELECT control, coalesce(ne_token, '') AS ne_token, coalesce(source_file, '') AS source_file, event_time, detail "
             f"FROM {self._table('finding')} WHERE {where} AND control IN ({marks}) "
             f"AND coalesce(partner_id, '') = '' AND coalesce(ne_token, '') <> '' ORDER BY event_time",
-            [*params, *self.LOSS_CONTROLS])
+            [*params, *self.LOSS_CONTROLS], scope_rows)
 
     def ne_rates(self, ne_tokens: Sequence[str], start: datetime, end: datetime) -> list[Row]:
         tokens = sorted(set(ne_tokens))
@@ -336,33 +339,39 @@ class SqlAnalyticsStore(AnalyticsStore):
         return list(by_ne.values())
 
     def first_arrival(self, scopes: Iterable[Scope]) -> datetime | None:
-        where, params = self._scope_sql(scopes)
+        where, params, scope_rows = self._scope_sql(scopes)
         if not where:
             return None
-        found = f"(SELECT ref_type, ref_id, source_file FROM {self._table('finding')} WHERE {where}) f"
-        # ClickHouse の min() は、行が無いと NULL ではなく 1970 年を返す。種類ごとの最小は minOrNull で取る
-        joins = (("usage", "usage", "t.record_id = f.ref_id"), ("recharge", "recharge", "t.recharge_id = f.ref_id"),
-                 ("settlement", "settlement_line", "t.source_file = f.source_file"),
-                 ("file", "file_event", "t.source_file = f.source_file"))
+        found = f"(SELECT ref_type, ref_id, source_file, event_time FROM {self._table('finding')} WHERE {where})"
+        # 記録の表は (時刻, ID) の順に並んでいる。finding の event_time は記録の時刻(利用は開始時刻、チャージは ts)なので、
+        # 組で探すと索引が効き、当たる行だけを読む。ID だけで join すると、記録の表を全部読んで1回に2分かかった
+        # (2026-12-17 VM、利用 2.2 億行)。ClickHouse の min() は、行が無いと NULL ではなく 1970 年を返すので minOrNull
+        keyed = (("usage", "usage", "(start_time, record_id)"), ("recharge", "recharge", "(ts, recharge_id)"))
+        by_file = (("settlement", "settlement_line"), ("file", "file_event"))
         sql = " UNION ALL ".join(
-            f"SELECT minOrNull(t.arrived_at) AS first_at FROM {found} JOIN {self._table_as(table, 't')} ON {on} "
-            f"WHERE f.ref_type = '{ref_type}'" for ref_type, table, on in joins)
-        rows = self._run(f"SELECT min(first_at) AS first_at FROM ({sql}) x", list(params) * len(joins))
+            [f"SELECT minOrNull(arrived_at) AS first_at FROM {self._table(table)} WHERE {key} IN "
+             f"(SELECT event_time, assumeNotNull(ref_id) FROM {found} WHERE ref_type = '{ref_type}')"
+             for ref_type, table, key in keyed]
+            + [f"SELECT minOrNull(arrived_at) AS first_at FROM {self._table(table)} WHERE source_file IN "
+               f"(SELECT assumeNotNull(source_file) FROM {found} WHERE ref_type = '{ref_type}')"
+               for ref_type, table in by_file])
+        joins = keyed + by_file
+        rows = self._run(f"SELECT min(first_at) AS first_at FROM ({sql}) x", list(params) * len(joins), scope_rows)
         return rows[0]["first_at"] if rows and rows[0]["first_at"] is not None else None
 
     def impact(self, scopes: Iterable[Scope], *, records_only: bool = False) -> Row:
-        where, params = self._scope_sql(scopes)
+        where, params, scope_rows = self._scope_sql(scopes)
         if where and records_only:
             where = f"{where} AND NOT ({self._LINE})"
         empty = {"subscribers": 0, "amount_over": 0.0, "amount_under": 0.0, "findings": 0, "by_circle": []}
         if not where:
             return empty
         table = self._table("finding")
-        total = self._run(f"SELECT {self._IMPACT} FROM {table} WHERE {where}", params)[0]
+        total = self._run(f"SELECT {self._IMPACT} FROM {table} WHERE {where}", params, scope_rows)[0]
         if not total["findings"]:
             return empty
         by_circle = self._run(f"SELECT coalesce(circle, '') AS circle, {self._IMPACT} FROM {table} WHERE {where} "
-                              f"GROUP BY 1 ORDER BY amount_over DESC, 1", params)
+                              f"GROUP BY 1 ORDER BY amount_over DESC, 1", params, scope_rows)
 
         def fix(row: Row) -> Row:
             return {**row, "subscribers": int(row["subscribers"]), "findings": int(row["findings"]),
@@ -372,17 +381,36 @@ class SqlAnalyticsStore(AnalyticsStore):
         return {**fix(total), "by_circle": [fix(r) for r in by_circle]}
 
     def affected_subscribers(self, scopes: Iterable[Scope]) -> list[Row]:
-        where, params = self._scope_sql(scopes)
+        return self._affected(scopes, "", [], "amount_over DESC, amount_under DESC, sub_token")
+
+    def affected_page(self, scopes: Iterable[Scope], after: str | None, limit: int, *,
+                      by_amount: bool = False, after_amount: Decimal | None = None) -> list[Row]:
+        if by_amount:
+            # 集計した額で続きを決めるので HAVING。額は Decimal のまま比べる(浮動小数にすると同じ額が割れる)
+            having = (" HAVING amount_over < toDecimal128(?, 2) OR "
+                      "(amount_over = toDecimal128(?, 2) AND sub_token > ?)")
+            args = [str(after_amount), str(after_amount), after]
+            if not (after and after_amount is not None):
+                having, args = "", []
+            return self._affected(scopes, "", [], f"amount_over DESC, sub_token LIMIT {int(limit)}", having, args)
+        extra, args = (" AND sub_token > ?", [after]) if after else ("", [])
+        return self._affected(scopes, extra, args, f"sub_token LIMIT {int(limit)}")
+
+    def _affected(self, scopes: Iterable[Scope], extra: str, extra_params: list[Any], order: str,
+                  having: str = "", having_params: Sequence[Any] = ()) -> list[Row]:
+        where, params, scope_rows = self._scope_sql(scopes)
         if not where:
             return []
         rows = self._run(
             f"SELECT sub_token, max(circle) AS circle, "
             f"sum(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS amount_over, "
-            f"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings "
-            f"FROM {self._table('finding')} WHERE sub_token IS NOT NULL AND ({where}) "
-            f"GROUP BY sub_token ORDER BY amount_over DESC, amount_under DESC, sub_token", params)
+            f"sum(CASE WHEN delta < 0 THEN -delta ELSE 0 END) AS amount_under, count(*) AS findings, "
+            f"min(CASE WHEN delta > 0 THEN event_time END) AS first_over_at "
+            f"FROM {self._table('finding')} WHERE sub_token IS NOT NULL AND ({where}){extra} "
+            f"GROUP BY sub_token{having} ORDER BY {order}", [*params, *extra_params, *having_params], scope_rows)
         return [{"sub_token": r["sub_token"], "circle": r["circle"], "amount_over": round(_num(r["amount_over"]), 2),
-                 "amount_under": round(_num(r["amount_under"]), 2), "findings": int(r["findings"])} for r in rows]
+                 "amount_under": round(_num(r["amount_under"]), 2), "findings": int(r["findings"]),
+                 "first_over_at": _out(r["first_over_at"])} for r in rows]
 
     def usage_summary(self, start: datetime, end: datetime, group_by: Sequence[str],
                       path: Sequence[tuple[str, str]] = ()) -> list[Row]:
@@ -396,11 +424,23 @@ class SqlAnalyticsStore(AnalyticsStore):
         order = f" ORDER BY {positions}" if columns else ""
         rows = self._run(
             f"SELECT {select}count(*) AS count, sum(quantity) AS quantity, sum(coalesce(rated_amount, 0)) AS amount, "
-            f"count(DISTINCT sub_token) AS subscribers FROM {self._table('usage')} "
+            # 加入者の数は近似(誤差 1% ほど)。正確に数えると 1 日分で 30〜60 秒かかり、copilot の答えが遅れた(VM)
+            f"uniq(sub_token) AS subscribers FROM {self._table('usage')} "
             f"WHERE start_time >= ? AND start_time < ?{path_sql}{group}{order}",
             [to_utc_naive(start), to_utc_naive(end), *path_params])
         return [{**{c: r[c] for c in columns}, "count": int(r["count"]), "quantity": _num(r["quantity"]),
                  "amount": round(_num(r["amount"]), 2), "subscribers": int(r["subscribers"])} for r in rows]
+
+    def usage_counts(self, start: datetime, end: datetime, group_by: Sequence[str]) -> list[Row]:
+        # 加入者の数(count DISTINCT)を数えないぶん軽い。まとめ直しのたびに 1 日分を読むので、ここが重いと
+        # インシデントが出るまでの時間に効く(2026-12-17 VM、加入者まで数えると 1 回 70〜84 秒)
+        columns = [self._column(c) for c in group_by]
+        select = "".join(f"coalesce({c}, '') AS {c}, " for c in columns)
+        positions = ", ".join(str(i) for i in range(1, len(columns) + 1))
+        group = f" GROUP BY {positions}" if columns else ""
+        rows = self._run(f"SELECT {select}count(*) AS count FROM {self._table('usage')} "
+                         f"WHERE start_time >= ? AND start_time < ?{group}", [to_utc_naive(start), to_utc_naive(end)])
+        return [{**{c: r[c] for c in columns}, "count": int(r["count"])} for r in rows]
 
     # --- 原因の根拠に使う ---
     def log_events(self, event: str, start: datetime, end: datetime) -> list[Row]:

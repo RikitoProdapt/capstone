@@ -1,12 +1,26 @@
 // 検索。タリフ文書・過去のインシデント・苦情を、プラン・サークル・日付で絞って探す。
 import { useState, type FormEvent } from 'react';
 import type { SearchQuery } from '../api/types';
-import { useApi, useAsync } from '../lib/app';
+import { tariffDocHref } from '../lib/links';
+import { href, useApi, useAsync, useSession } from '../lib/app';
+import { hasRole } from '../lib/logic';
+import type { SearchResult } from '../api/types';
 import { Async, PageHead } from '../components/bits';
 
-const KIND: Record<string, string> = { tariff_clause: 'タリフ文書', complaint: '苦情', incident: 'インシデント', fraud_note: '不正調査のメモ' };
+const KIND: Record<string, string> = { tariff_clause: 'Tariff', complaint: 'Complaint', incident: 'Incident', fraud_note: 'Fraud note' };
+
+/** 結果から開く先。インシデントは詳細、タリフは文書の全文のその条項。苦情は開く先が無い(苦情の画面が無い)。 */
+function link(d: SearchResult): string | null {
+  if (d.kind === 'incident') {
+    const id = d.source_ref ?? d.doc_id.replace(/^incident:/, '');
+    return /^INC-/.test(id) ? href('incidents', id) : null;
+  }
+  if (d.kind === 'tariff_clause') return tariffDocHref(d.doc_id) ?? (d.plan ? `#/tariffs?plan=${encodeURIComponent(d.plan)}` : null);
+  return null;
+}
 
 export function SearchView() {
+  const { me } = useSession();
   const [f, setF] = useState({ q: '', kind: '', plan: '', circle: '', date_from: '', date_to: '' });
   const [query, setQuery] = useState<SearchQuery | null>(null);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
@@ -18,42 +32,43 @@ export function SearchView() {
 
   return (
     <>
-      <PageHead title="検索" sub="タリフ文書、過去のインシデント、苦情を探します。電話番号などの平文は入れられません(トークンで指定します)。" />
+      <PageHead title="Search" />
       <form className="search-form" onSubmit={submit} role="search">
         <label className="grow">
-          語
+          Keywords
           <input value={f.q} onChange={set('q')} required minLength={2} maxLength={300} />
         </label>
         <label>
-          種類
+          Type
           <select value={f.kind} onChange={set('kind')}>
-            <option value="">すべて</option>
-            <option value="tariff_clause">タリフ文書</option>
-            <option value="incident">インシデント</option>
-            <option value="complaint">苦情</option>
+            <option value="">All</option>
+            <option value="tariff_clause">Tariff</option>
+            <option value="incident">Incident</option>
+            <option value="complaint">Complaint</option>
+            {hasRole(me, 'fraud_investigator') && <option value="fraud_note">Fraud note</option>}
           </select>
         </label>
         <label>
-          プラン
-          <input className="mono" value={f.plan} onChange={set('plan')} placeholder="T-014" pattern="[A-Za-z0-9_.\-]{1,32}" />
+          Plan
+          <input className="mono" value={f.plan} onChange={set('plan')} pattern="[A-Za-z0-9_.\-]{1,32}" />
         </label>
         <label>
-          サークル
-          <input className="mono" value={f.circle} onChange={set('circle')} placeholder="CIRCLE07" pattern="CIRCLE[0-9]{2}" />
+          Circle
+          <input className="mono" value={f.circle} onChange={set('circle')} pattern="CIRCLE[0-9]{2}" />
         </label>
         <label>
-          日付(から)
+          From
           <input type="date" value={f.date_from} onChange={set('date_from')} />
         </label>
         <label>
-          日付(まで)
+          To
           <input type="date" value={f.date_to} onChange={set('date_to')} />
         </label>
         <button type="submit" className="btn primary">
-          探す
+          Search
         </button>
       </form>
-      {query ? <Results key={JSON.stringify(query)} query={query} /> : <p className="state dim">語を入れて探します。</p>}
+      {query && <Results key={JSON.stringify(query)} query={query} />}
     </>
   );
 }
@@ -67,17 +82,17 @@ function Results({ query }: { query: SearchQuery }) {
         <>
           {r.mode !== 'hybrid' && (
             <p className="stale" role="status">
-              意味の検索が使えないため、キーワードだけで探しています。
+              Keyword search only
             </p>
           )}
           {r.results.length === 0 ? (
-            <p className="state dim">当てはまる文書はありません。</p>
+            <p className="state dim">No results</p>
           ) : (
             <ul className="results">
               {r.results.map((d) => (
                 <li key={d.doc_id}>
                   <p>
-                    <strong>{d.title}</strong>
+                    <strong>{link(d) ? <a href={link(d)!}>{d.title}</a> : d.title}</strong>
                     <span className="tag">{KIND[d.kind] ?? d.kind}</span>
                   </p>
                   <p className="dim">{d.snippet}</p>

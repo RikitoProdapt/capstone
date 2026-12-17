@@ -4,11 +4,16 @@
 //!       加入者の台帳と、番号帯・装置の参照表を書く(本番の人数でも1行ずつ)。
 //!   opsim-engine history --world world.json --out data/generated [--shards 4] [--inbox …] [--kafka …] [--max-backlog N]
 //!       過去の期間を、偽の時計で作る。受け持ちを shards 個に分けて並べて走らせる(装置の写しの数を割り切ること)。
-//!   opsim-engine live --world world.json --state DIR --init data/generated --kafka host:9092 --inbox DIR|sftp://… …
+//!   opsim-engine live --world world.json --state DIR --init data/generated --kafka host:9092 --inbox DIR|sftp://… [--landing DIR|sftp://…]
+//!       [--peak-rate N | --flat-rate N] …
 //!       過去の終わり(--init の live_state.*)か、状態(--state)の続きを、壁時計の「いま」で作り続ける。
+//!       [--rebase-csv あるべき残高.csv --rebase-base T の state.bin] で、状態を読んだあとに残高を直す(fn rebase)。
 //!   opsim-engine upload --from DIR --to sftp://user@host:port/<置き場> --inbox-key K --known-hosts H
 //!   opsim-engine people --world world.json < 番号の一覧
+//!   opsim-engine opening --world world.json --out DIR
+//!       過去を作らずに始めるときの、加入者ごとの残高(ocs_subscribers.csv)
 
+mod complaints;
 mod engine;
 mod inject;
 mod out;
@@ -61,6 +66,17 @@ fn main() {
             write_reference(&w, &pop, Path::new(&a["landing"]));
         }
         "upload" => upload(&a),
+        "opening" => {
+            // 過去を作らずに始めるときの、加入者ごとの残高(期間の始まり。live が過去なしで始めるときと同じ)
+            let w = load_world(Path::new(&a["world"]));
+            let pop = Population::new(&w);
+            let mut f = BufWriter::with_capacity(1 << 20, std::fs::File::create(Path::new(&a["out"]).join("ocs_subscribers.csv")).unwrap());
+            writeln!(f, "msisdn,balance,tariff_id").unwrap();
+            for idx in 0..pop.n {
+                let bal = if idx < pop.b { w.opening[idx] } else { pop.opening(idx) };
+                writeln!(f, "{},{},{}", pop.msisdn(idx), money(bal), pop.ty(idx).tariff_id).unwrap();
+            }
+        }
         _ => {
             eprintln!("使い方: opsim-engine history … | live …(src/main.rs の頭)");
             std::process::exit(2);
@@ -305,8 +321,12 @@ fn history(a: &HashMap<String, String>) {
         "usage_files": stats.get("usage_files").copied().unwrap_or(0),
         "usage_files_csv": stats.get("usage_files_csv").copied().unwrap_or(0),
         "usage_files_fw": stats.get("usage_files_fw").copied().unwrap_or(0),
+        "usage_files_resent": stats.get("usage_files_resent").copied().unwrap_or(0),
+        "usage_bad_lines": stats.get("usage_bad_lines").copied().unwrap_or(0),
         "recharges": n_rch, "log_lines": n_log, "settlement_files": stl_files, "settlement_lines": stl_lines,
         "records_made": records, "skipped": skipped, "subscribers": pop.n, "replicas": pop.r, "shards": shards,
+        "clock_skew_s": element_replicas(&world, pop.r).iter().filter(|e| clock_skew(e) != 0)
+            .map(|e| (e.label.clone(), json!(clock_skew(e)))).collect::<Map<String, Value>>(),
         "seconds": t0.elapsed().as_secs_f64(), "until_shards_done_seconds": t_gen,
         "shard_seconds": parts.iter().map(|p| p.stats.get("shard_ms").copied().unwrap_or(0) as f64 / 1000.0).collect::<Vec<_>>(),
     });
@@ -416,26 +436,61 @@ fn live(a: &HashMap<String, String>) {
     std::fs::create_dir_all(&state_dir).unwrap();
     let seed = a.get("seed").map(|x| x.parse().unwrap()).unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64);
     let mut e = Engine::new(world.clone(), pop.clone(), 0, 1, seed);
+    e.keep_recent = true;   // 人が後から読み直しを注入できる(opsim.inject)
     if let Some(r) = a.get("peak-rate") {
         e.peak_rate = r.parse().unwrap();
     }
+    // --flat-rate N: 1日の波を使わず、いつも毎秒 N 件(負荷試験で、山の速さを何時間も保つとき)
+    if let Some(r) = a.get("flat-rate") {
+        e.peak_rate = r.parse().unwrap();
+        e.flat = true;
+    }
     e.ocs = a.get("ocs").cloned();
-    // 続き: 自分の状態があればそれ、無ければ過去の終わり
-    let (sj, sb) = if state_dir.join("state.json").exists() {
-        (state_dir.join("state.json"), state_dir.join("state.bin"))
+    // 続き: 自分の状態があればそれ、無ければ過去の終わり。過去を作っていなければ(負荷試験で世界だけ作ったとき)、
+    // いまから、期間の始まりの残高で始める
+    let past = if state_dir.join("state.json").exists() {
+        Some((state_dir.join("state.json"), state_dir.join("state.bin")))
     } else {
-        let init = PathBuf::from(a.get("init").expect("状態が無いので --init(過去の終わり)が要る"));
-        (init.join("live_state.json"), init.join("live_state.bin"))
+        a.get("init").map(|d| (PathBuf::from(d).join("live_state.json"), PathBuf::from(d).join("live_state.bin"))).filter(|(j, _)| j.exists())
     };
-    let st: Value = serde_json::from_slice(&std::fs::read(&sj).unwrap()).unwrap();
-    e.load_state(&st);
-    e.load_arrays(&std::fs::read(&sb).unwrap());
+    match past {
+        Some((sj, sb)) => {
+            let st: Value = serde_json::from_slice(&std::fs::read(&sj).unwrap()).unwrap();
+            e.load_state(&st);
+            e.load_arrays(&std::fs::read(&sb).unwrap());
+            if let (Some(csv), Some(base)) = (a.get("rebase-csv"), a.get("rebase-base")) {
+                // 1度だけ。直したら状態を書き、印を置く(引数を付けたまま起き直しても、同じ直しを重ねない)
+                let mark = state_dir.join("rebase.applied");
+                let key = format!("{csv} {}", std::fs::metadata(csv).map(|m| m.len()).unwrap_or(0));
+                if std::fs::read_to_string(&mark).map(|x| x.trim() == key).unwrap_or(false) {
+                    eprintln!("{}", json!({"rebase": csv, "skipped": "直し済み"}));
+                } else {
+                    rebase(&mut e, Path::new(csv), Path::new(base));
+                    save(&e, &state_dir);
+                    inject::atomic_write(&mark, key.as_bytes());
+                }
+            }
+        }
+        None => {
+            eprintln!("過去の終わりの状態が無いので、いまから始める(期間の始まりの残高、過去の障害の段取りは使わない)");
+            e.start_fresh();
+        }
+    }
 
     let mut inbox: Box<dyn Inbox> = match a.get("inbox").map(String::as_str) {
         Some(u) if u.starts_with("sftp://") => Box::new(SftpInbox::connect(u, Path::new(&a["inbox-key"]), Path::new(&a["known-hosts"]))),
         Some(d) => Box::new(LocalInbox::new(Path::new(d))),
         None => panic!("--inbox が要る"),
     };
+    // 苦情の置き場(受ける側の landing/。SFTP なら sftp://…/landing)。渡したときだけ、苦情を出す
+    let mut landing: Option<Box<dyn Inbox>> = a.get("landing").map(|u| -> Box<dyn Inbox> {
+        if u.starts_with("sftp://") {
+            Box::new(SftpInbox::connect(u, Path::new(&a["inbox-key"]), Path::new(&a["known-hosts"])))
+        } else {
+            Box::new(LocalInbox::new(Path::new(u)))
+        }
+    });
+    e.complaints_on = landing.is_some();
     let mut msgs: Box<dyn Messages> = match (a.get("kafka"), a.get("dry-run")) {
         (_, Some(f)) => Box::new(JsonlMessages::new(Path::new(f))),
         (Some(b), _) => Box::new(KafkaMessages::new(b)),
@@ -456,6 +511,11 @@ fn live(a: &HashMap<String, String>) {
     let t_start = now_f();
     let (mut last_report, mut last_records, mut last_msgs) = (t_start, 0u64, 0u64);
     let (mut last_state, mut last_ctl, mut last_ocs) = (0.0, 0.0, 0.0);
+    // 操作ページが毎秒読む: 流れの様子(直近数秒の実際の毎秒の件数)と、障害の状態(被害の数)
+    let mut last_flow_at = 0.0;
+    let mut flow_window: std::collections::VecDeque<(f64, u64)> = std::collections::VecDeque::new();
+    let mut last_status = String::new();
+    let mut saver: Option<std::thread::JoinHandle<()>> = None;
     let mut ctl_mtime: i128 = 0;
     loop {
         if STOP.load(Ordering::SeqCst) {
@@ -482,16 +542,46 @@ fn live(a: &HashMap<String, String>) {
             e.step(now, inbox.as_mut(), msgs.as_mut());
         }
         e.settlement(e.now, inbox.as_mut(), msgs.as_mut());
-        if now - last_state >= 10.0 {
+        if let Some(l) = landing.as_mut() {
+            e.deliver_complaints(e.now, l.as_mut(), msgs.as_mut());
+        }
+        if now - last_flow_at >= 1.0 {
+            last_flow_at = now;
+            // 実際の毎秒の件数は直近 3 秒で数える(1 秒だと刻みの揺れが出る。長いと流量を変えたときの追従が遅れる)
+            flow_window.push_back((now, e.records));
+            while flow_window.len() > 4 {
+                flow_window.pop_front();
+            }
+            let (t0, r0) = flow_window[0];
+            let rps = if now > t0 { (e.records - r0) as f64 / (now - t0) } else { 0.0 };
+            let flow = json!({"at": ts(now as i64), "peak_rate": e.peak_rate * e.shards as f64, "flat": e.flat, "level": e.level(now as i64),
+                              "records_per_s": (rps * 10.0).round() / 10.0, "behind_s": (now - e.gen_until.unwrap_or(now)).round()});
+            inject::atomic_write(&state_dir.join("flow.json"), flow.to_string().as_bytes());
+            let st = e.status_json();
+            if st != last_status {
+                inject::atomic_write(&state_dir.join("status.json"), st.as_bytes());
+                last_status = st;
+            }
+        }
+        // 状態(5,000 万人の残高で 800MB ほど)は写しを取って裏で書く。書いている間も作り続ける(前の書き込みが
+        // 終わっていなければ、次の回に回す)
+        if now - last_state >= 10.0 && saver.as_ref().map(|h| h.is_finished()).unwrap_or(true) {
             last_state = now;
-            save(&e, &state_dir);
+            if let Some(h) = saver.take() {
+                h.join().unwrap();
+            }
+            let (bin, st, dir) = (e.arrays_bytes(), e.state().to_string(), state_dir.clone());
+            saver = Some(std::thread::spawn(move || {
+                inject::atomic_write(&dir.join("state.bin"), &bin);
+                inject::atomic_write(&dir.join("state.json"), st.as_bytes());
+            }));
         }
         if now - last_report >= report_every {
             let m: u64 = ["op.recharge", "op.log"].iter().map(|k| e.stats.get(k).copied().unwrap_or(0)).sum();
             let dt = now - last_report;
             println!("{}", json!({
                 "at": ts(now as i64), "records_per_s": ((e.records - last_records) as f64 / dt * 10.0).round() / 10.0,
-                "messages_per_s": ((m - last_msgs) as f64 / dt * 10.0).round() / 10.0, "level": e.mixer.level(now as i64),
+                "messages_per_s": ((m - last_msgs) as f64 / dt * 10.0).round() / 10.0, "level": e.level(now as i64),
                 "behind_s": (now - e.gen_until.unwrap_or(now)).round(), "skipped": e.skipped, "errors": msgs.errors(),
                 "sent": e.stats, "active": e.injections.iter().filter(|i| i.status == "active").map(|i| i.id.clone()).collect::<Vec<_>>(),
             }));
@@ -506,6 +596,9 @@ fn live(a: &HashMap<String, String>) {
     }
     // 止める時は、開いているファイルを閉じて置き、待っているものを全部送ってから止まる
     e.drain(inbox.as_mut(), msgs.as_mut());
+    if let Some(h) = saver.take() {
+        h.join().unwrap();
+    }
     save(&e, &state_dir);
     msgs.close();
     println!("{}", json!({"stopped": ts(e.now), "records": e.records, "sent": e.stats, "errors": msgs.errors()}));
@@ -515,4 +608,36 @@ fn save(e: &Engine, dir: &Path) {
     inject::atomic_write(&dir.join("state.bin"), &e.arrays_bytes());
     inject::atomic_write(&dir.join("state.json"), e.state().to_string().as_bytes());
     e.write_status(dir);
+}
+
+/// 残高を外から直す(状態を失ったあとの立て直し)。CSV(msisdn,balance。ルピー)は時刻 T の「あるべき残高」、
+/// base は T の時点の state.bin の写し。T のあとに使った分を保つため、「CSV の値 +(いまの残高 − T の残高)」を入れる
+fn rebase(e: &mut Engine, csv: &Path, base: &Path) {
+    let raw = std::fs::read(base).unwrap();
+    let mut want: HashMap<String, i64> = HashMap::new();
+    for (i, line) in std::fs::read_to_string(csv).unwrap().lines().enumerate() {
+        let mut f = line.trim().split(',');
+        let (Some(m), Some(b)) = (f.next(), f.next()) else { continue };
+        let Ok(rupees) = b.trim().parse::<f64>() else {
+            assert!(i == 0, "{csv:?} の {} 行目の残高が読めない: {line}", i + 1);
+            continue;   // 見出し
+        };
+        want.insert(m.trim().to_string(), (rupees * 100.0).round() as i64);
+    }
+    let rows = want.len();
+    let n = e.bal.len();
+    assert!(raw.len() >= n * 8, "T の写し {base:?} が途中まで({} バイト)", raw.len());
+    let (mut set, mut moved) = (0usize, 0i64);
+    for li in 0..n {
+        let idx = e.idx_of(li);
+        if let Some(v) = want.remove(&e.pop.msisdn(idx)) {
+            let at_t = i64::from_le_bytes(raw[li * 8..li * 8 + 8].try_into().unwrap());
+            let nb = v + (e.bal[li] - at_t);
+            moved += (nb - e.bal[li]).abs();
+            e.bal[li] = nb;
+            set += 1;
+        }
+    }
+    eprintln!("{}", json!({"rebase": csv.display().to_string(), "rows": rows, "set": set, "unknown_msisdn": want.len(),
+                           "moved_rupees": moved as f64 / 100.0}));
 }

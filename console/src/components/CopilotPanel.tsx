@@ -1,39 +1,33 @@
-// copilot の会話。インシデントか加入者の案件に結び付く。
+// copilot の会話。Incident detail の横に置き、そのインシデントに結び付く(加入者の案件は Bills の Explain)。
 // energy を出すのは「考えている間の入力欄の縁」だけ。答えが出たら引く。
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ApiError, messageFor } from '../api/client';
+import { ApiError } from '../api/client';
 import type { CopilotReply } from '../api/types';
 import { useApi } from '../lib/app';
-import { Answer, Degraded } from './bits';
+import { Answer, Degraded, ErrorState } from './bits';
 
 type Turn = { role: 'user'; content: string } | { role: 'assistant'; reply: CopilotReply } | { role: 'error'; error: unknown };
 
-export function CopilotPanel({
-  scopeType,
-  scopeId,
-  suggestions = [],
-  compact = false,
-}: {
-  scopeType: 'incident' | 'subscriber';
-  scopeId: string;
-  suggestions?: string[];
-  compact?: boolean;
-}) {
+export function CopilotPanel({ incidentId, suggestions = [] }: { incidentId: string; suggestions?: string[] }) {
   const api = useApi();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState('');
   const [thinking, setThinking] = useState(false);
   // AI が動いている間だけ、画面の下端にも energy を出す(Shell の .energy-edge が body のクラスを見る)。
-  useEffect(() => {
-    document.body.classList.toggle('ai-working', thinking);
-    return () => document.body.classList.remove('ai-working');
-  }, [thinking]);
+  // 言語モデルにつながっていない(縮退)ときは出さない(AI が役に立っている時だけ光らせる)
   const [receding, setReceding] = useState(false);
   const sessionId = useRef<string | null>(null);
   const [llmDown, setLlmDown] = useState(false);
+  const llmDownRef = useRef(false);
+  llmDownRef.current = llmDown;
+  useEffect(() => {
+    document.body.classList.toggle('ai-working', thinking && !llmDown);
+    return () => document.body.classList.remove('ai-working');
+  }, [thinking, llmDown]);
+
   const logRef = useRef<HTMLDivElement>(null);
   const scopeRef = useRef('');
-  scopeRef.current = `${scopeType}:${scopeId}`;
+  scopeRef.current = incidentId;
 
   // 案件が変われば会話も変える(記憶は案件ごと)。
   useEffect(() => {
@@ -41,7 +35,7 @@ export function CopilotPanel({
     setTurns([]);
     setThinking(false);
     setLlmDown(false);
-  }, [scopeType, scopeId]);
+  }, [incidentId]);
 
   useEffect(() => {
     const el = logRef.current;
@@ -54,10 +48,10 @@ export function CopilotPanel({
     setText('');
     setTurns((t) => [...t, { role: 'user', content: q }]);
     setThinking(true);
-    const scope = `${scopeType}:${scopeId}`;
+    const scope = incidentId;
     try {
       if (!sessionId.current) {
-        const sess = await api.openCopilot(scopeType, scopeId);
+        const sess = await api.openCopilot('incident', incidentId);
         sessionId.current = sess.session_id;
         setLlmDown(!sess.llm_available);
       }
@@ -82,12 +76,11 @@ export function CopilotPanel({
   const degraded = llmDown || turns.some((t) => t.role === 'assistant' && t.reply.degraded);
 
   return (
-    <section className={`copilot${compact ? ' compact' : ''}`} aria-label="Copilot">
+    <section className="copilot compact" aria-label="Copilot">
       {degraded && <Degraded />}
       <div className="copilot-log" ref={logRef} aria-live="polite">
-        {turns.length === 0 && !thinking && (
+        {turns.length === 0 && !thinking && suggestions.length > 0 && (
           <div className="copilot-empty">
-            <p className="dim">この案件について尋ねられます。答えには根拠の引用が付きます。</p>
             {suggestions.map((s) => (
               <button type="button" key={s} className="suggest" onClick={() => void send(s)}>
                 {s}
@@ -101,29 +94,30 @@ export function CopilotPanel({
               {t.content}
             </p>
           ) : t.role === 'error' ? (
-            <p key={i} className="turn inline-error" role="alert">
-              {messageFor(t.error)}
-            </p>
+            // 拒否と失敗は、ほかの画面と同じエラーのまとまり(理由と trace)で
+            <div key={i} className="turn">
+              <ErrorState error={t.error} />
+            </div>
           ) : (
             <Answer key={i} reply={t.reply} />
           ),
         )}
         {thinking && (
           <p className="turn thinking-note" role="status">
-            記録を調べています
+            Checking records
           </p>
         )}
       </div>
-      <form onSubmit={onSubmit} className={`ask${thinking ? ' thinking' : ''}${receding ? ' receding' : ''}`}>
+      <form onSubmit={onSubmit} className={`ask${thinking && !llmDown ? ' thinking' : ''}${receding && !llmDown ? ' receding' : ''}`}>
         <div className="ask-inner">
-        <label className="sr-only" htmlFor={`ask-${scopeId}`}>
-          Copilot への質問
+        <label className="sr-only" htmlFor={`ask-${incidentId}`}>
+          Ask Copilot
         </label>
         <textarea
-          id={`ask-${scopeId}`}
-          rows={compact ? 1 : 2}
+          id={`ask-${incidentId}`}
+          rows={1}
           value={text}
-          placeholder={compact ? '質問を書く' : '質問を書く(Enter で送信、Shift+Enter で改行)'}
+          placeholder="Ask about this incident"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -132,8 +126,9 @@ export function CopilotPanel({
             }
           }}
         />
-        <button type="submit" className="btn primary" disabled={thinking || !text.trim()}>
-          {thinking ? '考え中' : '送信'}
+        {/* AI の窓の送るボタンは、画面の主の操作にしない */}
+        <button type="submit" className="btn" disabled={thinking || !text.trim()}>
+          {thinking ? 'Thinking' : 'Send'}
         </button>
         </div>
       </form>

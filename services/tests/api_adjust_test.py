@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import timedelta
 
 import pytest
 
-from api_support import (BULK_MSISDNS, INCIDENT, MSISDN_7A, S3A, S7A, START_BALANCE, env, make_env)  # noqa: F401
+from api_support import (BULK_MSISDNS, BULK_TOKENS, INCIDENT, MSISDN_7A, S3A, S7A, S7B, START_BALANCE, T0, env,  # noqa: F401
+                         make_env)
 from racopilot.adjust import service as adjust
 from racopilot.executor import Executor, ExecutorError, OcsClient
 
@@ -79,7 +81,7 @@ def test_api_adjust_limits_per_role(env):
     assert env.post("care07", "/adjustments", BULK).status_code == 403
     assert env.audit("access_denied", "denied", "care07")[-1]["detail"]["reason"] == "no_limit_for_role"
     assert env.post("analyst1", "/adjustments", {**SINGLE, "amount": 2000.01}).status_code == 403
-    assert env.post("analyst1", "/adjustments", {**BULK, "amount": 501}).status_code == 403
+    assert env.post("analyst1", "/adjustments", {**BULK, "amount": 5001}).status_code == 403
     for user in ("partner1", "retail1", "ops1", "secadmin"):
         assert env.post(user, "/adjustments", SINGLE).status_code == 403
     assert env.sql("SELECT count(*) AS n FROM adjustment")[0]["n"] == 1
@@ -136,7 +138,7 @@ def test_api_adjust_bulk_needs_ops_and_finance_then_executes_in_batches(env, mon
     assert r.status_code == 200 and r.json()["approved_by"] == ["ops1", "fin1"]
     final = env.get("fin1", f"/adjustments/{aid}").json()
     assert final["status"] == "reconciled" and final["item_states"] == {"pending": 0, "done": 13, "failed": 0,
-                                                                        "reversed": 0}
+                                                                        "held": 0, "reversed": 0}
     rec = final["reconciliation"]
     assert rec["clean"] and rec["items_done"] == 13 and rec["amount_credited"] == "650.00" and rec["mismatched"] == 0
     for m in (MSISDN_7A, *BULK_MSISDNS):
@@ -356,11 +358,13 @@ def test_api_adjust_tariff_rollback_and_settlement_hold(env):
     assert env.get("ops1", f"/adjustments/{hid}").json()["status"] == "reconciled"
     holds = env.ocs.get("/settlement-holds").json()
     assert [(h["partner_id"], h["usage_date"], h["status"]) for h in holds] == [("PRT01", "2026-12-11", "held")]
-    # OCS の代役には保留を解く口が無い。取り消しは失敗として記録され、状態は reconciled のまま
+    # 保留の参照が失われていると解けない。取り消しは失敗として記録され、状態は reconciled のまま(解くのは次の試験)
+    env.sql("UPDATE adjustment SET params = params - '_hold_ref' WHERE adjustment_id = %s", (hid,))
     env.post("ops1", f"/adjustments/{hid}/reverse", {"reason": "the hold is no longer needed"})
     assert env.post("ops2", f"/adjustments/{hid}/reverse/approve").status_code == 200
     assert env.get("ops1", f"/adjustments/{hid}").json()["status"] == "reconciled"
     assert env.audit("adjustment_reversed", "error")
+    assert [h["status"] for h in env.ocs.get("/settlement-holds").json()] == ["held"]
 
 
 def test_api_adjust_unknown_subscriber_in_vault_is_reported_not_hidden(make_env):
@@ -456,7 +460,7 @@ def test_api_adjust_partly_failed_bulk_can_be_retried_or_reversed(make_env, monk
                        OcsClient(http=e.ocs, backoff=0.0))
     assert partial.run(aid) == "executed"
     mid = e.get("ops1", f"/adjustments/{aid}").json()
-    assert mid["item_states"] == {"pending": 0, "done": 12, "failed": 1, "reversed": 0}
+    assert mid["item_states"] == {"pending": 0, "done": 12, "failed": 1, "held": 0, "reversed": 0}
     assert mid["needs_attention"] is True and mid["reconciliation"]["clean"] is False
     # バッチごとに、確定と同じトランザクションで監査記録が残る
     batches = [r["detail"] for r in e.audit("adjustment_batch_executed") if r["object_id"] == aid]
@@ -482,6 +486,38 @@ def test_api_adjust_partly_failed_bulk_can_be_retried_or_reversed(make_env, monk
     assert e.post("ops1", f"/adjustments/{aid}/retry").status_code == 409            # もう、やり直すものが無い
 
 
+def test_api_adjust_credit_is_held_when_the_ledger_cannot_confirm_the_holder(make_env):
+    """番号は解約のあと別の人に割り当て直される(sub_token は同じ)。取りすぎた時期の持ち主が今の持ち主だと
+    台帳で確かめられない加入者には補償を送らず、保留にして人に回す。台帳が直れば、やり直しで送られる。"""
+    e = make_env(auto_execute=False)
+    gone, unknown = BULK_TOKENS[0], BULK_TOKENS[1]
+    e.sql("UPDATE subscriber_profile SET holder_since = %s WHERE sub_token = %s",
+          (T0 + timedelta(hours=6), S7A))                                     # 取りすぎの後に、別の人に割り当て直された
+    e.sql("UPDATE subscriber_profile SET deactivated_at = %s WHERE sub_token = %s", (T0 + timedelta(days=1), gone))
+    e.sql("DELETE FROM subscriber_profile WHERE sub_token = %s", (unknown,))
+    aid = e.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    e.post("ops1", f"/adjustments/{aid}/approve")
+    e.post("fin1", f"/adjustments/{aid}/approve")
+    assert e.executor.run(aid) == "executed"
+    mid = e.get("ops1", f"/adjustments/{aid}", items=100).json()
+    assert mid["item_states"] == {"pending": 0, "done": 10, "failed": 0, "held": 3, "reversed": 0}
+    assert {i["sub_token"]: i["held_reason"] for i in mid["items"] if i["state"] == "held"} == {
+        S7A: "holder_changed", gone: "deactivated", unknown: "not_in_ledger"}
+    assert mid["needs_attention"] is True and mid["reconciliation"]["clean"] is False
+    assert mid["reconciliation"]["items_held"] == 3
+    assert e.audit("adjustment_items_held", "denied")
+    assert e.balance(MSISDN_7A) == START_BALANCE and e.balance(BULK_MSISDNS[0]) == START_BALANCE
+    assert len(_ocs_credits(e)) == 10
+
+    # 台帳を確かめ直したら、S7A は前から同じ持ち主だった。やり直すと S7A だけ送られ、残りはまた保留
+    e.sql("UPDATE subscriber_profile SET holder_since = '2024-01-01T00:00:00Z' WHERE sub_token = %s", (S7A,))
+    assert e.post("ops1", f"/adjustments/{aid}/retry").status_code == 202
+    e.executor.resume_all()
+    after = e.get("ops1", f"/adjustments/{aid}").json()
+    assert after["item_states"] == {"pending": 0, "done": 11, "failed": 0, "held": 2, "reversed": 0}
+    assert e.balance(MSISDN_7A) == START_BALANCE + 50 and len(_ocs_credits(e)) == 11
+
+
 def test_api_adjust_partly_failed_bulk_can_reverse_what_was_applied(make_env):
     e = make_env(auto_execute=False)
     aid = e.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
@@ -501,7 +537,7 @@ def test_api_adjust_partly_failed_bulk_can_reverse_what_was_applied(make_env):
     assert e.executor.resume_all() == [(aid, "reversed")]
     final = e.get("ops1", f"/adjustments/{aid}").json()
     assert final["status"] == "reversed" and final["item_states"] == {"pending": 0, "done": 0, "failed": 1,
-                                                                      "reversed": 12}
+                                                                      "held": 0, "reversed": 12}
     for m in BULK_MSISDNS:
         assert e.balance(m) == START_BALANCE
     assert e.audit("adjustment_reversed", "allowed")[-1]["detail"]["from_status"] == "executed"
@@ -536,3 +572,146 @@ def test_api_adjust_same_compensation_cannot_be_split_or_repeated(env):
     assert again.status_code == 409 and again.json()["error"]["code"] == "overlapping_adjustment"
     env.post("ops1", f"/adjustments/{first.json()['adjustment_id']}/reject", {"comment": "wrong amount"})
     assert env.post("analyst1", "/adjustments", BULK).status_code == 201
+
+
+def _approve_all(e, aid):
+    assert e.post("ops1", f"/adjustments/{aid}/approve").status_code == 200
+    if e.get("ops1", f"/adjustments/{aid}").json()["status"] == "proposed":
+        assert e.post("fin1", f"/adjustments/{aid}/approve").status_code == 200
+
+
+def test_api_adjust_single_is_stopped_by_a_live_bulk_unless_declared_separate(env):
+    """一括が先: その加入者を含む生きている一括があると、単発は止まる。別件と明示すれば通る(B3)。"""
+    bulk = env.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    r = env.post("care07", "/adjustments", SINGLE)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "covered_by_bulk_credit"
+    assert bulk in r.json()["error"]["message"]
+    # お客様対応は請求の画面で、その一括を見て「一括に任せる」と決められる
+    credits = env.get("care07", f"/subscribers/{S7A}/bill").json()["credits"]
+    assert [(c["adjustment_id"], c["scope"], c["incident_id"], c["amount"], c["live"]) for c in credits] == [
+        (bulk, "bulk", INCIDENT, 50.0, True)]
+    assert env.get("care07", f"/subscribers/{S7B}/bill").json()["credits"] == []
+    # 別件だと明示すれば通り、承認もできる(承認者には重なりが見える)
+    r = env.post("care07", "/adjustments", {**SINGLE, "separate": True, "reason": "goodwill for a dropped call"})
+    assert r.status_code == 201 and r.json()["params"] == {"separate": True, "overlaps_bulk": [bulk]}
+    assert env.post("ops1", f"/adjustments/{r.json()['adjustment_id']}/approve").status_code == 200
+    assert env.post("analyst1", "/adjustments", {**BULK, "separate": True}).status_code == 422
+
+
+def test_api_adjust_pending_single_cannot_be_approved_after_a_bulk_covers_the_subscriber(env):
+    single = env.post("care07", "/adjustments", SINGLE).json()["adjustment_id"]
+    bulk = env.post("analyst1", "/adjustments", BULK).json()
+    assert bulk["subscriber_count"] == 13 and "netted" not in bulk["params"]   # 提案のままの単発は差し引かない
+    r = env.post("ops1", f"/adjustments/{single}/approve")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "covered_by_bulk_credit"
+    assert env.get("ops1", f"/adjustments/{single}").json()["status"] == "proposed"
+    # 一括が却下されれば、単発は承認できる
+    env.post("ops1", f"/adjustments/{bulk['adjustment_id']}/reject", {"comment": "wrong scope"})
+    assert env.post("ops1", f"/adjustments/{single}/approve").status_code == 200
+
+
+def test_api_adjust_bulk_nets_off_singles_already_paid(env):
+    """単発が先: 一括は、既に払った単発の額を1人あたりの額から差し引き、差し引いた額を残す(B3)。"""
+    small = env.post("care07", "/adjustments", {**SINGLE, "amount": 20}).json()["adjustment_id"]
+    _approve_all(env, small)
+    assert env.get("ops1", f"/adjustments/{small}").json()["status"] == "reconciled"
+    r = env.post("analyst1", "/adjustments", BULK)
+    assert r.status_code == 201, r.text
+    adj = r.json()
+    assert adj["subscriber_count"] == 13 and adj["total_amount"] == 650.0 - 20
+    assert adj["params"]["netted"] == {"subscribers": 1, "amount": "20.00", "excluded": 0, "against": [small]}
+    items = {i["sub_token"]: i for i in env.get("analyst1", f"/adjustments/{adj['adjustment_id']}", items=100).json()["items"]}
+    assert (items[S7A]["amount"], items[S7A]["netted"]) == (30.0, 20.0)
+    _approve_all(env, adj["adjustment_id"])
+    assert env.balance(MSISDN_7A) == START_BALANCE + 50                       # 単発 20 + 一括 30
+    assert env.balance(BULK_MSISDNS[0]) == START_BALANCE + 50
+
+
+def test_api_adjust_bulk_excludes_subscribers_already_paid_in_full_and_keeps_declared_separate_singles(env):
+    big = env.post("care07", "/adjustments", {**SINGLE, "amount": 60}).json()["adjustment_id"]
+    _approve_all(env, big)
+    adj = env.post("analyst1", "/adjustments", BULK).json()
+    assert adj["subscriber_count"] == 12 and adj["params"]["netted"]["excluded"] == 1
+    items = env.get("analyst1", f"/adjustments/{adj['adjustment_id']}", items=100).json()["items"]
+    assert S7A not in {i["sub_token"] for i in items}
+    env.post("ops1", f"/adjustments/{adj['adjustment_id']}/reject", {"comment": "retry with separate"})
+    # 別件と明示した単発(一括が出る前でも)は差し引かない
+    sep = env.post("care07", "/adjustments", {**SINGLE, "amount": 15, "reason": "goodwill for a dropped call",
+                                              "separate": True}).json()["adjustment_id"]
+    _approve_all(env, sep)
+    bulk2 = env.post("analyst1", "/adjustments", {**BULK, "reason": "Rs 50 to every subscriber, second proposal"}).json()
+    assert bulk2["params"]["netted"]["against"] == [big] and bulk2["subscriber_count"] == 12
+    credits = env.get("care07", f"/subscribers/{S7A}/bill").json()["credits"]
+    assert {c["adjustment_id"]: c["separate"] for c in credits if c["scope"] == "single"} == {big: False, sep: True}
+
+
+def test_api_adjust_settlement_hold_can_be_released_through_the_reversal_flow(env):
+    """止めた精算を解く(WORKFLOWS.md の P7): 取り消しの依頼と、別の承認者の承認で、executor が OCS に解かせる。"""
+    hold = {"kind": "settlement_hold", "scope": "single", "incident_id": INCIDENT, "partner_id": "AREX1",
+            "usage_date": "2026-12-11", "reason": "settlement file short against usage", "rollback_plan":
+            "release the hold once the partner re-sends", "evidence": [{"type": "incident", "ref": INCIDENT}]}
+    aid = env.post("analyst1", "/adjustments", hold).json()["adjustment_id"]
+    assert env.post("ops1", f"/adjustments/{aid}/approve").status_code == 200
+    done = env.get("ops1", f"/adjustments/{aid}").json()
+    assert done["status"] == "reconciled"
+    ref = done["reconciliation"]["hold_ref"]
+    assert [h["status"] for h in env.ocs.get("/settlement-holds").json() if h["hold_id"] == ref] == ["held"]
+    assert env.post("analyst1", f"/adjustments/{aid}/reverse", {"reason": "partner re-sent the settlement file"}).status_code == 202
+    assert env.post("analyst1", f"/adjustments/{aid}/reverse/approve").status_code == 403          # 依頼した本人は承認できない
+    assert env.post("ops2", f"/adjustments/{aid}/reverse/approve").status_code == 200          # 精算の保留は運用の承認者
+    final = env.get("ops1", f"/adjustments/{aid}").json()
+    assert final["status"] == "reversed" and final["reversal"]["state"] == "done"
+    assert [h["status"] for h in env.ocs.get("/settlement-holds").json() if h["hold_id"] == ref] == ["released"]
+    assert env.audit("adjustment_reversed", "allowed")[-1]["object_id"] == aid
+
+
+def test_api_adjust_each_failed_item_says_why_and_the_reasons_are_counted(make_env):
+    """対象ごとの失敗の理由(WORKFLOWS.md の P4): 承認者は、理由を見てやり直すか取り消すかを決める。"""
+    e = make_env(auto_execute=False)
+    aid = e.post("analyst1", "/adjustments", BULK).json()["adjustment_id"]
+    e.post("ops1", f"/adjustments/{aid}/approve")
+    e.post("fin1", f"/adjustments/{aid}/approve")
+    real = e.vault.msisdns
+    gone = BULK_TOKENS[0]
+
+    def resolve(tokens):
+        out = {t: m for t, m in real(tokens).items() if t != gone}       # 1人は保管庫に無い
+        if S7A in out:
+            out[S7A] = "9999999999"                                        # 1人は OCS が知らない番号
+        return out
+
+    assert Executor(e.pg_dsn, resolve, OcsClient(http=e.ocs, backoff=0.0)).run(aid) == "executed"
+    head = e.get("ops1", f"/adjustments/{aid}").json()
+    assert head["item_states"]["failed"] == 2
+    assert head["item_issues"] == {"failed": {"not_in_vault": 1, "ocs_not_found": 1}, "held": {}}
+    failed = e.get("ops1", f"/adjustments/{aid}/items", state="failed").json()
+    assert failed["item_issues"] == head["item_issues"]
+    assert {i["sub_token"]: i["failure"] for i in failed["items"]} == {
+        gone: {"reason": "not_in_vault", "http_status": None}, S7A: {"reason": "ocs_not_found", "http_status": 404}}
+    done = e.get("ops1", f"/adjustments/{aid}/items", state="done").json()["items"]
+    assert len(done) == 11 and all(i["failure"] is None for i in done)
+    assert all(i["failure"] is None for i in e.get("ops1", f"/adjustments/{aid}", items=100).json()["items"]
+               if i["state"] == "done")
+    # やり直すと理由は消え、うまくいけば failed も無くなる
+    assert e.post("ops1", f"/adjustments/{aid}/retry", {"comment": "vault and OCS fixed"}).status_code == 202
+    e.executor.resume_all()
+    after = e.get("ops1", f"/adjustments/{aid}").json()
+    assert after["item_states"]["failed"] == 0 and after["item_issues"] == {"failed": {}, "held": {}}
+    assert "9999999999" not in e.everything_stored()
+
+
+def test_api_ops_metrics_net_off_credits_paid_against_open_incidents(env):
+    """運用の指標: 取りすぎのうち、まだ返していない額は、払った補償を差し引く。払った額は突き合わせ前でも数える。"""
+    before = env.get("ops1", "/ops/metrics").json()["revenue"]
+    assert before["revenue_at_risk"]["overcharged_outstanding"] == before["revenue_at_risk"]["overcharged"] == 260.0
+    aid = env.post("care07", "/adjustments", {**SINGLE, "incident_id": INCIDENT}).json()["adjustment_id"]
+    assert env.post("ops1", f"/adjustments/{aid}/approve").status_code == 200
+    m = env.get("ops1", "/ops/metrics").json()["revenue"]
+    assert m["leakage_recovered"]["credits_paid"] == 100.0 and m["leakage_recovered"]["paid_items"] == 1
+    # 補償が済むとインシデントは手当て済みになり、開いた件の取りすぎからは外れる
+    assert env.get("analyst1", f"/incidents/{INCIDENT}").json()["status"] == "mitigated"
+    assert m["revenue_at_risk"]["overcharged_outstanding"] == 0.0
+    # 同じ件がまた開いたとき(新しいアラームが来た): 総額はそのまま、まだ返していない額は払った分を差し引く
+    env.sql("UPDATE incident SET status = 'open' WHERE incident_id = %s", (INCIDENT,))
+    m = env.get("ops1", "/ops/metrics").json()["revenue"]
+    assert m["revenue_at_risk"]["overcharged"] == 260.0 and m["revenue_at_risk"]["overcharged_outstanding"] == 160.0

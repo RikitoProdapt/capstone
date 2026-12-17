@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable, Protocol
 
@@ -26,7 +26,9 @@ from psycopg.types.json import Jsonb
 
 from racopilot import audit, tracing
 from racopilot.adjust import service as adjust
-from racopilot.executor.ocs import OcsError, OcsUnavailable, credit_id_of, version_of
+from racopilot import disputes
+from racopilot.search import incidents as incident_docs
+from racopilot.executor.ocs import OcsError, OcsUnavailable, credit_id_of, ocs_failure_reason, version_of
 
 log = logging.getLogger("racopilot.executor")
 ACTOR = "system:executor"
@@ -50,11 +52,12 @@ def credit_key(adjustment_id: str, sub_token: str) -> str:
 
 class Executor:
     def __init__(self, pg_dsn: str, resolve_tokens: TokenResolver, ocs: Any,
-                 tracer: tracing.Tracer | None = None):
+                 tracer: tracing.Tracer | None = None, crm: Callable[[dict[str, Any]], None] | None = None):
         self._dsn = pg_dsn
         self._resolve = resolve_tokens
         self._ocs = ocs
         self._tracer = tracer
+        self._crm = crm            # 苦情の更新を窓口の CRM に送る(無ければ送り箱に残すだけ)
 
     # --- エントリポイント ---
 
@@ -98,12 +101,24 @@ class Executor:
         with psycopg.connect(self._dsn, autocommit=True) as conn:
             conn.execute(f"LISTEN {adjust.NOTIFY_CHANNEL}")
             while not stop():
+                self.deliver_complaint_updates()
                 for note in conn.notifies(timeout=5.0, stop_after=1):
                     try:
                         self.run(note.payload)
                     except Exception as exc:  # noqa: BLE001 ループは止めない
                         log.warning("是正の実行を中断した。次の通知か再起動で続きから進む: %s %s",
                                     note.payload, type(exc).__name__)
+
+    def deliver_complaint_updates(self) -> int:
+        """苦情の更新の送り箱を CRM に送る(CRM が無ければ何もしない)。"""
+        if self._crm is None:
+            return 0
+        try:
+            with psycopg.connect(self._dsn) as conn:
+                return disputes.deliver(conn, self._crm)
+        except Exception as exc:  # noqa: BLE001 送り箱は残る。次の回にまた送る
+            log.warning("苦情の更新を送れなかった: %s", type(exc).__name__)
+            return 0
 
     # --- 中身 ---
 
@@ -260,42 +275,86 @@ class Executor:
         while True:
             with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
                 batch = conn.execute(
-                    """SELECT sub_token, amount, batch_no FROM adjustment_item
+                    """SELECT sub_token, amount, batch_no, charged_from FROM adjustment_item
                        WHERE adjustment_id=%s AND state='pending'
                          AND batch_no = (SELECT min(batch_no) FROM adjustment_item
                                          WHERE adjustment_id=%s AND state='pending')
                        ORDER BY sub_token""", (adjustment_id, adjustment_id)).fetchall()
                 if not batch:
                     return
+                held = self._holder_checks(conn, batch)
+                if held:
+                    # 送らずに人に回す。同じトランザクションで監査に残す
+                    with conn.cursor() as cur:
+                        cur.executemany(
+                            "UPDATE adjustment_item SET state='held', held_reason=%s WHERE adjustment_id=%s AND sub_token=%s",
+                            [(reason, adjustment_id, tok) for tok, reason in held.items()])
+                    audit.write(conn, actor=ACTOR, event="adjustment_items_held", outcome="denied",
+                                object_type="adjustment", object_id=adjustment_id,
+                                detail={"batch_no": batch[0]["batch_no"], "held": len(held),
+                                        "reasons": sorted(set(held.values()))})
+                    batch = [r for r in batch if r["sub_token"] not in held]
+                    if not batch:
+                        continue
                 with self._span("adjustment.batch", adjustment_id=adjustment_id,
                                 batch_no=batch[0]["batch_no"], items=len(batch)) as span:
                     clear = self._resolve([r["sub_token"] for r in batch])
-                    results: list[tuple[str, str | None, str]] = []
+                    # (状態, OCS の参照, 加入者, 失敗の理由, OCS の HTTP の状態)
+                    results: list[tuple[str, str | None, str, str | None, int | None]] = []
                     for item in batch:
-                        msisdn = clear.get(item["sub_token"])
+                        tok = item["sub_token"]
+                        msisdn = clear.get(tok)
                         if not msisdn:
-                            results.append(("failed", None, item["sub_token"]))
+                            results.append(("failed", None, tok, "not_in_vault", None))
                             continue
                         try:
-                            body = self._ocs.credit(credit_key(adjustment_id, item["sub_token"]), msisdn,
+                            body = self._ocs.credit(credit_key(adjustment_id, tok), msisdn,
                                                     float(item["amount"]), f"adjustment {adjustment_id}")
                             ref = credit_id_of(body)
-                            results.append(("done" if ref else "failed", ref, item["sub_token"]))
-                        except OcsError:
-                            results.append(("failed", None, item["sub_token"]))
+                            results.append(("done", ref, tok, None, None) if ref
+                                           else ("failed", None, tok, "no_credit_ref", None))
+                        except OcsError as exc:
+                            results.append(("failed", None, tok, ocs_failure_reason(exc.status), exc.status))
                     del clear
                     # 1バッチ分をまとめて確定する。ここより前で落ちたら、このバッチは同じキーで送り直される
                     with conn.cursor() as cur:
                         cur.executemany(
-                            "UPDATE adjustment_item SET state=%s, ocs_ref=%s WHERE adjustment_id=%s AND sub_token=%s",
-                            [(s, ref, adjustment_id, tok) for s, ref, tok in results])
-                    span["done"] = sum(1 for s, _, _ in results if s == "done")
-                    span["failed"] = sum(1 for s, _, _ in results if s == "failed")
+                            "UPDATE adjustment_item SET state=%s, ocs_ref=%s, failure_reason=%s, failure_http_status=%s"
+                            " WHERE adjustment_id=%s AND sub_token=%s",
+                            [(s, ref, why, code, adjustment_id, tok) for s, ref, tok, why, code in results])
+                    span["done"] = sum(1 for r in results if r[0] == "done")
+                    span["failed"] = sum(1 for r in results if r[0] == "failed")
                     # バッチの確定と同じトランザクションで、監査記録に残す(どこまで実行したかが、いつでも分かる)
                     audit.write(conn, actor=ACTOR, event="adjustment_batch_executed", outcome="allowed",
                                 object_type="adjustment", object_id=adjustment_id,
                                 detail={"batch_no": batch[0]["batch_no"], "items": len(batch),
                                         "done": span["done"], "failed": span["failed"]})
+
+    @staticmethod
+    def _holder_checks(conn, batch: list[dict[str, Any]]) -> dict[str, str]:
+        """補償を送ってよいかを、加入者台帳で確かめる。送らない加入者 -> 理由。
+
+        番号は解約のあと別の人に割り当て直され、sub_token は番号から作るので、持ち主が替わっても同じになる。
+        - not_in_ledger: 台帳に無い(今の持ち主を確かめられない)
+        - deactivated: 解約済み
+        - holder_changed: 今の持ち主になったのが、最初に取りすぎた記録より後(取りすぎたのは前の持ち主)。
+          台帳の開通日は日付だけなので、開通日と同じ日の取りすぎも、どちらの持ち主か分からないものとして止める
+        """
+        tokens = [r["sub_token"] for r in batch]
+        profiles = {r["sub_token"]: r for r in conn.execute(
+            "SELECT sub_token, holder_since, deactivated_at FROM subscriber_profile WHERE sub_token = ANY(%s)",
+            (tokens,))}
+        held: dict[str, str] = {}
+        for r in batch:
+            prof = profiles.get(r["sub_token"])
+            if prof is None:
+                held[r["sub_token"]] = "not_in_ledger"
+            elif prof["deactivated_at"] is not None:
+                held[r["sub_token"]] = "deactivated"
+            elif (r.get("charged_from") is not None and prof["holder_since"] is not None
+                  and prof["holder_since"] + timedelta(days=1) > r["charged_from"]):
+                held[r["sub_token"]] = "holder_changed"
+        return held
 
     @staticmethod
     def _item_states(conn, adjustment_id: str) -> dict[str, int]:
@@ -311,13 +370,14 @@ class Executor:
             if adj["status"] != "executed":
                 return adj["status"]
             kind, params = adj["kind"], adj["params"] or {}
-            items = conn.execute("SELECT sub_token, amount, state, ocs_ref FROM adjustment_item"
+            items = conn.execute("SELECT sub_token, amount, state, ocs_ref, held_reason FROM adjustment_item"
                                  " WHERE adjustment_id=%s ORDER BY batch_no, sub_token", (adjustment_id,)).fetchall()
         report: dict[str, Any] = {"kind": kind, "checked_at": datetime.now(timezone.utc).isoformat()}
         clean = True
         if kind == "credit":
             done = [i for i in items if i["state"] == "done"]
             failed = [i for i in items if i["state"] == "failed"]
+            held = [i for i in items if i["state"] == "held"]      # 持ち主を確かめられず送らなかった。人が決める
             mismatched: list[str] = []
             credited = Decimal("0")
             for item in done:
@@ -337,7 +397,9 @@ class Executor:
             report.update(items_total=len(items), items_done=len(done), items_failed=len(failed),
                           amount_requested=str(requested), amount_credited=str(credited),
                           mismatched=len(mismatched), mismatched_sample=mismatched[:20],
-                          failed_sample=[i["sub_token"] for i in failed[:20]])
+                          failed_sample=[i["sub_token"] for i in failed[:20]],
+                          items_held=len(held),
+                          held_sample=[{"sub_token": i["sub_token"], "reason": i["held_reason"]} for i in held[:20]])
             clean = not failed and not mismatched and len(done) == len(items)
         elif kind == "tariff_rollback":
             now_version = version_of(self._ocs.tariff_config(params["tariff_id"]))
@@ -372,6 +434,18 @@ class Executor:
             if adj["incident_id"]:
                 conn.execute("UPDATE incident SET status='mitigated', updated_at=now()"
                              " WHERE incident_id=%s AND status IN ('open','confirmed')", (adj["incident_id"],))
+                incident_docs.sync(conn, [adj["incident_id"]])
+                if kind == "credit":
+                    # 苦情の側への連絡: 補償が届いた加入者の、結び付いた苦情を「補償済み」に
+                    done = [r["sub_token"] for r in conn.execute(
+                        "SELECT sub_token FROM adjustment_item WHERE adjustment_id=%s AND state='done'",
+                        (adjustment_id,))]
+                    disputes.mark_credited(conn, adj["incident_id"], adjustment_id, done)
+            elif kind == "credit" and adj["scope"] == "single" and not params.get("separate"):
+                # 窓口の単発の補償(インシデントなし)も、別件と明示していなければ、その加入者の結び付いた苦情を「補償済み」に
+                done = [r["sub_token"] for r in conn.execute(
+                    "SELECT sub_token FROM adjustment_item WHERE adjustment_id=%s AND state='done'", (adjustment_id,))]
+                disputes.mark_credited(conn, None, adjustment_id, done)
             audit.write(conn, actor=ACTOR, event="adjustment_reconciled", outcome="allowed",
                         object_type="adjustment", object_id=adjustment_id, detail=report)
         return "reconciled"
@@ -416,7 +490,14 @@ class Executor:
             else:
                 self._ocs.rollback_tariff(params["tariff_id"], str(previous))
         elif kind == "settlement_hold":
-            failed = 1       # OCS の代役(契約 4.3)に、保留を解く口が無い
+            # 止めた精算を解く(相手先が出し直した、照合の差が解けた)。保留の参照が無ければ解けない
+            if not params.get("_hold_ref"):
+                failed = 1
+            else:
+                try:
+                    self._ocs.release_settlement_hold(params["_hold_ref"])
+                except OcsError:
+                    failed = 1
         with psycopg.connect(self._dsn, row_factory=dict_row) as conn:
             adj = self._load(conn, adjustment_id)
             reversal = params.get("_reversal") or {}

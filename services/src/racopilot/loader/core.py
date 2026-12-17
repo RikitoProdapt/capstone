@@ -13,17 +13,26 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
 import psycopg
+from prometheus_client import Counter, Histogram
 from psycopg.types.json import Jsonb
 
 from ..analytics import AnalyticsStore
 from ..analytics.sql_store import to_utc_naive
 
 log = logging.getLogger(__name__)
+
+# 進み具合の数字(racopilot.metrics が出す)。件数は流れごと、書く時間は書き先ごと
+RECORDS = Counter("racopilot_loader_records", "受け取った記録(ok: ストアに入れた。同じ記録の再送も数える、unreadable: 読めずに飛ばした)",
+                  ["topic", "outcome"])
+ALARMS_CHANGED = Counter("racopilot_loader_alarms_changed", "業務のストアで実際に変わったアラーム")
+WRITE_SECONDS = Histogram("racopilot_loader_write_seconds", "1つのバッチを書き先に書くのにかかった時間",
+                          ["store"], buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30))
 
 TOPIC_TABLE = {
     "ra.usage": "usage",
@@ -58,6 +67,7 @@ class BatchResult:
     errors: dict[str, int] = field(default_factory=dict)        # 流れ -> 読めなかった件数
     alarm_ids: list[str] = field(default_factory=list)
     tariff_changes: int = 0
+    files: dict[str, int] = field(default_factory=dict)         # ファイル -> ストアに入れた記録(利用と精算。ライブの画面の「ストアへ」)
 
 
 def _decode(value: Any) -> dict[str, Any] | None:
@@ -215,13 +225,22 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
         else:
             result.errors[message.topic] = result.errors.get(message.topic, 0) + 1
 
+    started = time.perf_counter()
     for topic, table in TOPIC_TABLE.items():
         if rows[topic]:
             result.inserted[table] = store.insert(table, rows[topic])
+    for topic in ("ra.usage", "ra.settlement"):
+        for row in rows[topic]:
+            if row.get("source_file"):
+                result.files[row["source_file"]] = result.files.get(row["source_file"], 0) + 1
+    if result.inserted:
+        WRITE_SECONDS.labels("analytics-store").observe(time.perf_counter() - started)
 
+    started = time.perf_counter()
     with psycopg.connect(pg_dsn) as conn, conn.cursor() as cur:
         if alarms:      # 1件ずつ往復しない。まとめて送り、実際に変わった行の ID だけ受け取る
-            cur.executemany(_ALARM_UPSERT + " RETURNING alarm_id", list(alarms.values()), returning=True)
+            # ID の順に書く(loader を複数動かしても、行のロックを取る順が同じになり、デッドロックしない)
+            cur.executemany(_ALARM_UPSERT + " RETURNING alarm_id", [alarms[k] for k in sorted(alarms)], returning=True)
             while True:
                 result.alarm_ids += [r[0] for r in cur.fetchall()]
                 if not cur.nextset():
@@ -232,17 +251,26 @@ def apply_batch(messages: Iterable[Message], store: AnalyticsStore, pg_dsn: str)
                 "VALUES (%s, 'config_release', %s, %s, %s, %s) ON CONFLICT (tariff_id, kind, version) DO NOTHING",
                 release)
             result.tariff_changes += cur.rowcount
-        for topic, received in result.received.items():
+        # 流れの順を固定して書く。loader を複数動かすと、同じ行を別の順で書けばデッドロックになりうる
+        for topic in sorted(result.received):
             new = len(result.alarm_ids) if topic == TOPIC_ALARM else result.inserted.get(TOPIC_TABLE[topic], 0)
             event_time, arrived_at = times.get(topic, [None, None])
             cur.execute(
-                "INSERT INTO pipeline_progress (component, last_event_time, last_arrived_at, records, errors, updated_at) "
-                "VALUES (%s, %s, %s, %s, %s, now()) ON CONFLICT (component) DO UPDATE SET "
+                "INSERT INTO pipeline_progress (component, last_event_time, last_arrived_at, records, errors, updated_at, "
+                "last_error_at) VALUES (%(c)s, %(e)s, %(a)s, %(n)s, %(x)s, now(), CASE WHEN %(x)s > 0 THEN now() END) "
+                "ON CONFLICT (component) DO UPDATE SET "
                 "last_event_time = GREATEST(pipeline_progress.last_event_time, EXCLUDED.last_event_time), "
                 "last_arrived_at = GREATEST(pipeline_progress.last_arrived_at, EXCLUDED.last_arrived_at), "
                 "records = pipeline_progress.records + EXCLUDED.records, "
-                "errors = pipeline_progress.errors + EXCLUDED.errors, updated_at = now()",
-                (f"loader:{topic}", event_time, arrived_at, new, result.errors.get(topic, 0)))
+                "errors = pipeline_progress.errors + EXCLUDED.errors, updated_at = now(), "
+                "last_error_at = COALESCE(EXCLUDED.last_error_at, pipeline_progress.last_error_at)",
+                {"c": f"loader:{topic}", "e": event_time, "a": arrived_at, "n": new, "x": result.errors.get(topic, 0)})
+    WRITE_SECONDS.labels("case-db").observe(time.perf_counter() - started)
+    for topic, received in result.received.items():
+        bad = result.errors.get(topic, 0)
+        RECORDS.labels(topic, "ok").inc(received - bad)
+        RECORDS.labels(topic, "unreadable").inc(bad)
+    ALARMS_CHANGED.inc(len(result.alarm_ids))
     for topic, count in result.errors.items():
         log.warning("loader: %d unreadable records skipped on %s", count, topic)
     return result

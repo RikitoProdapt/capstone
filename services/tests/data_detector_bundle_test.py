@@ -133,7 +133,7 @@ def test_tariff_cause(analytics, pg):
     (inc,) = incidents(pg)
     assert inc["alarm_count"] == 12 and inc["signature"][0] == {"column": "tariff_id", "value": "T7"}
     assert {"column": "service", "value": "data"} in inc["signature"]           # 全員が持ち、偶然では説明できない
-    assert "tariff_id=T7" in inc["title"] and "RATING_MISMATCH" in inc["title"]
+    assert inc["title"].startswith("Rating mismatch · tariff T7")
     causes = inc["causes"]
     assert [c["cause"] for c in causes][0] == "tariff" and causes[0]["score"] > 0.9
     assert kinds(causes[0]) == {"rating_controls", "one_tariff", "across_elements", "recent_change"}
@@ -275,7 +275,7 @@ def test_fraud_cause(analytics, pg):
     assert causes[0]["cause"] == "fraud" and causes[0]["score"] > 0.7
     assert kinds(causes[0]) == {"fraud_controls", "few_subscribers", "one_cell_cluster"}
     few = next(e for e in causes[0]["evidence"] if e["kind"] == "few_subscribers")
-    assert few["strength"] > 0.5 and "2 人" in few["text"]
+    assert few["strength"] > 0.5 and "2 subscribers" in few["text"]
     assert causes[1]["score"] < causes[0]["score"] - 0.2
     impact = inc["impact"]
     assert impact["subscribers"] == 2 and impact["amount_under"] == 200.0 and impact["estimated"] is False
@@ -342,15 +342,15 @@ def test_same_place_joins_over_days_and_other_dims_do_not_split_it(analytics, pg
     noise = [alarm("BALANCE_CONTINUITY", dict(circle=f"CIRCLE0{i % 5 + 1}", channel=("wallet", "retail")[i % 2]),
                    hour=(-48, 0, 1, 2)[i % 4]) for i in range(20)]
     send(analytics, pg, alarms + noise)
-    by_title = {i["title"].split(":")[0]: i for i in incidents(pg)}
+    by_title = {i["title"]: i for i in incidents(pg)}
     assert len(by_title) == 2
-    tariff = next(i for i in by_title.values() if "RATING_MISMATCH" in i["title"])
+    tariff = next(i for i in by_title.values() if i["title"].startswith("Rating mismatch"))
     assert tariff["alarm_count"] == 40 and set(tariff["alarms"]) == {a["alarm_id"] for a in alarms}
     assert tariff["signature"][0] == {"column": "tariff_id", "value": "T7"}
     assert {p["column"] for p in tariff["signature"]} == {"tariff_id", "rating_group", "service"}
     # 偏りの無い検査は、検査ごとに1つ。circle ごとに分けない。割合の分からない項目(channel)でも分けない
-    other = next(i for i in by_title.values() if "BALANCE_CONTINUITY" in i["title"])
-    assert other["alarm_count"] == 20 and other["signature"] == [] and "場所の共通点なし" in other["title"]
+    other = next(i for i in by_title.values() if i["title"].startswith("Balance discontinuity"))
+    assert other["alarm_count"] == 20 and other["signature"] == [] and "no common scope" in other["title"]
 
 
 def test_recurrence_after_mitigation_is_a_new_incident(analytics, pg):
@@ -401,7 +401,7 @@ def test_incident_follows_its_open_alarms(analytics, pg):
     send(analytics, pg, restate(alarms[4:], "cleared", 1))
     (inc,) = incidents(pg)
     assert (inc["incident_id"], inc["status"], inc["alarm_count"]) == (incident_id, "open", 4)
-    assert "アラーム 4 件" in inc["title"] and inc["impact"]["findings"] == 20
+    assert inc["alarm_count"] == 4 and not inc["title"].startswith("Cleared") and inc["impact"]["findings"] == 20
     assert len(inc["alarms"]) == 12                                              # 消えたアラームも履歴として残る
 
     # 残りも取り下げられる: 開いている一覧から外れる(行は残る)
@@ -410,10 +410,10 @@ def test_incident_follows_its_open_alarms(analytics, pg):
     assert touched == [incident_id] and (inc["status"], inc["alarm_count"]) == ("cleared", 0)
     # いまの題・影響・原因は、消えたアラームをいまのことのように見せない。消える前の姿は last_open に残る
     assert inc["signature"][0] == {"column": "tariff_id", "value": "T7"}
-    assert "開いているアラームなし" in inc["title"] and "アラーム 4 件" not in inc["title"]
+    assert inc["title"].startswith("Cleared")
     assert inc["impact"]["findings"] == 0 and inc["impact"]["amount_over"] == 0 and inc["causes"] == []
     last = inc["last_open"]
-    assert "アラーム 4 件" in last["title"] and last["alarm_count"] == 4 and last["impact"]["findings"] == 20
+    assert not last["title"].startswith("Cleared") and last["alarm_count"] == 4 and last["impact"]["findings"] == 20
     assert last["causes"][0]["cause"] == "tariff"
     assert on_alarms_changed(analytics, pg, now=WALL) == []                      # もう一度まとめても変わらない
 
@@ -421,7 +421,7 @@ def test_incident_follows_its_open_alarms(analytics, pg):
     send(analytics, pg, restate(alarms[:6], "open", 3))
     (inc,) = incidents(pg)
     assert (inc["incident_id"], inc["status"], inc["alarm_count"]) == (incident_id, "open", 6)
-    assert "アラーム 6 件" in inc["title"] and inc["impact"]["findings"] == 30 and inc["causes"]
+    assert inc["alarm_count"] == 6 and inc["impact"]["findings"] == 30 and inc["causes"]
     evidence = inc["causes"][0]["evidence"][0]                                  # 根拠: 本当の件数と、見本の ID(5件まで)
     assert evidence["alarm_count"] == 6 and len(evidence["alarm_ids"]) == 5
 
@@ -537,3 +537,134 @@ def test_first_arrival_is_the_earliest_record_behind_the_findings(analytics, pg)
     assert inc["first_arrival_at"] == H10 + timedelta(minutes=2)                 # 最も早く届いた記録
     assert timedelta(0) < inc["opened_at"] - inc["first_arrival_at"] < timedelta(minutes=10)  # 検知までの時間
 
+
+
+def test_bundle_lock_does_not_block_audit_writes(pg_dsn):
+    """まとめ直しがロックを持っている間も、監査記録(ログインや承認が書く)は待たずに書ける。"""
+    from racopilot import audit
+    from racopilot.detector.bundling import BUNDLE_LOCK_KEY
+
+    with psycopg.connect(pg_dsn) as holder, psycopg.connect(pg_dsn, row_factory=dict_row) as writer:
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (BUNDLE_LOCK_KEY,))   # まとめ直しの途中
+        writer.execute("SET lock_timeout = '2s'")
+        seq = audit.write(writer, actor="u1", event="login", outcome="allowed")
+        writer.commit()
+        assert seq > 0
+        holder.rollback()
+
+
+def test_incidents_become_searchable_past_incidents(analytics, pg):
+    """課題文: 過去のインシデントを、語と意味で、プラン・地域・日付で絞って探せる。検知がまとめ直すたびに文書を書き直す。"""
+    from racopilot.search import HybridSearch, HashingEmbedder, VectorIndex, open_qdrant
+
+    alarms, findings = tariff_case()
+    (incident_id,) = send(analytics, pg, alarms, findings)
+    search = HybridSearch(pg, VectorIndex(open_qdrant("local:///:memory:"), HashingEmbedder()))
+
+    def found(query, **filters):
+        return [r for r in search.search(query, kinds=["incident"], **filters)["results"]
+                if r["doc_id"] == f"incident:{incident_id}"]
+
+    (hit,) = found("tariff T7 over-charged")
+    assert hit["kind"] == "incident" and hit["plan"] == "T7" and not hit["restricted"]
+    assert "Cause 1: tariff" in hit["body"] and "Impact:" in hit["body"]
+    assert hit["source_ref"] == f"incident {incident_id}"
+    assert found("tariff T7", plan="T7") and not found("tariff T7", plan="T1")       # プランで絞れる
+    assert not found("tariff T7", date_to=WALL.date() - timedelta(days=30))          # 日付で絞れる
+
+    # 原因の確定(分析担当)は、確定した原因として文書に残る
+    with psycopg.connect(pg) as conn:
+        conn.execute("UPDATE incident SET confirmed_cause = 'tariff' WHERE incident_id = %s", (incident_id,))
+        from racopilot.search import incidents as incident_docs
+        incident_docs.sync(conn, [incident_id])
+    assert "Confirmed cause: tariff" in found("tariff T7")[0]["body"]
+
+    # アラームが全部消えても、過去のインシデントとして、消える前の姿(原因と影響)で引ける
+    gone = [{**a, "status": "cleared", "count": 0,
+             "updated_at": (datetime.fromisoformat(a["updated_at"]) + timedelta(minutes=1)).isoformat()} for a in alarms]
+    send(analytics, pg, gone)
+    (hit,) = found("tariff T7 over-charged")
+    assert "(cleared)" in hit["body"] and "Cause 1: tariff" in hit["body"]
+
+    # 平文の識別子は入らない(中身は検知のマスク済みの値だけ)
+    from racopilot.copilot.guard import passes
+    assert passes(hit["title"]) and passes(hit["body"])
+
+
+def test_analyst_can_confirm_while_bundling_is_computing_and_is_not_overwritten(analytics, pg):
+    """まとめ直しが ClickHouse に問い合わせている間は、インシデントの行をロックしない(確定が待たされない)。
+    その間に人が状態を変えたら、計算をやり直し、人の変更を上書きしない。"""
+    alarms, findings = tariff_case()
+    (incident_id,) = send(analytics, pg, alarms[:6], findings)
+    apply_batch([Message("ra.alarm", a) for a in alarms[6:9]], analytics, pg)
+
+    class ConfirmWhileComputing:
+        """1回目の計算の途中で、分析担当が別の接続から確定する(ロックを持っていれば、ここで待たされて試験が止まる)。"""
+        def __init__(self, inner):
+            self.inner, self.done = inner, False
+
+        def first_arrival(self, scopes):
+            if not self.done:
+                self.done = True
+                with psycopg.connect(pg, options="-c lock_timeout=2000") as conn:
+                    conn.execute("UPDATE incident SET status = 'confirmed', confirmed_cause = 'tariff', "
+                                 "confirmed_by = 'analyst1' WHERE incident_id = %s", (incident_id,))
+            return self.inner.first_arrival(scopes)
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+    store = ConfirmWhileComputing(analytics)
+    on_alarms_changed(store, pg, now=WALL)
+    assert store.done
+    (inc,) = incidents(pg)
+    assert (inc["status"], inc["confirmed_cause"], inc["alarm_count"]) == ("confirmed", "tariff", 9)
+
+
+def test_unchanged_incidents_are_not_recomputed_when_a_cache_is_kept(analytics, pg):
+    """incident-builder が覚えている前回の計算を使い、アラームが変わっていないインシデントは ClickHouse に問い合わせない。
+    アラームが変われば計算し直す。"""
+    alarms, findings = tariff_case()
+
+    class Counting:
+        def __init__(self, inner):
+            self.inner, self.calls = inner, 0
+
+        def first_arrival(self, scopes):
+            self.calls += 1
+            return self.inner.first_arrival(scopes)
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+    cache: dict = {}
+    store = Counting(analytics)
+    apply_batch([Message("ra.alarm", a) for a in alarms[:6]] + [Message("ra.finding", f) for f in findings], analytics, pg)
+    on_alarms_changed(store, pg, now=WALL, cache=cache)
+    assert store.calls == 1
+    on_alarms_changed(store, pg, now=WALL, cache=cache)
+    assert store.calls == 1                                   # 何も変わっていない: 計算し直さない
+    apply_batch([Message("ra.alarm", a) for a in alarms[6:9]], analytics, pg)
+    on_alarms_changed(store, pg, now=WALL, cache=cache)
+    assert store.calls == 2                                   # アラームが増えた: 計算し直す
+    (inc,) = incidents(pg)
+    assert inc["alarm_count"] == 9
+
+
+def test_alarm_count_is_written_at_once_and_impact_waits_when_the_refresh_budget_is_used(analytics, pg, monkeypatch):
+    """計算し直す時間の上限を使い切ったら、アラームの数は今の回に書き、影響は次の回に回す(5 分以内に出すため)。"""
+    from racopilot.detector import bundling
+
+    alarms, findings = tariff_case()
+    cache: dict = {}
+    apply_batch([Message("ra.alarm", a) for a in alarms[:6]] + [Message("ra.finding", f) for f in findings], analytics, pg)
+    on_alarms_changed(analytics, pg, now=WALL, cache=cache)
+    first = incidents(pg)[0]["impact"]
+    monkeypatch.setattr(bundling, "REFRESH_BUDGET_S", -1.0)
+    apply_batch([Message("ra.alarm", a) for a in alarms[6:9]], analytics, pg)
+    on_alarms_changed(analytics, pg, now=WALL, cache=cache)
+    (inc,) = incidents(pg)
+    assert inc["alarm_count"] == 9 and inc["impact"] == first           # 数は今、影響は前の計算のまま
+    monkeypatch.setattr(bundling, "REFRESH_BUDGET_S", 40.0)
+    on_alarms_changed(analytics, pg, now=WALL, cache=cache)
+    assert incidents(pg)[0]["alarm_count"] == 9                          # 次の回で計算し直す(落ちずに通る)

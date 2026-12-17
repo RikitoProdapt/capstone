@@ -1,7 +1,8 @@
--- 業務のストア。マスク済みの値だけを持つ。平文は vault.sql の側。
--- 何度流しても同じ結果になるように書く(IF NOT EXISTS)。
+-- 業務のストアの初めの形。マスク済みの値だけを持つ。平文は保管庫(migrations/vault)の側。
+-- 2026-12-15 のコミット 1ae616b の schema.sql が既存の DB に当てていた形と同じ(VM の DB はここで baseline する。deploy/azure/README.md)。
+-- 当たった版は書き換えない。形を変えるときは次の版を足す(store/postgres/README.md)。
 
-CREATE TABLE IF NOT EXISTS app_user (
+CREATE TABLE app_user (
     user_id        text PRIMARY KEY,
     display_name   text NOT NULL,
     password_hash  text NOT NULL,              -- 試作の代用 IdP 用。本番は社内の IdP に任せる
@@ -10,7 +11,7 @@ CREATE TABLE IF NOT EXISTS app_user (
     active         boolean NOT NULL DEFAULT true
 );
 
-CREATE TABLE IF NOT EXISTS user_role (
+CREATE TABLE user_role (
     user_id     text NOT NULL REFERENCES app_user(user_id),
     role        text NOT NULL CHECK (role IN ('ra_analyst','care_agent','partner_agent','retail_agent',
                                               'fraud_investigator','approver_ops','approver_finance','security_admin')),
@@ -18,14 +19,14 @@ CREATE TABLE IF NOT EXISTS user_role (
     PRIMARY KEY (user_id, role)
 );
 
-CREATE TABLE IF NOT EXISTS user_entitlement (
+CREATE TABLE user_entitlement (
     user_id      text NOT NULL REFERENCES app_user(user_id),
     entitlement  text NOT NULL CHECK (entitlement IN ('unmask')),
     granted_at   timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, entitlement)
 );
 
-CREATE TABLE IF NOT EXISTS session (
+CREATE TABLE session (
     session_id  uuid PRIMARY KEY,
     user_id     text NOT NULL REFERENCES app_user(user_id),
     created_at  timestamptz NOT NULL DEFAULT now(),
@@ -34,7 +35,7 @@ CREATE TABLE IF NOT EXISTS session (
 );
 
 -- 料金表(タリフ文書から取り出したもの)。版ごとに1行。
-CREATE TABLE IF NOT EXISTS tariff (
+CREATE TABLE tariff (
     tariff_id       text NOT NULL,
     doc_version     text NOT NULL,              -- 文書に書いてあるとおりの版(例: 4.3)。新旧は effective_from で決める
     effective_from  timestamptz NOT NULL,
@@ -49,7 +50,7 @@ CREATE TABLE IF NOT EXISTS tariff (
 );
 
 -- 料金に関する変更の履歴。文書の改版と、課金システムの設定の配布の両方。
-CREATE TABLE IF NOT EXISTS tariff_change (
+CREATE TABLE tariff_change (
     change_id    bigserial PRIMARY KEY,
     tariff_id    text NOT NULL,
     kind         text NOT NULL CHECK (kind IN ('document','config_release','rollback')),
@@ -61,7 +62,7 @@ CREATE TABLE IF NOT EXISTS tariff_change (
 );
 
 -- 検索する文書。タリフの条項、苦情、過去のインシデント。
-CREATE TABLE IF NOT EXISTS document (
+CREATE TABLE document (
     doc_id       text PRIMARY KEY,
     kind         text NOT NULL CHECK (kind IN ('tariff_clause','complaint','incident','fraud_note')),
     title        text NOT NULL,
@@ -75,10 +76,11 @@ CREATE TABLE IF NOT EXISTS document (
     indexed_at   timestamptz,                -- 意味の検索に入れた時刻。null は未投入
     tsv          tsvector GENERATED ALWAYS AS (to_tsvector('simple', title || ' ' || body)) STORED
 );
-CREATE INDEX IF NOT EXISTS document_tsv_idx ON document USING gin (tsv);
-CREATE INDEX IF NOT EXISTS document_filter_idx ON document (kind, plan, circle, doc_date);
+CREATE INDEX document_tsv_idx ON document USING gin (tsv);
+CREATE INDEX document_filter_idx ON document (kind, plan, circle, doc_date);
 
-CREATE TABLE IF NOT EXISTS alarm (
+-- 精度側のアラーム(程度側のアラームは作らない。docs/contracts.md 5.2)
+CREATE TABLE alarm (
     alarm_id           text PRIMARY KEY,
     control            text NOT NULL,
     dims               jsonb NOT NULL,
@@ -95,16 +97,14 @@ CREATE TABLE IF NOT EXISTS alarm (
     sample_refs        jsonb NOT NULL DEFAULT '[]',
     incident_id        text
 );
--- 程度側のアラームを作らなくなった(docs/contracts.md 5.2)。前の版で作った表から外す
-ALTER TABLE alarm DROP COLUMN IF EXISTS side;
-ALTER TABLE alarm DROP COLUMN IF EXISTS degree;
-CREATE INDEX IF NOT EXISTS alarm_incident_idx ON alarm (incident_id);
-CREATE INDEX IF NOT EXISTS alarm_open_idx ON alarm (status, bucket_start);
+CREATE INDEX alarm_incident_idx ON alarm (incident_id);
+CREATE INDEX alarm_open_idx ON alarm (status, bucket_start);
 
-CREATE TABLE IF NOT EXISTS incident (
+CREATE TABLE incident (
     incident_id        text PRIMARY KEY,
     -- cleared = 開いているアラームが1件も無くなった(検知が付ける。アラームが戻れば open に戻る)
-    status             text NOT NULL CHECK (status IN ('open','confirmed','mitigated','closed','merged','cleared')),
+    status             text NOT NULL CONSTRAINT incident_status_check
+                       CHECK (status IN ('open','confirmed','mitigated','closed','merged','cleared')),
     merged_into        text,
     signature          jsonb NOT NULL,       -- アラームの共通点 [{column, value}]
     title              text NOT NULL,
@@ -116,20 +116,25 @@ CREATE TABLE IF NOT EXISTS incident (
     impact             jsonb NOT NULL DEFAULT '{}',  -- {subscribers, amount_over, amount_under, estimated, by_circle…}
     confirmed_cause    text,
     confirmed_by       text,
-    restricted_notes   text                  -- 不正調査のメモ。fraud_investigator だけ
+    restricted_notes   text,                 -- 不正調査のメモ。fraud_investigator だけ
+    -- インシデントの finding が指す記録のうち、最も早く届いたものの arrived_at。
+    -- 検知までの時間 = opened_at(最初のアラームを検知した時刻)− first_arrival_at。記録を指さないアラームだけなら NULL。
+    first_arrival_at   timestamptz,
+    -- 開いているアラームが無くなる直前の姿 {title, alarm_count, impact, causes, cleared_at}。
+    -- 無くなった後の title / impact / causes は「開いているアラームなし」を表す値に書き換える。
+    last_open          jsonb,
+    -- 分析担当が閉じたとき(status = closed)。close_resolution: remediated(是正済みから)| no_action(是正せずに閉じた)
+    closed_at          timestamptz,
+    closed_by          text,
+    close_resolution   text,
+    close_note         text,
+    -- 担当(分析の役割を持つ利用者)。null は未割り当て
+    assigned_to        text,
+    assigned_by        text,
+    assigned_at        timestamptz
 );
--- 既にあるストアにも cleared を許す(この表を作った後に足した状態)
-ALTER TABLE incident DROP CONSTRAINT IF EXISTS incident_status_check;
-ALTER TABLE incident ADD CONSTRAINT incident_status_check
-    CHECK (status IN ('open','confirmed','mitigated','closed','merged','cleared'));
--- first_arrival_at: インシデントの finding が指す記録のうち、最も早く届いたものの arrived_at。
---   検知までの時間 = opened_at(最初のアラームを検知した時刻)− first_arrival_at。記録を指さないアラームだけなら NULL。
--- last_open: 開いているアラームが無くなる直前の姿 {title, alarm_count, impact, causes, cleared_at}。
---   無くなった後の title / impact / causes は「開いているアラームなし」を表す値に書き換える。
-ALTER TABLE incident ADD COLUMN IF NOT EXISTS first_arrival_at timestamptz;
-ALTER TABLE incident ADD COLUMN IF NOT EXISTS last_open jsonb;
 
-CREATE TABLE IF NOT EXISTS adjustment (
+CREATE TABLE adjustment (
     adjustment_id    uuid PRIMARY KEY,
     kind             text NOT NULL CHECK (kind IN ('credit','tariff_rollback','settlement_hold')),
     scope            text NOT NULL CHECK (scope IN ('single','bulk')),
@@ -137,7 +142,9 @@ CREATE TABLE IF NOT EXISTS adjustment (
     total_amount     numeric(16,2) NOT NULL DEFAULT 0,
     requested_by     text NOT NULL,
     approved_by      text[] NOT NULL DEFAULT '{}',
-    status           text NOT NULL CHECK (status IN ('proposed','approved','rejected','executed','reconciled','reversed')),
+    -- failed: OCS が断り、何も実行されなかった
+    status           text NOT NULL CONSTRAINT adjustment_status_check
+                     CHECK (status IN ('proposed','approved','rejected','executed','reconciled','reversed','failed')),
     incident_id      text,
     reason           text NOT NULL,
     -- 以下は拡張(README に書く)
@@ -151,7 +158,7 @@ CREATE TABLE IF NOT EXISTS adjustment (
 );
 
 -- 補償の対象。1加入者1行。実行は冪等なバッチで行う。
-CREATE TABLE IF NOT EXISTS adjustment_item (
+CREATE TABLE adjustment_item (
     adjustment_id  uuid NOT NULL REFERENCES adjustment(adjustment_id),
     sub_token      text NOT NULL,
     amount         numeric(12,2) NOT NULL,
@@ -161,7 +168,7 @@ CREATE TABLE IF NOT EXISTS adjustment_item (
     PRIMARY KEY (adjustment_id, sub_token)
 );
 
-CREATE TABLE IF NOT EXISTS adjustment_approval (
+CREATE TABLE adjustment_approval (
     adjustment_id  uuid NOT NULL REFERENCES adjustment(adjustment_id),
     approver       text NOT NULL,
     role           text NOT NULL,
@@ -172,7 +179,7 @@ CREATE TABLE IF NOT EXISTS adjustment_approval (
 );
 
 -- 役割ごとの上限。業務側が決める値。
-CREATE TABLE IF NOT EXISTS approval_limit (
+CREATE TABLE approval_limit (
     role              text NOT NULL,
     action            text NOT NULL CHECK (action IN ('propose','approve')),
     kind              text NOT NULL,
@@ -183,7 +190,7 @@ CREATE TABLE IF NOT EXISTS approval_limit (
 );
 
 -- 監査記録。追記だけ。前の行のハッシュを持ち、改ざんが分かる。
-CREATE TABLE IF NOT EXISTS audit_log (
+CREATE TABLE audit_log (
     seq         bigserial PRIMARY KEY,
     at          timestamptz NOT NULL DEFAULT now(),
     actor       text NOT NULL,
@@ -199,26 +206,19 @@ CREATE TABLE IF NOT EXISTS audit_log (
     row_hash    text NOT NULL
 );
 
-CREATE OR REPLACE FUNCTION audit_log_immutable() RETURNS trigger AS $$
+CREATE FUNCTION audit_log_immutable() RETURNS trigger AS $$
 BEGIN
     RAISE EXCEPTION 'audit_log is append-only';
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS audit_log_no_update ON audit_log;
 CREATE TRIGGER audit_log_no_update BEFORE UPDATE OR DELETE ON audit_log
     FOR EACH ROW EXECUTE FUNCTION audit_log_immutable();
 -- TRUNCATE は行ごとのトリガーを通らない。文ごとのトリガーで止める
-DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log;
 CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log
     FOR EACH STATEMENT EXECUTE FUNCTION audit_log_immutable();
 
--- 是正の状態に failed(OCS が断り、何も実行されなかった)を足す。既にあるストアにも効かせる
-ALTER TABLE adjustment DROP CONSTRAINT IF EXISTS adjustment_status_check;
-ALTER TABLE adjustment ADD CONSTRAINT adjustment_status_check
-    CHECK (status IN ('proposed','approved','rejected','executed','reconciled','reversed','failed'));
-
-CREATE TABLE IF NOT EXISTS idempotency_key (
+CREATE TABLE idempotency_key (
     key          text NOT NULL,
     user_id      text NOT NULL,
     route        text NOT NULL,
@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS idempotency_key (
 );
 
 -- copilot の会話。インシデントか加入者の案件に結び付く。
-CREATE TABLE IF NOT EXISTS copilot_session (
+CREATE TABLE copilot_session (
     session_id   uuid PRIMARY KEY,
     user_id      text NOT NULL,
     scope_type   text NOT NULL CHECK (scope_type IN ('incident','subscriber')),
@@ -239,7 +239,7 @@ CREATE TABLE IF NOT EXISTS copilot_session (
     summary      text NOT NULL DEFAULT ''
 );
 
-CREATE TABLE IF NOT EXISTS copilot_message (
+CREATE TABLE copilot_message (
     message_id   bigserial PRIMARY KEY,
     session_id   uuid NOT NULL REFERENCES copilot_session(session_id),
     role         text NOT NULL CHECK (role IN ('user','assistant','tool')),
@@ -248,7 +248,7 @@ CREATE TABLE IF NOT EXISTS copilot_message (
 );
 
 -- LLM の呼び出し1回ごとの記録(トークン数、費用、所要時間)。本文は残さない。
-CREATE TABLE IF NOT EXISTS llm_call (
+CREATE TABLE llm_call (
     call_id       bigserial PRIMARY KEY,
     at            timestamptz NOT NULL DEFAULT now(),
     trace_id      text,
@@ -263,7 +263,7 @@ CREATE TABLE IF NOT EXISTS llm_call (
 );
 
 -- 処理の足跡。利用記録の取り込みから是正まで、同じ trace_id でつながる。
-CREATE TABLE IF NOT EXISTS trace_span (
+CREATE TABLE trace_span (
     span_id     bigserial PRIMARY KEY,
     trace_id    text NOT NULL,
     parent      text,
@@ -272,35 +272,36 @@ CREATE TABLE IF NOT EXISTS trace_span (
     ended_at    timestamptz,
     attrs       jsonb NOT NULL DEFAULT '{}'
 );
-CREATE INDEX IF NOT EXISTS trace_span_trace_idx ON trace_span (trace_id);
+CREATE INDEX trace_span_trace_idx ON trace_span (trace_id);
 
 -- 分析担当の確認結果。原因の順位づけに戻す。
-CREATE TABLE IF NOT EXISTS cause_feedback (
+CREATE TABLE cause_feedback (
     feedback_id   bigserial PRIMARY KEY,
     incident_id   text NOT NULL,
     signature     jsonb NOT NULL,
     proposed_top  text NOT NULL,
     confirmed     text NOT NULL,
     by_user       text NOT NULL,
-    at            timestamptz NOT NULL DEFAULT now()
+    at            timestamptz NOT NULL DEFAULT now(),
+    -- 確定し直した・取り消したときに、前の確認に時刻を付ける。順位づけに戻すのは、付いていない(いまの)確認だけ
+    superseded_at timestamptz
 );
 
--- 程度側の順位表は持たない(問い合わせの時に ClickHouse の部品から作る)。前の版の表を消す。
-DROP TABLE IF EXISTS ranking_entry;
-
 -- 取り込みの進み具合。loader と detector が書く。画面の「遅れ」に使う。
-CREATE TABLE IF NOT EXISTS pipeline_progress (
+CREATE TABLE pipeline_progress (
     component     text PRIMARY KEY,
     last_event_time timestamptz,
     last_arrived_at timestamptz,
     records       bigint NOT NULL DEFAULT 0,
     errors        bigint NOT NULL DEFAULT 0,
-    updated_at    timestamptz NOT NULL DEFAULT now()
+    updated_at    timestamptz NOT NULL DEFAULT now(),
+    -- 最後にエラーを数えた時刻。updated_at と同じなら、最後の更新(検知なら最後の1回)がエラーだった
+    last_error_at timestamptz
 );
 
 -- 加入者の台帳(マスク済み)。racopilot.docintake が landing/subscribers.csv から書く。
--- 氏名・住所・口座番号は保管庫(vault.sql)だけにある。身分証の番号はどこにも置かない。
-CREATE TABLE IF NOT EXISTS subscriber_profile (
+-- 氏名・住所・口座番号は保管庫(migrations/vault)だけにある。身分証の番号はどこにも置かない。
+CREATE TABLE subscriber_profile (
     sub_token        text PRIMARY KEY,
     circle           text NOT NULL,
     tariff_id        text,
@@ -311,4 +312,4 @@ CREATE TABLE IF NOT EXISTS subscriber_profile (
     account_token    text,
     updated_at       timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS subscriber_profile_circle_idx ON subscriber_profile (circle, tariff_id);
+CREATE INDEX subscriber_profile_circle_idx ON subscriber_profile (circle, tariff_id);

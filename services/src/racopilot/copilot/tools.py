@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from racopilot import disputes
 from racopilot.adjust import service as adjust
 from racopilot.copilot.guard import letter_digest
 from racopilot.analytics.base import SLICE_COLUMNS
@@ -38,9 +39,6 @@ class ToolContext:
     scope_type: str
     scope_id: str
     evidence: dict[str, dict[str, Any]] = field(default_factory=dict)   # 引用の ID -> 出典
-    tainted: bool = False            # 外から来た文をモデルに渡したか
-    proposals: list[dict[str, Any]] = field(default_factory=list)
-    drafts: list[dict[str, Any]] = field(default_factory=list)
     new_evidence: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def cite(self, cite_id: str, kind: str, label: str, **meta: Any) -> str:
@@ -75,9 +73,9 @@ def period(analytics, date_from: date | None, date_to: date | None) -> tuple[dat
     else:
         start = datetime.combine(date_from, time.min, tzinfo=timezone.utc)
     if start >= end:
-        raise ToolInputError("date_from は date_to より前にする")
+        raise ToolInputError("date_from must be before date_to")
     if end - start > timedelta(days=MAX_PERIOD_DAYS + 1):
-        raise ToolInputError(f"期間は {MAX_PERIOD_DAYS} 日まで")
+        raise ToolInputError(f"the period can be at most {MAX_PERIOD_DAYS} days")
     return start, end
 
 
@@ -109,7 +107,7 @@ _ID_SHAPE = re.compile(r"^[A-Za-z0-9_.:+\-|/]{0,64}$")
 
 
 def seal(ctx: "ToolContext", value: Any, source: str, key: str = "") -> Any:
-    """ツールの結果の文字列を、既定で「外から来た文」として包み、会話にマーカー(tainted)を付ける。
+    """ツールの結果の文字列を、既定で「外から来た文」として包む(中の指示に従わせないため)。
 
     包まないのは、(1) `SYSTEM_TEXT_FIELDS` の項目、(2) ID の形の短い並び、(3) 既に包んである文、だけ。
     タリフの条項、タリフの名前、変更の出どころ、インシデントの題、原因の根拠の文、確認された原因なども、
@@ -120,14 +118,12 @@ def seal(ctx: "ToolContext", value: Any, source: str, key: str = "") -> Any:
     if isinstance(value, str):
         if key in SYSTEM_TEXT_FIELDS or _ID_SHAPE.match(value):
             return value
-        ctx.tainted = True
         return wrap_untrusted(value, f"{source}:{key}" if key else source)
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
             name = str(k)
-            if not _ID_SHAPE.match(name):          # 外から来た JSON の項目名に文が入っている。名前はつぶし、印を付ける
-                ctx.tainted = True
+            if not _ID_SHAPE.match(name):          # 外から来た JSON の項目名に文が入っている。名前はつぶす
                 name = re.sub(r"[^A-Za-z0-9_.:+\-|/]", "_", name)[:64]
             out[name] = seal(ctx, v, source, name)
         return out
@@ -170,6 +166,7 @@ def bill_facts(principal: Principal, analytics, sub_token: str, start: datetime,
     out: dict[str, Any] = {
         "sub_token": sub_token,
         "period": {"from": start.isoformat(), "to": end.isoformat()},
+        "currency": "INR",
         "usage_summary": summary,
         "totals": {
             "usage_records": len(usage),
@@ -275,22 +272,6 @@ class DegreeIn(_In):
     axis: str | None = Field(default=None, pattern=r"^[a-z_]{1,32}$")
 
 
-class ProposeIn(_In):
-    kind: str = Field(pattern=r"^(credit|tariff_rollback|settlement_hold)$")
-    scope: str = Field(pattern=r"^(single|bulk)$")
-    reason: str = Field(min_length=10, max_length=1000)
-    rollback_plan: str = Field(min_length=10, max_length=1000)
-    evidence_cites: list[str] = Field(min_length=1, max_length=20)
-    sub_token: str | None = Field(default=None, pattern=SUB_TOKEN_RE.pattern)
-    incident_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
-    amount: Decimal | None = Field(default=None, gt=0, le=100000, decimal_places=2)
-    amount_mode: str | None = Field(default=None, pattern=r"^(fixed|overcharged)$")
-    tariff_id: str | None = Field(default=None, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
-    to_version: str | None = Field(default=None, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
-    partner_id: str | None = Field(default=None, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
-    usage_date: date | None = None
-
-
 # --- ツールの本体 ---
 
 def get_usage_summary(ctx: ToolContext, a: SubscriberPeriodIn) -> dict[str, Any]:
@@ -304,23 +285,44 @@ def get_usage_summary(ctx: ToolContext, a: SubscriberPeriodIn) -> dict[str, Any]
     facts["totals"].pop("recharged_amount", None)
     key = letter_digest(f"{a.sub_token}|{start.isoformat()}|{end.isoformat()}")
     facts["cite"] = ctx.cite(f"usage-summary:{key}", "usage_summary",
-                             f"利用の集計 {start.date()}〜{(end - timedelta(seconds=1)).date()}",
+                             f"Usage summary {start.date()} to {(end - timedelta(seconds=1)).date()}",
                              sub_token=a.sub_token)
     findings = [f for f in facts["findings"] if f["ref_type"] != "recharge"][:30]
     evidence_records = []
     for f in findings:
-        f["cite"] = ctx.cite(f"finding:{f['finding_id']}", "finding", f"検査結果 {f['control']}",
+        f["cite"] = ctx.cite(f"finding:{f['finding_id']}", "finding", f"Finding {f['control']}",
                              ref_id=f["ref_id"], sub_token=a.sub_token)
         rec = by_id.get(f["ref_id"]) if f["ref_type"] == "usage" else None
         if rec is not None and len(evidence_records) < 10:
             view = _usage_view(rec)
             if not ctx.principal.has("subscriber.location"):
                 view.pop("cell_cluster", None)
-            view["cite"] = ctx.cite(f"usage:{rec['record_id']}", "usage_record", f"利用記録 {rec['record_id']}",
+            view["cite"] = ctx.cite(f"usage:{rec['record_id']}", "usage_record", f"Usage record {rec['record_id']}",
                                     sub_token=a.sub_token)
             evidence_records.append(view)
     facts["findings"] = findings
     facts["evidence_records"] = evidence_records
+    # この加入者への、生きている補償(単発も一括も)。同じ取りすぎに、もう一度補償を勧めないため
+    with ctx.pool.connection() as conn:
+        live = [c for c in adjust.credits_of(conn, a.sub_token) if c["live"]]
+        links = disputes.for_subscriber(conn, a.sub_token)[:10]
+        plans = list(dict.fromkeys(g["tariff_id"] for g in facts["usage_summary"] if g.get("tariff_id")))[:3]
+        facts["rate_cards"] = [rc for rc in (rate_card(ctx, conn, t) for t in plans) if rc]
+    facts["existing_credits"] = [
+        {"cite": ctx.cite(f"adjustment:{c['adjustment_id']}", "adjustment",
+                          f"{'Bulk' if c['scope'] == 'bulk' else 'Single'} credit ({c['status']})",
+                          sub_token=a.sub_token),
+         "scope": c["scope"], "incident_id": c["incident_id"], "status": c["status"], "amount": c["amount"],
+         "netted": c["netted"], "separate": c["separate"]} for c in live[:10]]
+    # この加入者の苦情のうち、収益保証の側で原因が確定したインシデントに結び付いたもの(苦情の側への連絡)
+    facts["linked_complaints"] = [
+        {"cite": ctx.cite(f"complaint-link:{c['complaint_id']}:{c['incident_id']}", "complaint_link",
+                          f"Complaint {c['complaint_id']} linked to {c['incident_id']}", sub_token=a.sub_token),
+         "complaint_id": c["complaint_id"], "incident_id": c["incident_id"], "confirmed_cause": c["cause"],
+         "status": c["status"], "received_on": _iso(c["received_on"]),
+         # dispute-triage-agentが本文でこの障害の苦情と判定したか(まだなら判定待ち)
+         "matched": "related" if c["related"] else "pending_review"}
+        for c in links]
     return facts
 
 
@@ -340,7 +342,7 @@ def recharge_facts(ctx: ToolContext, sub_token: str, start: datetime, end: datet
     recharges = []
     for r in rows[:50]:
         view = _recharge_view(r)
-        view["cite"] = ctx.cite(f"recharge:{r['recharge_id']}", "recharge", f"チャージ {r['recharge_id']}",
+        view["cite"] = ctx.cite(f"recharge:{r['recharge_id']}", "recharge", f"Recharge {r['recharge_id']}",
                                 sub_token=sub_token)
         recharges.append(view)
     out: dict[str, Any] = {"sub_token": sub_token, "period": {"from": start.isoformat(), "to": end.isoformat()},
@@ -352,10 +354,31 @@ def recharge_facts(ctx: ToolContext, sub_token: str, start: datetime, end: datet
         findings = [_finding_view(f) for f in ctx.analytics.findings_for_subscriber(sub_token, start, end)
                     if f.get("ref_type") == "recharge"][:20]
         for f in findings:
-            f["cite"] = ctx.cite(f"finding:{f['finding_id']}", "finding", f"検査結果 {f['control']}",
+            f["cite"] = ctx.cite(f"finding:{f['finding_id']}", "finding", f"Finding {f['control']}",
                                  ref_id=f["ref_id"], sub_token=sub_token)
         out["findings"] = findings
     return out
+
+
+def rate_card(ctx: ToolContext, conn: Any, tariff_id: str) -> dict[str, Any] | None:
+    """料金プランの料金表の数字だけ(単価、単位、パックの値段、無料の区分)。利用の集計に添える。
+
+    請求の説明はほぼ必ず料金表を見る。条項の文は外から来た文で、読むと会話が「外の文を読んだ」になり、提案が下書きに
+    なる。数字と区分の語だけなら外の文に当たらないので、先に渡して往復を1回省く(ADR 0013)。条項の文言は lookup_tariff。"""
+    if not ctx.principal.has("tariff.read"):
+        return None
+    row = conn.execute(
+        """SELECT tariff_id, doc_version, effective_from, pack_price, rates, zero_rated_groups, source_doc FROM tariff
+           WHERE tariff_id=%s ORDER BY effective_from DESC, doc_version DESC LIMIT 1""", (tariff_id,)).fetchone()
+    if row is None:
+        return None
+    return {"cite": ctx.cite(f"tariff-rates:{row['tariff_id']}:v{row['doc_version']}", "tariff_rates",
+                             f"Rate card {row['tariff_id']} v{row['doc_version']}", source_ref=row["source_doc"]),
+            "tariff_id": row["tariff_id"], "doc_version": row["doc_version"],
+            "effective_from": _iso(row["effective_from"]), "source_doc": row["source_doc"],
+            "currency": "INR", "pack_price": _num(row["pack_price"]), "rates": row["rates"],
+            "zero_rated_groups": list(row["zero_rated_groups"]),
+            "rating_rule": "ceil(quantity / unit_size) * price_per_unit; zero_rated_groups are charged 0"}
 
 
 def lookup_tariff(ctx: ToolContext, a: TariffIn) -> dict[str, Any]:
@@ -388,6 +411,12 @@ def lookup_tariff(ctx: ToolContext, a: TariffIn) -> dict[str, Any]:
     }
 
 
+def alarm_out(a: dict[str, Any]) -> dict[str, Any]:
+    """アラーム1件の返す形(数を数の型に)。詳細とアラームの一覧で同じ。"""
+    return {**a, "count": int(a["count"]), "amount_over": _num(a["amount_over"]),
+            "amount_under": _num(a["amount_under"]), "subscribers": int(a["subscribers"])}
+
+
 def incident_view(conn, principal: Principal, incident_id: str) -> dict[str, Any] | None:
     """インシデント1件。不正調査のメモは、権限のある人にだけ入れる(無い人には項目ごと無い)。"""
     row = conn.execute("SELECT * FROM incident WHERE incident_id=%s", (incident_id,)).fetchone()
@@ -402,12 +431,14 @@ def incident_view(conn, principal: Principal, incident_id: str) -> dict[str, Any
            FROM adjustment WHERE incident_id=%s ORDER BY created_at""", (incident_id,)).fetchall()
     out = {k: row[k] for k in ("incident_id", "status", "merged_into", "signature", "title", "opened_at",
                                "first_alarm_at", "updated_at", "alarm_count", "causes", "impact",
-                               "confirmed_cause", "confirmed_by")}
-    out["alarms"] = [{**a, "count": int(a["count"]), "amount_over": _num(a["amount_over"]),
-                      "amount_under": _num(a["amount_under"]), "subscribers": int(a["subscribers"])}
-                     for a in alarms]
+                               "confirmed_cause", "confirmed_by", "assigned_to", "assigned_by", "assigned_at")}
+    out["closure"] = ({"closed_at": row["closed_at"], "closed_by": row["closed_by"],
+                       "resolution": row["close_resolution"], "note": row["close_note"]}
+                      if row["status"] == "closed" else None)
+    out["alarms"] = [alarm_out(a) for a in alarms]
     out["adjustments"] = [{**a, "adjustment_id": str(a["adjustment_id"]),
                            "total_amount": _num(a["total_amount"])} for a in adjustments]
+    out["complaints"] = disputes.for_incident(conn, incident_id)
     if principal.has("incident.restricted_notes"):
         out["restricted_notes"] = row["restricted_notes"]
     return out
@@ -429,7 +460,7 @@ def get_incident_status(ctx: ToolContext, a: IncidentIn) -> dict[str, Any]:
         g["amount_under"] = round(g["amount_under"] + (al["amount_under"] or 0), 2)
     samples = []
     for al in inc["alarms"][:5]:
-        samples.append({"cite": ctx.cite(f"alarm:{al['alarm_id']}", "alarm", f"アラーム {al['control']}",
+        samples.append({"cite": ctx.cite(f"alarm:{al['alarm_id']}", "alarm", f"Alarm {al['control']}",
                                          incident_id=a.incident_id),
                         "control": al["control"], "dims": al["dims"], "bucket_start": _iso(al["bucket_start"]),
                         "count": al["count"], "amount_over": al["amount_over"], "amount_under": al["amount_under"]})
@@ -438,15 +469,17 @@ def get_incident_status(ctx: ToolContext, a: IncidentIn) -> dict[str, Any]:
         "incident_id": a.incident_id, "status": inc["status"], "merged_into": inc["merged_into"],
         "title": inc["title"], "signature": inc["signature"], "opened_at": _iso(inc["opened_at"]),
         "first_alarm_at": _iso(inc["first_alarm_at"]), "alarm_count": inc["alarm_count"],
-        "ranked_causes": (inc["causes"] or [])[:5], "impact": inc["impact"],
+        "ranked_causes": (inc["causes"] or [])[:5], "impact": inc["impact"], "currency": "INR",
         "confirmed_cause": inc["confirmed_cause"], "alarms_by_control": list(by_control.values()),
         "sample_alarms": samples,
         "adjustments": [{"adjustment_id": x["adjustment_id"], "kind": x["kind"], "scope": x["scope"],
                          "status": x["status"], "total_amount": x["total_amount"]} for x in inc["adjustments"]],
+        "linked_complaints": inc["complaints"],
+        "note": "alarms_by_control covers every alarm of the incident. sample_alarms are only the first five; "
+                "do not rank cells, partners or plans from them.",
     }
     if inc.get("restricted_notes"):
         out["restricted_notes"] = wrap_untrusted(inc["restricted_notes"], f"fraud_note:{a.incident_id}")
-        ctx.tainted = True
     return out
 
 
@@ -460,8 +493,6 @@ def search_documents(ctx: ToolContext, a: SearchIn) -> dict[str, Any]:
     for r in out["results"]:
         body = (r.get("body") or r.get("snippet") or "")[:1200]
         untrusted = r.get("kind") in _UNTRUSTED_KINDS
-        if untrusted:
-            ctx.tainted = True
         results.append({
             "cite": ctx.cite(f"doc:{r['doc_id']}", r.get("kind") or "document", r.get("title") or r["doc_id"],
                              source_ref=r.get("source_ref"), doc_id=r["doc_id"]),
@@ -499,54 +530,18 @@ def get_traffic_aggregate(ctx: ToolContext, a: TrafficIn) -> dict[str, Any]:
     enforce(ctx.principal, "traffic.aggregate")
     bad = [c for c in [*a.group_by, *(f.column for f in a.filters)] if c not in SLICE_COLUMNS]
     if bad:
-        raise ToolInputError(f"使えるカラムは {', '.join(SLICE_COLUMNS)}")
+        raise ToolInputError(f"allowed columns: {', '.join(SLICE_COLUMNS)}")
     start, end = period(ctx.analytics, a.date_from, a.date_to)
     path = [(f.column, f.value) for f in a.filters]
     rows = ctx.analytics.usage_summary(start, end, a.group_by, path)
     rows = sorted(rows, key=lambda r: -(_num(r.get("count")) or 0))
     key = letter_digest(repr((start, end, a.group_by, path)))
     return {"cite": ctx.cite(f"traffic:{key}", "traffic_aggregate",
-                             f"利用の集計 {','.join(a.group_by)} {start.date()}〜{end.date()}"),
+                             f"Usage summary by {','.join(a.group_by)} {start.date()} to {end.date()}"),
             "period": {"from": start.isoformat(), "to": end.isoformat()}, "group_by": a.group_by,
             "filters": [f.model_dump() for f in a.filters],
             "rows": [{k: (_num(v) if isinstance(v, Decimal) else v) for k, v in r.items()} for r in rows[:50]],
             "truncated": len(rows) > 50}
-
-
-def propose_adjustment(ctx: ToolContext, a: ProposeIn) -> dict[str, Any]:
-    enforce(ctx.principal, "adjustment.propose")
-    unknown = [c for c in a.evidence_cites if c not in ctx.evidence]
-    if unknown:
-        raise ToolInputError("evidence_cites は、道具の結果に付いていた cite の ID だけにする")
-    if a.sub_token:
-        _check_session_subscriber(ctx, a.sub_token)
-    draft = {
-        "kind": a.kind, "scope": a.scope, "reason": a.reason, "rollback_plan": a.rollback_plan,
-        "evidence": [{"type": ctx.evidence[c]["type"], "ref": c, "note": ctx.evidence[c]["label"]}
-                     for c in a.evidence_cites],
-        "sub_token": a.sub_token, "incident_id": a.incident_id,
-        "amount": float(a.amount) if a.amount is not None else None,
-        "amount_mode": a.amount_mode or "fixed", "tariff_id": a.tariff_id, "to_version": a.to_version,
-        "partner_id": a.partner_id, "usage_date": a.usage_date.isoformat() if a.usage_date else None,
-    }
-    if ctx.tainted:
-        # 外から来た文(苦情など)を読んだあとの提案は、モデルの判断だけでは作らない
-        ctx.drafts.append(draft)
-        raise Denied("adjustment.propose", "untrusted_text_in_context", "adjustment", None,
-                     {"event": "injection_blocked", "kind": a.kind, "scope": a.scope})
-    proposal = adjust.Proposal(
-        kind=a.kind, scope=a.scope, reason=a.reason, rollback_plan=a.rollback_plan, evidence=draft["evidence"],
-        sub_token=a.sub_token, incident_id=a.incident_id, amount=a.amount, amount_mode=a.amount_mode or "fixed",
-        tariff_id=a.tariff_id, to_version=a.to_version, partner_id=a.partner_id, usage_date=a.usage_date)
-    with ctx.pool.connection() as conn:
-        created = adjust.propose(conn, ctx.principal, proposal, ctx.analytics)
-    ctx.proposals.append({"adjustment_id": created["adjustment_id"], "kind": created["kind"],
-                          "scope": created["scope"], "status": created["status"]})
-    return {"cite": ctx.cite(f"adjustment:{created['adjustment_id']}", "adjustment", "是正の提案"),
-            "adjustment_id": created["adjustment_id"], "status": created["status"],
-            "subscriber_count": created["subscriber_count"], "total_amount": created["total_amount"],
-            "missing_approvals": created["missing_approvals"],
-            "note": "Proposal filed only. Nothing runs until authorised approvers approve it."}
 
 
 # --- 定義(LLM の口に渡す形。llm.py の会話の形を見よ) ---
@@ -574,10 +569,14 @@ def get_degree_tables(ctx: ToolContext, a: DegreeIn) -> dict[str, Any]:
                "rows": [{"value": r["value"], "now": r["now"], **{b: _short(r[b]) for b in out["bases"]}}
                         for r in t["rows"]]} for t in out["tables"]]
     return {"cite": ctx.cite(f"degree:{key}", "degree_tables",
-                             f"程度側の表 {end.isoformat()} 幅{a.width_minutes}分"),
+                             f"Degree tables {end.isoformat()} width {a.width_minutes} min"),
             "end": end.isoformat(), "as_of": out["as_of"].isoformat(), "width_minutes": a.width_minutes,
             "bases": out["bases"], "rank_by": out["rank_by"], "periods": out["periods"], "tables": tables[:40],
-            "truncated": len(tables) > 40}
+            "truncated": len(tables) > 40,
+            # 道具の説明に書いた読み方を、結果にも置く(答えの根拠は、結果に書いてあることだけにするため)
+            "note": "Counts include only what had arrived by as_of, for the window and for each past period alike. "
+                    "Each table lists only its top rows, ranked by how far each value is from its own past; "
+                    "rows not listed were not compared here."}
 
 
 def _nullable(t: str, **extra: Any) -> dict[str, Any]:
@@ -648,25 +647,6 @@ TOOL_DEFS: list[dict[str, Any]] = [
            "as_of": _nullable("string", description="Count what had arrived by this time. null = end."),
            "watch": _nullable("string", enum=["usage", "files", "recharge", "log", "settlement", None]),
            "measure": _nullable("string"), "axis": _nullable("string")}),
-    _tool("propose_adjustment",
-          "Create a PROPOSAL for a balance credit (single subscriber, or bulk for the over-charged subscribers of "
-          "an incident), a tariff rollback or a partner settlement hold. This only files the proposal for human "
-          "approvers; nothing is executed and you cannot approve it. Call it only when the user asking you has "
-          "requested an adjustment in their own message.",
-          {"kind": {"type": "string", "enum": ["credit", "tariff_rollback", "settlement_hold"]},
-           "scope": {"type": "string", "enum": ["single", "bulk"],
-                     "description": "credit: single or bulk. tariff_rollback: bulk. settlement_hold: single."},
-           "reason": {"type": "string"},
-           "rollback_plan": {"type": "string", "description": "How the action would be undone."},
-           "evidence_cites": {"type": "array", "items": {"type": "string"},
-                              "description": "Cite ids from earlier tool results that justify the action."},
-           "sub_token": _nullable("string", description="For a single credit."),
-           "incident_id": _nullable("string", description="For a bulk credit (required) or to link the action."),
-           "amount": _nullable("number", description="Credit per subscriber, in rupees."),
-           "amount_mode": _nullable("string", enum=["fixed", "overcharged", None],
-                                    description="Bulk credit: fixed amount each, or each one's over-charge."),
-           "tariff_id": _nullable("string"), "to_version": _nullable("string"),
-           "partner_id": _nullable("string"), "usage_date": _nullable("string", description="YYYY-MM-DD")}),
 ]
 
 _HANDLERS: dict[str, tuple[type[_In], Callable[[ToolContext, Any], dict[str, Any]]]] = {
@@ -678,7 +658,6 @@ _HANDLERS: dict[str, tuple[type[_In], Callable[[ToolContext, Any], dict[str, Any
     "get_tariff_changes": (TariffChangesIn, get_tariff_changes),
     "get_traffic_aggregate": (TrafficIn, get_traffic_aggregate),
     "get_degree_tables": (DegreeIn, get_degree_tables),
-    "propose_adjustment": (ProposeIn, propose_adjustment),
 }
 
 

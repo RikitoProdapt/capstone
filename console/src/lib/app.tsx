@@ -8,24 +8,21 @@ export interface AppCtx {
   client: ApiClient;
   api: Api;
   fixtures: boolean;
-  fixtureUsers: { user_id: string; roles: string[] }[];
 }
 
 export async function boot(): Promise<AppCtx> {
   // 合成データは開発サーバーのときだけ読み込む。本番のビルドには入らない(条件がビルド時に false になり、読み込みごと消える)。
   let transport: Transport | undefined;
-  let fixtureUsers: AppCtx['fixtureUsers'] = [];
   if (import.meta.env.DEV && import.meta.env.VITE_FIXTURES === '1') {
     const fx = await import('../api/fixtures');
     transport = fx.fixtureTransport;
-    fixtureUsers = fx.FIXTURE_USERS;
   }
   const fixtures = transport !== undefined;
   const client = new ApiClient({
     baseUrl: import.meta.env.VITE_API_BASE || 'http://localhost:8080/api/v1',
     transport,
   });
-  return { client, api: makeApi(client), fixtures, fixtureUsers };
+  return { client, api: makeApi(client), fixtures };
 }
 
 interface Session {

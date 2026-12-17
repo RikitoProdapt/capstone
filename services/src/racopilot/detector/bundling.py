@@ -54,12 +54,17 @@ control は 2 の「どのアラームを一緒に数えるか」にだけ使い
   先に選ぶ)。引き継ぎ先が無いグループだけが新しい ID を取る(`opened_at` = 最初のアラームを検知した時刻)。
   開いているアラームが全部ほかへ移ったインシデントは `merged`(`merged_into` = 移った先)にする。
 - 分析担当が閉じたインシデント(closed、merged)には触らない。確認の内容(confirmed_cause など)は書き換えない。
+- 人がまとめたインシデント(`incident_merge`、`merge_incidents`)は、まとめ先のアラームを含むグループを1つにつなぐ
+  (場所はグループに共通の値)。つなぐのは是正後の再発を分ける前なので、再発は今までどおり別になる。
+- 人が分けたインシデント(`incident_split`、`split_incident`)は、条件(検査、場所の値)に合うアラームをグループから
+  抜き出し、決まりごとに1つのグループにする(つないだ後に分ける。分けた先のインシデントの ID を引き継ぐ)。
 """
 from __future__ import annotations
 
 import hashlib
 import logging
 import math
+import time
 from collections import Counter
 from datetime import datetime
 from typing import Any, Sequence
@@ -67,6 +72,7 @@ from typing import Any, Sequence
 from psycopg.types.json import Jsonb
 
 from ..analytics import SLICE_COLUMNS, AnalyticsStore
+from ..search import incidents as incident_docs
 from .causes import rank_causes
 from .impact import BUCKET, EMPTY_IMPACT, incident_impact, scopes_of
 from .pgutil import aware, pg_conn, rows, utc_now
@@ -315,6 +321,150 @@ def _split_after_fix(groups: Sequence[Group], live: dict[str, dict[str, Any]]) -
     return out
 
 
+def _common_place(places: Sequence[Sequence[Pair]]) -> list[Pair]:
+    """どの場所にも共通の値(並びは最初の場所の順)。"""
+    first, rest = list(places[0]), [set(map(tuple, p)) for p in places[1:]]
+    return [tuple(x) for x in first if all(tuple(x) in r for r in rest)]
+
+
+def _join_pinned(groups: Sequence[Group], pinned: set[str]) -> list[Group]:
+    """人がまとめたインシデント(pinned)のアラームを含むグループを、インシデントごとに1つにつなぐ。"""
+    if not pinned:
+        return list(groups)
+    out: list[Group] = []
+    joined: dict[str, int] = {}             # pinned のインシデント -> out の位置
+    for place, members in groups:
+        keys = sorted({a["incident_id"] for a in members if a["incident_id"] in pinned})
+        at = next((joined[k] for k in keys if k in joined), None)
+        if at is None:
+            out.append((list(place), list(members)))
+            at = len(out) - 1
+        else:
+            old_place, old_members = out[at]
+            out[at] = (_common_place([old_place, place]), old_members + list(members))
+        for k in keys:
+            joined.setdefault(k, at)
+    return out
+
+
+def matches(alarm: dict[str, Any], match: dict[str, Any]) -> bool:
+    """分ける条件に合うか: 検査(`control`)が同じで、場所の値(`dims`)が全部同じ。"""
+    if match.get("control") and alarm["control"] != match["control"]:
+        return False
+    dims = alarm.get("dims") or {}
+    return all(dims.get(k) == v for k, v in (match.get("dims") or {}).items())
+
+
+def _apply_splits(groups: Sequence[Group], splits: Sequence[dict[str, Any]]) -> list[Group]:
+    """人が分けた条件に合うアラームを、グループから抜き出して、決まりごとに1つのグループにする(先の決まりが優先)。"""
+    if not splits:
+        return list(groups)
+    out: list[Group] = []
+    pulled: dict[int, Group] = {}
+    for place, members in groups:
+        rest = []
+        for a in members:
+            rule = next((s["split_id"] for s in splits if matches(a, s["match"])), None)
+            if rule is None:
+                rest.append(a)
+                continue
+            if rule in pulled:
+                old_place, old_members = pulled[rule]
+                pulled[rule] = (_common_place([old_place, place]), old_members + [a])
+            else:
+                pulled[rule] = (list(place), [a])
+        if rest:
+            out.append((list(place), rest))
+    for rule in sorted(pulled):
+        place, members = pulled[rule]
+        # 抜き出したアラームに共通の値だけを場所にする
+        shared = [(c, v) for c, v in place if all((m.get("dims") or {}).get(c) == v for m in members)]
+        out.append((shared, members))
+    return out
+
+
+def _refresh(conn, store: AnalyticsStore | None, incident_id: str, signature: list[Pair], now: datetime) -> list:
+    """インシデントの場所・題・件数・原因・影響を、いま属している開いたアラームから数え直す。属しているアラームを返す。"""
+    members = rows(conn, "SELECT * FROM alarm WHERE incident_id = %s AND status = 'open' ORDER BY alarm_id",
+                   (incident_id,))
+    if members:
+        signature_json = [{"column": c, "value": v} for c, v in signature]
+        conn.execute(
+            "UPDATE incident SET signature = %s, title = %s, alarm_count = %s, causes = %s, impact = %s, "
+            "status = CASE WHEN status = 'cleared' THEN 'open' ELSE status END, updated_at = %s WHERE incident_id = %s",
+            (Jsonb(signature_json), _title(signature, members), len(members),
+             Jsonb(rank_causes(members, signature_json, conn, store)), Jsonb(incident_impact(store, members)),
+             now, incident_id))
+    return members
+
+
+def split_incident(conn, store: AnalyticsStore | None, from_id: str, match: dict[str, Any], *, by: str, reason: str,
+                   now: datetime | None = None) -> tuple[str, int]:
+    """人がインシデント from_id から、条件 match に合う開いたアラームを別のインシデントに分ける。
+    決まりを `incident_split` に残す(次のまとめ直しでも、合うアラームは別にする)。(分けた先の ID, 移したアラームの数)
+
+    合うアラームが無い・全部が合う(分けると元が空になる)ときは ValueError。状態の確かめと勧告ロックは呼ぶ側。"""
+    now = now or utc_now()
+    alarms = rows(conn, "SELECT * FROM alarm WHERE incident_id = %s AND status = 'open' ORDER BY alarm_id", (from_id,))
+    hit = [a for a in alarms if matches(a, match)]
+    if not hit:
+        raise ValueError("no_matching_alarms")
+    if len(hit) == len(alarms):
+        raise ValueError("would_empty_incident")
+    taken = {r["incident_id"] for r in rows(conn, "SELECT incident_id FROM incident")}
+    new_id = _new_id(hit, taken)
+    place = [(c, v) for c, v in sorted((match.get("dims") or {}).items())]
+    opened = min(aware(a["first_detected_at"]) for a in hit)
+    first_alarm = min(aware(a.get("first_event_time") or a["bucket_start"]) for a in hit)
+    conn.execute(
+        "INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at, alarm_count) "
+        "VALUES (%s, 'open', '[]', '', %s, %s, %s, 0)", (new_id, opened, first_alarm, now))
+    with conn.cursor() as cur:
+        cur.executemany("UPDATE alarm SET incident_id = %s WHERE alarm_id = %s", [(new_id, a["alarm_id"]) for a in hit])
+    _refresh(conn, store, new_id, place, now)
+    kept = [(c, v) for c, v in ((p["column"], p["value"]) for p in rows(
+        conn, "SELECT signature FROM incident WHERE incident_id = %s", (from_id,))[0]["signature"] or [])]
+    _refresh(conn, store, from_id, kept, now)
+    conn.execute("INSERT INTO incident_split (from_id, into_id, match, split_by, split_at, reason) "
+                 "VALUES (%s, %s, %s, %s, %s, %s)", (from_id, new_id, Jsonb(match), by, now, reason))
+    incident_docs.sync(conn, [from_id, new_id])
+    return new_id, len(hit)
+
+
+def merge_incidents(conn, store: AnalyticsStore | None, from_id: str, into_id: str, *, by: str, reason: str,
+                    now: datetime | None = None) -> int:
+    """人がインシデント from_id を into_id にまとめる。開いているアラームを移し、まとめ先の場所・原因・影響を
+    数え直し、決まりを `incident_merge` に残す(次のまとめ直しでも分け直さない)。移したアラームの数を返す。
+
+    状態の確かめ(まとめられる状態か、動いている是正が無いか)は呼ぶ側がする。まとめ直しの勧告ロックは呼ぶ側が持つ。"""
+    now = now or utc_now()
+    moved = conn.execute("UPDATE alarm SET incident_id = %s WHERE incident_id = %s AND status = 'open'",
+                         (into_id, from_id)).rowcount
+    members = rows(conn, "SELECT * FROM alarm WHERE incident_id = %s AND status = 'open' ORDER BY alarm_id", (into_id,))
+    places = [[(p["column"], p["value"]) for p in r["signature"] or []] for r in rows(
+        conn, "SELECT signature FROM incident WHERE incident_id = ANY(%s) ORDER BY incident_id", ([into_id, from_id],))]
+    signature = _common_place(places) if places else []
+    signature_json = [{"column": c, "value": v} for c, v in signature]
+    if members:
+        conn.execute(
+            "UPDATE incident SET signature = %s, title = %s, alarm_count = %s, causes = %s, impact = %s, "
+            "status = CASE WHEN status = 'cleared' THEN 'open' ELSE status END, "
+            "first_alarm_at = LEAST(first_alarm_at, (SELECT first_alarm_at FROM incident WHERE incident_id = %s)), "
+            "updated_at = %s WHERE incident_id = %s",
+            (Jsonb(signature_json), _title(signature, members), len(members),
+             Jsonb(rank_causes(members, signature_json, conn, store)), Jsonb(incident_impact(store, members)),
+             from_id, now, into_id))
+    conn.execute("UPDATE incident SET status = 'merged', merged_into = %s, alarm_count = 0, updated_at = %s "
+                 "WHERE incident_id = %s", (into_id, now, from_id))
+    # 前に from_id にまとめられていたものも、まとめ先を into_id に付け替える(鎖にしない)
+    conn.execute("UPDATE incident_merge SET into_id = %s WHERE into_id = %s", (into_id, from_id))
+    conn.execute("UPDATE incident SET merged_into = %s WHERE merged_into = %s AND status = 'merged'", (into_id, from_id))
+    conn.execute("INSERT INTO incident_merge (from_id, into_id, merged_by, merged_at, reason) VALUES (%s,%s,%s,%s,%s)",
+                 (from_id, into_id, by, now, reason))
+    incident_docs.sync(conn, [from_id, into_id])
+    return moved
+
+
 def _new_id(members: Sequence[dict[str, Any]], taken: set[str]) -> str:
     first = min(members, key=lambda a: (aware(a["first_detected_at"]), a["alarm_id"]))
     day = aware(first["first_detected_at"]).strftime("%Y%m%d")
@@ -326,120 +476,253 @@ def _new_id(members: Sequence[dict[str, Any]], taken: set[str]) -> str:
         seed += "+"
 
 
+# 題名に出す名前(画面の言葉にそろえる。console/src/lib/format.ts の CONTROL_LABEL・COLUMN_LABEL と同じ)
+_CONTROL_NAME = {
+    "UNRATED_USAGE": "Unrated usage", "RATING_MISMATCH": "Rating mismatch", "INVALID_ZERO_RATING": "Invalid zero rating",
+    "DUPLICATE_CHARGE": "Duplicate charge", "RECHARGE_ARITHMETIC": "Recharge arithmetic",
+    "BALANCE_CONTINUITY": "Balance discontinuity", "FILE_SEQUENCE_GAP": "File sequence gap",
+    "FILE_COUNT_MISMATCH": "File count mismatch", "MEDIATION_IN_OUT_DIFF": "Mediation in/out gap",
+    "SETTLEMENT_MISMATCH": "Settlement mismatch", "PARSE_REJECT": "Unparseable lines",
+}
+_COLUMN_NAME = {
+    "tariff_id": "tariff", "ne_token": "element", "partner_id": "partner", "circle": "", "cell_cluster": "cell cluster",
+    "service": "", "rating_group": "rating group", "format": "format", "source_file": "file",
+}
+
+
+def _scope(pairs: Sequence[tuple[str, Any]]) -> str:
+    """「tariff T-014 · data · rating group default」の形。サークルとサービスは値だけで分かるので名前を付けない。"""
+    return " · ".join(f"{_COLUMN_NAME.get(c, c)} {v}".strip() for c, v in pairs)
+
+
 def _title(signature: Sequence[Pair], members: Sequence[dict[str, Any]]) -> str:
-    where = "、".join(f"{c}={v}" for c, v in signature[:3]) or "場所の共通点なし"
     controls = Counter(a["control"] for a in members)
     top = sorted(controls.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-    more = f" ほか {len(controls) - 1} 種類" if len(controls) > 1 else ""
-    return f"{where}: {top}{more}(アラーム {len(members)} 件)"
+    what = _CONTROL_NAME.get(top, top) + (f" +{len(controls) - 1}" if len(controls) > 1 else "")
+    where = _scope(list(signature)[:3])
+    return f"{what} · {where}" if where else f"{what} · no common scope"
 
 
-def _background(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any]]) -> Background:
+# ふだんの通信量の割合は、数分では変わらない。incident-builder は同じ始まりの期間なら 10 分は数え直さない
+BACKGROUND_REUSE_S = 600
+# 中身の変わった既存のインシデントの原因・影響を計算し直すのに、1 回のまとめ直しで使う時間の上限。残りは次の回に
+# 回す(古いものから)。新しいインシデントは上限なしにすぐ計算する。まとめ直しの 1 回を短く保ち、最初のアラームから
+# インシデントまで 5 分以内(docs/nfr.md)を守るため
+REFRESH_BUDGET_S = 40.0
+
+
+def _background(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any]],
+                cache: dict[str, Any] | None = None) -> Background:
     cells: list[dict[str, Any]] = []
     if store is not None and alarms:
         spans = [interval(a) for a in alarms]
-        cells = store.usage_summary(min(s for s, _ in spans), max(e for _, e in spans), SLICE_COLUMNS)
+        start, end = min(s for s, _ in spans), max(e for _, e in spans)
+        kept = cache.get("background") if cache is not None else None
+        if kept is not None and kept[0] == start and time.monotonic() - kept[2] < BACKGROUND_REUSE_S:
+            cells = kept[1]
+        else:
+            cells = store.usage_counts(start, end, SLICE_COLUMNS)
+            if cache is not None:
+                cache["background"] = (start, cells, time.monotonic())
     return Background(cells, alarms)
 
 
 def _cleared_title(signature: Sequence[dict[str, Any]]) -> str:
-    place = "、".join(f"{p['column']}={p['value']}" for p in signature) or "場所の共通点なし"
-    return f"{place}: 開いているアラームなし(解消)"
+    place = _scope([(p["column"], p["value"]) for p in signature]) or "no common scope"
+    return f"Cleared · {place}"
 
 
-def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None = None) -> list[str]:
-    """アラームをインシデントにまとめ直し、原因の順位と影響を書く。触ったインシデントの ID を返す。"""
+# まとめ直しを同時に2つ動かさないための勧告ロック。監査記録の鎖のロック(audit._LOCK_KEY)とは別の番号にする。
+# まとめ直しは ClickHouse に問い合わせながら1〜2分ロックを持つので、同じ番号だと、その間ログインや承認などの
+# 監査記録を書く処理が全部待たされる。
+BUNDLE_LOCK_KEY = 727003
+
+
+def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None = None,
+           cache: dict[str, Any] | None = None) -> list[str]:
+    """アラームをインシデントにまとめ直し、原因の順位と影響を書く。触ったインシデントの ID を返す。
+
+    まとめ直しは ClickHouse に何度も問い合わせるので、アラームが多いと数十秒かかる。その間インシデントの行をロックすると、
+    分析担当の確定(`PUT /incidents/{id}/confirm`)が待たされ、まとめる・分ける操作は断られる。そこで、まず
+    ロックを取らずに読んで計算し、書くときだけロックを取る。計算の間に人がインシデントを変えていたら(状態、まとめた・
+    分けた決まり)、計算をやり直す。アラームの件数の変化は待たない(次のまとめ直しで入る)。
+    呼んだ側の開いた接続を渡されたら、その1つのトランザクションの中で、ロックを持ったまま計算する。
+
+    `cache`(incident-builder が持ち続ける入れ物)を渡されたら、メンバーのアラーム(件数・金額・状態・更新時刻)も、
+    原因に使う表(分析担当の確認、料金の変更)も前回と同じインシデントは、原因・影響・最初に届いた時刻を
+    計算し直さずに前回のものを使う。毎回全部を計算し直すと、ClickHouse が CPU を使い切って、検査(checks)が
+    遅れた(2026-12-17 VM、インシデント 27 個で 10 分に約 800 CPU 秒)。
+    """
     now = now or utc_now()
-    with pg_conn(pg) as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(727002)")       # 同時に2つ動かさない
-        live = {r["incident_id"]: r for r in rows(
-            conn, "SELECT * FROM incident WHERE status = ANY(%s) FOR UPDATE", (list(LIVE),))}
-        fixed = {r["incident_id"] for r in rows(conn, "SELECT incident_id FROM incident WHERE status <> ALL(%s)",
-                                                (list(LIVE),))}
-        # 閉じたインシデントに属したままの開いたアラームは、そのインシデントのもの。作り直さない
-        alarms = [a for a in rows(conn, "SELECT * FROM alarm WHERE status = 'open' ORDER BY alarm_id")
-                  if a["incident_id"] not in fixed]
-        if not alarms and not any(r["alarm_count"] or r["status"] == "open" for r in live.values()):
-            return []
-        groups = _split_after_fix(group_alarms(alarms, _background(store, alarms)), live) if alarms else []
+    if not isinstance(pg, str) and not hasattr(pg, "connection"):
+        with pg_conn(pg) as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (BUNDLE_LOCK_KEY,))
+            return _write(conn, _plan(conn, store, lock=True, cache=cache), now)
+    for _ in range(3):
+        with pg_conn(pg) as conn:
+            plan = _plan(conn, store, lock=False, cache=cache)
+        with pg_conn(pg) as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (BUNDLE_LOCK_KEY,))   # 同時に2つ動かさない
+            if _human_state(conn) == plan["human"]:
+                return _write(conn, plan, now)
+        log.info("bundling: incidents changed by a person while planning; planning again")
+    with pg_conn(pg) as conn:      # 人の操作が続いて合わなかった。ロックを持ったまま計算する
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (BUNDLE_LOCK_KEY,))
+        return _write(conn, _plan(conn, store, lock=True, cache=cache), now)
 
-        # グループ → インシデント。大きいグループから、メンバーが今いちばん多く属しているインシデントを引き継ぐ
-        groups.sort(key=lambda g: (-len(g[1]), min(a["alarm_id"] for a in g[1])))
-        taken = set(live) | fixed
-        claimed: dict[str, int] = {}
-        assigned: list[str] = []
-        for index, (_, members) in enumerate(groups):
-            votes = Counter(a["incident_id"] for a in members if a["incident_id"] in live)
-            choice = next((i for i, _ in sorted(votes.items(), key=lambda kv: (-kv[1], live[kv[0]]["opened_at"], kv[0]))
-                           if i not in claimed), None)
-            if choice is None:
-                choice = _new_id(members, taken)
-                taken.add(choice)
-            claimed[choice] = index
-            assigned.append(choice)
 
-        touched: list[str] = []
-        moved_to: dict[str, Counter] = {}
-        moves: list[tuple[str, str]] = []
-        for (signature, members), incident_id in zip(groups, assigned):
-            for a in members:
-                if a["incident_id"] != incident_id:
-                    if a["incident_id"]:
-                        moved_to.setdefault(a["incident_id"], Counter())[incident_id] += 1
-                    moves.append((incident_id, a["alarm_id"]))
-            signature_json = [{"column": c, "value": v} for c, v in signature]
-            causes = rank_causes(members, signature_json, conn, store)
-            impact = incident_impact(store, members)
-            opened = min(aware(a["first_detected_at"]) for a in members)
-            first_alarm = min(aware(a.get("first_event_time") or a["bucket_start"]) for a in members)
-            arrival = store.first_arrival(scopes_of(members)) if store is not None else None
-            arrival = aware(arrival) if arrival is not None else None
-            previous = live.get(incident_id)
-            fresh = (signature_json, len(members), causes, impact)
-            if previous is not None and previous["status"] != "cleared" and fresh == (
-                    previous["signature"], previous["alarm_count"], previous["causes"], previous["impact"]):
-                continue
+def _human_state(conn: Any) -> str:
+    """人が変えうるインシデントの状態(状態、まとめた先、確定した原因、まとめた・分けた決まり)の指紋。"""
+    parts = [rows(conn, "SELECT incident_id, status, merged_into, confirmed_cause FROM incident ORDER BY incident_id"),
+             rows(conn, "SELECT * FROM incident_merge ORDER BY 1"),
+             rows(conn, "SELECT split_id FROM incident_split ORDER BY split_id")]
+    return hashlib.sha256(repr(parts).encode()).hexdigest()
+
+
+def _plan(conn: Any, store: AnalyticsStore | None, *, lock: bool,
+          cache: dict[str, Any] | None = None) -> dict[str, Any]:
+    """まとめ直しの中身を計算する(書かない)。"""
+    human = _human_state(conn)
+    inputs = repr(rows(conn, "SELECT (SELECT count(*) FROM cause_feedback) AS feedback, "
+                             "(SELECT count(*) FROM tariff_change) AS tariff_changes, "
+                             "(SELECT max(changed_at) FROM tariff_change) AS tariff_changed"))
+    live = {r["incident_id"]: r for r in rows(
+        conn, "SELECT * FROM incident WHERE status = ANY(%s)" + (" FOR UPDATE" if lock else ""), (list(LIVE),))}
+    fixed = {r["incident_id"] for r in rows(conn, "SELECT incident_id FROM incident WHERE status <> ALL(%s)",
+                                            (list(LIVE),))}
+    # 閉じたインシデントに属したままの開いたアラームは、そのインシデントのもの。作り直さない
+    alarms = [a for a in rows(conn, "SELECT * FROM alarm WHERE status = 'open' ORDER BY alarm_id")
+              if a["incident_id"] not in fixed]
+    plan: dict[str, Any] = {"human": human, "groups": []}
+    if not alarms and not any(r["alarm_count"] or r["status"] == "open" for r in live.values()):
+        plan["empty"] = True
+        return plan
+    pinned = {r["into_id"] for r in rows(conn, "SELECT DISTINCT into_id FROM incident_merge")} & set(live)
+    splits = rows(conn, "SELECT split_id, match FROM incident_split ORDER BY split_id")
+    groups = (_split_after_fix(_apply_splits(_join_pinned(group_alarms(alarms, _background(store, alarms, cache)), pinned),
+                                             splits), live)
+              if alarms else [])
+
+    # グループ → インシデント。大きいグループから、メンバーが今いちばん多く属しているインシデントを引き継ぐ
+    groups.sort(key=lambda g: (-len(g[1]), min(a["alarm_id"] for a in g[1])))
+    taken = set(live) | fixed
+    claimed: dict[str, int] = {}
+    known = cache.setdefault("incidents", {}) if cache is not None else None
+    stale: list[tuple[float, dict[str, Any]]] = []
+    for index, (signature, members) in enumerate(groups):
+        votes = Counter(a["incident_id"] for a in members if a["incident_id"] in live)
+        choice = next((i for i, _ in sorted(votes.items(), key=lambda kv: (-kv[1], live[kv[0]]["opened_at"], kv[0]))
+                       if i not in claimed), None)
+        if choice is None:
+            choice = _new_id(members, taken)
+            taken.add(choice)
+        claimed[choice] = index
+        signature_json = [{"column": c, "value": v} for c, v in signature]
+        # 原因・影響・最初に届いた時刻は、メンバーのアラームと、原因に使う表(確認、料金の変更)だけで決まる
+        key = (inputs, repr(signature), tuple(sorted(
+            (a["alarm_id"], a["count"], str(a["amount_over"]), str(a["amount_under"]), str(a["updated_at"]),
+             a["status"]) for a in members)))
+        group = {"incident_id": choice, "signature": signature, "signature_json": signature_json, "members": members,
+                 "key": key,
+                 "opened": min(aware(a["first_detected_at"]) for a in members),
+                 "first_alarm": min(aware(a.get("first_event_time") or a["bucket_start"]) for a in members)}
+        kept = known.get(choice) if known is not None else None
+        if kept is not None:
+            group["causes"], group["impact"], group["arrival"] = kept[1]
+            if kept[0] != key:
+                stale.append((kept[2], group))     # 中身が変わった。前の計算を置いておき、時間があれば計算し直す
+        else:
+            _compute(group, conn, store, known)    # 新しいインシデント(か、覚えていない): すぐ計算する
+        plan["groups"].append(group)
+    started = time.monotonic()
+    for _, group in sorted(stale, key=lambda x: x[0]):
+        if time.monotonic() - started > REFRESH_BUDGET_S:
+            break
+        _compute(group, conn, store, known)
+    if known is not None:                           # もう無いインシデントの分は捨てる
+        for gone in set(known) - {g["incident_id"] for g in plan["groups"]}:
+            del known[gone]
+    return plan
+
+
+def _compute(group: dict[str, Any], conn: Any, store: AnalyticsStore | None, known: dict[str, Any] | None) -> None:
+    """インシデントの原因・影響・最初に届いた時刻を計算する。覚えておく入れ物があれば、そこにも入れる。"""
+    members = group["members"]
+    arrival = store.first_arrival(scopes_of(members)) if store is not None else None
+    group["arrival"] = aware(arrival) if arrival is not None else None
+    group["causes"] = rank_causes(members, group["signature_json"], conn, store)
+    group["impact"] = incident_impact(store, members)
+    if known is not None:
+        known[group["incident_id"]] = (group["key"], (group["causes"], group["impact"], group["arrival"]),
+                                       time.monotonic())
+
+
+def _write(conn: Any, plan: dict[str, Any], now: datetime) -> list[str]:
+    """計算したまとめ直しを書く。ロックを持って呼ぶ。"""
+    if plan.get("empty"):
+        return []
+    live = {r["incident_id"]: r for r in rows(
+        conn, "SELECT * FROM incident WHERE status = ANY(%s) FOR UPDATE", (list(LIVE),))}
+    claimed = {g["incident_id"] for g in plan["groups"]}
+    touched: list[str] = []
+    moved_to: dict[str, Counter] = {}
+    moves: list[tuple[str, str]] = []
+    for g in plan["groups"]:
+        incident_id, members, signature_json = g["incident_id"], g["members"], g["signature_json"]
+        causes, impact = g["causes"], g["impact"]
+        for a in members:
+            if a["incident_id"] != incident_id:
+                if a["incident_id"]:
+                    moved_to.setdefault(a["incident_id"], Counter())[incident_id] += 1
+                moves.append((incident_id, a["alarm_id"]))
+        previous = live.get(incident_id)
+        fresh = (signature_json, len(members), causes, impact)
+        if previous is not None and previous["status"] != "cleared" and fresh == (
+                previous["signature"], previous["alarm_count"], previous["causes"], previous["impact"]):
+            continue
+        conn.execute(
+            "INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at, "
+            "alarm_count, causes, impact, first_arrival_at) VALUES (%s, 'open', %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (incident_id) DO UPDATE SET signature = EXCLUDED.signature, title = EXCLUDED.title, "
+            "status = CASE WHEN incident.status = 'cleared' THEN 'open' ELSE incident.status END, "
+            "opened_at = LEAST(incident.opened_at, EXCLUDED.opened_at), "
+            "first_alarm_at = LEAST(incident.first_alarm_at, EXCLUDED.first_alarm_at), "
+            "first_arrival_at = LEAST(incident.first_arrival_at, EXCLUDED.first_arrival_at), "
+            "updated_at = EXCLUDED.updated_at, alarm_count = EXCLUDED.alarm_count, causes = EXCLUDED.causes, "
+            "impact = EXCLUDED.impact",
+            (incident_id, Jsonb(signature_json), _title(g["signature"], members), g["opened"], g["first_alarm"], now,
+             len(members), Jsonb(causes), Jsonb(impact), g["arrival"]))
+        touched.append(incident_id)
+    if moves:
+        with conn.cursor() as cur:
+            cur.executemany("UPDATE alarm SET incident_id = %s WHERE alarm_id = %s", moves)
+    # 開いているアラームが無くなったインシデント
+    for incident_id, row in live.items():
+        if incident_id in claimed:
+            continue
+        target = moved_to.get(incident_id)
+        if target:      # 全部ほかへ移った
+            into = sorted(target.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+            if row["status"] in ("open", "cleared"):
+                conn.execute("UPDATE incident SET status = 'merged', merged_into = %s, alarm_count = 0, "
+                             "updated_at = %s WHERE incident_id = %s", (into, now, incident_id))
+            else:       # 分析担当が確認済みのものは状態を変えない。行き先だけ記す
+                conn.execute("UPDATE incident SET merged_into = %s, alarm_count = 0, updated_at = %s "
+                             "WHERE incident_id = %s", (into, now, incident_id))
+        elif row["status"] == "open" or row["alarm_count"]:
+            # アラームが全部消えた。いまの題・影響・原因は「開いているアラームなし」に書き換え、消える前の姿は
+            # `last_open` に残す(消えたアラームを、いま起きていることのように見せない)。
+            # 確認済み・対処済みは状態を変えない(人が付けた状態。題と影響は同じように書き換える)
+            last_open = {"title": row["title"], "alarm_count": row["alarm_count"], "impact": row["impact"],
+                         "causes": row["causes"], "cleared_at": now.isoformat()}
             conn.execute(
-                "INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at, "
-                "alarm_count, causes, impact, first_arrival_at) VALUES (%s, 'open', %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                "ON CONFLICT (incident_id) DO UPDATE SET signature = EXCLUDED.signature, title = EXCLUDED.title, "
-                "status = CASE WHEN incident.status = 'cleared' THEN 'open' ELSE incident.status END, "
-                "opened_at = LEAST(incident.opened_at, EXCLUDED.opened_at), "
-                "first_alarm_at = LEAST(incident.first_alarm_at, EXCLUDED.first_alarm_at), "
-                "first_arrival_at = LEAST(incident.first_arrival_at, EXCLUDED.first_arrival_at), "
-                "updated_at = EXCLUDED.updated_at, alarm_count = EXCLUDED.alarm_count, causes = EXCLUDED.causes, "
-                "impact = EXCLUDED.impact",
-                (incident_id, Jsonb(signature_json), _title(signature, members), opened, first_alarm, now,
-                 len(members), Jsonb(causes), Jsonb(impact), arrival))
-            touched.append(incident_id)
-        if moves:
-            with conn.cursor() as cur:
-                cur.executemany("UPDATE alarm SET incident_id = %s WHERE alarm_id = %s", moves)
-        # 開いているアラームが無くなったインシデント
-        for incident_id, row in live.items():
-            if incident_id in claimed:
-                continue
-            target = moved_to.get(incident_id)
-            if target:      # 全部ほかへ移った
-                into = sorted(target.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-                if row["status"] in ("open", "cleared"):
-                    conn.execute("UPDATE incident SET status = 'merged', merged_into = %s, alarm_count = 0, "
-                                 "updated_at = %s WHERE incident_id = %s", (into, now, incident_id))
-                else:       # 分析担当が確認済みのものは状態を変えない。行き先だけ記す
-                    conn.execute("UPDATE incident SET merged_into = %s, alarm_count = 0, updated_at = %s "
-                                 "WHERE incident_id = %s", (into, now, incident_id))
-            elif row["status"] == "open" or row["alarm_count"]:
-                # アラームが全部消えた。いまの題・影響・原因は「開いているアラームなし」に書き換え、消える前の姿は
-                # `last_open` に残す(消えたアラームを、いま起きていることのように見せない)。
-                # 確認済み・対処済みは状態を変えない(人が付けた状態。題と影響は同じように書き換える)
-                last_open = {"title": row["title"], "alarm_count": row["alarm_count"], "impact": row["impact"],
-                             "causes": row["causes"], "cleared_at": now.isoformat()}
-                conn.execute(
-                    "UPDATE incident SET status = CASE WHEN status = 'open' THEN 'cleared' ELSE status END, "
-                    "alarm_count = 0, title = %s, impact = %s, causes = '[]', last_open = %s, updated_at = %s "
-                    "WHERE incident_id = %s",
-                    (_cleared_title(row["signature"]), Jsonb(EMPTY_IMPACT), Jsonb(last_open), now, incident_id))
-            else:
-                continue
-            touched.append(incident_id)
+                "UPDATE incident SET status = CASE WHEN status = 'open' THEN 'cleared' ELSE status END, "
+                "alarm_count = 0, title = %s, impact = %s, causes = '[]', last_open = %s, updated_at = %s "
+                "WHERE incident_id = %s",
+                (_cleared_title(row["signature"]), Jsonb(EMPTY_IMPACT), Jsonb(last_open), now, incident_id))
+        else:
+            continue
+        touched.append(incident_id)
+    # 過去のインシデントとして検索できるように、変わったインシデントの文書を同じトランザクションで書き直す
+    incident_docs.sync(conn, touched)
     return touched

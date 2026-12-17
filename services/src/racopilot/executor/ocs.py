@@ -81,6 +81,15 @@ class OcsClient:
         return self._call("POST", "/settlement-holds", "settlement_hold",
                           {"partner_id": partner_id, "usage_date": usage_date})
 
+    def release_settlement_hold(self, hold_ref: str) -> dict[str, Any]:
+        """保留を解く(何度呼んでも同じ結果)。"""
+        return self._call("POST", f"/settlement-holds/{hold_ref}/release", "release_settlement_hold")
+
+
+def ocs_failure_reason(status: int) -> str:
+    """OCS が断ったときの理由の code(HTTP の状態から。本文は使わない: 番号が書き返されうる)。"""
+    return {404: "ocs_not_found", 409: "ocs_conflict", 422: "ocs_rejected"}.get(status, "ocs_refused")
+
 
 def credit_id_of(body: dict[str, Any]) -> str | None:
     """応答から補償の ID を取り出す。"""

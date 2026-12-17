@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC
 
 import psycopg
 from psycopg.rows import dict_row
@@ -74,6 +75,8 @@ def test_batch_lands_in_both_stores(analytics, pg_dsn):
                                  "log_event": 2}
     assert result.inserted["usage"] == 10 and result.errors == {"ra.usage": 2, "ra.alarm": 1}
     assert result.alarm_ids == ["A1"] and result.tariff_changes == 1
+    # ファイルごとにストアに入れた件数(ra.loaded に出す)。バッチの中の重複も数える(読む側がファイルの件数で抑える)
+    assert result.files == {"USG_a_20261210_000001.csv": 11, "STL_PRT01_20261209.csv": 1}
     with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
         a = conn.execute("SELECT * FROM alarm").fetchall()
         assert len(a) == 1 and a[0]["count"] == 3 and float(a[0]["amount_over"]) == 4.5
@@ -92,8 +95,8 @@ def test_batch_lands_in_both_stores(analytics, pg_dsn):
 
 
 def _day():
-    from datetime import datetime, timezone
-    return datetime(2026, 12, 10, tzinfo=timezone.utc), datetime(2026, 12, 11, tzinfo=timezone.utc)
+    from datetime import datetime
+    return datetime(2026, 12, 10, tzinfo=UTC), datetime(2026, 12, 11, tzinfo=UTC)
 
 
 def test_same_batch_twice_changes_nothing(analytics, pg_dsn):
@@ -154,3 +157,111 @@ def test_bundling_is_called_once_for_a_backlog(analytics, pg_dsn):
     assert detection.due(caught_up=False) is False and detection.due(caught_up=True) is True
     detection.run()
     assert calls == ["alarms"] and detection.runs == 1 and detection.due(caught_up=True) is False
+
+
+def test_bundling_is_retried_after_a_failure_without_waiting_for_new_alarms(analytics, pg_dsn, monkeypatch):
+    """まとめ直しが落ちたら、アラームが変わるのを待たずに、間を空けてやり直す(1つのトランザクションなので何も書かれていない)。"""
+    from racopilot.loader import kafka_loop
+
+    attempts = []
+
+    def flaky(store, pg):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("ClickHouse refused")
+
+    detection = Detection(analytics, pg_dsn, flaky)
+    detection.alarms = True
+    assert detection.due(caught_up=True)
+    detection.run()
+    assert detection.due(caught_up=True) is False          # すぐにはやり直さない
+    monkeypatch.setattr(kafka_loop.time, "perf_counter", lambda: detection.retry_at + 1)
+    assert detection.due(caught_up=True)                   # 間を空けたら、新しいアラームが無くてもやり直す
+    detection.run()
+    assert len(attempts) == 2 and detection.due(caught_up=True) is False
+
+
+def test_detector_runs_and_failures_show_in_the_ops_metrics(analytics, pg_dsn):
+    """検知が落ちたら運用の指標に出て、次に成功したら「落ちたまま」ではなくなる(_scratch/plan.md 24.7)。"""
+    from racopilot.api import metrics
+
+    def detector_row():
+        with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
+            return next(c for c in metrics.collect(conn)["pipeline"] if c["component"] == "detector")
+
+    def boom(store, pg):
+        raise RuntimeError("detector broke")
+
+    calls = []
+    detection = Detection(analytics, pg_dsn, lambda s, p: calls.append(1))
+    detection.run()
+    row = detector_row()
+    assert (row["records"], row["errors"], row["failing"], row["last_error_at"]) == (1, 0, False, None)
+
+    Detection(analytics, pg_dsn, boom).run()
+    row = detector_row()
+    assert (row["records"], row["errors"], row["failing"], row["error_rate"]) == (1, 1, True, 0.5)
+    assert row["last_error_at"] is not None
+
+    detection.run()                                                     # 直った: エラーの数は残るが、落ちたままではない
+    row = detector_row()
+    assert (row["records"], row["errors"], row["failing"]) == (2, 1, False)
+
+    # 取り込みの行: 読めない記録を数えた時刻も残る
+    apply_batch([Message("ra.usage", b"not json")], analytics, pg_dsn)
+    with psycopg.connect(pg_dsn, row_factory=dict_row) as conn:
+        loader = next(c for c in metrics.collect(conn)["pipeline"] if c["component"] == "loader:ra.usage")
+    assert loader["errors"] == 1 and loader["failing"] is True
+
+
+def test_counts_progress_for_metrics(analytics, pg_dsn):
+    """進み具合の数字: 流れごとの件数(入れた/読めなかった)と、書き先ごとの書く時間。"""
+    from prometheus_client import REGISTRY
+
+    def value(name, **labels):
+        return REGISTRY.get_sample_value(name, labels) or 0.0
+
+    names = [("racopilot_loader_records_total", {"topic": "ra.usage", "outcome": "ok"}),
+             ("racopilot_loader_records_total", {"topic": "ra.usage", "outcome": "unreadable"}),
+             ("racopilot_loader_alarms_changed_total", {}),
+             ("racopilot_loader_write_seconds_count", {"store": "analytics-store"}),
+             ("racopilot_loader_write_seconds_count", {"store": "case-db"})]
+    before = [value(n, **labels) for n, labels in names]
+    apply_batch(batch(), analytics, pg_dsn)
+    assert [value(n, **labels) - b for (n, labels), b in zip(names, before)] == [11, 2, 1, 1, 1]   # 同じ記録の再送(1件)も数える
+    assert value("racopilot_loader_records_total", topic="ra.reject", outcome="ok") == 0   # 対象外の流れは数えない
+
+
+def test_incident_builder_rebuilds_on_start_and_on_each_request_without_the_loader_waiting(analytics, pg_dsn):
+    """まとめ直しは incident-builder だけが動かす。起動で 1 回、loader が頼むたびに(溜まった知らせは 1 回に)まとめる。
+    頼む側は待たない(まとめ直しが長いと、loader が Kafka を読めずに consumer group から外れる。2026-12-16 VM)。"""
+    import threading
+    import time
+
+    from racopilot.loader import builder
+
+    calls = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow(store, pg):
+        calls.append(1)
+        started.set()
+        release.wait(5)
+
+    stop = threading.Event()
+    t = threading.Thread(target=builder.serve, args=(analytics, pg_dsn),
+                         kwargs={"on_alarms": slow, "stop": stop, "wait_s": 0.1}, daemon=True)
+    t.start()
+    assert started.wait(5)                                  # 起動で 1 回
+    t0 = time.perf_counter()
+    for _ in range(3):
+        builder.request(pg_dsn)                             # まとめ直しの途中でも、頼む側はすぐ戻る
+    assert time.perf_counter() - t0 < 2
+    started.clear()
+    release.set()
+    assert started.wait(5)                                  # 途中で届いた 3 つの頼みを、終わったあとに 1 回で
+    time.sleep(0.5)
+    stop.set()
+    t.join(5)
+    assert len(calls) == 2

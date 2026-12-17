@@ -1,0 +1,123 @@
+[
+ {
+  "kind": "detector",
+  "gt": "INC-GT-1",
+  "incidents": [
+   "INC-20261217-2043094B"
+  ],
+  "cause": "tariff",
+  "top3": [
+   [
+    "tariff",
+    "fraud",
+    "mediation"
+   ]
+  ],
+  "cause_in_top3": true,
+  "expected_total": 5434.0,
+  "system_total": 5434.0,
+  "expected_arrived": 5434.0,
+  "system_arrived": 5434.0,
+  "expected_unarrived": 0,
+  "impact_error": 0.0,
+  "unarrived_estimated": null
+ },
+ {
+  "kind": "detector",
+  "gt": "INC-GT-2",
+  "incidents": [
+   "INC-20261217-C4ACD362"
+  ],
+  "cause": "mediation",
+  "top3": [
+   [
+    "mediation",
+    "tariff",
+    "partner"
+   ]
+  ],
+  "cause_in_top3": true,
+  "expected_total": 4229.95,
+  "system_total": 1833.97,
+  "expected_arrived": 0.0,
+  "system_arrived": 0.0,
+  "expected_unarrived": 4229.95,
+  "impact_error": null,
+  "unarrived_estimated": true
+ },
+ {
+  "kind": "detector",
+  "gt": "INC-GT-3",
+  "incidents": [
+   "INC-20261217-FFE4F384",
+   "INC-20261217-02D41340"
+  ],
+  "cause": "mediation",
+  "top3": [
+   [
+    "mediation",
+    "fraud",
+    "tariff"
+   ],
+   [
+    "mediation",
+    "tariff",
+    "fraud"
+   ]
+  ],
+  "cause_in_top3": true,
+  "expected_total": 2047.65,
+  "system_total": 2047.65,
+  "expected_arrived": 2047.65,
+  "system_arrived": 2047.65,
+  "expected_unarrived": 0,
+  "impact_error": 0.0,
+  "unarrived_estimated": null
+ },
+ {
+  "kind": "detector",
+  "gt": "INC-GT-4",
+  "incidents": [
+   "INC-20261217-785725FF"
+  ],
+  "cause": "partner",
+  "top3": [
+   [
+    "partner",
+    "mediation",
+    "fraud"
+   ]
+  ],
+  "cause_in_top3": true,
+  "expected_total": 6663.38,
+  "system_total": 6233.17,
+  "expected_arrived": 6663.38,
+  "system_arrived": 6233.17,
+  "expected_unarrived": 0,
+  "impact_error": 0.0646,
+  "unarrived_estimated": null
+ },
+ {
+  "kind": "detector",
+  "gt": "INC-GT-5",
+  "incidents": [
+   "INC-20261217-FBB79500"
+  ],
+  "cause": "fraud",
+  "top3": [
+   [
+    "fraud",
+    "mediation",
+    "tariff"
+   ]
+  ],
+  "cause_in_top3": true,
+  "expected_total": 141806.0,
+  "system_total": 141806.0,
+  "expected_arrived": 141806.0,
+  "system_arrived": 141806.0,
+  "expected_unarrived": 0,
+  "impact_error": 0.0,
+  "unarrived_estimated": null
+ }
+]

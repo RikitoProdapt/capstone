@@ -81,6 +81,73 @@ public final class UsageParsers {
         return out;
     }
 
+    /**
+     * 退けた利用の行から、読める範囲で拾った欄。どれも読めなければ null の欄になる。
+     * msisdn は平文なので、取り込みの中でトークンにするためだけに使い、外には出さない。
+     */
+    public record RejectHint(String recordId, String msisdn, String eventTime, String partnerId, String usageDate,
+            String service, String ratingGroup, BigDecimal ratedAmount) {}
+
+    private static final java.util.regex.Pattern LOOSE_TIME = java.util.regex.Pattern.compile(
+            "^(\\d{4})[-/](\\d{2})[-/](\\d{2})(?:[T ](\\d{2}):(\\d{2}):(\\d{2}))?");
+
+    /**
+     * 退けた利用の行から、検査の突き合わせに要る欄を、読める範囲で拾う。事業者の課金システムは退けた行も課金し、相手先は
+     * 精算に数えるので、拾えないと、残高や精算が合わないように見える(こちらが退けただけなのに)。
+     * 拾うのは record_id・番号(トークンにする)・時刻・相手先・利用日・サービス・rating_group・課金額だけ。端末や IMSI は読まない。
+     * 欄の数(固定長は長さ)が合わない行は null(欄の位置が分からない)。
+     */
+    public static RejectHint rejectHint(String line, boolean csv) {
+        if (line == null || line.isEmpty()) {
+            return null;
+        }
+        String[] p;
+        String l = stripEol(line);
+        if (csv) {
+            p = l.split(",", -1);
+            if (p.length != 13 || p[0].startsWith("#")) {
+                return null;
+            }
+        } else {
+            if (l.charAt(0) != 'D') {
+                return null;
+            }
+            try {
+                p = cut(l, D, "BAD_LENGTH");
+            } catch (RejectException e) {
+                return null;
+            }
+        }
+        String recordId = attempt(() -> Fields.recordId(p[0], "BAD_RECORD_ID"));
+        String msisdn = racopilot.pipeline.masking.Masker.normaliseMsisdn(p[1]) != null ? p[1] : null;
+        String eventTime = null;
+        String usageDate = null;
+        java.util.regex.Matcher t = LOOSE_TIME.matcher(p[5]);
+        if (t.find()) {
+            usageDate = t.group(1) + "-" + t.group(2) + "-" + t.group(3);
+            if (t.group(4) != null) {
+                eventTime = usageDate + "T" + t.group(4) + ":" + t.group(5) + ":" + t.group(6) + "Z";
+            }
+        }
+        String service = attempt(() -> Fields.service(p[4]));
+        String ratingGroup = attempt(() -> Fields.ratingGroup(p[10]));
+        BigDecimal rated = p[9].isEmpty() ? null : attempt(() -> Fields.money(p[9], "BAD_RATED_AMOUNT"));
+        String partnerId = Fields.isCode(p[11]) ? p[11] : null;
+        return new RejectHint(recordId, msisdn, eventTime, partnerId, usageDate, service, ratingGroup, rated);
+    }
+
+    private interface Read<T> {
+        T get() throws RejectException;
+    }
+
+    private static <T> T attempt(Read<T> r) {
+        try {
+            return r.get();
+        } catch (RejectException e) {
+            return null;
+        }
+    }
+
     // --- 共通 ---
 
     private static UsageHeader header(String file, String host, String seq, String created) throws RejectException {

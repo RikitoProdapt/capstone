@@ -87,7 +87,8 @@ class IntakeProcessorTest {
         assertEquals(Topics.RA_REJECT, r.get(0).topic);
         assertEquals("usage.csv", r.get(0).key);
         assertEquals("{\"source\":\"usage.csv\",\"source_file\":\"" + TestData.CSV_FILE
-                + "\",\"line_no\":2,\"reason\":\"BAD_FIELD_COUNT\",\"arrived_at\":\"" + Json.iso(NOW) + "\"}",
+                + "\",\"line_no\":2,\"reason\":\"BAD_FIELD_COUNT\",\"arrived_at\":\"" + Json.iso(NOW)
+                + "\",\"ne_token\":\"NE_ORGYTPFI2TTR\"}",     // 行の中身は載せない。ファイルを出した装置(トークン)だけ
                 r.get(0).value);
         // 退けた行も「届いた行」に数える
         JsonNode trailer = Json.parseOrNull(csv(3, "#TRL," + TestData.CSV_FILE + ",1").get(0).value);

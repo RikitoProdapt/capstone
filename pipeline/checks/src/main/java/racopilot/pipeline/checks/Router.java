@@ -31,9 +31,9 @@ public class Router extends ProcessFunction<KafkaMsg, SubEvent> {
     public static final OutputTag<LogEvent> LOGS = new OutputTag<>("logs", TypeInformation.of(LogEvent.class));
     public static final OutputTag<SettlementLine> SETTLEMENTS =
             new OutputTag<>("settlements", TypeInformation.of(SettlementLine.class));
-    /** 精算ファイルの末尾行(その相手・その日のファイルを読み終えたマーカー)。 */
-    public static final OutputTag<SettleEvent> SETTLEMENT_CLOSED =
-            new OutputTag<>("settlement-closed", TypeInformation.of(SettleEvent.class));
+    /** 精算の突き合わせに入る、精算行と利用のほかの出来事: 精算ファイルの末尾行(読み終えたマーカー)と、こちらが退けた相手先の記録。 */
+    public static final OutputTag<SettleEvent> SETTLEMENT_EVENTS =
+            new OutputTag<>("settlement-events", TypeInformation.of(SettleEvent.class));
     public static final OutputTag<Reject> REJECTS = new OutputTag<>("rejects", TypeInformation.of(Reject.class));
     public static final OutputTag<TariffVersion> TARIFFS =
             new OutputTag<>("tariffs", TypeInformation.of(TariffVersion.class));
@@ -60,6 +60,13 @@ public class Router extends ProcessFunction<KafkaMsg, SubEvent> {
                 }
                 break;
             }
+            case Topics.RA_RERATE: {
+                Usage u = Records.usage(m.value);
+                if (ok = u != null) {
+                    out.collect(SubEvent.rerateOf(u));
+                }
+                break;
+            }
             case Topics.RA_RECHARGE: {
                 Recharge r = Records.recharge(m.value);
                 if (ok = r != null) {
@@ -73,7 +80,7 @@ public class Router extends ProcessFunction<KafkaMsg, SubEvent> {
                     ctx.output(FILES, f);
                     SettleEvent close = SettleEvent.closeOf(f);
                     if (close != null) {
-                        ctx.output(SETTLEMENT_CLOSED, close);
+                        ctx.output(SETTLEMENT_EVENTS, close);
                     }
                 }
                 break;
@@ -96,6 +103,14 @@ public class Router extends ProcessFunction<KafkaMsg, SubEvent> {
                 Reject r = Records.reject(m.value);
                 if (ok = r != null) {
                     ctx.output(REJECTS, r);
+                    SubEvent unreadable = SubEvent.unreadableOf(r);
+                    if (unreadable != null) {
+                        out.collect(unreadable);
+                    }
+                    SettleEvent rejectedPartnerRecord = SettleEvent.rejectedOf(r);
+                    if (rejectedPartnerRecord != null) {
+                        ctx.output(SETTLEMENT_EVENTS, rejectedPartnerRecord);
+                    }
                 }
                 break;
             }

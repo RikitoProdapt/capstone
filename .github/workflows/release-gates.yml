@@ -1,0 +1,135 @@
+# リリースの関門。develop から切った release/<日時> の枝 → main の PR で、3つの関門(ci/gates.py)を関門ごとのジョブで回す。
+# 全部通った PR だけを main に取り込む(無料のプランで枝の保護が使えないので、取り込みは決まりとして守る。CLAUDE.md)。
+# main に入ったものが staging(VM)に載る(deploy-staging.yml)。develop への push では回さない(テストは開発の中で手元で回す)。
+# 枝を切るのは、develop が動き続けても、確かめた中身と取り込む中身を同じにするため。release/ 以外からの PR では回さない。
+# 流れ: functional と security を並べて回す → 両方通ったら ai-quality(高い。環境を起こし、正解と突き合わせ、LLM で評価)
+# → release-decision が3つの結果をまとめて「全部通った / どこで落ちた」を出す。取り込んでよいかは release-decision の1行で見る。
+# 下書き(draft)の PR では回さない。回すときは「レビュー可能」にする。
+#
+# 要る秘密: OPENAI_API_KEY(copilot と、AI 品質の採点役)。
+name: release-gates
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: release-gates-${{ github.event.pull_request.number }}
+  cancel-in-progress: true   # 同じ PR に新しい push が来たら、古い実行は止める
+
+permissions:
+  contents: read
+
+jobs:
+  # 機能のテスト。試験用の DB と画面の依存は ci/gates.py が用意する(手元で回すときと同じ)
+  functional:
+    if: ${{ !github.event.pull_request.draft && startsWith(github.head_ref, 'release/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17", cache: maven, cache-dependency-path: pipeline/**/pom.xml }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: console/package-lock.json }
+      - uses: astral-sh/setup-uv@v6
+      - name: "Gate: functional"
+        run: python3 ci/gates.py --only functional --label functional
+      - name: Upload records
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: functional-${{ github.event.pull_request.head.sha }}
+          path: .work/ci/
+          include-hidden-files: true   # .work/ は隠しディレクトリ
+
+  # 静的解析、依存と秘密の検査、漏れの試験、権限の否定テスト
+  security:
+    if: ${{ !github.event.pull_request.draft && startsWith(github.head_ref, 'release/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17", cache: maven, cache-dependency-path: pipeline/**/pom.xml }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: console/package-lock.json }
+      - uses: astral-sh/setup-uv@v6
+      - name: "Gate: security"
+        run: python3 ci/gates.py --only security --label security
+      - name: Upload records
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-${{ github.event.pull_request.head.sha }}
+          path: .work/ci/
+          include-hidden-files: true
+
+  # AI 品質。ランナーの中に試験用の環境を起こし、課題文の目安の量のデータセットを流してから、正解と突き合わせ、評価する。
+  # 安い関門(functional、security)が通ってから回す(落ちる版に、環境づくりと LLM の費用をかけない)
+  ai-quality:
+    needs: [functional, security]
+    if: ${{ !github.event.pull_request.draft && startsWith(github.head_ref, 'release/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env: { OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # 全部の部品のイメージを作ってスタックを起こすと、標準のランナーの空き(約 14GB)では足りない(2026-12-16 に
+      # No space left on device で止まった)。ランナーに最初から入っていて、この関門が使わない大きな道具を消して空ける
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker image prune -af > /dev/null
+          df -h /
+      - name: Start stack and load scaled dataset
+        run: ci/stack_up.sh
+      - name: "Gate: AI quality"
+        run: python3 ci/gates.py --only ai_quality --label ai_quality
+      # 落ちたときの環境の記録
+      - name: Collect stack state
+        if: ${{ failure() }}
+        run: |
+          mkdir -p .work/ci/stack
+          docker compose -f deploy/compose.yaml ps -a > .work/ci/stack/ps.txt 2>&1 || true
+          docker compose -f deploy/compose.yaml logs --no-color --tail 300 > .work/ci/stack/logs.txt 2>&1 || true
+      - name: Upload records
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-quality-${{ github.event.pull_request.head.sha }}
+          path: |
+            .work/ci/
+            .work/eval/
+            .work/sweep/
+          include-hidden-files: true
+
+  # 3つの関門の結果をまとめる。取り込んでよいのは、これが通ったときだけ
+  release-decision:
+    needs: [functional, security, ai-quality]
+    if: ${{ always() && !github.event.pull_request.draft && startsWith(github.head_ref, 'release/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Decide
+        env:
+          FUNCTIONAL: ${{ needs.functional.result }}
+          SECURITY: ${{ needs.security.result }}
+          AI_QUALITY: ${{ needs['ai-quality'].result }}
+        run: |
+          {
+            echo "| gate | result |"
+            echo "|---|---|"
+            echo "| functional | $FUNCTIONAL |"
+            echo "| security | $SECURITY |"
+            echo "| ai-quality | $AI_QUALITY |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$FUNCTIONAL" = success ] && [ "$SECURITY" = success ] && [ "$AI_QUALITY" = success ]; then
+            echo "All gates passed: this release may be merged into main." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Not all gates passed: do not merge." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

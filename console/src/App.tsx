@@ -11,8 +11,11 @@ import { RankingView } from './views/Ranking';
 import { BillView } from './views/Bill';
 import { SearchView } from './views/Search';
 import { Approvals } from './views/Approvals';
-import { CopilotView } from './views/Copilot';
 import { Ops } from './views/Ops';
+import { LiveView } from './views/Live';
+import { TariffsView } from './views/Tariffs';
+import { TariffDocView } from './views/TariffDoc';
+import { AuditView } from './views/Audit';
 
 export function App({ ctx }: { ctx: AppCtx }) {
   const [me, setMe] = useState<Me | null>(null);
@@ -23,7 +26,7 @@ export function App({ ctx }: { ctx: AppCtx }) {
     // 401 はここ1か所でログイン画面に戻す。
     ctx.client.onUnauthorized = () => {
       setMe(null);
-      setNotice('セッションが切れました。もう一度ログインしてください。');
+      setNotice('Session expired. Sign in again.');
     };
     return () => {
       ctx.client.onUnauthorized = null;
@@ -71,13 +74,15 @@ export function App({ ctx }: { ctx: AppCtx }) {
   const allowed = key !== '' && views.includes(key);
 
   let body;
-  if (!allowed) body = <Empty>{views.length ? 'この画面は、いまの役割では使えません。' : '使える画面がありません。役割が付いているか管理者に確かめてください。'}</Empty>;
+  if (!allowed) body = <Empty>{views.length ? 'Not available for your role' : 'No screens for your role'}</Empty>;
   else if (key === 'incidents') body = route.parts[1] ? <IncidentDetailView id={route.parts[1]} /> : <Incidents />;
   else if (key === 'ranking') body = <RankingView />;
+  else if (key === 'tariffs') body = route.parts[1] ? <TariffDocView id={route.parts[1]} query={route.query} /> : <TariffsView query={route.query} />;
   else if (key === 'bill') body = <BillView token={route.parts[1] ?? ''} />;
   else if (key === 'search') body = <SearchView />;
   else if (key === 'approvals') body = <Approvals focus={route.query.get('id')} />;
-  else if (key === 'copilot') body = <CopilotView query={route.query} />;
+  else if (key === 'audit') body = <AuditView />;
+  else if (key === 'live') body = <LiveView />;
   else body = <Ops />;
 
   return (

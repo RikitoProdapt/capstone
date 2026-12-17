@@ -23,13 +23,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from racopilot import db, tracing
-from racopilot.api.core import BodyTooLarge, FORBIDDEN_MESSAGE, ApiError, Deps, audit_denied, error_response
+from racopilot.api.core import (EXPLAINED_DENIALS, FORBIDDEN_MESSAGE, ApiError, BodyTooLarge, Deps, audit_denied,
+                                error_response)
+from racopilot.api.live import Hub
 from racopilot.api.routes import build_router
 from racopilot.auth.policy import Denied
 from racopilot.config import Settings, read_key
 from racopilot.copilot.engine import CopilotEngine
 from racopilot.copilot.guard import OutboundGuard
-from racopilot.copilot.llm import from_settings
+from racopilot.copilot import agents as copilot_agents
 
 log = logging.getLogger("racopilot.api")
 MAX_BODY_BYTES = 64 * 1024
@@ -135,11 +137,12 @@ def _default_vault(settings: Settings) -> Any | None:
 
 def create_app(settings: Settings, *, analytics: Any = None, search: Any = None, vault: Any = _AUTO,
                llm: Any = _AUTO, guard: OutboundGuard | None = None,
-               jwt_key: bytes | None = None, cors_origins: list[str] | None = None) -> FastAPI:
+               jwt_key: bytes | None = None, cors_origins: list[str] | None = None, live: Any = _AUTO) -> FastAPI:
     """`settings` からコンポーネントを開く。引数で渡したコンポーネントは、それを使う(テストや、別の組み立て用)。
 
     - `llm`: 渡さなければ OPENAI_API_KEY から作る。鍵が無ければ copilot は縮退モード。
     - `vault`: 渡さなければ `_default_vault`(VAULT_URL のサービスを HTTP で呼ぶ)。
+    - `live`: 渡さなければ、KAFKA_BOOTSTRAP の Kafka を読むライブの出来事(最初に画面がつないだときに読み始める)。
 
     是正の実行は API の中では動かさない。承認がそろうとストアが通知(NOTIFY)を出し、
     別プロセスの executor(`python -m racopilot.executor`)が実行する。
@@ -154,10 +157,11 @@ def create_app(settings: Settings, *, analytics: Any = None, search: Any = None,
     guard = guard or OutboundGuard()
     search = search or _default_search(settings, pool)
     vault = _default_vault(settings) if vault is _AUTO else vault
-    llm = from_settings(settings.openai_api_key) if llm is _AUTO else llm
-    engine = CopilotEngine(pool, analytics, search, llm, guard, tracer)
+    agents = copilot_agents.build(api_key=settings.openai_api_key) if llm is _AUTO else copilot_agents.build(llm=llm)
+    engine = CopilotEngine(pool, analytics, search, agents, guard, tracer)
     deps = Deps(pool=pool, pg_dsn=settings.pg_dsn, jwt_key=jwt_key or read_key(settings.jwt_key_file, "JWT"),
-                analytics=analytics, search=search, vault=vault, guard=guard, tracer=tracer, engine=engine)
+                analytics=analytics, search=search, vault=vault, guard=guard, tracer=tracer, engine=engine,
+                live=Hub(settings.kafka_bootstrap, pool) if live is _AUTO else live)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -200,7 +204,8 @@ def _install_error_handlers(app: FastAPI, deps: Deps) -> None:
     async def _denied(request: Request, exc: Denied):
         principal = getattr(request.state, "principal", None)
         await anyio.to_thread.run_sync(audit_denied, deps, request, principal, exc)
-        return error_response(403, "forbidden", FORBIDDEN_MESSAGE)
+        return error_response(403, "forbidden", FORBIDDEN_MESSAGE,
+                              reason=exc.reason if exc.reason in EXPLAINED_DENIALS else None)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError):

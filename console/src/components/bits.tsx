@@ -1,11 +1,15 @@
-// 小さなコンポーネント。色は役割を示す所にだけ使う(取りすぎ=暖色、取り漏れ=寒色、原因の4分類)。
+// 小さなコンポーネント。画面の文は英語。補足の説明文は置かず、見た目と並びで分かるようにする(DESIGN.md)。
 import { useId, useState, type ReactNode } from 'react';
+import Markdown from 'react-markdown';
+import remarkBreaks from 'remark-breaks';
+import remarkGfm from 'remark-gfm';
 import { ApiError, messageFor } from '../api/client';
-import type { Citation, CopilotReply, DimPair } from '../api/types';
-import { causeLabel, columnLabel, formatAmount, kindLabel } from '../lib/format';
-import type { AsyncState } from '../lib/app';
+import type { Citation, CopilotAgent, CopilotReply, DimPair } from '../api/types';
+import { adjustmentTargetParts, causeLabel, columnLabel, formatAmount } from '../lib/format';
+import { href, useSession, type AsyncState } from '../lib/app';
+import { tariffDocHref } from '../lib/links';
 
-export function Loading({ label = '読み込んでいます' }: { label?: string }) {
+export function Loading({ label = 'Loading' }: { label?: string }) {
   return (
     <p className="state" role="status" aria-live="polite">
       <span className="dots" aria-hidden="true" />
@@ -14,21 +18,18 @@ export function Loading({ label = '読み込んでいます' }: { label?: string
   );
 }
 
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+export function ErrorState({ error, onRetry, hint }: { error: unknown; onRetry?: () => void; hint?: ReactNode }) {
   const forbidden = error instanceof ApiError && error.kind === 'forbidden';
   return (
-    <div className="state" role="alert">
+    <div className={`state failed${forbidden ? ' denied' : ''}`} role="alert">
       <p className="state-title">{messageFor(error)}</p>
-      {forbidden ? (
-        <p className="dim">この内容を見る役割が付いていません。必要な場合は管理者に依頼してください。この操作は記録されます。</p>
-      ) : (
-        onRetry && (
-          <button type="button" className="btn" onClick={onRetry}>
-            やり直す
-          </button>
-        )
+      {forbidden && hint && <p>{hint}</p>}
+      {!forbidden && onRetry && (
+        <button type="button" className="btn" onClick={onRetry}>
+          Retry
+        </button>
       )}
-      {error instanceof ApiError && error.traceId && <p className="dim mono small">trace {error.traceId}</p>}
+      {error instanceof ApiError && error.traceId && <p className="mono trace-id">trace {error.traceId}</p>}
     </div>
   );
 }
@@ -42,22 +43,25 @@ export function Async<T>({
   state,
   empty,
   isEmpty,
+  errorHint,
   children,
 }: {
   state: AsyncState<T>;
   empty?: ReactNode;
+  /** 拒否されたときに添える事実と次の一手(例: 担当外の circle と、回す先)。 */
+  errorHint?: ReactNode;
   isEmpty?: (d: T) => boolean;
   children: (d: T) => ReactNode;
 }) {
   if (state.data === undefined) {
     if (state.loading) return <Loading />;
-    return <ErrorState error={state.error} onRetry={state.reload} />;
+    return <ErrorState error={state.error} onRetry={state.reload} hint={errorHint} />;
   }
   return (
     <>
       {state.error !== null && state.error !== undefined && (
         <p className="stale" role="status">
-          最新の内容を読めませんでした({messageFor(state.error)})。前に読んだ内容を表示しています。
+          Showing earlier data · {messageFor(state.error)}
         </p>
       )}
       {isEmpty?.(state.data) ? <Empty>{empty}</Empty> : children(state.data)}
@@ -74,7 +78,7 @@ export function InlineError({ error }: { error: unknown }) {
   );
 }
 
-/** 金額。over は加入者に返す金額(暖色)、under は失った収益(寒色)。0 は薄く出す。 */
+/** 金額。over は取りすぎ(加入者に返す)、under は取り漏れ(失った収益)。系列の色で分ける。0 は「—」。 */
 export function Amount({ value, side, estimated }: { value: number; side: 'over' | 'under'; estimated?: boolean }) {
   const zero = !value;
   return (
@@ -85,15 +89,15 @@ export function Amount({ value, side, estimated }: { value: number; side: 'over'
   );
 }
 
-export const Est = () => <span className="tag est">推定</span>;
+export const Est = () => <span className="tag est">est.</span>;
 
 export function SigChips({ pairs }: { pairs: DimPair[] }) {
   return (
     <span className="chips">
       {pairs.map((p) => (
-        <span className="chip" key={p.column + p.value}>
+        <span className="chip" key={p.column + p.value} title={`${columnLabel(p.column)} ${p.value}`}>
           <span className="chip-k">{columnLabel(p.column)}</span>
-          <span className="mono">{p.value}</span>
+          <span className="mono chip-v">{p.value}</span>
         </span>
       ))}
     </span>
@@ -102,30 +106,27 @@ export function SigChips({ pairs }: { pairs: DimPair[] }) {
 
 export function CauseMark({ cause }: { cause: string }) {
   return (
-    <span className="cause">
-      <span className={`cause-dot c-${cause}`} aria-hidden="true" />
-      {causeLabel(cause)}
-    </span>
+    <span className="cause">{causeLabel(cause)}</span>
   );
 }
 
 const CITE_KIND: Record<string, string> = {
-  tariff_clause: 'タリフ文書の条項',
-  tariff_change: '料金の変更',
-  usage_record: '利用記録',
-  usage: '利用記録',
-  tariff: 'タリフ',
-  fraud_note: '不正調査のメモ',
-  traffic: '利用の集計',
-  usage_summary: '利用の集計',
-  traffic_aggregate: '利用の集計',
-  recharge: 'チャージ',
-  finding: '検査結果',
-  alarm: 'アラーム',
-  complaint: '苦情',
-  incident: 'インシデント',
-  adjustment: '是正の提案',
-  document: '文書',
+  tariff_clause: 'Tariff clause',
+  tariff_change: 'Tariff change',
+  usage_record: 'Usage record',
+  usage: 'Usage record',
+  tariff: 'Tariff',
+  fraud_note: 'Fraud note',
+  traffic: 'Usage summary',
+  usage_summary: 'Usage summary',
+  traffic_aggregate: 'Usage summary',
+  recharge: 'Recharge',
+  finding: 'Finding',
+  alarm: 'Alarm',
+  complaint: 'Complaint',
+  incident: 'Incident',
+  adjustment: 'Adjustment',
+  document: 'Document',
 };
 const DOC_KINDS = new Set(['tariff_clause', 'tariff_change', 'complaint', 'document']);
 
@@ -135,15 +136,37 @@ export function citeChipLabel(c: Citation): string {
   return c.ref_id ?? c.label;
 }
 
+/** 引用を本文に出た順に並べ替える(読む順と番号をそろえる)。本文に出ない引用は後ろに。 */
+export function orderCitations(text: string, citations: Citation[]): Citation[] {
+  const order = [...text.matchAll(/\[cite:([^\]\s]+)\]/g)].map((m) => m[1]);
+  const pos = (c: Citation) => {
+    const i = order.indexOf(c.id);
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  return [...citations].sort((a, b) => pos(a) - pos(b));
+}
+
+/** 同じものを指す引用(同じ記録・同じ条項)は1つにまとめる。答えの番号もこの並びに合わせる。 */
+export function uniqueCitations(citations: Citation[]): Citation[] {
+  const seen = new Set<string>();
+  return citations.filter((c) => {
+    const k = `${c.kind}:${citeChipLabel(c)}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 /** 根拠の引用。押すと種類・出典(文書とページ・条項)・記録の ID が開く。 */
-export function Citations({ items }: { items: Citation[] }) {
+export function Citations({ items: all }: { items: Citation[] }) {
+  const items = uniqueCitations(all);
   const [open, setOpen] = useState<number | null>(null);
   const panelId = useId();
-  if (!items.length) return <p className="dim small">根拠の引用はありません。</p>;
+  if (!items.length) return null;
   const cur = open !== null ? items[open] : undefined;
   return (
     <div className="cites">
-      <ul className="chips" aria-label="根拠">
+      <ul className="chips" aria-label="Sources">
         {items.map((c, i) => (
           <li key={c.id || i}>
             <button
@@ -162,19 +185,21 @@ export function Citations({ items }: { items: Citation[] }) {
       <div id={panelId}>
         {cur && (
           <dl className="cite-detail">
-            <dt>種類</dt>
+            <dt>Type</dt>
             <dd>{CITE_KIND[cur.kind] ?? cur.kind}</dd>
-            <dt>内容</dt>
+            <dt>Says</dt>
             <dd>{cur.label}</dd>
             {cur.source_ref && (
               <>
-                <dt>出典</dt>
-                <dd className="mono">{cur.source_ref}</dd>
+                <dt>Source</dt>
+                <dd className="mono">
+                  {cur.doc_id && tariffDocHref(cur.doc_id) ? <a href={tariffDocHref(cur.doc_id)!}>{cur.source_ref}</a> : cur.source_ref}
+                </dd>
               </>
             )}
             {cur.ref_id && (
               <>
-                <dt>記録</dt>
+                <dt>Record</dt>
                 <dd className="mono">{cur.ref_id}</dd>
               </>
             )}
@@ -186,15 +211,15 @@ export function Citations({ items }: { items: Citation[] }) {
 }
 
 const DEGRADED_REASON: Record<string, string> = {
-  no_api_key: '言語モデルの鍵が設定されていません',
-  citation_validation_failed: '言語モデルの答えの引用が記録と合いませんでした',
-  too_many_rounds: '言語モデルが決められた回数で答えを出せませんでした',
-  too_many_tool_calls: '言語モデルが道具を呼びすぎました',
-  max_tokens: '言語モデルの答えが長さの上限に達しました',
-  deadline: '言語モデルが時間内に答えませんでした',
-  timeout: '言語モデルが時間内に答えませんでした',
-  connection: '言語モデルにつながりませんでした',
-  llm_unavailable: '言語モデルにつながっていません',
+  no_api_key: 'no model key',
+  citation_validation_failed: 'citations did not match records',
+  too_many_rounds: 'too many rounds',
+  too_many_tool_calls: 'too many tool calls',
+  max_tokens: 'answer too long',
+  deadline: 'model timed out',
+  timeout: 'model timed out',
+  connection: 'model unreachable',
+  llm_unavailable: 'model unreachable',
 };
 
 /**
@@ -203,71 +228,115 @@ const DEGRADED_REASON: Record<string, string> = {
  */
 export function splitAnswer(text: string, citations: Citation[]): (string | number)[] {
   const out: (string | number)[] = [];
+  const shown = uniqueCitations(citations);
+  const key = (c: Citation) => `${c.kind}:${citeChipLabel(c)}`;
   let last = 0;
   for (const m of text.matchAll(/\s*\[cite:([^\]\s]+)\]/g)) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    const i = citations.findIndex((c) => c.id === m[1]);
-    if (i >= 0) out.push(i + 1);
+    const c = citations.find((x) => x.id === m[1]);
+    const i = c ? shown.findIndex((x) => key(x) === key(c)) : -1;
+    // 同じ引用が続けて並ぶときは、番号を1つだけ
+    if (i >= 0 && out[out.length - 1] !== i + 1) out.push(i + 1);
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
 }
 
+/** 引用の番号を、Markdown の中ではリンク(#cite-N)の形で持たせる。描くときに上付きの番号に戻す。 */
+export function answerMarkdown(text: string, citations: Citation[]): string {
+  return splitAnswer(text, citations)
+    .map((part) => (typeof part === 'number' ? `[${part}](#cite-${part})` : part))
+    .join('');
+}
+
+/**
+ * 答えの文(モデルは Markdown で書く: 太字、箇条書き、表など)。
+ * 生の HTML は描かない(react-markdown の既定)。外へのリンクと画像は描かず文字だけにする:
+ * 答えは苦情や料金表の文を読んで書くので、仕込まれたリンクや画像の読み込みを画面から踏ませない。
+ */
+export function AnswerText({ text, citations }: { text: string; citations: Citation[] }) {
+  return (
+    <div className="answer">
+      <Markdown
+        remarkPlugins={[remarkGfm, remarkBreaks]}
+        disallowedElements={['img']}
+        unwrapDisallowed
+        components={{
+          a: ({ href: to, children }) => {
+            const n = /^#cite-(\d+)$/.exec(to ?? '')?.[1];
+            return n ? (
+              <sup className="cite-ref" aria-label={`Source ${n}`}>
+                {n}
+              </sup>
+            ) : (
+              <>{children}</>
+            );
+          },
+        }}
+      >
+        {answerMarkdown(text, citations)}
+      </Markdown>
+    </div>
+  );
+}
+
+/** Copilot が見たもの(道具)を、業務の言葉で。知らない名前は語に分けて出す。 */
+const TOOL_LABEL: Record<string, string> = {
+  get_usage_summary: 'Usage',
+  get_subscriber_usage: 'Usage',
+  get_recharge_history: 'Recharges',
+  lookup_tariff: 'Tariff',
+  get_tariff_changes: 'Tariff changes',
+  get_incident_status: 'Incident',
+  get_traffic_aggregate: 'Traffic',
+  get_degree_tables: 'Deviations',
+  search_documents: 'Documents',
+};
+const toolLabel = (n: string) =>
+  TOOL_LABEL[n] ?? n.replace(/^(get|lookup|search|list)_/, '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
 /** copilot の答え1回分。請求の説明と会話で同じ見せ方にする。 */
 export function Answer({ reply }: { reply: CopilotReply }) {
+  const { me } = useSession();
+  // trace の番号は、それで調べる役割(運用と監査)にだけ出す
+  const seesTrace = me.roles.some((r) => r === 'ra_analyst' || r === 'security_admin');
+  const cites = reply.blocked ? [] : orderCitations(reply.content, reply.citations);
   return (
     <div className="turn assistant">
-      {reply.tool_calls.map((tc, j) => (
-        <p key={j} className="tool-note">
-          <span className="mono">{tc.name}</span>
-          {tc.status !== 'ok' && ` — ${tc.status === 'denied' ? '権限がなく使えなかった' : tc.status === 'invalid_input' ? '入力が正しくなく使えなかった' : '失敗'}`}
+      {reply.tool_calls.length > 0 && (
+        <p className="tool-note">
+          Checked{' '}
+          {reply.tool_calls.map((tc, j) => (
+            <span key={j} className={tc.status === 'ok' ? undefined : tc.status === 'denied' ? 'bad' : 'warn-text'}>
+              {j > 0 && ' · '}
+              {toolLabel(tc.name)}
+              {tc.status !== 'ok' && ` (${tc.status === 'denied' ? 'denied' : tc.status === 'invalid_input' ? 'invalid input' : 'failed'})`}
+            </span>
+          ))}
         </p>
-      ))}
+      )}
       {reply.degraded && (
         <p className="answer-flag">
-          <span className="tag">縮退モードの答え</span>
-          <span className="dim small">
-            {DEGRADED_REASON[reply.degraded_reason ?? ''] ?? '言語モデルを使えませんでした'}。記録から機械的に組み立てた内容です。
-          </span>
+          <span className="tag warn">Fallback</span>
+          <span className="dim small">{DEGRADED_REASON[reply.degraded_reason ?? ''] ?? 'model unavailable'}</span>
         </p>
       )}
       {reply.blocked && (
         <p className="answer-flag">
-          <span className="tag">出力を止めました</span>
-          <span className="dim small">答えにマスクされていない値らしいものがあったため、表示していません。監査記録に残りました。</span>
+          <span className="tag attn">Blocked</span>
+          <span className="dim small">unmasked value in answer</span>
         </p>
       )}
       {reply.abstained && (
         <p className="answer-flag">
-          <span className="tag">答えを控えました</span>
-          <span className="dim small">根拠が足りないか、この役割では答えられない内容です。</span>
+          <span className="tag">No answer</span>
+          <span className="dim small">not enough evidence</span>
         </p>
       )}
-      <p className="answer">
-        {splitAnswer(reply.content, reply.blocked ? [] : reply.citations).map((part, i) =>
-          typeof part === 'number' ? (
-            <sup key={i} className="cite-ref" aria-label={`根拠 ${part}`}>
-              {part}
-            </sup>
-          ) : (
-            part
-          ),
-        )}
-      </p>
-      {reply.proposals.map((p, i) => (
-        <p key={i} className="small">
-          是正の提案を出しました({kindLabel(p.kind) || '是正'})。承認されるまで何も実行されません。{' '}
-          {p.adjustment_id && <a href={`#/approvals?id=${encodeURIComponent(p.adjustment_id)}`}>承認待ちで見る</a>}
-        </p>
-      ))}
-      {reply.proposal_drafts.length > 0 && (
-        <p className="small dim">
-          是正の下書きが {reply.proposal_drafts.length} 件あります。外から来た文(苦情など)を読んだ後のため、提案にはしていません。内容を確かめて、人の手で提案してください。
-        </p>
-      )}
-      {!reply.blocked && <Citations items={reply.citations} />}
-      {reply.trace_id && <p className="dim mono small">trace {reply.trace_id}</p>}
+      <AnswerText text={reply.content} citations={cites} />
+      {!reply.blocked && <Citations items={cites} />}
+      <AnswerMeta reply={reply} seesTrace={seesTrace} />
     </div>
   );
 }
@@ -275,20 +344,58 @@ export function Answer({ reply }: { reply: CopilotReply }) {
 export function Degraded({ children }: { children?: ReactNode }) {
   return (
     <p className="degraded" role="status">
-      <span className="tag">縮退モード</span>
-      {children ?? '言語モデルに届いていません。検査・アラーム・インシデントは動き続けています。下の内容は記録から機械的に組み立てたものです。'}
+      <span className="tag">Fallback</span>
+      {children ?? 'Language model unavailable — answers are built from records'}
     </p>
   );
 }
 
-export function PageHead({ title, sub, right }: { title: string; sub?: ReactNode; right?: ReactNode }) {
+export function PageHead({ title, sub, right }: { title: ReactNode; sub?: ReactNode; right?: ReactNode }) {
   return (
     <header className="page-head">
       <div>
         <h1>{title}</h1>
-        {sub && <p className="dim">{sub}</p>}
+        {sub && <div className="page-sub">{sub}</div>}
       </div>
       {right && <div className="page-head-right">{right}</div>}
     </header>
+  );
+}
+
+/** 是正の対象。加入者のトークンはほかの画面と同じ等幅で。 */
+export function Target({ a, linkSub = false }: { a: { kind: string; scope: string; params: Record<string, unknown> }; linkSub?: boolean }) {
+  const { token, text } = adjustmentTargetParts(a);
+  return token ? (
+    <>
+      {/* 請求を見られる役割には、加入者の請求へのリンク */}
+      {linkSub ? (
+        <a className="mono" href={href('bill', token)}>
+          {token}
+        </a>
+      ) : (
+        <span className="mono">{token}</span>
+      )}{' '}
+      · {text}
+    </>
+  ) : (
+    <>{text}</>
+  );
+}
+
+const AGENT_LABEL: Record<CopilotAgent, string> = { billing_inquiry: 'Billing inquiry agent', revenue_assurance: 'Revenue assurance agent' };
+
+/** どの担当が答えたか。モデル・答え直し・trace は、それで調べる役割(分析とセキュリティ管理)にだけ出す。 */
+function AnswerMeta({ reply, seesTrace }: { reply: CopilotReply; seesTrace: boolean }) {
+  return (
+    <>
+      {reply.agent && (
+        <p className="answer-meta small dim">
+          <span>{AGENT_LABEL[reply.agent]}</span>
+          {seesTrace && reply.model && <span className="mono">{reply.model}</span>}
+          {seesTrace && reply.escalated && <span>re-answered by the stronger model</span>}
+        </p>
+      )}
+      {seesTrace && reply.trace_id && <p className="mono trace-id">trace {reply.trace_id}</p>}
+    </>
   );
 }

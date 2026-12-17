@@ -128,6 +128,31 @@ class OtherChecksTest {
     }
 
     @Test
+    void sequenceGapsEndTheSameForManyRandomOrders() throws Exception {
+        // 4 つのパーティションから好きな速さで読まれるのと同じく、届く順は大きく入れ替わる。どの順でも、最後に開いている
+        // 抜けは本当に届かなかった番号だけで、アラームに足した数の合計は抜けた番号の続きの数(VM で抜けが開いたまま残った件の確かめ)
+        List<Integer> present = new ArrayList<>();
+        for (int i = 1; i <= 60; i++) {
+            if (i != 17 && i != 31 && i != 32 && i != 50) {
+                present.add(i);
+            }
+        }
+        java.util.Random rnd = new java.util.Random(7);
+        for (int run = 0; run < 300; run++) {
+            List<Integer> order = new ArrayList<>(present);
+            java.util.Collections.shuffle(order, rnd);
+            var h = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
+            for (int seq : order) {
+                h.processElement(header("f" + seq + ".csv", seq, "2026-12-11T10:00:00Z"), 0);
+            }
+            List<FindingUpdate> out = h.extractOutputValues();
+            assertEquals(List.of("f18.csv:17-17", "f33.csv:31-32", "f51.csv:50-50"), openGaps(out), "届いた順 " + order);
+            assertEquals(3, out.stream().mapToInt(u -> u.countDelta).sum(), "アラームに足した数の合計 " + order);
+            h.close();
+        }
+    }
+
+    @Test
     void sequenceIsTrackedPerElementAndStream() throws Exception {
         var h = harness(new OriginChecks(new ChecksSettings(), () -> Fixtures.NOW), FileEvent::origin);
         h.processElement(header("a1.csv", 10, "2026-12-11T10:00:00Z"), 0);
@@ -269,6 +294,52 @@ class OtherChecksTest {
     }
 
     @Test
+    void settlementAmountWithinTheExchangeToleranceIsNotAMismatch() throws Exception {
+        // 相手先の額は為替と端数でずれる。件数が合っていて差が相手先の額の 0.5% 以内なら不一致にしない
+        var h = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
+        h.processElement(roam("R1", "2026-12-11T01:00:00Z", "500.00"), 0);
+        h.processElement(roam("R2", "2026-12-11T02:00:00Z", "500.00"), 0);
+        h.processElement(line(2, 2, "1004.00"), 0);       // +0.4%
+        assertEquals(List.of(), h.extractOutputValues());
+        h.close();
+
+        var h2 = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
+        h2.processElement(roam("R1", "2026-12-11T01:00:00Z", "500.00"), 0);
+        h2.processElement(roam("R2", "2026-12-11T02:00:00Z", "500.00"), 0);
+        h2.processElement(line(2, 2, "1006.00"), 0);      // +0.6%: 許容幅の外
+        List<FindingUpdate> out = h2.extractOutputValues();
+        assertEquals(List.of("SETTLEMENT_MISMATCH:open"), controls(out));
+        assertEquals(bd("-6.00"), out.get(0).finding.delta);
+        h2.close();
+    }
+
+    @Test
+    void settlementCountsTheRecordsWeRejectedForThatPartner() throws Exception {
+        // 相手先は 3 件を精算に数えたが、こちらは 1 件を取り込みで退けた(時刻の形が違う)。差はこちらの退けた分で、相手先との不一致ではない
+        var h = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
+        h.processElement(roam("R1", "2026-12-11T01:00:00Z", "5.00"), 0);
+        h.processElement(roam("R2", "2026-12-11T02:00:00Z", "5.00"), 0);
+        h.processElement(line(3, 3, "15.00"), 0);
+        assertEquals(List.of("SETTLEMENT_MISMATCH:open"), controls(h.extractOutputValues()));
+        Model.Reject r = new Model.Reject();
+        r.source = "usage.csv";
+        r.sourceFile = "USG_med-roam-01_20261211_000001.csv";
+        r.lineNo = 7L;
+        r.reason = "BAD_START_TIME";
+        r.partnerId = "P01";
+        r.usageDate = "2026-12-11";
+        r.service = "roaming";
+        r.ratingGroup = "roam-voice";
+        r.ratedAmount = bd("5.00");
+        h.processElement(SettleEvent.rejectedOf(r), 0);
+        List<FindingUpdate> out = h.extractOutputValues();
+        assertEquals(List.of("SETTLEMENT_MISMATCH:open", "SETTLEMENT_MISMATCH:resolved"), controls(out));
+        h.processElement(SettleEvent.rejectedOf(r), 0);    // 同じ行の再送は数えない
+        assertEquals(2, h.extractOutputValues().size());
+        h.close();
+    }
+
+    @Test
     void settlementCountDiffersButAmountEqual() throws Exception {
         var h = harness(new SmallChecks.SettlementChecks(new ChecksSettings(), () -> Fixtures.NOW), SettleEvent::key);
         h.processElement(roam("R1", "2026-12-11T01:00:00Z", "10.00"), 0);
@@ -310,6 +381,22 @@ class OtherChecksTest {
         h.processElement(SettleEvent.of(Records.settlement(
                 Fixtures.settlementJson("P01", "2026-12-11", "roam-data", 2, "14.00", 3L))), 0);
         assertEquals("SETTLEMENT_MISMATCH:resolved", controls(h.extractOutputValues()).get(2));
+        h.close();
+    }
+
+    @Test
+    void alarmKeepsTheEarliestDetectionTimeWhateverOrderFindingsArriveIn() throws Exception {
+        // 後で検知した finding が先に届いても、アラームの最初に検知した時刻は、いちばん早く検知したもの
+        var h = harness(new AlarmAggregator(new ChecksSettings()), (FindingUpdate u) -> u.alarmId);
+        FindingUpdate late = usageFinding("RATING_MISMATCH", "R2", Fixtures.SUB, "2026-12-11T10:20:00Z", "0.50");
+        FindingUpdate early = usageFinding("RATING_MISMATCH", "R1", Fixtures.SUB, "2026-12-11T10:05:00Z", "0.50");
+        late.finding.detectedMs = java.time.Instant.parse("2026-12-11T10:22:00Z").toEpochMilli();
+        early.finding.detectedMs = java.time.Instant.parse("2026-12-11T10:06:00Z").toEpochMilli();
+        h.processElement(late, 0);
+        h.processElement(early, 0);
+        List<OutRecord> out = h.extractOutputValues();
+        JsonNode last = racopilot.pipeline.common.Json.parseOrNull(out.get(out.size() - 1).value);
+        assertEquals("2026-12-11T10:06:00Z", last.get("first_detected_at").asText());
         h.close();
     }
 

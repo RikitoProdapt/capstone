@@ -429,11 +429,28 @@ def test_api_ops_metrics(env):
     assert m["pipeline"][0]["component"] == "loader" and m["pipeline"][0]["lag_seconds"] == 90.0
     assert m["api"]["requests"] >= 2 and m["api"]["denied"] >= 1 and m["api"]["p95_ms"] is not None
     assert m["revenue"]["revenue_at_risk"] == {"undercharged": 0.0, "overcharged": 260.0, "total": 260.0,
-                                               "incidents": 1}
+                                               "incidents": 1, "overcharged_outstanding": 260.0}
     assert m["revenue"]["incidents_open"] == 1
     assert m["revenue"]["time_to_detect_seconds"]["median"] == 600.0
+    # アラームを検知してから、初めてインシデントに入るまで(要件 5 分)。初めて入った時刻はトリガが付け、付け替えでは変わらない
+    env.sql("UPDATE alarm SET incident_id = NULL, first_bundled_at = NULL, created_at = now() - interval '2 seconds'")
+    env.sql("UPDATE alarm SET incident_id = %s", (INCIDENT,))
+    first = env.sql("SELECT first_bundled_at FROM alarm")[0]["first_bundled_at"]
+    env.sql("UPDATE incident SET status = 'open' WHERE incident_id = %s", (INCIDENT,))
+    env.sql("INSERT INTO incident (incident_id, status, signature, title, opened_at, first_alarm_at, updated_at)"
+            " VALUES ('INC-OTHER', 'open', '[]', 'other', now(), now(), now())")
+    env.sql("UPDATE alarm SET incident_id = 'INC-OTHER'")                    # まとめ直し
+    assert env.sql("SELECT first_bundled_at FROM alarm")[0]["first_bundled_at"] == first
+    after = env.get("ops1", "/ops/metrics").json()["revenue"]["alarm_to_incident_seconds"]
+    assert after["alarms"] == 1 and 1.5 < after["median"] < 5
     assert m["security_24h"]["access_denied:denied"] >= 1
     assert env.get("care07", "/ops/metrics").status_code == 403
+
+
+def test_api_live_stream_needs_ops_metrics(env):
+    """ライブの画面の出来事は、運用の指標と同じ役割だけが見られる(流れる本体は live_feed_test)。"""
+    assert env.get("care07", "/live/stream").status_code == 403
+    assert env.get("ops1", "/live/stream", after=-1).status_code == 422
 
 
 # --- 独立レビューで見つかった穴 ---

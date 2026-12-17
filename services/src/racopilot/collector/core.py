@@ -13,7 +13,8 @@ collector は、付け替えの済んだ(完成した)ファイルだけを、�
 - 名前の分からないファイル・UTF-8 でないファイルは送らず、はじいた置き場(`COLLECTOR_REJECTED`)に移して残す。
   中身はどこにも入っていないので、人が見て消す。
 
-環境変数: KAFKA_BOOTSTRAP, COLLECTOR_INBOX(inbox), COLLECTOR_REJECTED(はじいた置き場), COLLECTOR_POLL_SECONDS(1)。
+環境変数: KAFKA_BOOTSTRAP, COLLECTOR_INBOX(inbox), COLLECTOR_REJECTED(はじいた置き場), COLLECTOR_POLL_SECONDS(1)、
+METRICS_PORT(進み具合の数字の口。`racopilot.metrics`)。
 """
 from __future__ import annotations
 
@@ -26,7 +27,16 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from prometheus_client import Counter, Gauge
+
 log = logging.getLogger("racopilot.collector")
+
+# 進み具合の数字(racopilot.metrics が出す)
+LINES = Counter("racopilot_collector_lines", "Kafka に渡した行(ブローカーが受け取ったもの)", ["topic"])
+FILES = Counter("racopilot_collector_files", "Kafka に渡したファイル", ["topic"])
+REJECTED = Counter("racopilot_collector_rejected_files", "はじいた置き場に移したファイル")
+FAILED = Counter("racopilot_collector_send_failures", "送れずに次の回に回したファイル")
+WAITING = Gauge("racopilot_collector_inbox_files", "inbox で拾われるのを待っているファイル")
 
 _USAGE = re.compile(r"^USG_[A-Za-z0-9-]+_\d{8}_\d{6}\.(csv|dat)$")
 _SETTLEMENT = re.compile(r"^STL_[A-Za-z0-9]+_\d{8}\.csv$")
@@ -110,12 +120,16 @@ def _move(path: Path, dest_dir: Path) -> None:
 def collect_once(inbox: Path, rejected: Path, out, limit: int = 1000) -> dict:
     """1回のポーリング。→ {files, lines, rejected, failed}"""
     res = {"files": 0, "lines": 0, "rejected": 0, "failed": 0}
-    for f in landed(inbox)[:limit]:
+    files = landed(inbox)
+    WAITING.set(len(files))
+    for f in files[:limit]:
         try:
             text = f.path.read_bytes().decode("utf-8")
         except UnicodeDecodeError:
             _move(f.path, rejected)
             res["rejected"] += 1
+            REJECTED.inc()
+            WAITING.dec()
             log.warning("collector: %s は UTF-8 でない。はじいた置き場に移した", f.name)
             continue
         except FileNotFoundError:
@@ -125,16 +139,22 @@ def collect_once(inbox: Path, rejected: Path, out, limit: int = 1000) -> dict:
         if r is None or not lines:
             _move(f.path, rejected)
             res["rejected"] += 1
+            REJECTED.inc()
+            WAITING.dec()
             log.warning("collector: %s は知らない名前か空。はじいた置き場に移した", f.name)
             continue
         topic, key = r
         if not out.send_file(topic, key, lines, int(f.mtime * 1000)):
             res["failed"] += 1
+            FAILED.inc()
             log.error("collector: %s を送れなかった。次の回にもう一度送る", f.name)
             break  # 届いた順を守るため、後のファイルは次の回に回す
         f.path.unlink(missing_ok=True)
         res["files"] += 1
         res["lines"] += len(lines)
+        FILES.labels(topic).inc()
+        LINES.labels(topic).inc(len(lines))
+        WAITING.dec()
     return res
 
 
@@ -160,5 +180,8 @@ def main() -> None:
     inbox = Path(os.environ.get("COLLECTOR_INBOX", "/inbox"))
     rejected = Path(os.environ.get("COLLECTOR_REJECTED", "/rejected"))
     inbox.mkdir(parents=True, exist_ok=True)
+    from ..metrics import serve
+
+    serve()
     run(inbox, rejected, KafkaOut(os.environ.get("KAFKA_BOOTSTRAP", "localhost:9092")),
         float(os.environ.get("COLLECTOR_POLL_SECONDS", "1")))

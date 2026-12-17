@@ -3,7 +3,7 @@ import type { Adjustment, Incident, Me } from '../src/api/types';
 import { normalizeAdjustment, normalizeCitation, normalizeEvidence, normalizeImpact, normalizeIncident, normalizeMetrics, normalizeReply } from '../src/api/endpoints';
 import { citeChipLabel, splitAnswer } from '../src/components/bits';
 import { formatAmount, formatDuration, formatShare, formatSignedAmount, formatTime, since } from '../src/lib/format';
-import { approveGate, canReverse, deviation, orderIncidents, outsidePast, requiredApprovals, statusTimeline, visibleViews } from '../src/lib/logic';
+import { approveGate, canReverse, myLimit, deviation, orderIncidents, outsidePast, requiredApprovals, statusTimeline, visibleViews } from '../src/lib/logic';
 
 const inc = (id: string, over: number, under: number, subs: number, first = '2026-12-14T06:00:00Z'): Incident => ({
   incident_id: id,
@@ -18,6 +18,10 @@ const inc = (id: string, over: number, under: number, subs: number, first = '202
   impact: { subscribers: subs, amount_over: over, amount_under: under, estimated: true, by_circle: [], measured: null, estimate: null },
   confirmed_cause: null,
   confirmed_by: null,
+  merged_into: null,
+  assigned_to: null,
+  assigned_at: null,
+  closure: null,
 });
 
 describe('金額と時刻の整形', () => {
@@ -34,13 +38,13 @@ describe('金額と時刻の整形', () => {
     expect(formatSignedAmount(0)).toBe('₹0.00');
   });
   it('経過', () => {
-    expect(formatDuration(42)).toBe('42秒');
-    expect(formatDuration(600)).toBe('10分');
-    expect(formatDuration(3 * 3600 + 12 * 60)).toBe('3時間12分');
-    expect(formatDuration(7200)).toBe('2時間');
-    expect(formatDuration(3 * 86400)).toBe('3日');
+    expect(formatDuration(42)).toBe('42s');
+    expect(formatDuration(600)).toBe('10m');
+    expect(formatDuration(3 * 3600 + 12 * 60)).toBe('3h 12m');
+    expect(formatDuration(7200)).toBe('2h');
+    expect(formatDuration(3 * 86400)).toBe('3d');
     expect(formatDuration(null)).toBe('—');
-    expect(since('2026-12-14T06:00:00Z', new Date('2026-12-14T06:05:30Z'))).toBe('5分');
+    expect(since('2026-12-14T06:00:00Z', new Date('2026-12-14T06:05:30Z'))).toBe('5m');
     expect(since('x')).toBe('—');
   });
   it('時刻は UTC', () => {
@@ -50,7 +54,7 @@ describe('金額と時刻の整形', () => {
   });
   it('割合', () => {
     expect(formatShare(0.81)).toBe('81%');
-    expect(formatShare(0.0002)).toBe('0.0%');
+    expect(formatShare(0.0002)).toBe('<0.1%'); // 0 でない小さな率は 0.0% と出さない
     expect(formatShare(-0.07)).toBe('-7.0%');
   });
 });
@@ -84,8 +88,24 @@ describe('程度側の表', () => {
   });
 });
 
+describe('上限', () => {
+  const lim = (role: string, action: 'propose' | 'approve', per: number | null, total: number | null) => ({ role, action, kind: 'credit' as const, scope: 'bulk' as const, max_per_subscriber: per, max_total: total });
+  const me = (roles: Me['roles'], limits: Me['limits']): Me => ({ user_id: 'u', display_name: 'u', roles, entitlements: [], circle: null, channel: null, limits });
+  it('どれか1つの役割に収まればよい。null は上限なし。読めていなければ止めない', () => {
+    expect(myLimit(me(['approver_ops'], []), 'approve', 'credit', 'bulk')).toBeUndefined();
+    expect(myLimit(me(['approver_ops'], [lim('approver_finance', 'approve', 1, 1)]), 'approve', 'credit', 'bulk')).toBeNull();
+    expect(myLimit(me(['approver_ops', 'approver_finance'], [lim('approver_ops', 'approve', 100, 1000), lim('approver_finance', 'approve', null, 500)]), 'approve', 'credit', 'bulk')).toEqual({ per: null, total: 1000 });
+  });
+  it('上限を超える承認は押せない', () => {
+    const a = { ...normalizeAdjustment({ adjustment_id: 'x', kind: 'credit', scope: 'bulk', requested_by: 'analyst01', status: 'proposed', total_amount: 4_107_000 }) };
+    const g = approveGate(a, { ...me(['approver_finance'], [lim('approver_finance', 'approve', null, 3_000_000)]), user_id: 'fin01' });
+    expect(g.allowed).toBe(false);
+    expect(g.reason).toContain('Over your approval limit');
+  });
+});
+
 describe('承認', () => {
-  const me = (user_id: string, ...roles: Me['roles']): Me => ({ user_id, display_name: user_id, roles, entitlements: [], circle: null, channel: null });
+  const me = (user_id: string, ...roles: Me['roles']): Me => ({ user_id, display_name: user_id, roles, entitlements: [], circle: null, channel: null, limits: [] });
   const adj = (over: Partial<Adjustment> = {}): Adjustment => ({
     ...normalizeAdjustment({ adjustment_id: 'x', kind: 'credit', scope: 'bulk', requested_by: 'analyst01', status: 'proposed' }),
     ...over,
@@ -108,7 +128,7 @@ describe('承認', () => {
   it('提案した本人は承認できない(役割があっても)', () => {
     const g = approveGate(adj({ requested_by: 'ops01' }), me('ops01', 'approver_ops'));
     expect(g.allowed).toBe(false);
-    expect(g.reason).toContain('自分で出した提案');
+    expect(g.reason).toBe('You proposed this');
   });
   it('残りの役割を持つ人だけが承認できる', () => {
     const a = adj({ approvals: [ok('ops01', 'approver_ops')], missing_approvals: ['approver_finance'] });
@@ -126,7 +146,7 @@ describe('承認', () => {
     expect(canReverse(adj({ status: 'reconciled' }), me('ops01', 'approver_ops'))).toBe(true);
     expect(canReverse(adj({ status: 'proposed' }), me('ops01', 'approver_ops'))).toBe(false);
     expect(canReverse(adj({ status: 'executed' }), me('ops01', 'approver_ops'))).toBe(false);
-    expect(canReverse(adj({ status: 'reconciled', kind: 'settlement_hold' }), me('ops01', 'approver_ops'))).toBe(false);
+    expect(canReverse(adj({ status: 'reconciled', kind: 'settlement_hold' }), me('ops01', 'approver_ops'))).toBe(true); // 保留の取り消しは、止めた精算を解くこと(P7)
     expect(canReverse(adj({ status: 'reconciled', reversal_requested: true }), me('ops01', 'approver_ops'))).toBe(false);
     expect(canReverse(adj({ status: 'executed' }), me('a', 'ra_analyst'))).toBe(false);
   });
@@ -135,12 +155,13 @@ describe('承認', () => {
     expect(statusTimeline('executed').map((s) => s.state)).toEqual(['done', 'done', 'current', 'todo']);
     expect(statusTimeline('rejected').map((s) => s.key)).toEqual(['proposed', 'rejected']);
     expect(statusTimeline('reversed').at(-1)).toEqual({ key: 'reversed', state: 'current' });
+    expect(statusTimeline('reconciled').map((s) => s.state)).toEqual(['done', 'done', 'done', 'done']);
   });
   it('役割ごとの画面', () => {
-    expect(visibleViews(me('p', 'partner_agent'))).toEqual(['bill', 'copilot']);
-    expect(visibleViews(me('s', 'security_admin'))).toEqual(['ops']);
-    expect(visibleViews(me('a', 'ra_analyst'))).toEqual(['incidents', 'ranking', 'bill', 'search', 'approvals', 'copilot', 'ops']);
-    expect(visibleViews(me('f', 'approver_finance'))).toEqual(['incidents', 'approvals', 'ops']);
+    expect(visibleViews(me('p', 'partner_agent'))).toEqual(['bill']);
+    expect(visibleViews(me('s', 'security_admin'))).toEqual(['ops', 'live', 'audit']);
+    expect(visibleViews(me('a', 'ra_analyst'))).toEqual(['incidents', 'ranking', 'bill', 'search', 'tariffs', 'approvals', 'ops', 'live']);
+    expect(visibleViews(me('f', 'approver_finance'))).toEqual(['incidents', 'tariffs', 'approvals', 'ops', 'live']);
     expect(visibleViews(me('n'))).toEqual([]);
   });
 });
@@ -187,5 +208,15 @@ describe('応答の読み取り(サーバーの形)', () => {
     expect(m.revenue.revenue_at_risk.undercharged).toBe(5);
     expect(m.pipeline[0]).toMatchObject({ component: 'loader', lag_seconds: null, error_rate: 0 });
     expect(m.llm.last_24h.calls).toBe(0);
+  });
+});
+
+describe('ライブの時刻', () => {
+  it('今日の出来事は時刻だけ、過去の日の出来事(過去の分の取り込み)は日付も付ける', async () => {
+    const { clock } = await import('../src/views/Live');
+    const now = new Date('2026-12-16T10:00:00Z');
+    expect(clock('2026-12-16T09:59:42.9Z', now)).toBe('09:59:42');
+    expect(clock('2026-11-30T04:22:00Z', now)).toBe('11-30 04:22:00');
+    expect(clock('bad', now)).toBe('');
   });
 });

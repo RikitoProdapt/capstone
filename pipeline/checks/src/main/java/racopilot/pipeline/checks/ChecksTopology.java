@@ -44,7 +44,7 @@ public final class ChecksTopology {
                 .map(SettleEvent::of).returns(TypeInformation.of(SettleEvent.class)).name("partner-usage")
                 .union(routed.getSideOutput(Router.SETTLEMENTS)
                         .map(SettleEvent::of).returns(TypeInformation.of(SettleEvent.class)).name("settlement-lines"),
-                        routed.getSideOutput(Router.SETTLEMENT_CLOSED));
+                        routed.getSideOutput(Router.SETTLEMENT_EVENTS));
         DataStream<FindingUpdate> settlement = settleEvents
                 .keyBy(SettleEvent::key, Types.STRING)
                 .process(new SmallChecks.SettlementChecks(settings, clock))

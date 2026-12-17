@@ -18,6 +18,17 @@ export interface Me {
   entitlements: string[];
   circle: string | null;
   channel: string | null;
+  /** 自分の役割の是正の上限(GET /me だけ)。null はその軸に上限なし。行が無い種類は提案・承認できない。 */
+  limits: Limit[];
+}
+
+export interface Limit {
+  role: string;
+  action: 'propose' | 'approve';
+  kind: AdjustmentKind;
+  scope: 'single' | 'bulk';
+  max_per_subscriber: number | null;
+  max_total: number | null;
 }
 
 export interface LoginResponse {
@@ -84,6 +95,15 @@ export interface Incident {
   impact: Impact;
   confirmed_cause: string | null;
   confirmed_by: string | null;
+  /** 一覧のとき: その件の是正の要約。 */
+  remediation?: Remediation | null;
+  /** status=merged のとき、統合先のインシデント。 */
+  merged_into: string | null;
+  /** 担当(目印。権限は変えない)。 */
+  assigned_to: string | null;
+  assigned_at: string | null;
+  /** 閉じたときだけ。resolution はサーバーが決める(是正済みから閉じたら remediated、それ以外は no_action)。 */
+  closure: { closed_at: string; closed_by: string; resolution: string; note: string } | null;
 }
 
 export interface Alarm {
@@ -119,6 +139,33 @@ export interface IncidentDetail extends Incident {
   adjustments: LinkedAdjustment[];
   /** 不正調査のメモ。権限のない人には項目ごと無い(undefined)。 */
   restricted_notes?: string | null;
+  /** 原因の確定で結び付けた苦情の数(ADR 0012)。 */
+  complaints: ComplaintCounts;
+}
+
+/** インシデントに結び付いた苦情の数。related はdispute-triage-agentがこの障害の苦情と判定したもの(状態ごとの内訳つき)。 */
+export interface ComplaintCounts {
+  related: number;
+  by_status: { cause_confirmed: number; credited: number; withdrawn: number };
+  /** 判定待ち(確定の直後に増え、数十秒で related か unrelated に移る)。 */
+  pending: number;
+  /** 同じ加入者の、別の用件の苦情。 */
+  unrelated: number;
+  /** 本文に外に出せない値があり、人が見るもの。 */
+  needs_review: number;
+}
+
+/** 加入者の苦情のうち、確定した原因のインシデントに結び付いたもの。別の用件と判定したものは入らない。 */
+export interface BillComplaint {
+  complaint_id: string;
+  incident_id: string;
+  cause: string;
+  status: 'cause_confirmed' | 'credited' | 'withdrawn';
+  /** true: この障害の苦情、null: 判定待ち。 */
+  related: boolean | null;
+  related_reason: string | null;
+  updated_at: string;
+  received_on: string | null;
 }
 
 export interface AffectedSubscriber {
@@ -264,6 +311,28 @@ export interface Bill {
   recharges: RechargeLine[];
   findings: FindingLine[];
   recharges_only: boolean;
+  /** この加入者への補償(単発も一括も、新しい順)。チャージだけの窓口には無い。 */
+  credits?: BillCredit[];
+  /** この加入者の苦情のうち、原因の確定したインシデントに結び付いたもの。 */
+  complaints: BillComplaint[];
+}
+
+/** 請求の credits の1行。理由や根拠は入らない(お客様対応はインシデントを読めない)。 */
+export interface BillCredit {
+  adjustment_id: string;
+  scope: 'single' | 'bulk';
+  incident_id: string | null;
+  status: AdjustmentStatus;
+  created_at: string;
+  /** この加入者に払う額。 */
+  amount: number;
+  /** 一括が差し引いた単発の額。 */
+  netted: number;
+  state: 'pending' | 'done' | 'failed' | 'held' | 'reversed';
+  /** 単発で、インシデントの取りすぎとは別件だと明示した。 */
+  separate: boolean;
+  /** 払う(払った)もの。却下・取り消し・失敗でない。 */
+  live: boolean;
 }
 
 /** 根拠の引用。サーバーの形は {id, type, label, source_ref?, doc_id?, ref_id?, …}。 */
@@ -274,6 +343,8 @@ export interface Citation {
   /** 出典(文書名とページ・条項、苦情 ID など)。 */
   source_ref: string | null;
   ref_id: string | null;
+  /** 文書の引用(例: tariff:T-014:v3:c3)。タリフの全文を開いて、その条項を示すのに使う。 */
+  doc_id: string | null;
 }
 
 export interface ToolNote {
@@ -281,13 +352,35 @@ export interface ToolNote {
   status: string;
 }
 
-export interface ProposalNote {
-  adjustment_id: string | null;
-  kind: string;
-  scope: string;
-  status: string | null;
-  subscriber_count: number | null;
-  total_amount: number | null;
+/** GET /ops/traces/{trace_id} の区間。 */
+export interface TraceSpan {
+  span_id: string;
+  parent: string | null;
+  name: string;
+  started_at: string;
+  duration_ms: number | null;
+  attrs: Record<string, unknown>;
+}
+
+export interface TraceView {
+  trace_id: string;
+  spans: TraceSpan[];
+  llm_calls: { call_id: string; at: string; purpose: string; model: string; input_tokens: number; output_tokens: number; latency_ms: number | null; outcome: string }[];
+}
+
+/** 全件をたどる一覧の1ページ(GET /incidents/{id}/affected、GET /adjustments/{id}/items)。 */
+export interface Page<T> {
+  total: number;
+  items: T[];
+  next_after: string | null;
+}
+
+export interface AffectedSubscriber {
+  sub_token: string;
+  circle: string | null;
+  amount_over: number;
+  amount_under: number;
+  findings: number;
 }
 
 /** copilot の1回の答え(POST …/messages と POST …/explain で同じ形)。 */
@@ -302,12 +395,16 @@ export interface CopilotReply {
   abstained: boolean;
   /** 出力の検査で止めた。 */
   blocked: boolean;
-  /** copilot が出した是正の提案(承認待ちに入っている)。 */
-  proposals: ProposalNote[];
-  /** 提案にしなかった下書き(外から来た文を読んだ後など)。 */
-  proposal_drafts: ProposalNote[];
   trace_id: string | null;
+  /** 答えたエージェント(ADR 0013): 加入者は請求の問い合わせ、インシデントは収益保証。 */
+  agent: CopilotAgent | null;
+  /** 答えた LLM のモデル。呼ばなかったら null。 */
+  model: string | null;
+  /** 速いモデルが引用の確かめに落ちたので、強いモデルで答え直した。 */
+  escalated: boolean;
 }
+
+export type CopilotAgent = 'billing_inquiry' | 'revenue_assurance';
 
 export interface UnmaskResult {
   kind: string | null;
@@ -315,7 +412,7 @@ export interface UnmaskResult {
 }
 
 export type AdjustmentKind = 'credit' | 'tariff_rollback' | 'settlement_hold';
-export type AdjustmentStatus = 'proposed' | 'approved' | 'rejected' | 'executed' | 'reconciled' | 'reversed';
+export type AdjustmentStatus = 'proposed' | 'approved' | 'rejected' | 'executed' | 'reconciled' | 'reversed' | 'failed';
 
 export interface Approval {
   approver: string;
@@ -348,8 +445,45 @@ export interface Adjustment {
   required_approvals: string[];
   /** まだ出ていない承認。proposed のときだけ意味がある。 */
   missing_approvals: string[];
-  item_states: { pending: number; done: number; failed: number; reversed: number };
+  item_states: { pending: number; done: number; failed: number; held: number; reversed: number };
   reversal_requested: boolean;
+  /** 取り消しの依頼。依頼だけでは何も動かない。依頼者とは別の承認者の承認がそろうと executor が戻す。 */
+  reversal: Reversal | null;
+  /** 実行が止まり、人の確認(やり直しか取り消し)を待っている。 */
+  needs_attention: boolean;
+  /** 失敗と保留の対象の、理由ごとの件数。 */
+  item_issues: { failed: Record<string, number>; held: Record<string, number> };
+  /** status=failed のときの理由(操作と HTTP の状態だけ)。 */
+  failure: Record<string, unknown> | null;
+  /** GET /adjustments/{id}?items=N のときだけ。対象の加入者。 */
+  items?: AdjustmentItem[];
+}
+
+export interface Reversal {
+  state: 'requested' | 'approved';
+  requested_by: string;
+  reason: string;
+  approvals: Approval[];
+  required_approvals: string[];
+  missing_approvals: string[];
+}
+
+export interface AdjustmentItem {
+  sub_token: string;
+  amount: number;
+  batch_no: number;
+  state: 'pending' | 'done' | 'failed' | 'held' | 'reversed';
+  /** held のとき: deactivated(解約した番号)| holder_changed(持ち主が替わったかもしれない)| not_in_ledger */
+  held_reason: string | null;
+  /** failed のとき: なぜ失敗したか(not_in_vault / ocs_not_found / ocs_conflict / ocs_rejected / ocs_refused / no_credit_ref / unknown) */
+  failure: { reason: string; http_status: number | null } | null;
+}
+
+/** 一覧の行の、その件の是正の要約(是正が無ければ null)。top はいちばん人の手のかかる状態。 */
+export type RemediationState = 'needs_attention' | 'failed' | 'reversal_pending' | 'proposed' | 'running' | 'done';
+export interface Remediation {
+  counts: Partial<Record<RemediationState, number>>;
+  top: RemediationState;
 }
 
 export interface EvidenceIn {
@@ -373,6 +507,8 @@ export interface AdjustmentProposal {
   to_version?: string;
   partner_id?: string;
   usage_date?: string;
+  /** 単発の補償: インシデントの取りすぎとは別件(一括の補償と重なっても出せる)。 */
+  separate?: boolean;
 }
 
 export interface CopilotSession {
@@ -424,8 +560,21 @@ export interface OpsMetrics {
     lag_seconds: number | null;
     idle_seconds: number | null;
     error_rate: number;
+    /** 最後にエラーを数えた時刻。 */
+    last_error_at: string | null;
+    /** いま落ちている(最後の更新でエラーを数えた)。累計の errors は直った後も残る。 */
+    failing: boolean;
   }[];
   api: { window_minutes: number; requests: number; errors_5xx: number; denied: number; error_rate: number; p50_ms: number | null; p95_ms: number | null };
+  /** 取り込んだ苦情の量(管理は既存の CRM。ここは増え方を見るだけ)。 */
+  complaints: {
+    days: number;
+    total: number;
+    previous_total: number;
+    by_day: { day: string; count: number }[];
+    by_circle: { circle: string | null; count: number; previous: number }[];
+    by_plan: { plan: string | null; count: number; previous: number }[];
+  } | null;
   llm: {
     last_24h: LlmWindow;
     all_time: LlmWindow;
@@ -434,8 +583,10 @@ export interface OpsMetrics {
     degraded_turns_24h: number;
   };
   revenue: {
-    revenue_at_risk: { undercharged: number; overcharged: number; total: number; incidents: number };
-    leakage_recovered: { undercharge_stopped: number; incidents: number; credits_refunded: number; credited_subscribers: number };
+    /** overcharged は総額、overcharged_outstanding はそのうち補償でまだ返していない額。 */
+    revenue_at_risk: { undercharged: number; overcharged: number; total: number; incidents: number; overcharged_outstanding: number };
+    /** credits_refunded は突き合わせまで済んだ補償、credits_paid は実行の済んだ補償(突き合わせの前も)。 */
+    leakage_recovered: { undercharge_stopped: number; incidents: number; credits_refunded: number; credited_subscribers: number; credits_paid: number; paid_items: number };
     incidents_open: number;
     incidents_by_status: Record<string, number>;
     time_to_detect_seconds: { incidents: number; median: number | null; p95: number | null };
@@ -470,3 +621,61 @@ export interface SearchQuery {
   date_from?: string;
   date_to?: string;
 }
+
+/** GET /incidents/{id}/credit-preview。提案の前に、実際に払う人数と合計(サーバーが提案と同じ計算で数える)。 */
+export interface CreditPreview {
+  overcharged_subscribers: number;
+  /** 単発で払い済みの人を差し引いた、払う人の数。 */
+  subscriber_count: number;
+  total_amount: number;
+  netted: { subscribers: number } | null;
+  overlapping_adjustments: string[];
+  within_my_limit: boolean;
+  limit_reason: string | null;
+}
+
+/** GET /tariffs/{tariff_id}/document。文書の順(料金表、条項の番号順)。 */
+export interface TariffDocument {
+  tariff_id: string;
+  version: string;
+  name: string | null;
+  effective_from: string | null;
+  source_doc: string | null;
+  circles: string[];
+  pack_price: number | null;
+  rates: { service: string; rating_group: string; unit: string; unit_size: number; price_per_unit: number }[];
+  zero_rated_groups: string[];
+  sections: { doc_id: string; title: string; body: string; source_ref: string | null }[];
+  versions: { version: string; effective_from: string | null }[];
+}
+
+/** ライブの流れ(GET /live/stream)の段。 */
+export type LiveStage = 'arrived' | 'masked' | 'stored' | 'detected' | 'alarm' | 'incident';
+
+/** 流れの出来事1つ。t はそのことが起きた時刻。 */
+export interface LiveEvent {
+  type: 'event';
+  seq: number;
+  t: string;
+  stage: LiveStage;
+  file?: string | null;
+  count?: number | null;
+  rejected?: number;
+  expected?: number;
+  control?: string;
+  alarm_id?: string;
+  state?: 'opened' | 'cleared';
+  incident_id?: string;
+  title?: string;
+}
+
+/** 流れ図用の要約(2 秒ごと。つながりの生存確認も兼ねる)。 */
+export interface LiveSummary {
+  type: 'summary';
+  t: string;
+  /** rows_per_min は masked と stored だけ(直近 1 分の行数) */
+  stages: Record<LiveStage, { per_min: number; waiting: number; oldest_wait_s: number; rows_per_min?: number }>;
+  /** いま解決していない数(サーバーが持つ。誰が開いても同じ): 開いているアラームの中の検知、開いているアラーム、開いているインシデント */
+  open?: { findings: number; alarms: number; incidents: number };
+}
+

@@ -241,3 +241,105 @@ def test_tariff_parser_rejections_carry_no_content(tmp_path):
     with pytest.raises(TariffRejected) as err:
         parse_tariff_pdf(bad)
     assert "9820012345" not in str(err.value)
+
+
+def test_ledger_loads_the_same_in_parallel_and_later_rows_win(tmp_path, pg_dsn, vault_dsn):
+    """台帳を並列に、まとめて(COPY)入れても、1件ずつ入れたのと同じ中身になる。同じ加入者が2度あれば後の行が勝つ。"""
+    import psycopg
+
+    from racopilot.docintake.subscribers import load_subscribers
+
+    ref = tmp_path / "ref"
+    ref.mkdir()
+    (ref / "number_series.csv").write_text("prefix4,circle\n9820,CIRCLE07\n", encoding="utf-8")
+    (ref / "cells.csv").write_text("cell_id,lat,lon,cell_cluster,circle\n", encoding="utf-8")
+    header = "msisdn,imsi,imei,account_no,name,address,id_doc_no,circle,tariff_id,activation_date,status\n"
+    rows = [f"9820{i:06d},4049{i:011d},35{i:013d},AC{i:08d},Name {i},\"Addr, {i}\",ID{i},CIRCLE07,PP199,"
+            f"2024-01-01,active\n" for i in range(3000)]
+    rows.append("9820000007,404900000000007,350000000000007,AC00000007,Name 7,\"Addr, 7\",ID7,CIRCLE07,PP299,"
+                "2024-01-01,suspended\n")   # 同じ加入者の2度目: 後の行が勝つ
+    (tmp_path / "subscribers.csv").write_text(header + "".join(rows), encoding="utf-8")
+    vkey = derive_key(b"vault-test-key-material-000000")
+    masker = Masker.from_files(MASK_KEY, ref)
+    vault = Vault(vault_dsn, vkey, masker)
+    got = load_subscribers(tmp_path / "subscribers.csv", masker, vault, pg_dsn, workers=2,
+                           worker_args=(MASK_KEY, str(ref), vault_dsn, vkey, pg_dsn))
+    assert got == {"loaded": 3001, "rejected": 0, "deactivated": 0}
+    with psycopg.connect(pg_dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM subscriber_profile").fetchone()[0] == 3000
+        tariff, status = conn.execute("SELECT tariff_id, status FROM subscriber_profile WHERE sub_token = %s",
+                                      (masker.msisdn("9820000007"),)).fetchone()
+        assert (tariff, status) == ("PP299", "suspended")
+    with psycopg.connect(vault_dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM token_map").fetchone()[0] == 3000 * 4
+        assert conn.execute("SELECT count(*) FROM subscriber_kyc").fetchone()[0] == 3000
+    assert vault.unmask(masker.msisdn("9820001234"))["clear"] == "9820001234"
+
+
+def test_ledger_tracks_the_holder_and_numbers_that_left(tmp_path, pg_dsn, vault_dsn):
+    """台帳は全件で届く。番号が別の人に割り当て直されると開通日が変わり(持ち主の始まり)、
+    台帳から消えた番号は解約になる。また台帳に現れれば、解約の印は消える。"""
+    import psycopg
+
+    from racopilot.docintake.subscribers import load_subscribers
+
+    ref = tmp_path / "ref"
+    ref.mkdir()
+    (ref / "number_series.csv").write_text("prefix4,circle\n9820,CIRCLE07\n", encoding="utf-8")
+    (ref / "cells.csv").write_text("cell_id,lat,lon,cell_cluster,circle\n", encoding="utf-8")
+    header = "msisdn,imsi,imei,account_no,name,address,id_doc_no,circle,tariff_id,activation_date,status\n"
+    masker = Masker.from_files(MASK_KEY, ref)
+    vault = Vault(vault_dsn, derive_key(b"vault-test-key-material-000000"), masker)
+
+    def load(rows: dict[str, str]) -> dict[str, int]:
+        body = "".join(f"{m},4049{m[-6:]:0>11},35{m[-6:]:0>13},AC{m[-6:]},N,A,ID,CIRCLE07,PP199,{d},active\n"
+                       for m, d in rows.items())
+        (tmp_path / "subscribers.csv").write_text(header + body, encoding="utf-8")
+        return load_subscribers(tmp_path / "subscribers.csv", masker, vault, pg_dsn)
+
+    def holder(msisdn: str):
+        with psycopg.connect(pg_dsn) as conn:
+            return conn.execute("SELECT holder_since::date::text, deactivated_at IS NOT NULL FROM subscriber_profile"
+                                " WHERE sub_token = %s", (masker.msisdn(msisdn),)).fetchone()
+
+    assert load({"9820000001": "2024-01-01", "9820000002": "2024-01-01"})["deactivated"] == 0
+    assert holder("9820000001") == ("2024-01-01", False)
+    # 2 は解約して台帳から消え、1 は別の人に割り当て直された
+    assert load({"9820000001": "2026-12-10"})["deactivated"] == 1
+    assert holder("9820000001") == ("2026-12-10", False) and holder("9820000002") == ("2024-01-01", True)
+    # 2 が新しい人に割り当てられて戻ってくる
+    assert load({"9820000001": "2026-12-10", "9820000002": "2026-12-14"})["deactivated"] == 0
+    assert holder("9820000002") == ("2026-12-14", False)
+
+
+def test_watch_takes_in_complaints_placed_later_and_each_file_once(landing, parts, pg_dsn, monkeypatch):
+    """流し続けの送り手は苦情を時々置く。見張りは新しく置かれたものだけを取り込み、書き終わったばかりのものは待つ。"""
+    from racopilot.docintake import run as intake_run
+    masker, vault, _, search = parts
+    rounds, indexed = [], []
+    late = landing / "complaints" / "CMP-L0000001.txt"
+
+    def sleep(_seconds):
+        rounds.append(1)
+        if len(rounds) == 1:          # 1回目のあとに、送り手が新しい苦情を置く
+            late.write_text("complaint_id: CMP-L0000001\nmsisdn: 9820012345\nreceived_at: 2026-12-12T09:00:00Z\n"
+                            "channel: sms\ncircle: CIRCLE07\nplan: PP199\n\nCharged twice for one data session.\n",
+                            encoding="utf-8")
+            monkeypatch.setattr(intake_run, "SETTLE_SECONDS", 3600.0)   # 書き終わったばかり: この回は待つ
+        elif len(rounds) == 2:
+            monkeypatch.setattr(intake_run, "SETTLE_SECONDS", 0.0)
+
+    def reindex():
+        indexed.append(search.reindex())
+        return indexed[-1]
+
+    monkeypatch.setattr(intake_run, "SETTLE_SECONDS", 0.0)
+    monkeypatch.setattr(intake_run.time, "sleep", sleep)
+    intake_run.watch_complaints(landing, masker=masker, vault=vault, pg_dsn=pg_dsn, reindex=reindex, every=1,
+                                stop=lambda: len(rounds) >= 4)
+    with psycopg.connect(pg_dsn) as conn:
+        docs = [r[0] for r in conn.execute("SELECT doc_id FROM document WHERE kind='complaint' ORDER BY doc_id")]
+        body = conn.execute("SELECT body FROM document WHERE doc_id='complaint:CMP-L0000001'").fetchone()[0]
+    assert "complaint:CMP-L0000001" in docs and len(docs) == 4
+    assert "9820012345" not in body
+    assert len(indexed) == 2                  # 最初の全部と、遅れて置かれた1件の2回だけ索引に入れた
