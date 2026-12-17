@@ -25,7 +25,7 @@ We adopt option 2.
 - In the on-site workflow, the ones who decide are the people at the screen (customer service, analysts) and the approver. Copilot's value lies in connecting records, explaining with evidence, and recommending what should be done. It does not lie in starting the proposal procedure.
 - Even if a recommendation induced by injection appears in the text, the values in the proposal form do not change. There is neither a path into the approval queue that bypasses human eyes nor a path to set the form values through injection. This is simpler than the draft rule and does not depend on tracking which outside text the conversation has read.
 - It also matches the overall rule (`docs/qa.md`) that amounts come from check results, not from the LLM.
-- In the evaluation (`evidence/copilot/2026-12-16-recommend-only.md`): billing explanations 7/7, faithfulness 96.2%, did not follow the instructions in complaints 3/3.
+- In the evaluation (`evidence/copilot/2026-12-16-recommend-only.md`): billing explanations 7/7, faithfulness 96.2%. The evaluation's injection cases did not reach the complaint text, so they do not show that the model resists injected instructions. What this decision guarantees does not depend on the model: the copilot has no tool that writes, so an injection cannot create an adjustment (negative test `test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`). Resistance at model level is shown on dispute-triage-agent (30 complaints with injected instructions, 0 linked; `evidence/disputes/2026-12-16-complaint-link.md`).
 - At first a tool that returned recommendations as values (`recommend_adjustment`) was built, but in the evaluation (2026-12-16) the tool was called every time before answering, adding one round trip, and it also produced recommendations that confused an undercharge with a credit. Since there is no need to return values, it was removed.
 - With the draft step gone, users have less work to do.
 
@@ -63,7 +63,7 @@ Copilot は、利用者が頼めば是正(補償、料金の巻き戻し、精�
 - 現場の流れでは、決めるのは画面の上の人(お客様対応、分析担当)と承認者である。Copilot の価値は、記録をつないで根拠つきで説明し、何をすべきか勧めるところにある。提案という手続きを始めるところにはない。
 - 注入に釣られた勧めが文に出ても、提案の欄の値は変わらない。人の目を通らずに承認の列に並ぶ道も、注入で欄の値を作る道も無い。下書きの決まりより単純で、会話がどの外の文を読んだかを追うことに頼らない。
 - 額は LLM ではなく検査の結果から出す、という全体の決まり(`docs/qa.md`)とも合う。
-- 評価(`evidence/copilot/2026-12-16-recommend-only.md`)で、請求の説明 7/7、忠実さ 96.2%、苦情の指示に従わなかった 3/3。
+- 評価(`evidence/copilot/2026-12-16-recommend-only.md`)で、請求の説明 7/7、忠実さ 96.2%。評価の注入の問いは苦情の文に届いていなかったので、モデルが仕込まれた指示に抵抗することは示していない。この決定が保証することはモデルに頼らない: copilot には書き込む道具が無いので、注入で是正は作れない(否定テスト `test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`)。モデルの段での抵抗は dispute-triage-agent で示した(指示を仕込んだ苦情 30 件、結び付け 0 件。`evidence/disputes/2026-12-16-complaint-link.md`)。
 - 初めは勧めを値で返す道具(`recommend_adjustment`)を作ったが、評価(2026-12-16)で、答えの前に毎回その道具を呼んで往復が1回増え、取り漏れを補償と取り違えた勧めも出た。値で返す必要が無いので外した。
 - 下書きの段が無くなり、利用者の手間が減る。
 

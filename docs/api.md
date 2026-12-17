@@ -36,6 +36,7 @@ The implementation is in `services/src/racopilot/api/`. Start it from `services/
            "fields": [{"path": "body.amount", "reason": "greater_than"}]}}
 ```
 `fields` is present only for `validation_error`. The submitted values are not returned.
+The `message` text is currently in Japanese (see the known issues in `docs/release-notes.md` section 3); clients should key on `code` (and `reason`), not on `message`.
 
 Among `403 forbidden` responses, only denials about the scope of the caller's own permissions return a `reason` (so the screen can show why).
 ```json
@@ -908,6 +909,7 @@ If `OPENAI_API_KEY` is missing and cannot be read from the Key Vault at `KEY_VAU
            "fields": [{"path": "body.amount", "reason": "greater_than"}]}}
 ```
 `fields` は `validation_error` のときだけ。入力された値は返さない。
+`message` の文は、いまは日本語(`docs/release-notes.md` の 3章の既知の問題)。クライアントは `message` ではなく `code`(と `reason`)で分ける。
 
 `403 forbidden` のうち、本人の権限の範囲についての拒否だけは、理由を `reason` で返す(画面が理由を示せるように)。
 ```json

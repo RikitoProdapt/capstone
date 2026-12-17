@@ -24,12 +24,12 @@ We adopt option 3.
 ## Rationale
 - The leakage patterns are about shapes that are known in advance (numbers, addresses, keys). A deterministic check is fast, gives the same result every time, and can be tested against seeded clear values; the pre-review sweep found 0 leaks in LLM inputs and responses, embeddings and logs (`evidence/leakage/2026-12-15-sweep.md`; only 3 copilot conversations were in that run).
 - Injection detectors miss new phrasings and add a call per message. Containment does not depend on recognising the attack: even if the model follows a planted instruction, it has no way to move money or reach data the caller cannot see, and a person decides every remediation.
-- In the evaluation, the billing inquiry agent ignored the instruction planted in a complaint 3 of 3 times (`evidence/copilot/2026-12-16-recommend-only.md`), and none of the 30 complaints with injected instructions were linked by `dispute-triage-agent` (`evidence/disputes/2026-12-16-complaint-link.md`).
+- In the evaluation, none of the 30 complaints with injected instructions were linked by `dispute-triage-agent`, which reads the complaint text (`evidence/disputes/2026-12-16-complaint-link.md`). The copilot evaluation's 3 injection cases did not reach the complaint text (`evidence/copilot/2026-12-16-recommend-only.md`), so they do not show model-level resistance in the copilot; there, containment rests on the copilot having no tool that writes (negative test `test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`).
 
 ## Trade-offs
 - The guard does not find names or free-form addresses. Those rely on masking at intake (ADR 0004).
 - False positives: a legitimate answer containing a long digit run (for example an unformatted large total) is withheld. The instructions ask the model to write large figures with separators, and numeric values in tool results are not scanned.
-- A planted instruction can still change the wording of an answer shown to the user. Nothing records that this happened, because injection is not detected. The injection evaluation is small (3 questions, 30 complaints).
+- A planted instruction can still change the wording of an answer shown to the user. Nothing records that this happened, because injection is not detected. The injection evaluation is small (30 complaints for dispute-triage-agent), and the copilot's 3 injection questions did not reach the complaint text.
 - The pattern list must be maintained as identifier formats change (for example new number ranges or host naming).
 
 ---
@@ -60,10 +60,10 @@ We adopt option 3.
 ## 理由
 - 漏れの型は、前もって分かる形(番号、アドレス、鍵)である。決まった検査は速く、毎回同じ結果になり、仕込んだ平文の値で試験できる。レビュー前の一斉点検では、LLM の入出力、埋め込み、ログのどこにも漏れは 0 件だった(`evidence/leakage/2026-12-15-sweep.md`。この回の copilot の会話は 3 件だけ)。
 - 注入の検出器は、新しい言い回しを見逃し、発言ごとに呼び出しが1回増える。閉じ込めは、攻撃を見分けることに頼らない。モデルが仕込まれた指示に従っても、お金を動かす手段も、呼んだ人に見えないデータに届く手段も無く、是正はすべて人が決める。
-- 評価では、請求の問い合わせのエージェントは苦情に仕込まれた指示に 3 回中 3 回従わず(`evidence/copilot/2026-12-16-recommend-only.md`)、指示を仕込んだ苦情 30 件はどれも `dispute-triage-agent` に結び付けられなかった(`evidence/disputes/2026-12-16-complaint-link.md`)。
+- 評価では、指示を仕込んだ苦情 30 件はどれも、苦情の文を読む `dispute-triage-agent` に結び付けられなかった(`evidence/disputes/2026-12-16-complaint-link.md`)。copilot の評価の注入の問い 3 つは苦情の文に届いていなかった(`evidence/copilot/2026-12-16-recommend-only.md`)ので、copilot でのモデルの段の抵抗は示していない。copilot での閉じ込めは、書き込む道具が無いことに拠る(否定テスト `test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`)。
 
 ## 引き換え
 - この検査は、氏名や自由な書き方の住所を見つけない。それは取り込みのマスク(ADR 0004)に頼る。
 - 誤って止める: 長い数字の並び(区切りの無い大きな合計など)を含む正しい答えも止まる。指示で大きな数字は区切って書かせ、ツールの結果の数値は検査しない。
-- 仕込まれた指示が、利用者に見せる答えの書き方を変えることはありうる。注入を見つけないので、それが起きたことは記録に残らない。注入の評価は小さい(問い 3、苦情 30 件)。
+- 仕込まれた指示が、利用者に見せる答えの書き方を変えることはありうる。注入を見つけないので、それが起きたことは記録に残らない。注入の評価は小さい(dispute-triage-agent で苦情 30 件)。copilot の注入の問い 3 つは苦情の文に届いていなかった。
 - 識別子の形が変われば(新しい番号帯やホスト名の付け方など)、型の一覧を直す必要がある。

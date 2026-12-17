@@ -2,16 +2,16 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-Where AI is used and why, and answers to the questions an operator's engineering, security and operations teams are likely to ask. Only numbers with records are written, with where the record is. As of 2026-12-16.
+Where AI is used and why, and answers to the questions an operator's engineering, security and operations teams are likely to ask. Only numbers with records are written, with where the record is. As of 2026-12-17.
 
 ## 1. Where AI (LLM) is used and where it is not
 
 | Task | LLM | Reason |
 |---|---|---|
 | Ingestion, masking, checks (rating cross-check, duplicates, balances, sequence numbers, settlement, etc.) | Not used | Needs 20,000 per second and correctness with no loss and no duplicates. Rules give a clear yes/no. Must keep running when the LLM is down (charging and detection must not depend on the LLM) |
-| Grouping alarms, ranking causes, impact amounts | Not used | The evidence can be counted. The same input giving the same answer is the basis for audit and for remediation amounts. Top-3 cause accuracy is 100% (`evidence/eval/2026-12-15.md`) |
+| Grouping alarms, ranking causes, impact amounts | Not used | The evidence can be counted. The same input giving the same answer is the basis for audit and for remediation amounts. There are 4 candidate causes (tariff, mediation, partner, fraud; `detector/causes.py`). The true cause was in the top 3 for all 5 labelled incidents (`evidence/eval/2026-12-15.md`) and ranked first in 5/5 (`evidence/eval/2026-12-16-detector.md`, ADR 0018), on the data the detector was developed on |
 | Explaining bills, answering incident investigation questions | **Used** | Reading records, tariff clauses and incident evidence against the person's question and writing it up is where people spend the most time today (`docs/business-case.md`). Every answer must carry citations, and the system checks that the citations exist |
-| Proposing remediation (credits, rollbacks) | Recommendation only | Targets and amounts are computed from the detection results, not by the LLM. The LLM only writes a recommendation; a person submits the proposal from fields on the screen (ADR 0014). Execution happens only after the approval flow (role limits, second person). Instructions planted in complaint text are not followed (`injection.not_followed`) |
+| Proposing remediation (credits, rollbacks) | Recommendation only | Targets and amounts are computed from the detection results, not by the LLM. The LLM only writes a recommendation; a person submits the proposal from fields on the screen (ADR 0014). Execution happens only after the approval flow (role limits, second person). Instructions planted in complaint text cannot create a proposal: the copilot has no tool that writes (negative test `test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`). The copilot evaluation's injection cases (`injection.not_followed`) did not reach the complaint text, so they do not show model-level resistance; that is shown on dispute-triage-agent (30 injected complaints, 0 linked; `evidence/disputes/2026-12-16-complaint-link.md`) |
 | Grading evaluations | Used (grader) | Clarity of an explanation, or whether it got the reason right, is hard to grade with rules. For amounts and similar, the system compares the numbers the grader extracted with the correct answer |
 
 When the LLM is down: detection keeps running, and the copilot returns records-only answers that state "the LLM is unavailable" (`evidence/failures/2026-12-15-outages.md`).
@@ -64,16 +64,16 @@ When the LLM is down: detection keeps running, and the copilot returns records-o
 
 # AI を使う所と、想定の質問への答え
 
-AI を使う所とその理由、事業者の開発・セキュリティ・運用の担当が聞きそうな問いへの答え。数字は記録のあるものだけを書き、記録の場所を添える。2026-12-16 時点。
+AI を使う所とその理由、事業者の開発・セキュリティ・運用の担当が聞きそうな問いへの答え。数字は記録のあるものだけを書き、記録の場所を添える。2026-12-17 時点。
 
 ## 1. AI(LLM)を使う所と、使わない所
 
 | 仕事 | LLM | 理由 |
 |---|---|---|
 | 取り込み、マスク、検査(料金の突き合わせ、重複、残高、連番、精算など) | 使わない | 毎秒 2 万件の量と、落ちも二重もない正しさが要る。規則で白黒がつく。LLM が止まっても動き続ける必要がある(課金と検知は LLM に依存させない) |
-| アラームのまとめ、原因の順位、影響の額 | 使わない | 根拠を数えて出せる。同じ入力から同じ答えが出ることが、監査と是正の額の根拠になる。原因の上位3位は 100%(`evidence/eval/2026-12-15.md`) |
+| アラームのまとめ、原因の順位、影響の額 | 使わない | 根拠を数えて出せる。同じ入力から同じ答えが出ることが、監査と是正の額の根拠になる。原因の候補は 4 つ(料金・仲介・相手先・不正。`detector/causes.py`)。正解つきのインシデント 5 件すべてで正しい原因が上位3位に入り(`evidence/eval/2026-12-15.md`)、5 件とも1位だった(`evidence/eval/2026-12-16-detector.md`、ADR 0018)。検知を作るのに使ったデータでの結果 |
 | 請求の説明、インシデントの調査の受け答え | **使う** | 記録・料金表の条項・インシデントの根拠を、その人の問いに合わせて読み解き、文にする所が、いま人が一番時間を使う所(`docs/business-case.md`)。答えには必ず引用を付け、引用が実在するかをシステムが確かめる |
-| 是正(補償、巻き戻し)の提案 | 勧めだけ | 対象と額の計算は LLM ではなく検知の結果から出す。LLM は勧めを文で書くだけで、提案は画面の欄から人が出す(ADR 0014)。実行は承認の流れ(役割の上限、2人目)を通ってから。苦情の文に仕込まれた指示には従わない(`injection.not_followed`) |
+| 是正(補償、巻き戻し)の提案 | 勧めだけ | 対象と額の計算は LLM ではなく検知の結果から出す。LLM は勧めを文で書くだけで、提案は画面の欄から人が出す(ADR 0014)。実行は承認の流れ(役割の上限、2人目)を通ってから。苦情の文に仕込まれた指示で提案は作れない: copilot には書き込む道具が無い(否定テスト `test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`)。copilot の評価の注入の問い(`injection.not_followed`)は苦情の文に届いていなかったので、モデルの段での抵抗は示していない。それは dispute-triage-agent で示した(指示を仕込んだ苦情 30 件、結び付け 0 件。`evidence/disputes/2026-12-16-complaint-link.md`) |
 | 評価の採点 | 使う(採点役) | 説明の分かりやすさや、理由を言い当てたかは、規則で採点しにくい。額などは採点役が読み取った数を、システムが正解と比べる |
 
 LLM が止まったとき: 検知は動き続け、copilot は「LLM が使えない」と示した記録だけの答えを返す(`evidence/failures/2026-12-15-outages.md`)。

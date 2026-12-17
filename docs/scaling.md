@@ -5,7 +5,7 @@ _Japanese version below: [日本語](#japanese)_
 For each receiving component, this lists the current throughput and what to add to handle 20,000 usage records per second.
 **Measured** means a measured value; each one says where (locally: 4 cores, 15GB; or on the VM: Standard_E8s_v5, 8 cores, 64GB). **Estimated** means calculated values, and **not measured** means not yet measured.
 The measurement records are `evidence/load/2026-12-15-checks-bottleneck.md`, `evidence/load/2026-12-15-checks-throughput.md`,
-`evidence/load/2026-12-15-checks-vm-20k.md` (all stages running at once on the VM), `evidence/load/2026-12-15-store-loader-20k.md`, `evidence/load/2026-12-16-night-20k.md`.
+`evidence/load/2026-12-15-checks-vm-20k.md` (all stages running at once on the VM), `evidence/load/2026-12-15-store-loader-20k.md`, `evidence/load/2026-12-16-checks-rocksdb.md` (checks state and checkpoint stalls on the VM), `evidence/load/2026-12-16-night-20k.md`.
 Reflects the records up to 2026-12-16. Update this when re-measured.
 The last section, "Charging decisions under 50 ms (design)", is design only: the prototype has no online charging system, and nothing in that section is measured.
 
@@ -181,7 +181,7 @@ The number of machines follows from a benchmark of one shard (requests/s per cor
 受ける側のコンポーネントごとに、いまの throughput と、利用記録を毎秒 2 万件さばくために増やすものを書く。
 **実測**は測った値で、どこで測ったかを項目ごとに書く(手元: 4 コア、15GB。VM: Standard_E8s_v5、8 コア、64GB)。**推定**は計算した値、**未測定**はまだ測っていないもの。
 測った記録は `evidence/load/2026-12-15-checks-bottleneck.md`、`evidence/load/2026-12-15-checks-throughput.md`、
-`evidence/load/2026-12-15-checks-vm-20k.md`(VM で全段を同時に動かした)、`evidence/load/2026-12-15-store-loader-20k.md`、`evidence/load/2026-12-16-night-20k.md`。
+`evidence/load/2026-12-15-checks-vm-20k.md`(VM で全段を同時に動かした)、`evidence/load/2026-12-15-store-loader-20k.md`、`evidence/load/2026-12-16-checks-rocksdb.md`(VM での検査の状態とチェックポイントの詰まり)、`evidence/load/2026-12-16-night-20k.md`。
 2026-12-16 までの記録による。測り直したら、ここを書き換える。
 最後の節「50 ms 以内の課金判定(設計)」は設計だけ。試作に課金システムは無く、その節には測ったものは無い。
 
