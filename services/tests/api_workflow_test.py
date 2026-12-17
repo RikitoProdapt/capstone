@@ -300,7 +300,7 @@ def test_api_credit_preview_counts_the_real_targets_like_the_proposal(env):
         13, 13, 650.0, 50.0)
     assert pv["netted"] is None and pv["overlapping_adjustments"] == [] and pv["within_my_limit"] is True
     assert env.get("analyst1", path, amount_mode="overcharged").json()["total_amount"] == 260.0
-    over = env.get("analyst1", path, amount_mode="fixed", amount=501).json()   # 分析担当の一括の上限は1人 500
+    over = env.get("analyst1", path, amount_mode="fixed", amount=5001).json()   # 分析担当の一括の上限は1人 5,000
     assert (over["within_my_limit"], over["limit_reason"]) == (False, "limit_exceeded")
     r = env.get("analyst1", path, amount_mode="fixed")
     assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_proposal"

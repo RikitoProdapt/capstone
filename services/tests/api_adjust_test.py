@@ -81,7 +81,7 @@ def test_api_adjust_limits_per_role(env):
     assert env.post("care07", "/adjustments", BULK).status_code == 403
     assert env.audit("access_denied", "denied", "care07")[-1]["detail"]["reason"] == "no_limit_for_role"
     assert env.post("analyst1", "/adjustments", {**SINGLE, "amount": 2000.01}).status_code == 403
-    assert env.post("analyst1", "/adjustments", {**BULK, "amount": 501}).status_code == 403
+    assert env.post("analyst1", "/adjustments", {**BULK, "amount": 5001}).status_code == 403
     for user in ("partner1", "retail1", "ops1", "secadmin"):
         assert env.post(user, "/adjustments", SINGLE).status_code == 403
     assert env.sql("SELECT count(*) AS n FROM adjustment")[0]["n"] == 1
