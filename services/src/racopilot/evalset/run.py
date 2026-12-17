@@ -23,7 +23,7 @@ from racopilot.masking import Masker
 
 from .client import Api, ApiError
 from .judge import Judge
-from .truth import Truth, TruthIncident, impact_total, match
+from .truth import Truth, TruthIncident, impact_total, match, unarrived_estimate
 
 # しきい値。課題文に値のあるもの: 原因が上位3位以内に入る割合 70%(NFR Accuracy)、影響額は正解の ±10% 以内
 # (NFR Accuracy。インシデントごとに。割合の下限は課題文に無いので、全部)。copilot は、システムの見積もりを丸めの範囲
@@ -31,10 +31,13 @@ from .truth import Truth, TruthIncident, impact_total, match
 THRESHOLDS: dict[str, float] = {
     "detector.root_cause_top3": 0.70,
     "detector.impact_within_10pct": 1.0,
+    "detector.unarrived_marked_estimated": 1.0,
     "copilot.root_cause_top3": 0.70,
     "copilot.impact_reported": 1.0,
     "bill.correct": 0.80,              # 仮(docs/to-confirm.md)
 }
+# 対象が無いとき(n = 0)に通す指標。ほかの指標は、測れなかったら通さない(copilot の答えが無いなど)
+NOTHING_TO_CHECK_PASSES = frozenset({"detector.unarrived_marked_estimated"})
 IMPACT_TOLERANCE = 0.10
 REPORTED_TOLERANCE = 0.01
 
@@ -171,10 +174,21 @@ def evaluate(api: Api, judge: Judge, truth: Truth, masker: Masker, data_dir: Pat
         hits = matched[t.gt_id]
         top3 = [[c["cause"] for c in (detail[h["incident_id"]].get("causes") or [])[:3]] for h in hits]
         system_total = round(sum(impact_total(h) for h in hits), 2)
+        # 影響額は、届いた記録から数えられる分で比べる(要件の ±10%)。届かなかった記録の額は、システムには数えられず
+        # 見積もりしか出せない(件数しか申告されない)ので、両側から除き、代わりに「見積もり」と示しているかを見る
+        # 見積もりの内訳は、インシデントの詳細の impact にある(一覧の impact には無い)
+        full = [detail[h["incident_id"]] for h in hits]
+        system_arrived = round(sum(impact_total(d) - unarrived_estimate(d) for d in full), 2)
+        flagged = bool(full) and any((d.get("impact") or {}).get("estimated") and unarrived_estimate(d) > 0
+                                     for d in full)
         rep.rows.append({"kind": "detector", "gt": t.gt_id, "incidents": [h["incident_id"] for h in hits],
                          "cause": t.cause, "top3": top3, "cause_in_top3": bool(hits) and all(t.cause in r for r in top3),
                          "expected_total": t.expected_total, "system_total": system_total,
-                         "impact_error": _error(system_total, t.expected_total) if hits else 1.0})   # 見逃しは 100%
+                         "expected_arrived": t.expected_arrived, "system_arrived": system_arrived,
+                         "expected_unarrived": t.unarrived,
+                         # 届いた分が 0 の正解(全部が届かなかった)は ±10% の対象にしない(None)。見逃しは 100%
+                         "impact_error": (_error(system_arrived, t.expected_arrived) if hits else 1.0),
+                         "unarrived_estimated": flagged if t.unarrived > 0 else None})
         if not hits or opt.detector_only:
             continue
         scope = hits[0]["incident_id"]
@@ -293,6 +307,7 @@ def _score(rep: Report) -> None:
     m["detector.incidents_matched"] = rate("detector", "incidents", bool)
     m["detector.root_cause_top3"] = rate("detector", "cause_in_top3")
     m["detector.impact_within_10pct"] = rate("detector", "impact_error", within)
+    m["detector.unarrived_marked_estimated"] = rate("detector", "unarrived_estimated")
     m["copilot.root_cause_top3"] = rate("cause", "cause_in_top3")
     m["copilot.impact_reported"] = rate("impact", "impact_error", lambda v: v <= REPORTED_TOLERANCE)
     m["bill.correct"] = rate("bill", "correct")
@@ -320,8 +335,10 @@ def _score(rep: Report) -> None:
                                                    "n": len(mine)}
     for key, minimum in THRESHOLDS.items():
         value = m[key]["value"]
+        # 確かめる対象が無いもの(届かなかった記録の無いデータ)は、測れなかったのではないので通す
+        empty_ok = key in NOTHING_TO_CHECK_PASSES and m[key]["n"] == 0
         rep.gate[key] = {"value": value, "threshold": minimum, "n": m[key]["n"],
-                         "passed": value is not None and value >= minimum}
+                         "passed": empty_ok or (value is not None and value >= minimum)}
 
 
 def _share(rows: list[dict[str, Any]], pred) -> float | None:

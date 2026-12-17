@@ -215,5 +215,57 @@ def test_evalset_detector_only_measures_the_detection_layer_without_any_llm(make
     rep = run.evaluate(_api(env), None, truth.load(data, MASKER), MASKER, data, run.Options(detector_only=True))
     assert [r["kind"] for r in rep.rows] == ["detector"] and llm.requests == []
     assert rep.rows[0]["cause_in_top3"] and rep.rows[0]["impact_error"] == 0
-    assert set(rep.metrics) == {"detector.incidents_matched", "detector.root_cause_top3", "detector.impact_within_10pct"}
+    assert set(rep.metrics) == {"detector.incidents_matched", "detector.root_cause_top3", "detector.impact_within_10pct",
+                                "detector.unarrived_marked_estimated"}
     assert rep.passed and set(rep.gate) <= set(rep.metrics)
+
+
+def _with_unarrived(data, amount):
+    """正解に「届かなかった記録」を足す(仲介で消えた記録。額はシステムには数えられない)。"""
+    path = data / "generated" / "ground_truth.json"
+    gt = json.loads(path.read_text(encoding="utf-8"))
+    inc = gt["incidents"][0]
+    inc["expected_under_amount"] = amount
+    inc["detail"]["dropped_records"] = [{"record_id": "U-LOST-1", "expected_amount": amount}]
+    path.write_text(json.dumps(gt), encoding="utf-8")
+    return data
+
+
+def _impact(env, under, estimate):
+    env.sql("UPDATE incident SET impact = %s WHERE incident_id = %s", (json.dumps({
+        "subscribers": 13, "amount_over": 260.0, "amount_under": under, "findings": 13, "by_circle": [],
+        "estimated": estimate is not None, "measured": {"amount_over": 260.0, "amount_under": 0.0},
+        "measured_from": "findings",
+        "estimate": None if estimate is None else {"elements": [{"ne_token": "NE_X", "amount": estimate}],
+                                                   "amount_under": estimate, "amount_over": 0.0}}), INCIDENT))
+
+
+def test_evalset_impact_passes_when_counted_part_is_within_10pct_and_unarrived_part_is_marked_estimated(
+        make_env, tmp_path):
+    """通る例: 届いた記録から数えた額は正解と一致し、届かなかった記録の分は「見積もり」と示す(額は正解と違ってよい)。"""
+    env = make_env(llm=FakeLLM([]))
+    data = _with_unarrived(_data(tmp_path, "tariff_config"), 100.0)
+    _impact(env, under=40.0, estimate=40.0)          # 届かなかった分の見積もりは 40(正解は 100。件数からは拾えない)
+    rep = run.evaluate(_api(env), None, truth.load(data, MASKER), MASKER, data, run.Options(detector_only=True))
+    row = rep.rows[0]
+    assert (row["expected_arrived"], row["system_arrived"], row["impact_error"]) == (260.0, 260.0, 0)
+    assert (row["expected_unarrived"], row["unarrived_estimated"]) == (100.0, True)
+    assert rep.gate["detector.impact_within_10pct"]["passed"]
+    assert rep.gate["detector.unarrived_marked_estimated"]["passed"] and rep.passed
+
+
+def test_evalset_impact_fails_when_unarrived_part_is_not_marked_or_counted_part_is_off(make_env, tmp_path):
+    """落ちる例: (1) 届かなかった記録があるのに、システムが見積もりと示さない。(2) 数えられる分が 10% を超えて外れる。"""
+    env = make_env(llm=FakeLLM([]))
+    data = _with_unarrived(_data(tmp_path, "tariff_config"), 100.0)
+    _impact(env, under=0.0, estimate=None)          # 届かなかった分を見落とし、全部を確かな数として出した
+    rep = run.evaluate(_api(env), None, truth.load(data, MASKER), MASKER, data, run.Options(detector_only=True))
+    assert rep.rows[0]["unarrived_estimated"] is False
+    assert not rep.gate["detector.unarrived_marked_estimated"]["passed"] and not rep.passed
+
+    env.sql("UPDATE incident SET impact = jsonb_set(impact, '{amount_over}', '200') WHERE incident_id = %s", (INCIDENT,))
+    _impact_over = env.sql("SELECT impact->>'amount_over' AS v FROM incident")[0]["v"]
+    assert _impact_over == "200"
+    rep = run.evaluate(_api(env), None, truth.load(data, MASKER), MASKER, data, run.Options(detector_only=True))
+    assert rep.rows[0]["impact_error"] > 0.10                     # 数えられる分 200 対 正解 260
+    assert not rep.gate["detector.impact_within_10pct"]["passed"] and not rep.passed
