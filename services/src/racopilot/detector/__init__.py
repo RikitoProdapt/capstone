@@ -22,6 +22,7 @@ from .impact import incident_impact
 __all__ = ["on_alarms_changed", "bundle", "rank_causes", "incident_impact"]
 
 
-def on_alarms_changed(store: AnalyticsStore | None, pg: Any, *, now: datetime | None = None) -> list[str]:
+def on_alarms_changed(store: AnalyticsStore | None, pg: Any, *, now: datetime | None = None,
+                      cache: dict[str, Any] | None = None) -> list[str]:
     """アラームが増えたか変わった。インシデントをまとめ直し、原因の順位と影響を書く。"""
-    return bundle(pg, store, now=now)
+    return bundle(pg, store, now=now, cache=cache)

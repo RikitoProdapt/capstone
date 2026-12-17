@@ -521,7 +521,8 @@ def _cleared_title(signature: Sequence[dict[str, Any]]) -> str:
 BUNDLE_LOCK_KEY = 727003
 
 
-def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None = None) -> list[str]:
+def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None = None,
+           cache: dict[str, Any] | None = None) -> list[str]:
     """アラームをインシデントにまとめ直し、原因の順位と影響を書く。触ったインシデントの ID を返す。
 
     まとめ直しは ClickHouse に何度も問い合わせるので、アラームが多いと数十秒かかる。その間インシデントの行をロックすると、
@@ -529,15 +530,20 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
     ロックを取らずに読んで計算し、書くときだけロックを取る。計算の間に人がインシデントを変えていたら(状態、まとめた・
     分けた決まり)、計算をやり直す。アラームの件数の変化は待たない(次のまとめ直しで入る)。
     呼んだ側の開いた接続を渡されたら、その1つのトランザクションの中で、ロックを持ったまま計算する。
+
+    `cache`(incident-builder が持ち続ける入れ物)を渡されたら、メンバーのアラーム(件数・金額・状態・更新時刻)も、
+    原因に使う表(分析担当の確認、料金の変更)も前回と同じインシデントは、原因・影響・最初に届いた時刻を
+    計算し直さずに前回のものを使う。毎回全部を計算し直すと、ClickHouse が CPU を使い切って、検査(checks)が
+    遅れた(2026-12-17 VM、インシデント 27 個で 10 分に約 800 CPU 秒)。
     """
     now = now or utc_now()
     if not isinstance(pg, str) and not hasattr(pg, "connection"):
         with pg_conn(pg) as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (BUNDLE_LOCK_KEY,))
-            return _write(conn, _plan(conn, store, lock=True), now)
+            return _write(conn, _plan(conn, store, lock=True, cache=cache), now)
     for _ in range(3):
         with pg_conn(pg) as conn:
-            plan = _plan(conn, store, lock=False)
+            plan = _plan(conn, store, lock=False, cache=cache)
         with pg_conn(pg) as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (BUNDLE_LOCK_KEY,))   # 同時に2つ動かさない
             if _human_state(conn) == plan["human"]:
@@ -545,7 +551,7 @@ def bundle(pg: Any, store: AnalyticsStore | None = None, *, now: datetime | None
         log.info("bundling: incidents changed by a person while planning; planning again")
     with pg_conn(pg) as conn:      # 人の操作が続いて合わなかった。ロックを持ったまま計算する
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (BUNDLE_LOCK_KEY,))
-        return _write(conn, _plan(conn, store, lock=True), now)
+        return _write(conn, _plan(conn, store, lock=True, cache=cache), now)
 
 
 def _human_state(conn: Any) -> str:
@@ -556,9 +562,13 @@ def _human_state(conn: Any) -> str:
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
 
-def _plan(conn: Any, store: AnalyticsStore | None, *, lock: bool) -> dict[str, Any]:
+def _plan(conn: Any, store: AnalyticsStore | None, *, lock: bool,
+          cache: dict[str, Any] | None = None) -> dict[str, Any]:
     """まとめ直しの中身を計算する(書かない)。"""
     human = _human_state(conn)
+    inputs = repr(rows(conn, "SELECT (SELECT count(*) FROM cause_feedback) AS feedback, "
+                             "(SELECT count(*) FROM tariff_change) AS tariff_changes, "
+                             "(SELECT max(changed_at) FROM tariff_change) AS tariff_changed"))
     live = {r["incident_id"]: r for r in rows(
         conn, "SELECT * FROM incident WHERE status = ANY(%s)" + (" FOR UPDATE" if lock else ""), (list(LIVE),))}
     fixed = {r["incident_id"] for r in rows(conn, "SELECT incident_id FROM incident WHERE status <> ALL(%s)",
@@ -589,14 +599,28 @@ def _plan(conn: Any, store: AnalyticsStore | None, *, lock: bool) -> dict[str, A
             taken.add(choice)
         claimed[choice] = index
         signature_json = [{"column": c, "value": v} for c, v in signature]
-        arrival = store.first_arrival(scopes_of(members)) if store is not None else None
+        # 原因・影響・最初に届いた時刻は、メンバーのアラームと、原因に使う表(確認、料金の変更)だけで決まる
+        key = (inputs, repr(signature), tuple(sorted(
+            (a["alarm_id"], a["count"], str(a["amount_over"]), str(a["amount_under"]), str(a["updated_at"]),
+             a["status"]) for a in members)))
+        kept = cache.get(choice) if cache is not None else None
+        if kept is not None and kept[0] == key:
+            causes, impact, arrival = kept[1]
+        else:
+            arrival = store.first_arrival(scopes_of(members)) if store is not None else None
+            arrival = aware(arrival) if arrival is not None else None
+            causes, impact = rank_causes(members, signature_json, conn, store), incident_impact(store, members)
+            if cache is not None:
+                cache[choice] = (key, (causes, impact, arrival))
         plan["groups"].append({
             "incident_id": choice, "signature": signature, "signature_json": signature_json, "members": members,
-            "causes": rank_causes(members, signature_json, conn, store),
-            "impact": incident_impact(store, members),
+            "causes": causes, "impact": impact,
             "opened": min(aware(a["first_detected_at"]) for a in members),
             "first_alarm": min(aware(a.get("first_event_time") or a["bucket_start"]) for a in members),
-            "arrival": aware(arrival) if arrival is not None else None})
+            "arrival": arrival})
+    if cache is not None:                           # もう無いインシデントの分は捨てる
+        for gone in set(cache) - {g["incident_id"] for g in plan["groups"]}:
+            del cache[gone]
     return plan
 
 
