@@ -649,3 +649,22 @@ def test_unchanged_incidents_are_not_recomputed_when_a_cache_is_kept(analytics, 
     assert store.calls == 2                                   # アラームが増えた: 計算し直す
     (inc,) = incidents(pg)
     assert inc["alarm_count"] == 9
+
+
+def test_alarm_count_is_written_at_once_and_impact_waits_when_the_refresh_budget_is_used(analytics, pg, monkeypatch):
+    """計算し直す時間の上限を使い切ったら、アラームの数は今の回に書き、影響は次の回に回す(5 分以内に出すため)。"""
+    from racopilot.detector import bundling
+
+    alarms, findings = tariff_case()
+    cache: dict = {}
+    apply_batch([Message("ra.alarm", a) for a in alarms[:6]] + [Message("ra.finding", f) for f in findings], analytics, pg)
+    on_alarms_changed(analytics, pg, now=WALL, cache=cache)
+    first = incidents(pg)[0]["impact"]
+    monkeypatch.setattr(bundling, "REFRESH_BUDGET_S", -1.0)
+    apply_batch([Message("ra.alarm", a) for a in alarms[6:9]], analytics, pg)
+    on_alarms_changed(analytics, pg, now=WALL, cache=cache)
+    (inc,) = incidents(pg)
+    assert inc["alarm_count"] == 9 and inc["impact"] == first           # 数は今、影響は前の計算のまま
+    monkeypatch.setattr(bundling, "REFRESH_BUDGET_S", 40.0)
+    on_alarms_changed(analytics, pg, now=WALL, cache=cache)
+    assert incidents(pg)[0]["alarm_count"] == 9                          # 次の回で計算し直す(落ちずに通る)

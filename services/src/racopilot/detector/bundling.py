@@ -64,6 +64,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import time
 from collections import Counter
 from datetime import datetime
 from typing import Any, Sequence
@@ -502,11 +503,27 @@ def _title(signature: Sequence[Pair], members: Sequence[dict[str, Any]]) -> str:
     return f"{what} · {where}" if where else f"{what} · no common scope"
 
 
-def _background(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any]]) -> Background:
+# ふだんの通信量の割合は、数分では変わらない。incident-builder は同じ始まりの期間なら 10 分は数え直さない
+BACKGROUND_REUSE_S = 600
+# 中身の変わった既存のインシデントの原因・影響を計算し直すのに、1 回のまとめ直しで使う時間の上限。残りは次の回に
+# 回す(古いものから)。新しいインシデントは上限なしにすぐ計算する。まとめ直しの 1 回を短く保ち、最初のアラームから
+# インシデントまで 5 分以内(docs/nfr.md)を守るため
+REFRESH_BUDGET_S = 40.0
+
+
+def _background(store: AnalyticsStore | None, alarms: Sequence[dict[str, Any]],
+                cache: dict[str, Any] | None = None) -> Background:
     cells: list[dict[str, Any]] = []
     if store is not None and alarms:
         spans = [interval(a) for a in alarms]
-        cells = store.usage_summary(min(s for s, _ in spans), max(e for _, e in spans), SLICE_COLUMNS)
+        start, end = min(s for s, _ in spans), max(e for _, e in spans)
+        kept = cache.get("background") if cache is not None else None
+        if kept is not None and kept[0] == start and time.monotonic() - kept[2] < BACKGROUND_REUSE_S:
+            cells = kept[1]
+        else:
+            cells = store.usage_counts(start, end, SLICE_COLUMNS)
+            if cache is not None:
+                cache["background"] = (start, cells, time.monotonic())
     return Background(cells, alarms)
 
 
@@ -582,7 +599,7 @@ def _plan(conn: Any, store: AnalyticsStore | None, *, lock: bool,
         return plan
     pinned = {r["into_id"] for r in rows(conn, "SELECT DISTINCT into_id FROM incident_merge")} & set(live)
     splits = rows(conn, "SELECT split_id, match FROM incident_split ORDER BY split_id")
-    groups = (_split_after_fix(_apply_splits(_join_pinned(group_alarms(alarms, _background(store, alarms)), pinned),
+    groups = (_split_after_fix(_apply_splits(_join_pinned(group_alarms(alarms, _background(store, alarms, cache)), pinned),
                                              splits), live)
               if alarms else [])
 
@@ -590,6 +607,8 @@ def _plan(conn: Any, store: AnalyticsStore | None, *, lock: bool,
     groups.sort(key=lambda g: (-len(g[1]), min(a["alarm_id"] for a in g[1])))
     taken = set(live) | fixed
     claimed: dict[str, int] = {}
+    known = cache.setdefault("incidents", {}) if cache is not None else None
+    stale: list[tuple[float, dict[str, Any]]] = []
     for index, (signature, members) in enumerate(groups):
         votes = Counter(a["incident_id"] for a in members if a["incident_id"] in live)
         choice = next((i for i, _ in sorted(votes.items(), key=lambda kv: (-kv[1], live[kv[0]]["opened_at"], kv[0]))
@@ -603,25 +622,39 @@ def _plan(conn: Any, store: AnalyticsStore | None, *, lock: bool,
         key = (inputs, repr(signature), tuple(sorted(
             (a["alarm_id"], a["count"], str(a["amount_over"]), str(a["amount_under"]), str(a["updated_at"]),
              a["status"]) for a in members)))
-        kept = cache.get(choice) if cache is not None else None
-        if kept is not None and kept[0] == key:
-            causes, impact, arrival = kept[1]
+        group = {"incident_id": choice, "signature": signature, "signature_json": signature_json, "members": members,
+                 "key": key,
+                 "opened": min(aware(a["first_detected_at"]) for a in members),
+                 "first_alarm": min(aware(a.get("first_event_time") or a["bucket_start"]) for a in members)}
+        kept = known.get(choice) if known is not None else None
+        if kept is not None:
+            group["causes"], group["impact"], group["arrival"] = kept[1]
+            if kept[0] != key:
+                stale.append((kept[2], group))     # 中身が変わった。前の計算を置いておき、時間があれば計算し直す
         else:
-            arrival = store.first_arrival(scopes_of(members)) if store is not None else None
-            arrival = aware(arrival) if arrival is not None else None
-            causes, impact = rank_causes(members, signature_json, conn, store), incident_impact(store, members)
-            if cache is not None:
-                cache[choice] = (key, (causes, impact, arrival))
-        plan["groups"].append({
-            "incident_id": choice, "signature": signature, "signature_json": signature_json, "members": members,
-            "causes": causes, "impact": impact,
-            "opened": min(aware(a["first_detected_at"]) for a in members),
-            "first_alarm": min(aware(a.get("first_event_time") or a["bucket_start"]) for a in members),
-            "arrival": arrival})
-    if cache is not None:                           # もう無いインシデントの分は捨てる
-        for gone in set(cache) - {g["incident_id"] for g in plan["groups"]}:
-            del cache[gone]
+            _compute(group, conn, store, known)    # 新しいインシデント(か、覚えていない): すぐ計算する
+        plan["groups"].append(group)
+    started = time.monotonic()
+    for _, group in sorted(stale, key=lambda x: x[0]):
+        if time.monotonic() - started > REFRESH_BUDGET_S:
+            break
+        _compute(group, conn, store, known)
+    if known is not None:                           # もう無いインシデントの分は捨てる
+        for gone in set(known) - {g["incident_id"] for g in plan["groups"]}:
+            del known[gone]
     return plan
+
+
+def _compute(group: dict[str, Any], conn: Any, store: AnalyticsStore | None, known: dict[str, Any] | None) -> None:
+    """インシデントの原因・影響・最初に届いた時刻を計算する。覚えておく入れ物があれば、そこにも入れる。"""
+    members = group["members"]
+    arrival = store.first_arrival(scopes_of(members)) if store is not None else None
+    group["arrival"] = aware(arrival) if arrival is not None else None
+    group["causes"] = rank_causes(members, group["signature_json"], conn, store)
+    group["impact"] = incident_impact(store, members)
+    if known is not None:
+        known[group["incident_id"]] = (group["key"], (group["causes"], group["impact"], group["arrival"]),
+                                       time.monotonic())
 
 
 def _write(conn: Any, plan: dict[str, Any], now: datetime) -> list[str]:

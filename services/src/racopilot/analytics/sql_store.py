@@ -429,6 +429,17 @@ class SqlAnalyticsStore(AnalyticsStore):
         return [{**{c: r[c] for c in columns}, "count": int(r["count"]), "quantity": _num(r["quantity"]),
                  "amount": round(_num(r["amount"]), 2), "subscribers": int(r["subscribers"])} for r in rows]
 
+    def usage_counts(self, start: datetime, end: datetime, group_by: Sequence[str]) -> list[Row]:
+        # 加入者の数(count DISTINCT)を数えないぶん軽い。まとめ直しのたびに 1 日分を読むので、ここが重いと
+        # インシデントが出るまでの時間に効く(2026-12-17 VM、加入者まで数えると 1 回 70〜84 秒)
+        columns = [self._column(c) for c in group_by]
+        select = "".join(f"coalesce({c}, '') AS {c}, " for c in columns)
+        positions = ", ".join(str(i) for i in range(1, len(columns) + 1))
+        group = f" GROUP BY {positions}" if columns else ""
+        rows = self._run(f"SELECT {select}count(*) AS count FROM {self._table('usage')} "
+                         f"WHERE start_time >= ? AND start_time < ?{group}", [to_utc_naive(start), to_utc_naive(end)])
+        return [{**{c: r[c] for c in columns}, "count": int(r["count"])} for r in rows]
+
     # --- 原因の根拠に使う ---
     def log_events(self, event: str, start: datetime, end: datetime) -> list[Row]:
         """ログの出来事(start <= ts <= end)。本文はマスク済み。"""

@@ -111,6 +111,10 @@ class AnalyticsStore(ABC):
         """集計だけを返す(LLM に明細を渡さないため)。[{<group_by…>, count, quantity, amount, subscribers}]"""
 
     # --- 以下は追加(既定の実装つき。既存の呼び出しは変わらない) ---
+    def usage_counts(self, start: datetime, end: datetime, group_by: Sequence[str]) -> list[Row]:
+        """件数だけの集計。[{<group_by…>, count}]。加入者の数などを数えないぶん軽い。"""
+        return [{**{c: r[c] for c in group_by}, "count": r["count"]} for r in self.usage_summary(start, end, group_by)]
+
     def close(self) -> None:
         """接続を閉じる。"""
 
