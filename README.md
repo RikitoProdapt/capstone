@@ -21,7 +21,7 @@ Where to find what the client's engineering, security and operations teams need 
 | Capacity, token and cost estimates | `docs/capacity-cost.md` |
 | Where AI is used, and answers to expected questions | `docs/qa.md` |
 | Seeded vulnerability: procedure and record format | `docs/vulnerability-response.md` |
-| Evidence pack | `evidence/`: `eval/` (AI quality), `copilot/` (copilot quality and latency), `detection/` (alarm to incident), `load/` (load tests), `failures/` (LLM, vector DB, Kafka outages), `drills/` (recovery drill), `leakage/` (leak sweep), `adjustments/` (single and bulk credits), `disputes/` (complaint linkage), `requirements/` (requirements trace, snapshot of 2026-12-15). CI runs, including the blocked ones, are listed in `docs/release-notes.md` section 4 |
+| Evidence pack | `evidence/`: `eval/` (AI quality), `copilot/` (copilot quality and latency), `detection/` (alarm to incident), `load/` (load tests), `failures/` (LLM, vector DB, Kafka outages), `drills/` (recovery drill), `leakage/` (leak sweep), `adjustments/` (single and bulk credits, and a bulk credit on the current data), `disputes/` (complaint linkage), `requirements/` (requirements trace, snapshot of 2026-12-15). CI runs, including the blocked ones, are listed in `docs/release-notes.md` section 4 |
 | Security negative tests: each attempt, its result and its audit record | `evidence/security/` |
 | Release-run gate records: per-gate summaries and artefacts of a CI release run (evaluation rows and report, leak sweep) | `evidence/ci/` |
 | API | `docs/api.md` (contracts in `docs/contracts.md`) |
@@ -152,7 +152,7 @@ For the detailed formats, see `docs/contracts.md` (what the operator side sends,
 | 台数・トークン・費用の見積もり | `docs/capacity-cost.md` |
 | AI を使う所と、想定される質問への答え | `docs/qa.md` |
 | 仕込まれた脆弱性: 手順と記録の形 | `docs/vulnerability-response.md` |
-| 証拠 | `evidence/`: `eval/`(AI 品質)、`copilot/`(copilot の品質と時間)、`detection/`(アラームからインシデントまで)、`load/`(負荷の試験)、`failures/`(LLM・ベクトル DB・Kafka の障害)、`drills/`(復旧の訓練)、`leakage/`(漏れの見回り)、`adjustments/`(単発と一括の補償)、`disputes/`(苦情の結び付け)、`requirements/`(要件の突き合わせ。2026-12-15 時点の写し)。止まった実行を含む CI の実行は `docs/release-notes.md` の 4章 |
+| 証拠 | `evidence/`: `eval/`(AI 品質)、`copilot/`(copilot の品質と時間)、`detection/`(アラームからインシデントまで)、`load/`(負荷の試験)、`failures/`(LLM・ベクトル DB・Kafka の障害)、`drills/`(復旧の訓練)、`leakage/`(漏れの見回り)、`adjustments/`(単発と一括の補償と、いまのデータでの一括の補償)、`disputes/`(苦情の結び付け)、`requirements/`(要件の突き合わせ。2026-12-15 時点の写し)。止まった実行を含む CI の実行は `docs/release-notes.md` の 4章 |
 | セキュリティの否定テスト: 試みごとの結果と監査の記録 | `evidence/security/` |
 | リリースの実行の関門の記録: CI のリリースの実行の関門ごとのまとめと成果物(評価の行と報告、漏れの見回り) | `evidence/ci/` |
 | API | `docs/api.md`(取り決めは `docs/contracts.md`) |

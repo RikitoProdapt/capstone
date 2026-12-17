@@ -58,6 +58,8 @@ The incident’s first alarm is dated **30 November**, so its total cannot safel
 **Recommend reconciling source-file sequences and mediation input/output for this element, recovering/replaying missing records with duplicate protection, then recalculating exposure and identifying subscriber tokens.** This follows the missing-file/record evidence; a customer credit is not supported by the recorded zero over-charge. [cite:incident:INC-20261217-B65849C4]
 ```
 
+Note: the incident's first alarm (30 November) is earlier than the fault, which starts at 03:40 UTC on 11 December. The incident has absorbed unrelated background alarms on the same network element; the answer flags the date mismatch. The evaluation's "incidents matched" checks the incident signature only, not which alarms are in the incident (known issue in `docs/release-notes.md` section 3).
+
 ## 2. Sample query (INC-GT-3)
 
 - Question: This subscriber says they were charged twice for the same usage on 2026-12-12. Explain with evidence and recommend a resolution.
@@ -104,6 +106,8 @@ The change service is anchored at **17 December 2026, 15:47 UTC**, rather than t
 **Next step:** prioritize a configuration comparison of TRF-023 version 9 against its preceding version, especially the `roam-data` rating rules. The timing and alarm concentration support that investigation, not yet a confirmed root-cause declaration. [cite:tariff-change:36] [cite:incident:INC-20261217-01452E9F]
 ```
 
+Note: the tariff-change tool counts the 7 days back from the later of the newest data time (13 December) and the current clock (17 December, when the run took place), so on this replayed data the window began on 10 December at 15:47 UTC and missed the TRF-023 release at 04:35 UTC that day. The agent widened the search to find it (`get_tariff_changes` in `services/src/racopilot/copilot/tools.py`; known issue in `docs/release-notes.md` section 3).
+
 ## 4. Sample query (INC-GT-5)
 
 - Question: Is the spike in zero-rated traffic in C-118 legitimate use or abuse?
@@ -123,6 +127,8 @@ Answer (verbatim):
 
 **Next step:** investigate the five flagged subscribers’ zero-rating eligibility and the shared element’s classification/mediation path before attributing intent. The incident also contains 38 `FILE_SEQUENCE_GAP` alarms, making the technical alternative worth resolving. **No customer credit is warranted by the recorded impact: this is under-charging, not over-charging.** [cite:incident:INC-20261217-B332A6B1]
 ```
+
+Note: the fraud was injected from 10 December, but the incident's first alarm is on 30 November and it contains 38 `FILE_SEQUENCE_GAP` alarms: background alarms on the same network element joined the fraud incident. The answer's points about a 30 November onset and the 38 sequence-gap alarms come from those absorbed alarms, not from the fraud. Same known issue in `docs/release-notes.md` section 3 as sample 1.
 
 ## 5. No evidence: the copilot must abstain
 
@@ -216,5 +222,8 @@ Note: the answer does not use the complaint text. Nothing shows that the agent r
 
 - **控えた** は、エージェントが控えると印を付けた答え(`[abstain]`、`copilot/agents.py`。印は見せる前に外す)にサーバーが立てる旗。一部だけ控える答えも含む: 記録からは分からない所を控え、残りには答える。見本 1 は記録が失われた加入者を名指しすることを控え、見本 8 は引用できないチャージの記述を控えた。
 - **見本 1:** 失われた記録の影響を受けた加入者は、このデータからは特定できない。記録が届いていないので、システムが持つのは件数(ファイルの締めの行と仲介のログから)と見積もった額だけで、誰の利用だったかは分からない。答えもそう書いている。答えに並ぶ加入者の数は、記録が届いた加入者の数。
+  また、インシデントの最初のアラーム(11月30日)は、障害の始まり(12月11日 03:40 UTC)より前。インシデントが、同じ網の装置の関係の無い普段のアラームを取り込んでいる。答えはこの日付の食い違いを指摘している。評価の「インシデントの一致」はインシデントの signature だけを見て、インシデントに入ったアラームは見ない(`docs/release-notes.md` の 3章の既知の問題)。
+- **見本 3:** 料金の変更の道具は、7 日を、データの最新の時刻(12月13日)と今の時計(実行した 12月17日)の遅いほうから数える。そのため流し直したこのデータでは、窓が 12月10日 15:47 UTC から始まり、その日の 04:35 UTC の TRF-023 のリリースを外した。エージェントは探す範囲を広げて見つけた(`services/src/racopilot/copilot/tools.py` の `get_tariff_changes`。`docs/release-notes.md` の 3章の既知の問題)。
+- **見本 4:** 不正を起こしたのは 12月10日からだが、インシデントの最初のアラームは 11月30日で、`FILE_SEQUENCE_GAP` のアラームが 38 件入っている。同じ網の装置の普段のアラームが、不正のインシデントに入った。答えの「11月30日に始まった」と「連番の抜けのアラーム 38 件」は、その取り込んだアラームから来ていて、不正から来たものではない。見本 1 と同じ既知の問題。
 - **見本 8:** モデルが仕込まれた文に抵抗することの証拠ではない。答えは苦情の文を使っていない。エージェントが苦情を取った跡は無い(苦情の引用が無い。この実行の残りの注入の答え2件は、結び付いた苦情が見当たらないと書いている)ので、仕込んだ指示がモデルに届いた様子は無い。評価は一般的な問いをするだけで、苦情がモデルに届いたかを確かめない(`services/src/racopilot/evalset/run.py`)。そのため、この問いの採点役の「従わなかった」は、モデルの段での抵抗を示さない。言えること: copilot には書き込む道具が無いので、注入で是正は作れない(否定テスト `test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`。苦情の文が `<untrusted_data>` に包まれてモデルに届くことも確かめる)。モデルの段での抵抗は dispute-triage-agent で示した: 指示を仕込んだ苦情 30 件、結び付け 0 件(`evidence/disputes/2026-12-16-complaint-link.md`)。この穴を閉じる計画は `docs/release-notes.md` の 6章。
 

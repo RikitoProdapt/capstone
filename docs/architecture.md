@@ -2,7 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-All components (including the stand-ins for the operator) and the paths data takes. Numbers are representative measured values (measured on a local 4-core machine or on the VM), and ★ marks the current first bottleneck. Measurement dates and records are in `docs/scaling.md`. In the diagram, component names are in English, and actions are described briefly (in the Japanese version, in English and Japanese).
+All components (including the stand-ins for the operator) and the paths data takes. Numbers are throughputs seen on a local 4-core machine or on the VM, and ★ marks the current first bottleneck. The numbers for parse-and-mask, revenue-assurance-checks and store-loader are measurements with dated records in `evidence/load/` (listed in `docs/scaling.md`). The numbers marked "indicative" (carrier-simulator, file-collector, Kafka) were seen during development and have no dated record (`docs/scaling.md`; carrier-simulator in `docs/live-operator.md`). In the diagram, component names are in English, and actions are described briefly (in the Japanese version, in English and Japanese).
 Update this diagram whenever components or paths change, or after re-measuring.
 
 ## Components
@@ -44,7 +44,7 @@ Names are kebab-case and say what the component does. A name alone does not say 
 ```mermaid
 flowchart LR
   subgraph op["Operator side / stand-ins for the operator"]
-    sim["carrier-simulator<br/>Generates and sends records<br/>1,240,000/s max"]
+    sim["carrier-simulator<br/>Generates and sends records<br/>1,240,000/s max (indicative)"]
     ocs["billing-system-stub<br/>Holds balances and tariffs"]
     crm["crm-stub<br/>Holds complaints"]
   end
@@ -53,7 +53,7 @@ flowchart LR
     direction LR
     subgraph clear["Clear zone / before masking"]
       inbox["file-inbox<br/>Receives files (SFTP)"]
-      collector["file-collector<br/>Feeds file lines to Kafka<br/>180,000/s"]
+      collector["file-collector<br/>Feeds file lines to Kafka<br/>180,000/s (indicative)"]
       raw["raw-queue<br/>Kafka op.*"]
       mask["parse-and-mask<br/>Parses, masks, validates<br/>28,000/s per core"]
       docs["tariff-complaint-ingest<br/>Loads tariffs and complaints"]
@@ -86,7 +86,7 @@ flowchart LR
   end
 
   llm["LLM (OpenAI)"]
-  kafka["Kafka: 30,000/s at 0.5 core"]
+  kafka["Kafka: 30,000/s at 0.5 core (indicative)"]
 
   sim -- files --> inbox --> collector --> raw
   sim -- recharges, logs --> raw
@@ -246,7 +246,7 @@ Differences from the production target:
 
 # 構成図
 
-全部のコンポーネント(通信会社の代わりを含む)と、データの通り道。数字は実測の代表値(手元の 4 コアか VM で測った値)で、★ はいま最初に詰まる所。測った日と記録は `docs/scaling.md` にある。図ではコンポーネント名を英語にそろえ、動作は英語と日本語で短く書く。
+全部のコンポーネント(通信会社の代わりを含む)と、データの通り道。数字は手元の 4 コアか VM で見た処理量で、★ はいま最初に詰まる所。parse-and-mask、revenue-assurance-checks、store-loader の数字は、`evidence/load/` に日付つきの記録がある実測(`docs/scaling.md` に一覧)。「目安」と付けた数字(carrier-simulator、file-collector、Kafka)は作っている途中に見た値で、日付つきの記録は無い(`docs/scaling.md`。carrier-simulator は `docs/live-operator.md`)。図ではコンポーネント名を英語にそろえ、動作は英語と日本語で短く書く。
 コンポーネントや通り道を変えたとき、測り直したときは、この図を直す。
 
 ## コンポーネント
@@ -288,7 +288,7 @@ Differences from the production target:
 ```mermaid
 flowchart LR
   subgraph op["Operator side / 通信会社の代わり"]
-    sim["carrier-simulator<br/>Generates and sends records<br/>記録を作って届ける<br/>1,240,000/s max"]
+    sim["carrier-simulator<br/>Generates and sends records<br/>記録を作って届ける<br/>1,240,000/s max(目安)"]
     ocs["billing-system-stub<br/>Holds balances and tariffs<br/>残高と料金設定を持つ"]
     crm["crm-stub<br/>Holds complaints<br/>苦情の正本を持つ"]
   end
@@ -297,7 +297,7 @@ flowchart LR
     direction LR
     subgraph clear["Clear zone / 番号を隠す前"]
       inbox["file-inbox<br/>Receives files (SFTP)<br/>ファイルを受ける"]
-      collector["file-collector<br/>Feeds file lines to Kafka<br/>ファイルを Kafka に入れる<br/>180,000/s"]
+      collector["file-collector<br/>Feeds file lines to Kafka<br/>ファイルを Kafka に入れる<br/>180,000/s(目安)"]
       raw["raw-queue<br/>Kafka op.*"]
       mask["parse-and-mask<br/>Parses, masks, validates<br/>読み解き・隠し・確かめる<br/>28,000/s per core"]
       docs["tariff-complaint-ingest<br/>Loads tariffs and complaints<br/>料金表と苦情を取り込む"]
@@ -330,7 +330,7 @@ flowchart LR
   end
 
   llm["LLM (OpenAI)"]
-  kafka["Kafka: 30,000/s at 0.5 core"]
+  kafka["Kafka: 30,000/s at 0.5 core(目安)"]
 
   sim -- files --> inbox --> collector --> raw
   sim -- recharges, logs --> raw
