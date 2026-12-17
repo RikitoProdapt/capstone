@@ -184,7 +184,7 @@ for r in json.load(sys.stdin)["value"]:
 }
 
 # Azure Files の共有に置く・読む。鍵は、その場で ARM から作る 2 時間だけのアカウントの SAS
-#   files put <共有> <手元のファイルかディレクトリ> <共有の中の道> | files get <共有> <道>(標準出力へ)
+#   files put <共有> <手元のファイルかディレクトリ> <共有の中の道> | files get <共有> <道>(標準出力へ) | files ls <共有> [道]
 files() {
   local sas
   sas=$("$ARM" POST "$ST/listAccountSas?$STV" "{\"signedServices\":\"f\",\"signedResourceTypes\":\"sco\",\"signedPermission\":\"rwdlc\",\"signedProtocol\":\"https\",\"signedExpiry\":\"$(date -u -d '+2 hours' +%Y-%m-%dT%H:%MZ)\"}" | field accountSasToken)
@@ -218,6 +218,14 @@ if op == "put":
                 put(p, "/".join(x for x in (dest, os.path.relpath(p, src)) if x))
     else:
         put(src, dest)
+elif op == "ls":
+    import xml.etree.ElementTree as ET
+    r = requests.get(url(args[0] if args else "", "restype=directory&comp=list&include=Timestamps"), headers={"x-ms-version": "2021-06-08"}, timeout=60)
+    r.raise_for_status()
+    for e in ET.fromstring(r.content).iter():
+        if e.tag in ("File", "Directory"):
+            size = e.findtext("Properties/Content-Length") or "-"
+            print(f"{e.tag[0]} {size:>12} {e.findtext('Properties/LastModified') or '':32} {e.findtext('Name')}")
 else:
     r = requests.get(url(args[0]), timeout=300)
     r.raise_for_status()
@@ -357,6 +365,10 @@ PY
     REV=$(field properties.latestRevisionName <<< "$A")
     "$ARM" POST "$APP/revisions/$REV/restart?$APPV" >/dev/null && echo "起こし直した: $REV"
   fi
+  ;;
+ls)   # 共有の中を見る(大きさと更新時刻)
+  case "${2:-}" in /data|/data/*) SHARE=opsim-data ;; /state|/state/*) SHARE=opsim-state ;; *) echo "使い方: $0 ls </data/… | /state/…>" >&2; exit 2 ;; esac
+  P=${2#/${SHARE#opsim-}}; files ls "$SHARE" "${P#/}"
   ;;
 upload)
   [ $# -eq 3 ] || { echo "使い方: $0 upload <手元のファイルかディレクトリ> </data/… | /state/…(置く先の名前)>" >&2; exit 2; }
