@@ -6,6 +6,9 @@
 #                                                     # deploy/docker/simulator.Dockerfile)
 #   deploy/azure/sender-aca.sh connect                 # SFTP の鍵を作り、受ける側に公開鍵を置いて受け口を起こす
 #   deploy/azure/sender-aca.sh upload <手元> </data/… | /state/…>   # 共有にファイル(ディレクトリなら中身ごと)を置く
+#   deploy/azure/sender-aca.sh pull <VM の上の道> </data/… | /state/…>   # 受ける側の VM のファイルを共有に置く
+#   deploy/azure/sender-aca.sh snap                    # 状態(残高)の写しを /state/rebase に取り、その時刻 T を出す
+#   deploy/azure/sender-aca.sh ls </data/… | /state/…>  # 共有の中を見る
 #   deploy/azure/sender-aca.sh up <タグ> [追加の引数…]  # 送り手(アプリ opsim-sender、1台)を起こす・入れ替える
 #   deploy/azure/sender-aca.sh down                    # 送り手を止める(止めている間は費用が出ない)
 #   deploy/azure/sender-aca.sh operator <タグ>          # 通信会社の側の操作ページ(障害、流量)を起こす。外からは受ける側の
@@ -185,6 +188,7 @@ for r in json.load(sys.stdin)["value"]:
 
 # Azure Files の共有に置く・読む。鍵は、その場で ARM から作る 2 時間だけのアカウントの SAS
 #   files put <共有> <手元のファイルかディレクトリ> <共有の中の道> | files get <共有> <道>(標準出力へ) | files ls <共有> [道]
+#   | files copy <共有> <元の道> <先の道>
 files() {
   local sas
   sas=$("$ARM" POST "$ST/listAccountSas?$STV" "{\"signedServices\":\"f\",\"signedResourceTypes\":\"sco\",\"signedPermission\":\"rwdlc\",\"signedProtocol\":\"https\",\"signedExpiry\":\"$(date -u -d '+2 hours' +%Y-%m-%dT%H:%MZ)\"}" | field accountSasToken)
@@ -218,6 +222,18 @@ if op == "put":
                 put(p, "/".join(x for x in (dest, os.path.relpath(p, src)) if x))
     else:
         put(src, dest)
+elif op == "copy":   # 共有の中で写す(サーバーの側で写す。手元には落とさない)
+    import time
+    src, dest = args[0].strip("/"), args[1].strip("/")
+    mkdirs(os.path.dirname(dest))
+    requests.put(url(dest), headers={"x-ms-copy-source": url(src), "x-ms-version": "2021-06-08"}, timeout=60).raise_for_status()
+    while True:
+        h = requests.head(url(dest), headers={"x-ms-version": "2021-06-08"}, timeout=60).headers
+        if h.get("x-ms-copy-status") != "pending":
+            break
+        time.sleep(2)
+    assert h.get("x-ms-copy-status") == "success", h.get("x-ms-copy-status-description")
+    print(f"写した: {src} → {dest}({h.get('Content-Length')} バイト)")
 elif op == "ls":
     import xml.etree.ElementTree as ET
     r = requests.get(url(args[0] if args else "", "restype=directory&comp=list&include=Timestamps"), headers={"x-ms-version": "2021-06-08"}, timeout=60)
@@ -365,6 +381,41 @@ PY
     REV=$(field properties.latestRevisionName <<< "$A")
     "$ARM" POST "$APP/revisions/$REV/restart?$APPV" >/dev/null && echo "起こし直した: $REV"
   fi
+  ;;
+pull)   # 受ける側の VM の上のファイルを、送り手の共有に置く(VM が共有に直接書く。2 時間だけの SAS を渡す)
+  [ $# -eq 3 ] || { echo "使い方: $0 pull <VM の上の道> </data/… | /state/…>" >&2; exit 2; }
+  case "$3" in /data/*) SHARE=opsim-data ;; /state/*) SHARE=opsim-state ;; *) echo "置き場は /data か /state" >&2; exit 2 ;; esac
+  sas=$("$ARM" POST "$ST/listAccountSas?$STV" "{\"signedServices\":\"f\",\"signedResourceTypes\":\"sco\",\"signedPermission\":\"rwc\",\"signedProtocol\":\"https\",\"signedExpiry\":\"$(date -u -d '+2 hours' +%Y-%m-%dT%H:%MZ)\"}" | field accountSasToken)
+  DEST=${3#/${SHARE#opsim-}/}
+  { printf 'SRC=%q BASE=%q SAS=%q DEST=%q\n' "$2" "https://$ST_NAME.file.core.windows.net/$SHARE" "$sas" "$DEST"
+    cat <<'SH'
+SRC="$SRC" BASE="$BASE" SAS="$SAS" DEST="$DEST" python3 - <<'PY'
+import os, urllib.parse, urllib.request
+src, base, sas, dest = (os.environ[k] for k in ("SRC", "BASE", "SAS", "DEST"))
+def url(p, q=""): return f"{base}/{urllib.parse.quote(p)}?{q}{'&' if q else ''}{sas}"
+def put(u, data=None, headers={}):
+    urllib.request.urlopen(urllib.request.Request(u, data=data, method="PUT", headers=headers), timeout=300).read()
+parts = dest.split("/")[:-1]
+for i in range(1, len(parts) + 1):
+    try: put(url("/".join(parts[:i]), "restype=directory"))
+    except urllib.error.HTTPError as e:
+        if e.code != 409: raise
+size = os.path.getsize(src)
+put(url(dest), headers={"x-ms-type": "file", "x-ms-content-length": str(size), "x-ms-version": "2021-06-08"})
+with open(src, "rb") as f:
+    off = 0
+    while b := f.read(4 << 20):
+        put(url(dest, "comp=range"), b, {"x-ms-write": "update", "x-ms-range": f"bytes={off}-{off + len(b) - 1}", "x-ms-version": "2021-06-08"})
+        off += len(b)
+print(f"置いた: {dest}({size} バイト)")
+PY
+SH
+  } | "$(dirname "$0")/run.sh"
+  ;;
+snap)   # 送り手の状態(残高)の写しを取る。残高を外から直すときの時刻 T(fn rebase、--rebase-base)
+  files copy opsim-state state.bin rebase/base.bin
+  files copy opsim-state state.json rebase/base.json
+  files get opsim-state rebase/base.json | python3 -c 'import json,sys,datetime;t=json.load(sys.stdin)["time"];print("T:",int(t),datetime.datetime.fromtimestamp(int(t),datetime.UTC).isoformat())'
   ;;
 ls)   # 共有の中を見る(大きさと更新時刻)
   case "${2:-}" in /data|/data/*) SHARE=opsim-data ;; /state|/state/*) SHARE=opsim-state ;; *) echo "使い方: $0 ls </data/… | /state/…>" >&2; exit 2 ;; esac

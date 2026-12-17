@@ -7,6 +7,7 @@
 //!   opsim-engine live --world world.json --state DIR --init data/generated --kafka host:9092 --inbox DIR|sftp://… [--landing DIR|sftp://…]
 //!       [--peak-rate N | --flat-rate N] …
 //!       過去の終わり(--init の live_state.*)か、状態(--state)の続きを、壁時計の「いま」で作り続ける。
+//!       [--rebase-csv あるべき残高.csv --rebase-base T の state.bin] で、状態を読んだあとに残高を直す(fn rebase)。
 //!   opsim-engine upload --from DIR --to sftp://user@host:port/<置き場> --inbox-key K --known-hosts H
 //!   opsim-engine people --world world.json < 番号の一覧
 //!   opsim-engine opening --world world.json --out DIR
@@ -457,6 +458,9 @@ fn live(a: &HashMap<String, String>) {
             let st: Value = serde_json::from_slice(&std::fs::read(&sj).unwrap()).unwrap();
             e.load_state(&st);
             e.load_arrays(&std::fs::read(&sb).unwrap());
+            if let (Some(csv), Some(base)) = (a.get("rebase-csv"), a.get("rebase-base")) {
+                rebase(&mut e, Path::new(csv), Path::new(base));
+            }
         }
         None => {
             eprintln!("過去の終わりの状態が無いので、いまから始める(期間の始まりの残高、過去の障害の段取りは使わない)");
@@ -595,4 +599,36 @@ fn save(e: &Engine, dir: &Path) {
     inject::atomic_write(&dir.join("state.bin"), &e.arrays_bytes());
     inject::atomic_write(&dir.join("state.json"), e.state().to_string().as_bytes());
     e.write_status(dir);
+}
+
+/// 残高を外から直す(状態を失ったあとの立て直し)。CSV(msisdn,balance。ルピー)は時刻 T の「あるべき残高」、
+/// base は T の時点の state.bin の写し。T のあとに使った分を保つため、「CSV の値 +(いまの残高 − T の残高)」を入れる
+fn rebase(e: &mut Engine, csv: &Path, base: &Path) {
+    let raw = std::fs::read(base).unwrap();
+    let mut want: HashMap<String, i64> = HashMap::new();
+    for (i, line) in std::fs::read_to_string(csv).unwrap().lines().enumerate() {
+        let mut f = line.trim().split(',');
+        let (Some(m), Some(b)) = (f.next(), f.next()) else { continue };
+        let Ok(rupees) = b.trim().parse::<f64>() else {
+            assert!(i == 0, "{csv:?} の {} 行目の残高が読めない: {line}", i + 1);
+            continue;   // 見出し
+        };
+        want.insert(m.trim().to_string(), (rupees * 100.0).round() as i64);
+    }
+    let rows = want.len();
+    let n = e.bal.len();
+    assert!(raw.len() >= n * 8, "T の写し {base:?} が途中まで({} バイト)", raw.len());
+    let (mut set, mut moved) = (0usize, 0i64);
+    for li in 0..n {
+        let idx = e.idx_of(li);
+        if let Some(v) = want.remove(&e.pop.msisdn(idx)) {
+            let at_t = i64::from_le_bytes(raw[li * 8..li * 8 + 8].try_into().unwrap());
+            let nb = v + (e.bal[li] - at_t);
+            moved += (nb - e.bal[li]).abs();
+            e.bal[li] = nb;
+            set += 1;
+        }
+    }
+    eprintln!("{}", json!({"rebase": csv.display().to_string(), "rows": rows, "set": set, "unknown_msisdn": want.len(),
+                           "moved_rupees": moved as f64 / 100.0}));
 }

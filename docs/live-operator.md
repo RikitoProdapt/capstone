@@ -253,3 +253,16 @@ deploy/azure/sender-aca.sh up <タグ>                     # 過去14日と同�
 - 是正のクレジット(OCS の残高を足す)は、送り手の残高には入らない。クレジットの後、その加入者の次のチャージで
   `BALANCE_CONTINUITY` が鳴る(`docs/to-confirm.md`)。
 - 1回だけ作るもの(世界、苦情、PDF、正解の表)は Python のまま。送り手が読む世界は `world.json` で受け渡す。
+
+### 残高を外から直す(状態を失ったあと)
+
+送り手の状態(`state.bin`)が壊れて残高の一部を失ったときの立て直し。受ける側から「時刻 T のあるべき残高」をもらい、
+送り手を起こし直すときに入れる。
+
+1. `deploy/azure/sender-aca.sh snap` で、いまの状態の写しを `/state/rebase/base.*` に取り、その時刻 T を受ける側に伝える。
+2. 受ける側が、T の時点の加入者ごとの残高(`msisdn,balance`。生の 10 桁、ルピー)を CSV にする。チャージは ts ≤ T、
+   課金は start_time ≤ T までで、T より前の遅れて届くファイルが届き切ってから作る。
+3. `deploy/azure/sender-aca.sh pull <VM の上の CSV> /state/rebase/want.csv` で共有に置く。
+4. `up <タグ> … --rebase-csv /state/rebase/want.csv --rebase-base /state/rebase/base.bin` で起こし直す。送り手は
+   「CSV の値 +(いまの残高 − T の残高)」を入れる(T のあとに使った分を保つ)。直した人数はログの `rebase` の行に出る。
+   次の入れ替えでは、この 2 つの引数を外す(付けたままだと、起こし直すたびに同じ直しをもう一度かける)。

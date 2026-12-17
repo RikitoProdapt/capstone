@@ -44,7 +44,7 @@ class Live:
         self.runs = 0
         self.proc = None
 
-    def cmd(self, clock_start, speed, duration, peak=None, ocs=None) -> list[str]:
+    def cmd(self, clock_start, speed, duration, peak=None, ocs=None, extra=()) -> list[str]:
         self.runs += 1
         c = [str(engine_path()), "live", "--world", str(self.small.out / "world.json"), "--init", str(self.small.out),
              "--state", str(self.state), "--inbox", str(self.inbox), "--landing", str(self.landing),
@@ -55,11 +55,13 @@ class Live:
             c += ["--peak-rate", str(peak)]
         if ocs:
             c += ["--ocs", ocs]
+        c += list(extra)
         self.dir.mkdir(parents=True, exist_ok=True)
         return c
 
     def run(self, clock_start, speed, duration, **kw) -> dict:
         r = subprocess.run(self.cmd(clock_start, speed, duration, **kw), capture_output=True, text=True, timeout=300, check=True)
+        self.stderr = r.stderr
         return json.loads(r.stdout.strip().splitlines()[-1])
 
     def start(self, clock_start, speed, duration, **kw) -> None:
@@ -342,3 +344,27 @@ def test_stop_places_open_files_and_saves_state(live):
     files = live.files()
     assert res["records"] > 0 and sum(len(f["records"]) for f in files) == res["records"]
     assert (live.state / "state.json").exists() and os.path.getsize(live.state / "state.bin") > 0
+
+
+def test_rebase_sets_balances_and_keeps_later_usage(live):
+    """状態を失ったあとの立て直し: CSV の残高(時刻 T)に、T のあとに使った分を足し引きして入れる。"""
+    live.run(T0, 3600, 2)
+    base = live.dir / "base.bin"
+    base.write_bytes((live.state / "state.bin").read_bytes())   # T の写し
+    st = json.loads((live.state / "state.json").read_text(encoding="utf-8"))
+    live.run(int(st["time"]), 3600, 2)   # T のあとも使う
+    st = json.loads((live.state / "state.json").read_text(encoding="utf-8"))
+    subs = sorted({msisdn10(r["msisdn"]) for r in live.recharges()})[:20]
+    csv = live.dir / "want.csv"
+    csv.write_text("msisdn,balance\n" + "".join(f"{m},5000.00\n" for m in subs) + "0000000000,1.00\n", encoding="utf-8")
+    n = len(live.recharges())
+    live.run(int(st["time"]), 3600, 2, extra=["--rebase-csv", str(csv), "--rebase-base", str(base)])
+    done = [json.loads(x) for x in live.stderr.splitlines() if '"rebase"' in x][0]
+    assert done["rows"] == 21 and done["set"] == 20 and done["unknown_msisdn"] == 1
+    # 入れた 20 人は、5000 を基に、T のあとに使った分だけ動いている(元の残高は数百ルピーまで)
+    import struct
+    raw = (live.state / "state.bin").read_bytes()
+    bal = struct.unpack(f"<{len(raw) // 16}q", raw[: len(raw) // 2])
+    near = [b for b in bal if 4000_00 < b <= 5000_00 + 2000_00]
+    assert len(near) >= 20
+    assert all(Decimal(4000) < r["balance_before"] for r in live.recharges()[n:] if msisdn10(r["msisdn"]) in subs)
