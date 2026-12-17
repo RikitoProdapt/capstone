@@ -14,7 +14,10 @@ from __future__ import annotations
 import base64
 import json
 import os
+import random
 import secrets
+import threading
+import time
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -51,6 +54,53 @@ def _state() -> Path:
     return resolve(os.environ.get("OPSIM_LIVE_STATE", "data/runtime/live"))
 
 
+# 背景の障害: 本物の通信会社では、いつもどこかで小さな障害が起きている。人が押さなくても、操作ページが自分で
+# 1〜2 個を起こし続ける。量の小さいもの(装置の遅れ・止まり、ファイルや記録の欠け、相手先の欠け)だけにし、
+# 人が起こす主な場面(GT1〜GT5)の邪魔をしない。終わったら間を空けて次が起きる
+BACKGROUND_POOL = ["D2", "D3", "C1", "C2", "C3", "C4"]
+BACKGROUND_MAX = 2
+BACKGROUND_MINUTES = (10, 20)      # 1つが続く分
+BACKGROUND_GAP_MINUTES = (5, 12)   # 1つ起こしてから次を起こせるまでの分
+
+
+def _live_background(st: Path) -> list[dict]:
+    path = st / inject.CONTROL_FILE
+    ctl = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"items": []}
+    applied = inject.statuses(st)
+    out = []
+    for it in ctl["items"]:
+        if it.get("origin") != "background" or it.get("stop_requested_at"):
+            continue
+        a = (applied.get(it["id"]) or [{}])[0]
+        if a.get("status") in (None, "active"):   # まだ送り手が読んでいない(None)か、起きている
+            out.append(it)
+    return out
+
+
+def background_tick(st: Path, now: float, next_at: float, rng: random.Random) -> float:
+    """1回分の見回り。起こしたら、次に起こせる時刻を返す。"""
+    if not inject.background_enabled(st) or now < next_at:
+        return next_at
+    live = _live_background(st)
+    if len(live) >= BACKGROUND_MAX:
+        return next_at
+    busy = {it.get("scenario") for it in live}
+    name = rng.choice([n for n in BACKGROUND_POOL if n not in busy])
+    kind, base, _ = inject.SCENARIOS[name]
+    inject.start(st, kind, dict(base), float(rng.randint(*BACKGROUND_MINUTES)), scenario=name, origin="background")
+    return now + rng.uniform(*BACKGROUND_GAP_MINUTES) * 60
+
+
+def _background_loop() -> None:
+    rng, next_at = random.Random(), 0.0
+    while True:
+        try:
+            next_at = background_tick(_state(), time.time(), next_at, rng)
+        except Exception as e:  # noqa: BLE001  見回りは止めない(共有が一時的に読めないときなど)
+            print(f"背景の障害の見回りに失敗: {e}", flush=True)
+        time.sleep(15)
+
+
 def _password() -> str:
     f = os.environ.get("OPSIM_OPERATOR_PASSWORD_FILE")
     pw = Path(f).read_text(encoding="utf-8").strip() if f else os.environ.get("OPSIM_OPERATOR_PASSWORD", "")
@@ -61,6 +111,12 @@ def _password() -> str:
 
 PASSWORD = _password()
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.on_event("startup")
+def _start_background() -> None:
+    if os.environ.get("OPSIM_BACKGROUND", "1") != "0":
+        threading.Thread(target=_background_loop, daemon=True).start()
 
 
 def guard(request: Request) -> None:
@@ -85,6 +141,10 @@ class Stop(BaseModel):
     id: str
 
 
+class Background(BaseModel):
+    enabled: bool
+
+
 class Rate(BaseModel):
     peak_rate: float
     flat: bool = False
@@ -103,8 +163,11 @@ def state() -> dict:
                       "minutes": it.get("minutes"), "requested_at": it["requested_at"],
                       "status": a.get("status") or ("stop requested" if it.get("stop_requested_at") else "waiting"),
                       "started_at": a.get("started_at"), "until": a.get("until"), "counts": a.get("counts") or {},
-                      "targets": a.get("targets") or {}, "error": a.get("error") or ""})
+                      "targets": a.get("targets") or {}, "error": a.get("error") or "",
+                      "origin": it.get("origin") or "manual"})
     return {"items": items, "rate": ctl.get("rate"), "flow": inject.flow(st),
+            "background": {"enabled": bool((ctl.get("background") or {}).get("enabled", True)),
+                           "pool": BACKGROUND_POOL, "max": BACKGROUND_MAX},
             "scenarios": [{"name": k, "title": t, "text": d} for k, (t, d) in SCENARIOS_SHOWN.items()]}
 
 
@@ -122,6 +185,11 @@ def start(body: Start) -> dict:
 @app.post(PREFIX + "/api/stop", dependencies=[Depends(guard)])
 def stop(body: Stop) -> dict:
     return {"stopped": inject.stop(_state(), body.id)}
+
+
+@app.post(PREFIX + "/api/background", dependencies=[Depends(guard)])
+def background(body: Background) -> dict:
+    return inject.set_background(_state(), body.enabled)
 
 
 @app.post(PREFIX + "/api/rate", dependencies=[Depends(guard)])
@@ -238,7 +306,15 @@ h3:first-of-type{margin-top:0}
 <label><input type="radio" name="shape" value="wave" checked><span>Daily wave</span></label>
 <label><input type="radio" name="shape" value="flat"><span>Flat</span></label></div></div>
 <button class="primary" type="submit">Apply</button></div>
-<span class="dim" style="font-size:13px">Takes about 10 seconds to show in the traffic.</span></form>
+<span class="dim" style="font-size:13px">Shows in the traffic within a few seconds.</span></form>
+</section>
+
+<section class="block" aria-labelledby="h-bg">
+<div class="head-row"><div><h2 id="h-bg">Background failures</h2>
+<p class="dim" style="margin:4px 0 0;font-size:13px">Like a real operator, one or two small failures (late or silent devices, lost files or records, partner gaps) run on their own, 10–20 minutes each, with a gap before the next. Turn off for a quiet demo; running ones finish on their own.</p></div>
+<div class="seg" role="radiogroup" aria-label="Background failures">
+<label><input type="radio" name="bg" value="on"><span>On</span></label>
+<label><input type="radio" name="bg" value="off"><span>Off</span></label></div></div>
 </section>
 
 <section class="block" aria-labelledby="h-sc">
@@ -253,7 +329,7 @@ h3:first-of-type{margin-top:0}
 <h3>Other failures</h3><div class="grid" id="scenarios-other"></div></section>
 
 <section class="block" aria-labelledby="h-items"><h2 id="h-items">Started</h2>
-<div class="wrap"><table><thead><tr><th>ID</th><th>Failure</th><th>Status</th><th>Started</th><th>Ends</th><th>Effect so far</th><th></th></tr></thead>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Failure</th><th>Started by</th><th>Status</th><th>Started</th><th>Ends</th><th>Effect so far</th><th></th></tr></thead>
 <tbody id="items"></tbody></table><p class="empty" id="none" hidden>Nothing started yet.</p></div></section>
 </main><div id="msg" role="status" aria-live="polite"></div>
 <script>
@@ -262,7 +338,7 @@ const fmt=n=>n==null?'—':Number(n).toLocaleString('en-US');
 const time=s=>s?String(s).slice(5,16).replace('T',' ')+' UTC':'—';
 const STATUS={active:['Running','run'],waiting:['Starting','wait'],'stop requested':['Stopping','wait'],stopped:['Stopped',''],done:['Ended',''],error:['Failed','run']};
 const COUNT={records_labelled:'records hit',records_absent:'records missing',files_affected:'files hit',files_lost:'files lost',complaints:'complaints',amount_over_paise:'overcharged',amount_under_paise:'undercharged'};
-let titles={},msgTimer=0,filled=false;const rows=new Map();
+let titles={},msgTimer=0,filled=false,bgBusy=false;const rows=new Map();
 const set=(e,t)=>{if(e.textContent!==t)e.textContent=t};
 async function call(path,body){const r=await fetch(P+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
 if(!r.ok){throw new Error((await r.json().catch(()=>({detail:r.statusText}))).detail)}return r.json()}
@@ -273,6 +349,7 @@ const f=s.flow;const a=document.getElementById('actual');a.textContent=f?fmt(f.r
 if(f){a.appendChild(el('small',null,'records / s'))}
 const r=s.rate||(f?{peak_rate:f.peak_rate,flat:f.flat}:null);
 document.getElementById('setting').textContent=r?('Set to peak '+fmt(r.peak_rate)+' records / s · '+(r.flat?'flat':'daily wave')):'';
+const bg=s.background;if(bg&&!bgBusy){const v=bg.enabled?'on':'off';const x=document.querySelector('input[name=bg][value='+v+']');if(!x.checked)x.checked=true}
 if(!filled&&r){document.getElementById('peak').value=r.peak_rate;document.querySelector('input[name=shape][value='+(r.flat?'flat':'wave')+']').checked=true;filled=true}
 const running=new Map();for(const i of [...s.items].reverse()){if(i.status==='active'||i.status==='waiting')running.set(i.scenario,i.status)}
 const gm=document.getElementById('scenarios-main'),go=document.getElementById('scenarios-other');
@@ -286,14 +363,15 @@ const tb=document.getElementById('items');document.getElementById('none').hidden
 // 行は id ごとに使い回し、中身だけ書き換える(毎秒作り直すと、押しかけた Stop が消える)
 const keep=new Set();let prev=null;
 for(const it of s.items){keep.add(it.id);let tr=rows.get(it.id);
-if(!tr){tr=el('tr');for(let k=0;k<7;k++)tr.appendChild(el('td'));tr.cells[0].className='mono';tr.cells[0].textContent=it.id;
-for(const k of [3,4,5])tr.cells[k].className='num';rows.set(it.id,tr)}
+if(!tr){tr=el('tr');for(let k=0;k<8;k++)tr.appendChild(el('td'));tr.cells[0].className='mono';tr.cells[0].textContent=it.id;
+for(const k of [4,5,6])tr.cells[k].className='num';rows.set(it.id,tr)}
 const [lab,cls]=STATUS[it.status]||[it.status,''];
 const counts=Object.entries(it.counts).map(([k,v])=>(k.endsWith('_paise')?'₹'+fmt(Math.round(v/100)):fmt(v))+' '+(COUNT[k]||k)).join(' · ');
 set(tr.cells[1],(titles[it.scenario]||it.scenario)+' ('+it.scenario+')');
-const tag=tr.cells[2].firstChild;if(!tag||tag.textContent!==lab||tag.className!=='tag '+cls)tr.cells[2].replaceChildren(el('span','tag '+cls,lab));
-set(tr.cells[3],time(it.started_at));set(tr.cells[4],time(it.until));set(tr.cells[5],counts||'—');
-const live=it.status==='active'||it.status==='waiting',td=tr.cells[6];
+set(tr.cells[2],it.origin==='background'?'Background':'Manual');
+const tag=tr.cells[3].firstChild;if(!tag||tag.textContent!==lab||tag.className!=='tag '+cls)tr.cells[3].replaceChildren(el('span','tag '+cls,lab));
+set(tr.cells[4],time(it.started_at));set(tr.cells[5],time(it.until));set(tr.cells[6],counts||'—');
+const live=it.status==='active'||it.status==='waiting',td=tr.cells[7];
 if(live&&!td.firstChild){const b=el('button','quiet','Stop');b.type='button';b.onclick=()=>stopOne(it.id,b);td.appendChild(b)}
 if(!live&&td.firstChild)td.replaceChildren();
 const want=prev?prev.nextSibling:tb.firstChild;if(want!==tr)tb.insertBefore(tr,want);prev=tr}
@@ -302,6 +380,9 @@ async function startOne(name,b){const m=document.querySelector('input[name=minut
 try{const r=await call('start',{scenario:name,minutes:m?Number(m):null});say('Started '+(titles[name]||name)+' ('+r.id+'). The sender picks it up within a second.');await load()}
 catch(e){say('Could not start: '+e.message)}finally{b.disabled=false}}
 async function stopOne(id,b){b.disabled=true;try{await call('stop',{id});say('Stopped '+id);await load()}catch(e){say('Could not stop: '+e.message);b.disabled=false}}
+for(const x of document.querySelectorAll('input[name=bg]'))x.onchange=async()=>{bgBusy=true;const on=x.value==='on';
+try{await call('background',{enabled:on});say(on?'Background failures on':'Background failures off. Running ones finish on their own.');await load()}
+catch(e){say('Could not change: '+e.message)}finally{bgBusy=false}};
 document.getElementById('rate-form').onsubmit=async e=>{e.preventDefault();const peak=Number(document.getElementById('peak').value);
 const flat=document.querySelector('input[name=shape]:checked').value==='flat';
 try{await call('rate',{peak_rate:peak,flat});say('Traffic set to peak '+fmt(peak)+' records / s · '+(flat?'flat':'daily wave'));await load()}catch(e){say('Could not change: '+e.message)}};

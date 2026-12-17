@@ -90,7 +90,7 @@ def statuses(state: Path) -> dict[str, list[dict]]:
 
 
 def start(state: Path, kind: str, params: dict, minutes: float | None, now: int | None = None,
-          scenario: str | None = None) -> dict:
+          scenario: str | None = None, origin: str | None = None) -> dict:
     if kind not in KINDS:
         raise SystemExit(f"種類は {', '.join(KINDS)} か、場面の名前 {', '.join(SCENARIOS)}")
     with _locked(state) as ctl:
@@ -100,6 +100,8 @@ def start(state: Path, kind: str, params: dict, minutes: float | None, now: int 
         }
         if scenario:
             item["scenario"] = scenario
+        if origin:
+            item["origin"] = origin   # background: 通信会社でいつも起きている小さな障害(操作ページが自分で起こす)
         ctl["next_no"] += 1
         ctl["items"].append(item)
     return item
@@ -122,6 +124,19 @@ def set_rate(state: Path, peak_rate: float, flat: bool) -> dict:
     with _locked(state) as ctl:
         ctl["rate"] = {"peak_rate": float(peak_rate), "flat": bool(flat), "requested_at": ts(int(time.time()))}
         return dict(ctl["rate"])
+
+
+def set_background(state: Path, enabled: bool) -> dict:
+    """背景の障害(いつも 1〜2 個起きている小さな障害)を起こし続けるか。止めても、起きているものはそのまま終わりまで続く。"""
+    with _locked(state) as ctl:
+        ctl["background"] = {"enabled": bool(enabled), "requested_at": ts(int(time.time()))}
+        return dict(ctl["background"])
+
+
+def background_enabled(state: Path) -> bool:
+    path = state / CONTROL_FILE
+    ctl = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return bool((ctl.get("background") or {}).get("enabled", True))
 
 
 def flow(state: Path) -> dict | None:

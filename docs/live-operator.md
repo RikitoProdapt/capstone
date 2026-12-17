@@ -130,6 +130,8 @@ $I report                            # 起こしてから何分で見つかっ�
 Container Apps の環境にいる `opsim.operator`(`deploy/azure/sender-aca.sh operator <タグ>`)で、受ける側の caddy が
 `/carrier/` を VNet の中で渡す。合言葉(HTTP の Basic 認証。名前は何でもよい)は金庫の `opsim-operator-password`
 (Azure portal で読む。チャットや記録には出さない)。CLI から起こしたものも、同じ一覧に並ぶ。
+**背景の障害**: 本物の通信会社のように、人が押さなくても、操作ページが小さな障害(D2・D3・C1〜C4 から選ぶ)を同時に 2 個まで、1 つ 10〜20 分、起こしてから 5〜12 分の間を空けて起こし続ける。一覧の「Started by」で人が起こしたもの(Manual)と見分けられる。静かにしたいときはページで Off にする(起きているものは終わりまで続く)。指示のファイルの `background.enabled` に残る。
+
 ページは毎秒読み直す。送り手は毎秒、実際の毎秒の件数(直近 3 秒)を `flow.json` に、障害ごとの被害の数(当たった記録、
 取りすぎた額など)を `status.json` に書くので、流量を変えた結果も被害の増え方も、数秒で見える。
 
