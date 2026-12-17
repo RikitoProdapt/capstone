@@ -174,7 +174,8 @@ class SqlAnalyticsStore(AnalyticsStore):
         return int(self._run(f"SELECT count(*) AS n FROM {self._table(table)}")[0]["n"])
 
     def latest_usage_time(self) -> datetime | None:
-        rows = self._run(f"SELECT max(start_time) AS t FROM {self._table('usage')}")
+        # 最大は、同じ記録が重なっていても変わらない。FINAL を付けると全部を読み合わせて 12 秒かかった(VM)
+        rows = self._run("SELECT max(start_time) AS t FROM usage")
         return _out(rows[0]["t"]) if rows and rows[0]["t"] is not None else None
 
     @staticmethod
@@ -423,7 +424,8 @@ class SqlAnalyticsStore(AnalyticsStore):
         order = f" ORDER BY {positions}" if columns else ""
         rows = self._run(
             f"SELECT {select}count(*) AS count, sum(quantity) AS quantity, sum(coalesce(rated_amount, 0)) AS amount, "
-            f"count(DISTINCT sub_token) AS subscribers FROM {self._table('usage')} "
+            # 加入者の数は近似(誤差 1% ほど)。正確に数えると 1 日分で 30〜60 秒かかり、copilot の答えが遅れた(VM)
+            f"uniq(sub_token) AS subscribers FROM {self._table('usage')} "
             f"WHERE start_time >= ? AND start_time < ?{path_sql}{group}{order}",
             [to_utc_naive(start), to_utc_naive(end), *path_params])
         return [{**{c: r[c] for c in columns}, "count": int(r["count"]), "quantity": _num(r["quantity"]),
