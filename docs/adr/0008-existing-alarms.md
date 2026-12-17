@@ -1,4 +1,4 @@
-# ADR 0008: Do not ingest the existing 150 alarm types (assumption)
+# ADR 0008: Replace the existing 150+ alarm types with on-arrival checks, migrated one by one (assumption)
 
 _Japanese version below: [日本語](#japanese)_
 
@@ -31,7 +31,7 @@ We adopt option 3, on the following assumptions.
 
 <a id="japanese"></a>
 
-# ADR 0008: 既存の 150 種類のアラームは取り込まない(仮定)
+# ADR 0008: 既存の 150 種類以上のアラームは、到着時の検査に1つずつ移して置き換える(仮定)
 
 状態: 採用(2026-12-15)。事業者に確かめる仮定の上に立つ。
 

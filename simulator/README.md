@@ -24,7 +24,8 @@ Run inside `simulator/`. Relative paths are resolved from the repository root, s
 ```
 (cd engine && cargo build --release)                                                 # sender (a few minutes the first time)
 uv sync
-uv run python -m opsim.generate --seed 7 --out data/generated                       # full volume (50 per second at peak)
+uv run python -m opsim.generate --seed 7 --out data/generated                       # large variant (50 per second at peak, ~35M usage records)
+uv run python -m opsim.generate --seed 7 --peak-rate 0.1 --out data/generated     # test volume (~100k records; used by ci/stack_up.sh, all evaluations and screenshots)
 uv run python -m opsim.generate --seed 7 --out <dir> --scale 0.2 --peak-rate 0.3    # reduced (for tests, a few seconds)
 uv run python -m opsim.generate --subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000 \
     --inbox <inbox> --kafka <Kafka> --max-backlog 2000                              # production volume. Delivered straight to the receiving side, nothing kept locally
@@ -231,7 +232,8 @@ Only written files are read back; the generator's internal state is not used.
 ```
 (cd engine && cargo build --release)                                                 # 送り手(初回は数分)
 uv sync
-uv run python -m opsim.generate --seed 7 --out data/generated                       # 全量(山で毎秒 50 件)
+uv run python -m opsim.generate --seed 7 --out data/generated                       # 大きい版(山で毎秒 50 件、利用記録 約3,500万件)
+uv run python -m opsim.generate --seed 7 --peak-rate 0.1 --out data/generated     # 試験の量(約10万件。ci/stack_up.sh、すべての評価とスクリーンショットが使う)
 uv run python -m opsim.generate --seed 7 --out <dir> --scale 0.2 --peak-rate 0.3    # 縮小版(テスト用、数秒)
 uv run python -m opsim.generate --subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000 \
     --inbox <受け口> --kafka <Kafka> --max-backlog 2000                              # 本番の量。手元に残さず受け取る側に直接届ける

@@ -7,6 +7,7 @@ For each receiving component, this lists the current throughput and what to add 
 The measurement records are `evidence/load/2026-12-15-checks-bottleneck.md`, `evidence/load/2026-12-15-checks-throughput.md`,
 `evidence/load/2026-12-15-checks-vm-20k.md` (all stages running at once on the VM), `evidence/load/2026-12-15-store-loader-20k.md`, `evidence/load/2026-12-16-night-20k.md`.
 Reflects the records up to 2026-12-16. Update this when re-measured.
+The last section, "Charging decisions under 50 ms (design)", is design only: the prototype has no online charging system, and nothing in that section is measured.
 
 Assumptions:
 
@@ -89,6 +90,88 @@ On 2026-12-15 the VM was changed from Standard_E4as_v5 (4 cores, 32GB) to Standa
 - Catching up a backlog in all stages at once leaves 8 cores short of CPU (ClickHouse merges take 3+ cores). For catch-up headroom, move ClickHouse to
   a separate machine or add cores.
 
+## Charging decisions under 50 ms (design)
+
+> **DESIGN, NOT BUILT, NOT MEASURED.** The prototype does not contain an online charging system (OCS): `billing-system-stub` (`simulator/src/opsim/ocs.py`) only holds balances and tariff versions for remediation. In production the operator's existing OCS makes every charging decision. This section states what that hot path must look like to meet the targets, and how this system stays off it. Every number here is an estimate to confirm by benchmark.
+
+Targets (from the brief): 1.5 billion usage events a day, about 20,000/s at peak; a charging decision within 50 ms at P99; charging available 99.99%; charging never depends on the LLM.
+
+### Hot path: what a charging decision touches
+
+- **Partitioned by subscriber, one writer per shard.** Subscribers are hashed to shards. Each shard holds in memory, for its subscribers, the balance buckets, the open reservations and a reference to the active tariff version. Only the shard leader writes, so a decision needs no lock and no cross-shard call.
+- **Tariffs in memory on every shard.** The whole catalogue (500 plans and their versions; well under 1 GB) is replicated to every shard, so a decision never fetches a tariff.
+- **Nothing outside the shard is called synchronously.** Not Kafka, not `analytics-store` (ClickHouse), not `case-db`, not any part of the revenue-assurance side, not the LLM. Charging records (CDRs) are written to the shard's log and shipped afterwards (below).
+- **Reservations bound the risk.** As in Diameter Gy / 5G Nchf, the network element asks for a quota and reports usage against it. A decision lost in a failover can cost at most the quota granted.
+
+### How the revenue-assurance side connects (asynchronous only)
+
+| Direction | Path | Effect on charging if this system is down |
+|---|---|---|
+| OCS → this system | CDRs leave from the shard's log through an outbox to mediation, then to `file-inbox` / `raw-queue` as today. The outbox holds at least 24 h | None. CDRs wait in the outbox |
+| This system → OCS: credits, settlement holds | `remediation-executor` after approval (ADR 0017), through the OCS's provisioning API, not the charging path; idempotent per subscriber, rate-limited | None |
+| This system → OCS: tariff rollback | `remediation-executor` asks the operator's tariff catalogue to reactivate a version; the catalogue pushes it (next subsection) | None |
+| LLM | None. The copilot's output reaches charging only as text a person reads before filing a remediation (ADR 0014) | None |
+
+### Tariff changes and rollbacks reaching the OCS
+
+- The tariff catalogue is the source of truth. A change is published as `{tariff_id, config_version, activation_seq, effective_from, rules, checksum}`. `activation_seq` increases on every activation.
+- A rollback reactivates an earlier `config_version` under a new, higher `activation_seq`, so every shard orders it the same way. The prototype's `POST /tariff-config/{tariff_id}/rollback {to_version}` maps onto this.
+- Each shard applies an activation only if its `activation_seq` is higher than the one it has (a resend is a no-op), swaps the pointer between decisions (one decision uses one version throughout), and acks `{shard, tariff_id, config_version, activation_seq}`. The release is complete when every shard has acked; a shard that has not acked within a set time raises an alarm.
+- Each CDR carries the `config_version` it was charged with, so reconciliation can verify a rollback record by record. Today `ra.usage` carries `tariff_id` only, and the version reaches this system through the `TARIFF_RELEASE` log; adding `config_version` to the usage record is an extension of `docs/contracts.md` 5.
+
+### Latency budget (P99 under 50 ms, estimated)
+
+Measured from the network element sending the request to it receiving the answer, inside one region.
+
+| Step | Budget |
+|---|---|
+| Network element → OCS front end | 5 ms |
+| Front end → shard leader (hash routing) | 1 ms |
+| Read subscriber state and active tariff (memory) | < 1 ms |
+| Charging: apply the tariff rules, size the quota | 1–2 ms |
+| Reserve the balance; append to the log on the leader and one follower in another zone (group commit every ≤ 2 ms) | 5–8 ms |
+| Answer back to the network element | 5 ms |
+| Emit the CDR | 0 ms (after the answer, from the log) |
+| **Total** | **about 17–22 ms**, leaving about 28 ms for queueing, pauses and one retry inside the zone |
+
+When a shard cannot answer inside the budget it sheds load (refuses new sessions with the configured answer) rather than queue past 50 ms.
+
+### Durability
+
+- A decision is answered only after its log entry is on the leader and on one follower in another zone (2 of 3 replicas, consensus log such as Raft).
+- Each shard writes a snapshot every few minutes; a restart is the snapshot plus a replay of the log after it.
+- CDRs are part of the log, so a CDR is never lost once a decision is answered, and the outbox resends by CDR ID (`revenue-assurance-checks` drops a record that arrives again with the same `record_id`).
+
+### Capacity (estimated)
+
+| Quantity | Arithmetic | Result |
+|---|---|---|
+| Average event rate | 1.5 billion ÷ 86,400 s | about 17,400/s (the brief's peak: 20,000/s) |
+| Requests at peak | 20,000 events/s × up to 3 credit-control requests per event (start, update, end of a session) | up to 60,000/s |
+| Design rate with headroom | 60,000 × 2 (same "with headroom" rule as the rest of this page) | 120,000/s |
+| Shards | 64 shards | about 1,900 requests/s per shard leader at the design rate; about 780,000 subscribers per shard (50 million ÷ 64) |
+| Subscriber state | 50 million × about 300 bytes (balance buckets, reservations, tariff reference) | about 15 GB; about 45 GB with 3 replicas |
+| Log write | 120,000/s × about 200 bytes | about 24 MB/s across all shards (about 375 KB/s per shard) |
+| CDRs out | 1.5 billion × about 500 bytes | about 750 GB a day; the 24-hour outbox needs about 750 GB per region |
+| Recharges | 4 million a day ÷ 86,400 s | about 46/s on average; small next to usage |
+
+The number of machines follows from a benchmark of one shard (requests/s per core at P99 under 50 ms), which has not been run.
+
+### Availability 99.99%
+
+- 99.99% allows about 52.6 minutes of unavailability a year (about 4.4 minutes a month).
+- **Inside a region:** each shard has 3 replicas in 3 availability zones. If the leader fails, a follower is elected in seconds; only that shard's subscribers (1/64) wait. Losing a zone keeps a majority for every shard.
+- **Across regions:** two regions, active-active. Each subscriber is homed to one region (by shard), and each region's shards are replicated asynchronously to the other. If a region is lost, the other promotes its copies; decisions in flight are bounded by the granted quotas (RPO of seconds).
+- **If the OCS cannot be reached at all:** the network elements apply their configured credit-control failure handling (continue with a default quota, or refuse). Which one is the operator's commercial decision.
+- **Changes without downtime:** software is rolled out shard by shard (followers first, then a leader handover). Tariff changes are data pushes and need no deploy.
+- **The LLM and the revenue-assurance side are not in the availability chain** (table above). The copilot has its own target (99.9%) and degraded mode.
+
+### What must be done before relying on this
+
+- Benchmark one shard at the design rate and measure P99 at the front end.
+- Drill a leader failover, a zone loss and a region failover, and measure the time each shard could not answer.
+- Confirm with the operator's charging vendor which of the above the existing OCS already does, and agree the failure handling.
+
 ---
 
 <a id="japanese"></a>
@@ -100,6 +183,7 @@ On 2026-12-15 the VM was changed from Standard_E4as_v5 (4 cores, 32GB) to Standa
 測った記録は `evidence/load/2026-12-15-checks-bottleneck.md`、`evidence/load/2026-12-15-checks-throughput.md`、
 `evidence/load/2026-12-15-checks-vm-20k.md`(VM で全段を同時に動かした)、`evidence/load/2026-12-15-store-loader-20k.md`、`evidence/load/2026-12-16-night-20k.md`。
 2026-12-16 までの記録による。測り直したら、ここを書き換える。
+最後の節「50 ms 以内の課金判定(設計)」は設計だけ。試作に課金システムは無く、その節には測ったものは無い。
 
 前提:
 
@@ -181,3 +265,85 @@ VM は 2026-12-15 に Standard_E4as_v5(4 コア、32GB)から Standard_E8s_v5(8 
   (`evidence/load/2026-12-16-checks-rocksdb.md`)。RocksDB の置き場をほかと分けたディスクにすると減る見込み。
 - 全段で同時に溜まりを取り戻すと、8 コアでは CPU が足りない(ClickHouse のマージが 3 コア以上)。取り戻しの余裕には ClickHouse を
   別の機械にするか、コアを増やす。
+
+## 50 ms 以内の課金判定(設計)
+
+> **設計だけ。作っていないし、測っていない。** この試作に課金システム(OCS)は無い。`billing-system-stub`(`simulator/src/opsim/ocs.py`)は、是正のために残高と料金の版を持つだけ。本番では、事業者のいまの課金システムがすべての課金判定をする。この節は、目標を満たすためにその速い道がどうあるべきかと、このシステムがその道に入らないことを書く。ここの数字はどれも、試して確かめるための見積もり。
+
+目標(課題文から): 1日 15 億件の利用、山で毎秒 約2万件。課金判定は P99 で 50 ms 以内。課金の可用性 99.99%。課金は LLM に依存しない。
+
+### 速い道: 課金判定が触るもの
+
+- **加入者で分け、分けた単位ごとに書き手は1つ。** 加入者をハッシュで分ける(シャード)。シャードは、その加入者たちの残高の区分、開いている枠の予約、使っている料金の版への参照をメモリに持つ。書くのはシャードのリーダーだけなので、判定に鍵は要らず、ほかのシャードも呼ばない。
+- **料金はどのシャードでもメモリに。** 料金の一覧全体(料金プラン 500 とその版。1GB よりずっと小さい)をすべてのシャードに写すので、判定のたびに料金を取りに行かない。
+- **シャードの外は同期で呼ばない。** Kafka も、`analytics-store`(ClickHouse)も、`case-db` も、収益保証の側のどこも、LLM も呼ばない。課金の記録(CDR)はシャードのログに書き、あとから送る(下)。
+- **予約で損を限る。** Diameter Gy / 5G Nchf と同じく、網の装置は枠を求め、使った分をその枠に対して知らせる。切り替えで失われた判定でも、損は与えた枠までに収まる。
+
+### 収益保証の側とのつながり(非同期だけ)
+
+| 向き | 道 | このシステムが止まったときの課金への影響 |
+|---|---|---|
+| 課金システム → このシステム | CDR はシャードのログから送り出しの溜まり(outbox)を通って仲介へ出て、いまと同じく `file-inbox` / `raw-queue` に来る。溜まりは少なくとも 24 時間分を持つ | 無い。CDR は溜まりで待つ |
+| このシステム → 課金システム: 補償、精算の保留 | 承認の後に `remediation-executor` が(ADR 0017)、課金の道ではなく課金システムの設定の API を通して送る。加入者ごとに冪等、速さに上限 | 無い |
+| このシステム → 課金システム: 料金の巻き戻し | `remediation-executor` が、事業者の料金の一覧の管理に版を有効にし直すよう頼み、管理の側が配る(次の小節) | 無い |
+| LLM | 無い。copilot の出すものは、人が読んでから是正を出す文としてしか課金に届かない(ADR 0014) | 無い |
+
+### 料金の変更と巻き戻しが課金システムに届く道
+
+- 料金の一覧の管理が正本。変更は `{tariff_id, config_version, activation_seq, effective_from, rules, checksum}` として出す。`activation_seq` は有効にするたびに増える。
+- 巻き戻しは、前の `config_version` を、新しい、より大きい `activation_seq` で有効にし直す。どのシャードも同じ順に並べられる。試作の `POST /tariff-config/{tariff_id}/rollback {to_version}` はこれに当たる。
+- 各シャードは、持っているものより `activation_seq` が大きいときだけ当てる(送り直しは何もしない)。参照は判定と判定のあいだで差し替える(1つの判定は1つの版だけを使う)。当てたら `{shard, tariff_id, config_version, activation_seq}` を返す。すべてのシャードが返したらリリースは終わり。決めた時間のうちに返さないシャードはアラームを上げる。
+- CDR ごとに、課金に使った `config_version` を持たせる。突き合わせで、巻き戻しを記録1件ずつ確かめられる。いまの `ra.usage` は `tariff_id` だけを持ち、版は `TARIFF_RELEASE` のログでこのシステムに届く。利用記録に `config_version` を足すのは `docs/contracts.md` 5章の拡張。
+
+### 遅れの割り当て(P99 で 50 ms 以内、見積もり)
+
+網の装置が要求を出してから答えを受けるまで、1つの地域の中で測る。
+
+| 段 | 割り当て |
+|---|---|
+| 網の装置 → 課金システムの入り口 | 5 ms |
+| 入り口 → シャードのリーダー(ハッシュで振り分け) | 1 ms |
+| 加入者の状態と使っている料金を読む(メモリ) | 1 ms 未満 |
+| 課金: 料金の決まりを当て、枠の大きさを決める | 1〜2 ms |
+| 残高を予約し、リーダーと別のゾーンの従者1つのログに書く(まとめて書くのは 2 ms 以内ごと) | 5〜8 ms |
+| 網の装置へ答えを返す | 5 ms |
+| CDR を出す | 0 ms(答えの後に、ログから) |
+| **合計** | **約 17〜22 ms**。残りの約 28 ms は、待ち、止まり、ゾーンの中での1回のやり直しのため |
+
+割り当てのうちに答えられないシャードは、50 ms を超えて待たせるのではなく、新しいセッションを決めた答えで断って負荷を落とす。
+
+### 失わないこと
+
+- 判定は、そのログがリーダーと別のゾーンの従者1つに載ってから答える(3つの写しのうち2つ。Raft のような合意のログ)。
+- 各シャードは数分ごとに写し(snapshot)を書く。立ち上げ直しは、写しとその後のログのやり直し。
+- CDR はログの一部なので、判定に答えた後に CDR が失われることは無い。送り出しの溜まりは CDR の ID で送り直す(同じ `record_id` で再び届いた記録は `revenue-assurance-checks` が落とす)。
+
+### 量(見積もり)
+
+| 量 | 計算 | 結果 |
+|---|---|---|
+| 平均の件数 | 15 億 ÷ 86,400 秒 | 毎秒 約1.74 万件(課題文の山: 毎秒 2 万件) |
+| 山での要求 | 毎秒 2 万件 × 1件あたり最大 3 回の課金の要求(セッションの始め、途中、終わり) | 毎秒 最大 6 万回 |
+| 余裕込みの設計の値 | 6 万 × 2(このページのほかの所と同じ「余裕込み」の決まり) | 毎秒 12 万回 |
+| シャード | 64 | 設計の値で、シャードのリーダー1つあたり毎秒 約1,900 回。シャードあたり約 78 万加入者(5,000 万 ÷ 64) |
+| 加入者の状態 | 5,000 万 × 約 300 バイト(残高の区分、予約、料金への参照) | 約 15GB。写し3つで約 45GB |
+| ログの書き込み | 毎秒 12 万回 × 約 200 バイト | 全シャードで毎秒 約24MB(シャードあたり毎秒 約375KB) |
+| 出ていく CDR | 15 億 × 約 500 バイト | 1日 約750GB。24 時間分の送り出しの溜まりに、地域ごとに約 750GB |
+| チャージ | 1日 400 万件 ÷ 86,400 秒 | 平均 毎秒 約46件。利用に比べて小さい |
+
+機械の台数は、シャード1つの試験(P99 50 ms 以内での、1コアあたり毎秒の要求の数)から決まる。その試験はしていない。
+
+### 可用性 99.99%
+
+- 99.99% は、1年に約 52.6 分(1か月に約 4.4 分)止まってよいということ。
+- **地域の中:** 各シャードは3つの写しを3つのゾーンに置く。リーダーが落ちたら、従者が数秒で選ばれる。待つのはそのシャードの加入者(64 分の 1)だけ。ゾーンを1つ失っても、どのシャードも過半数が残る。
+- **地域をまたいで:** 2つの地域で、両方が動く(active-active)。各加入者は1つの地域に属し(シャードで決まる)、各地域のシャードはもう一方の地域へ非同期で写す。地域を失ったら、もう一方が写しを引き上げる。途中の判定の損は与えた枠までに収まる(RPO は数秒)。
+- **課金システムにまったく届かないとき:** 網の装置が、設定した課金の失敗の扱いをする(決まった枠で続けるか、断るか)。どちらにするかは事業者の商売の判断。
+- **止めずに変える:** ソフトはシャードごとに入れ替える(従者が先、次にリーダーを渡す)。料金の変更はデータを配るだけで、デプロイは要らない。
+- **LLM と収益保証の側は、可用性の鎖に入らない**(上の表)。copilot には別の目標(99.9%)と縮退モードがある。
+
+### 頼る前にすること
+
+- シャード1つを設計の値で試し、入り口で P99 を測る。
+- リーダーの切り替え、ゾーンの喪失、地域の切り替えを訓練し、各シャードが答えられなかった時間を測る。
+- 事業者の課金システムの提供元と、上のどれをいまの課金システムがすでにしているかを確かめ、失敗の扱いを決める。

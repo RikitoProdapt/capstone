@@ -30,12 +30,13 @@ We adopt option 2.
 | Settlement amount tolerance | 0.5% of the partner's amount (at least 0.01); record counts must match exactly | `AMOUNT_TOLERANCE` in `pipeline/checks/.../SmallChecks.java` | Roaming settlement is computed in the partner's currency (SDR) and converted, so rounding and exchange differences occur | Set from the settlement contract with each partner |
 | Clock drift allowed on arriving records | 300 seconds | `INTAKE_MAX_CLOCK_AHEAD_SECONDS` | NTP-synced element clocks drift by seconds; the rest is margin. Input validation, not a detection threshold | Adjust to the operator's actual clock discipline |
 | Approval limits per role | Initial values, for example care agent up to Rs 500 for a single credit; RA analyst up to Rs 2,000 single, and Rs 5,000 per subscriber and Rs 10 million total for a bulk credit | `DEFAULT_LIMITS` in `services/src/racopilot/auth/seed.py`, stored in `approval_limit` (ADR 0017) | Values are needed to run and test the approval flow | The business sets them; they are table rows and change without code |
+| Per-subscriber limit for a bulk credit | Rs 5,000 per subscriber, above the Rs 2,000 for a single credit (RA analyst and fraud investigator proposing; ops and finance approving) | `DEFAULT_LIMITS` in `services/src/racopilot/auth/seed.py` | A bulk credit is refused as a whole if any one subscriber is over the limit. In the test data, one 10-minute tariff error over-charged 144 subscribers by more than Rs 500 (the earlier bulk limit), so the whole bulk proposal was refused. Provisional value | The operator sets it from the over-charge amounts its incidents actually produce; too low blocks whole bulk credits; too high raises how much one approved bulk credit can pay to a single subscriber |
 | OCS idempotency | The OCS accepts an idempotency key on a credit and returns the same result for the same key | `billing-system-stub` (ADR 0017) | Needed for safe resends after a crash | A different mechanism is needed in `remediation-executor` to avoid double credits |
 | CRM duplicate handling | The CRM ignores a complaint update with an `update_id` it has already received | `crm-stub`, `disputes/links.py` (ADR 0012) | Updates are resent from the outbox after failures | Duplicate status updates would reach the contact centre |
 | Complaints system of record | The operator's CRM; this system receives copies of complaints and sends back status updates | `crm-stub` (ADR 0012) | Complaint handling already exists at the operator | Intake and update paths change |
 | Existing alarms | The existing 150+ alarm types are migrated to this system's checks one by one | ADR 0008 | Their breakdown is not known | The migration plan changes |
 | Response-time target for incident investigation | P95 30 seconds (billing inquiry stays at P95 8 seconds) | ADR 0013 | Analysts investigating are not keeping a customer waiting | The revenue assurance agent's model or tools would have to change |
-| Monthly revenue per user (ARPU) for the business case | 210 rupees | `docs/business-case.md` | Middle of public 2026 figures for India's three large operators (186–264 rupees) | Revenue and savings figures in the business case scale with it |
+| Monthly revenue per user (ARPU) for the business case | 220 rupees | `docs/business-case.md` | Public Q2 FY27 figures for India's three large operators (Airtel 271, Jio 218.8, Vi 180 rupees) | Revenue and savings figures in the business case scale with it |
 | Time to notice and stop today; RA investigation effort | 3 days; 2 person-days per case today, 0.5 with this system | `docs/business-case.md` | "For days" in the operator's description; effort is an estimate | Savings figures in the business case change |
 
 ## Rationale
@@ -80,12 +81,13 @@ We adopt option 2.
 | 精算の額の許容幅 | 相手先の額の 0.5%(最低 0.01)。件数は完全に一致すること | `pipeline/checks/.../SmallChecks.java` の `AMOUNT_TOLERANCE` | ローミングの精算は相手先の通貨(SDR)で計算して換算するので、端数と為替のずれが出る | 提携先ごとの精算の契約から決める |
 | 届いた記録に許す時計のずれ | 300 秒 | `INTAKE_MAX_CLOCK_AHEAD_SECONDS` | NTP で合わせた装置の時計のずれは秒の単位で、残りは余裕。入力の確かめで、検知のしきい値ではない | 事業者の実際の時計の管理に合わせる |
 | 役割ごとの承認の上限 | 初期値。たとえばお客様対応は単発の補償 Rs 500 まで、分析担当は単発で Rs 2,000 まで、一括の補償で1加入者 Rs 5,000・合計 Rs 1,000 万まで | `services/src/racopilot/auth/seed.py` の `DEFAULT_LIMITS`。`approval_limit` に入る(ADR 0017) | 承認の流れを動かして試すために値が要る | 業務の側が決める。表の行なので、コードを変えずに変わる |
+| 一括の補償の1加入者あたりの上限 | 1加入者 Rs 5,000。単発の補償の Rs 2,000 より上(提案する分析担当と不正調査の担当、承認する ops と finance) | `services/src/racopilot/auth/seed.py` の `DEFAULT_LIMITS` | 一括の補償は、1人でも上限を超えると丸ごと断られる。試験データでは、10 分の料金の誤りで、取りすぎが Rs 500(前の一括の上限)を超える加入者が 144 人いて、一括の提案が丸ごと断られた。仮の値 | 事業者が、実際のインシデントで出る取りすぎの額から決める。低すぎると一括の補償が丸ごと止まり、高すぎると1回の承認で1人に払える額が大きくなる |
 | OCS の二重防止 | OCS は補償のキーを受け付け、同じキーには同じ結果を返す | `billing-system-stub`(ADR 0017) | 落ちた後に安全に送り直すために要る | 補償を二重にしないため、`remediation-executor` に別の仕組みが要る |
 | CRM の二重の受け取り | CRM は、受け取り済みの `update_id` の苦情の更新を無視する | `crm-stub`、`disputes/links.py`(ADR 0012) | 失敗の後、送り箱から送り直すため | 同じ状態の更新が窓口に重ねて届く |
 | 苦情の正本 | 事業者の CRM。本システムは苦情の写しを受け取り、状態の更新を返す | `crm-stub`(ADR 0012) | 苦情の受付は事業者にすでにある | 取り込みと更新の通り道が変わる |
 | 既存のアラーム | 既存の 150 種類以上のアラームは、本システムの検査に順に移す | ADR 0008 | 内訳が分かっていない | 移す計画が変わる |
 | インシデントの調査の応答時間の目標 | P95 30 秒(請求の問い合わせは P95 8 秒のまま) | ADR 0013 | 調べている分析担当は、顧客を待たせていない | 収益保証のエージェントのモデルか道具を変える必要が出る |
-| 事業の見積もりの1人あたりの月の収益(ARPU) | 210 ルピー | `docs/business-case.md` | インドの大手3社の 2026 年の公開値(186〜264 ルピー)の中ほど | 事業の見積もりの収益と節約の額が比例して変わる |
+| 事業の見積もりの1人あたりの月の収益(ARPU) | 220 ルピー | `docs/business-case.md` | インドの大手3社の Q2 FY27 の公開値(Airtel 271、Jio 218.8、Vi 180 ルピー) | 事業の見積もりの収益と節約の額が比例して変わる |
 | いま気づいて止めるまでの時間、分析担当の調査の手間 | 3 日。1件あたり、いま 2 人日、本システムで 0.5 人日 | `docs/business-case.md` | 事業者の説明の「数日」から。手間は見積もり | 事業の見積もりの節約の額が変わる |
 
 ## 理由

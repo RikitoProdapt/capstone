@@ -12,7 +12,8 @@ Where to find what the client's engineering, security and operations teams need 
 
 | Topic | Document |
 |---|---|
-| Target production architecture and prototype architecture, trust boundaries, where clear data exists | `docs/architecture.md` (scaling in `docs/scaling.md`) |
+| Target production architecture and prototype architecture, trust boundaries, where clear data exists | `docs/architecture.md` (scaling, and charging decisions under 50 ms (design), in `docs/scaling.md`) |
+| Design of the Requirement 2 items not built (usage fraud patterns, fraud and partner settlement agents, daily revenue forecasting per circle) | `docs/design-not-built.md` |
 | Architecture decision records | `docs/adr/` (19 ADRs) |
 | Scope matrix (built / partial / stub / not built / design only), release notes, known issues, test evidence summary, residual risk register, exceptions and limitations | `docs/release-notes.md` |
 | Non-functional requirements: handling and measured results | `docs/nfr.md` |
@@ -38,6 +39,14 @@ Where to find what the client's engineering, security and operations teams need 
 | `ci/` | Release gates (`ci/gates.py`) and their tools |
 | `docs/` | Architecture diagram (`architecture.md`), ADRs (`adr/`), API (`api.md`), contracts (`contracts.md`), scaling (`scaling.md`) |
 | `evidence/` | Dated records (measurements, outage simulations, leak sweeps, requirement traceability) |
+
+### What is in this repository besides the submission
+
+- `_scratch/`: working notes kept during development. Not part of the submission; where they differ from `docs/`, `docs/` is authoritative.
+- `references/`: the brief (`AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`).
+- `CLAUDE.md` and `AGENTS.md`: instructions for the AI coding assistants used during development (`AGENTS.md` is a copy of `CLAUDE.md`). They do not affect the system.
+- `presentation/Revenue_Assurance_Copilot.pdf`: the deck as presented on 2026-12-17. For limits and exact measurement conditions, `docs/release-notes.md` and `docs/nfr.md` are authoritative
+  (for example, 28k/s for the checks is a peak while draining a backlog for a few minutes; with all stages running together the checks ran at 11–16k/s, and no sustained 20k/s run exists).
 
 ## Run it (local Docker)
 
@@ -87,15 +96,17 @@ These were run by hand against a running stack (local compose or the Azure VM), 
 ## Regenerate the data
 
 ```bash
-cd simulator && uv run python -m opsim.generate --seed 7
+cd simulator && uv run python -m opsim.generate --seed 7 --peak-rate 0.1
 ```
 This builds the Rust sender (`simulator/engine`) with cargo on first use. The same seed produces the same bytes. Volume is set by `--scale` (multiplier for subscribers and complaints) and `--peak-rate` (records per second in the busiest hour of the week).
+`--peak-rate 0.1` is the test volume (about 100,000 records; the default of `ci/stack_up.sh`), used by every test, evaluation, drill and screenshot in `evidence/` and `screenshots/`
+unless the record says otherwise. Without `--peak-rate`, the generator uses its default of 50, the large-volume variant (about 35 million usage records; `simulator/README.md`).
 Source data is `data/raw` (bitext, telco-churn) and the aggregated Milan pattern `data/derived/milano_pattern.json`.
 
 ## Release flow
 
 - Daily work is merged into `develop`. Only PRs from `release/<datetime>` branches cut from `develop` go into `main`.
-- On a PR, GitHub Actions (`.github/workflows/release-gates.yml`) runs the three gates, and only changes that pass all of them are merged.
+- On a PR, GitHub Actions (`.github/workflows/release-gates.yml`) runs the three gates. The rule we follow is to merge only changes that pass all of them; GitHub does not enforce it (no branch protection on this plan; `docs/release-notes.md` section 6).
 - What goes into `main` is deployed to staging (an Azure VM) (`.github/workflows/deploy-staging.yml` → `deploy/azure/deploy.sh`).
 
 ## Where we extended the brief's fields
@@ -130,7 +141,8 @@ For the detailed formats, see `docs/contracts.md` (what the operator side sends,
 
 | 話題 | 文書 |
 |---|---|
-| 本番の目標の構成と試作の構成、信頼の境界、平文のデータがある所 | `docs/architecture.md`(規模は `docs/scaling.md`) |
+| 本番の目標の構成と試作の構成、信頼の境界、平文のデータがある所 | `docs/architecture.md`(規模と、50 ms 以内の課金判定(設計)は `docs/scaling.md`) |
+| 作っていない Requirement 2 の項目の設計(利用の不正の型、不正と相手先の精算のエージェント、地域ごとの日々の収益の予測) | `docs/design-not-built.md` |
 | 設計の判断の記録 | `docs/adr/`(ADR 19 本) |
 | 範囲の表(作った / 一部 / 代役 / 作っていない / 設計だけ)、リリースノート、既知の問題、試験の証拠のまとめ、残るリスク、例外と制限 | `docs/release-notes.md` |
 | 非機能要件の扱いと測った結果 | `docs/nfr.md` |
@@ -156,6 +168,14 @@ For the detailed formats, see `docs/contracts.md` (what the operator side sends,
 | `ci/` | リリースの関門(`ci/gates.py`)と、その道具 |
 | `docs/` | 構成図(`architecture.md`)、ADR(`adr/`)、API(`api.md`)、取り決め(`contracts.md`)、規模(`scaling.md`) |
 | `evidence/` | 日付つきの記録(測定、障害の模擬、漏れの見回り、要件の突き合わせ) |
+
+### 提出物のほかに、このリポジトリにあるもの
+
+- `_scratch/`: 開発のあいだの作業のメモ。提出物ではない。`docs/` と食い違うところは `docs/` を正とする。
+- `references/`: 課題文(`AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`)。
+- `CLAUDE.md` と `AGENTS.md`: 開発に使った AI のコーディング支援への指示(`AGENTS.md` は `CLAUDE.md` の写し)。システムの動きには関わらない。
+- `presentation/Revenue_Assurance_Copilot.pdf`: 2026-12-17 に発表したときの資料。制限と測った条件の正確なところは、`docs/release-notes.md` と `docs/nfr.md` を正とする
+  (たとえば検査の 28k/s は、数分間の溜まりのはき出しのあいだの最大。全部の段を同時に動かすと検査は 11〜16k/s で、毎秒 2 万件を保ち続けた実行は無い)。
 
 ## 動かす(手元の Docker)
 
@@ -205,15 +225,17 @@ python3 ci/gates.py --only ai_quality
 ## データを作り直す
 
 ```bash
-cd simulator && uv run python -m opsim.generate --seed 7
+cd simulator && uv run python -m opsim.generate --seed 7 --peak-rate 0.1
 ```
 初めて流すとき、Rust の送り手(`simulator/engine`)を cargo で組み立てる。同じ種からは同じバイト列ができる。量は `--scale`(加入者と苦情の倍率)と `--peak-rate`(週でいちばん多い時間の毎秒の件数)。
+`--peak-rate 0.1` は試験の量(合計 約10万件。`ci/stack_up.sh` の既定)で、`evidence/` と `screenshots/` の試験・評価・訓練・画面の写しは、記録に別に書いていなければこの量を使った。
+`--peak-rate` を付けないと生成器の既定の 50 になり、大きな量の版(利用記録 約3,500万件。`simulator/README.md`)になる。
 元データは `data/raw`(bitext、telco-churn)と、集計済みのミラノの動き `data/derived/milano_pattern.json`。
 
 ## リリースの流れ
 
 - 毎日の作業は `develop` に取り込む。`main` に入るのは、`develop` から切った `release/<日時>` の枝の PR だけ。
-- PR では GitHub Actions(`.github/workflows/release-gates.yml`)が3つの関門を回し、全部通ったものだけを取り込む。
+- PR では GitHub Actions(`.github/workflows/release-gates.yml`)が3つの関門を回す。全部通ったものだけを取り込むのは従っている決まりで、GitHub が強制してはいない(このプランでは枝の保護が無い。`docs/release-notes.md` の 6章)。
 - `main` に入ったものは staging(Azure の VM)に載る(`.github/workflows/deploy-staging.yml` → `deploy/azure/deploy.sh`)。
 
 ## 課題文の項目から広げたところ

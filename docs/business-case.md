@@ -26,9 +26,9 @@ Large vendors' products have many more check types. This system assumes the exis
 | Item | Value | Source |
 |---|---|---|
 | Subscribers | 50 million (prepaid) | The brief |
-| Average monthly revenue per user (ARPU) | 210 rupees | Middle of the 2026 values for India's three large operators (186–264 rupees) |
-| Annual revenue | About 126 billion rupees (50 million × 210 × 12) | Calculated from the above |
-| Revenue leakage | 1.5–1.9% of revenue (about 1.9–2.4 billion rupees a year) | TM Forum revenue assurance surveys (1.9% in 2017/18, 1.5% in 2019/20). Self-reported estimates |
+| Average monthly revenue per user (ARPU) | 220 rupees | Q2 FY27 ARPU of India's three large operators: Airtel 271, Jio 218.8, Vi 180 rupees (Communications Today, December 2026); close to Jio's value |
+| Annual revenue | About 132 billion rupees (50 million × 220 × 12) | Calculated from the above |
+| Revenue leakage | 1.5–1.9% of revenue (about 2.0–2.5 billion rupees a year) | TM Forum revenue assurance surveys (1.9% in 2017/18, 1.5% in 2019/20). Self-reported estimates |
 | Current time to notice and stop | 3 days | Assumption: "for days" in the brief, taken as 3 days |
 | Time to notice and stop with this system | Half a day | Target. Detection and incident within 5 minutes (the brief). Confirming and approving a tariff rollback takes people's time, so we assume half a day |
 | RA analyst investigation per case | Now 2 person-days → 0.5 person-days | Assumption. Grouping, ranking and impact calculation replace most of the manual cross-checking time |
@@ -37,10 +37,11 @@ Large vendors' products have many more check types. This system assumes the exis
 
 For "data revenue dropped 9% in 4 circles":
 
-- Daily revenue: 126 billion ÷ 365 ≈ 345 million rupees
-- If data is 80% and 4 of 22 circles (about 18%) are affected, data revenue in that scope is about 50 million rupees a day
-- A 9% drop is under-charging of **about 4.5 million rupees** a day
-- Cutting time to stop from 3 days to half a day saves 2.5 days = **about 11 million rupees per incident**
+- Daily revenue: 50 million × 220 ÷ 30 ≈ 367 million rupees
+- 4 of 22 circles affected: 367 million × 4 ÷ 22 ≈ 67 million rupees a day
+- A 9% drop is under-charging of **about 6 million rupees** a day (the figure in the presentation)
+- This is an upper bound: it treats all revenue in those circles as data revenue, and assumes revenue is spread evenly across the 22 circles
+- Cutting time to stop from 3 days to half a day saves 2.5 days = **about 15 million rupees per incident** (also an upper bound)
 
 For over-charging (sample question 5: 50 rupees for 82,000 subscribers), the refund of 4.1 million rupees itself does not change (it is owed).
 What changes is how many days the over-charging continues (each day adds subscribers and refunds), the number of complaints reaching the contact centre, and the regulatory response (TRAI requires
@@ -61,7 +62,7 @@ correction of excess billing and refunds).
 
 - Copilot LLM cost and production-scale machine count: `docs/capacity-cost.md` (about $0.001 per billing inquiry and about $0.026 per revenue-assurance investigation;
   about $2,200 a month if 400 people ask 30 questions a day with 80% billing inquiries, an assumption)
-- The amount saved by one incident in the example above (about 11 million rupees) far exceeds the annual LLM cost. However, the amount saved depends heavily on the assumptions.
+- The amount saved by one incident in the example above (about 15 million rupees, an upper bound) far exceeds the annual LLM cost. However, the amount saved depends heavily on the assumptions.
   Confirm the operator's current "time to stop" and the number of incidents per year, and redo the numbers
 
 ## Sources
@@ -70,7 +71,7 @@ correction of excess billing and refunds).
 - Ericsson (cites 1.5% from TM Forum 2019/20): https://www.ericsson.com/en/blog/2020/9/an-ai-use-case-for-reducing-revenue-leakages
 - Subex revenue assurance (LLM investigation copilot): https://www.subex.com/revenue-assurance/
 - Omdia telecom billing market radar 2025 (Amdocs GenAI agent that explains bills): https://pages.netcracker.com/rs/937-BYM-547/images/omdia_telecom_billing_market_radar_2025_Netcracker.pdf
-- ARPU in India (Q3 FY26 and Q1 FY27): https://telecomtalk.info/airtel-reliance-jio-vodafone-idea-arpu-q1fy27/1010651/
+- ARPU in India, Q2 FY27 (Airtel 271, Jio 218.8, Vi 180 rupees): Communications Today, December 2026
 - TRAI regulation on correcting excess billing (draft, 2023): https://www.trai.gov.in/sites/default/files/Draft_Regulation_24022023_0.pdf
 
 ---
@@ -103,9 +104,9 @@ correction of excess billing and refunds).
 | 項目 | 値 | 出どころ |
 |---|---|---|
 | 加入者 | 5,000 万(プリペイド) | 課題文 |
-| 1人あたりの月の収益(ARPU) | 210 ルピー | インドの大手3社の 2026 年の値(186〜264 ルピー)の中ほど |
-| 年の収益 | 約 1,260 億ルピー(5,000 万 × 210 × 12) | 上から計算 |
-| 収益の漏れ | 収益の 1.5〜1.9%(年に約 19〜24 億ルピー) | TM Forum の収益保証の調査(2017/18 は 1.9%、2019/20 は 1.5%)。自己申告の推定 |
+| 1人あたりの月の収益(ARPU) | 220 ルピー | インドの大手3社の Q2 FY27 の ARPU: Airtel 271、Jio 218.8、Vi 180 ルピー(Communications Today、2026 年 12 月)。Jio の値に近い |
+| 年の収益 | 約 1,320 億ルピー(5,000 万 × 220 × 12) | 上から計算 |
+| 収益の漏れ | 収益の 1.5〜1.9%(年に約 20〜25 億ルピー) | TM Forum の収益保証の調査(2017/18 は 1.9%、2019/20 は 1.5%)。自己申告の推定 |
 | いまの、気づいて止めるまでの時間 | 3 日 | 仮定: 課題文の「何日も」を 3 日と置いた |
 | このシステムで、気づいて止めるまでの時間 | 半日 | 目標。検知とインシデントは5分以内(課題文)。料金の巻き戻しの確認と承認に人の時間がかかるので、半日と置いた |
 | 分析担当の1件あたりの調査 | いま 2 人日 → 0.5 人日 | 仮定。手で突き合わせる時間の多くを、まとめ・順位づけ・影響の計算が代わる |
@@ -114,10 +115,11 @@ correction of excess billing and refunds).
 
 「4 つのサークルでデータの収益が 9% 減った」場合:
 
-- 1日の収益: 1,260 億 ÷ 365 ≈ 3.45 億ルピー
-- データの割合を 8 割、22 サークルのうち 4 つ(約 18%)とすると、その範囲のデータの収益は 1日 約 5,000 万ルピー
-- 9% の減りは、1日 **約 450 万ルピー** の取り漏れ
-- 止めるまでを 3 日 → 半日にすると、2.5 日分 = **1件で約 1,100 万ルピー** を守れる
+- 1日の収益: 5,000 万 × 220 ÷ 30 ≈ 3.67 億ルピー
+- 22 サークルのうち 4 つ: 3.67 億 × 4 ÷ 22 ≈ 1日 約 6,700 万ルピー
+- 9% の減りは、1日 **約 600 万ルピー** の取り漏れ(発表の資料の値)
+- これは上限: その地域の収益をすべてデータの収益とみなし、収益が 22 サークルに均等に分かれると置いた
+- 止めるまでを 3 日 → 半日にすると、2.5 日分 = **1件で約 1,500 万ルピー** を守れる(これも上限)
 
 取りすぎの場合(サンプル問い5: 82,000 人に 50 ルピー)は、返金の 410 万ルピーそのものは変わらない(返すべき額)。
 変わるのは、取りすぎが続く日数(1日ごとに対象と返金が増える)と、窓口に来る苦情の数と、規制の対応(TRAI は過大請求の
@@ -138,7 +140,7 @@ correction of excess billing and refunds).
 
 - copilot の LLM の費用と、本番の規模の台数: `docs/capacity-cost.md`(請求の問い合わせ 1問 約 $0.001、収益保証の調査 1問 約 $0.026。
   400 人が1日 30 問で、8 割が請求の問い合わせ(仮定)なら1か月 約 $2,200)
-- 上の例のインシデント1件で守れる額(約 1,100 万ルピー)は、LLM の年の費用を大きく上回る。ただし、守れる金額は仮定に強く依存する。
+- 上の例のインシデント1件で守れる額(約 1,500 万ルピー。上限)は、LLM の年の費用を大きく上回る。ただし、守れる金額は仮定に強く依存する。
   事業者のいまの「止めるまでの時間」と、年のインシデントの件数を確かめて、数字を入れ直す
 
 ## 出典
@@ -147,5 +149,5 @@ correction of excess billing and refunds).
 - Ericsson(TM Forum 2019/20 の 1.5% を引用): https://www.ericsson.com/en/blog/2020/9/an-ai-use-case-for-reducing-revenue-leakages
 - Subex の収益保証(LLM の調査 copilot): https://www.subex.com/revenue-assurance/
 - Omdia telecom billing market radar 2025(Amdocs の請求の説明の GenAI エージェント): https://pages.netcracker.com/rs/937-BYM-547/images/omdia_telecom_billing_market_radar_2025_Netcracker.pdf
-- インドの ARPU(Q3 FY26 と Q1 FY27): https://telecomtalk.info/airtel-reliance-jio-vodafone-idea-arpu-q1fy27/1010651/
+- インドの ARPU、Q2 FY27(Airtel 271、Jio 218.8、Vi 180 ルピー): Communications Today、2026 年 12 月
 - TRAI の過大請求の是正の規則(案、2023): https://www.trai.gov.in/sites/default/files/Draft_Regulation_24022023_0.pdf

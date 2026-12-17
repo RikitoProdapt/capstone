@@ -46,7 +46,8 @@ When the LLM is down: detection keeps running, and the copilot returns records-o
 - Clear data exists only in the clear zone, the vault, and on the screens of authorized people (trust boundaries in `docs/architecture.md`).
 - We confirmed, with tests and with sweeps of the running environment, that no clear data reaches the three exits (LLM, embeddings, logs) (0 leaks).
 - Authorization negative tests (a partner's staff asking for call history, opening a subscriber in another region, fraud investigation notes, instructions planted in a complaint, a revoked
-  role, unmasking without permission) are all refused and recorded in the audit log.
+  role, unmasking without permission) all fail. Four of the six are recorded in the audit log; fraud notes dropped from search results and an injected instruction
+  that the copilot does not act on leave no audit record (`evidence/security/2026-12-17-negative-tests.md`, `docs/release-notes.md` section 6).
 
 **Trade-offs**
 - No LLM in detection → explanations stay within the rules. New kinds of anomalies are reviewed by people in the deviation table (difference from normal).
@@ -107,7 +108,8 @@ LLM が止まったとき: 検知は動き続け、copilot は「LLM が使え�
 - 平文は clear zone と保管庫と、権限のある人の画面の上だけ(`docs/architecture.md` の信頼の境界)。
 - 3つの出口(LLM、埋め込み、ログ)に平文が出ないことを、試験と、動いている環境の見回りで確かめた(漏れ 0 件)。
 - 権限の否定テスト(相手先の担当が通話履歴を求める、別地域の加入者を開く、不正調査のメモ、苦情に仕込んだ指示、取り消された
-  役割、権限なしのマスク解除)は、どれも断られて監査に残る。
+  役割、権限なしのマスク解除)は、どれも失敗する。監査に残るのは6つのうち4つ。検索の結果から落とした不正調査のメモと、copilot が従わなかった
+  仕込みの指示は、監査に残らない(`evidence/security/2026-12-17-negative-tests.md`、`docs/release-notes.md` の 6章)。
 
 **引き換え**
 - 検知に LLM を使わない → 説明は規則の範囲。新しい型の異常は、程度側の表(ふだんとの差)で人が見る。

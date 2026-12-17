@@ -7,7 +7,7 @@ Status: Accepted (2026-12-15)
 ## Context
 The copilot agents call tools and answer with citations to the evidence (ADR 0013; originally a single agent, ADR 0006). What the LLM needs is tool calling,
 writing citations as instructed, and responses within 8 seconds (P95). Only masked text is passed to the LLM, and it is checked on the server side before being sent.
-It is called from both the Azure VM acting as production (the region) and the cloud environment used for development. In the development environment, the key is kept in the environment's network secrets and attached at the network layer.
+It is called from the staging Azure VM (the region), from CI (the ai-quality gate) and from development environments.
 
 ## Options
 1. Call Claude through Anthropic's API (the initial implementation).
@@ -45,7 +45,7 @@ and the choice is made by comparing them in the AI quality evaluation (correctne
 ## 背景
 copilot のエージェントは、ツールを呼び、根拠の引用を付けて答える(ADR 0013。初めは1つのエージェントだった。ADR 0006)。LLM に要るのは、ツールの呼び出し、
 指示に従った引用の書き方、8 秒以内(P95)の応答である。LLM に渡すのはマスク済みの文だけで、送る前にサーバ側で検査する。
-本番役の Azure の VM(the region)と、開発のクラウドの環境の両方から呼ぶ。開発の環境では、鍵は環境のネットワークの秘密に置き、通信の段階で付く。
+staging の Azure の VM(the region)、CI(ai-quality の関門)、開発の環境から呼ぶ。
 
 ## 選択肢
 1. Claude を Anthropic の API で呼ぶ(最初の実装)。
