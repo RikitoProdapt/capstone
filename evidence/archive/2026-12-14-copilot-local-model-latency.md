@@ -1,10 +1,12 @@
-# Copilot response time by model and reasoning effort (2026-12-14, this session's machine)
+# Copilot response time by model and reasoning effort (2026-12-14, a development machine)
 
 _Japanese version below: [日本語](#japanese)_
 
+> **Superseded** by [`evidence/copilot/2026-12-16-model-comparison.md`](../copilot/2026-12-16-model-comparison.md); kept as a dated record, not relied on.
+
 A dated measurement record. Not rewritten afterwards. Commit `bd37970`.
 
-- Where: the cloud session's machine. Data is the small test set (`services/tests/api_support.py`).
+- Where: a development machine. Data is the small test set (`services/tests/api_support.py`).
   Tool results are smaller than in the VM measurement (`2026-12-14-vm-gpt-6.1-sol.md`), so times come out shorter. What we compare is the difference between models.
 - Two questions: a subscriber's bill explanation (`care07`), and an incident's root cause and impact (`analyst1`). One run each (variance not measured).
 
@@ -52,11 +54,13 @@ def test_bench(make_env, model, effort):
 
 <a id="japanese"></a>
 
-# copilot の時間を、モデルと推論の深さで比べた測定(2026-12-14、このセッションの機械)
+# copilot の時間を、モデルと推論の深さで比べた測定(2026-12-14、開発用の機械)
+
+> **置き換わった記録。** 今は [`evidence/copilot/2026-12-16-model-comparison.md`](../copilot/2026-12-16-model-comparison.md) を見る。日付つきの記録として残すだけで、根拠にしない。
 
 日付つきの測定の記録。後から書き換えない。コミット `bd37970`。
 
-- 場所: クラウドのセッションの機械。データはテスト用の小さな集合(`services/tests/api_support.py`)。
+- 場所: 開発用の機械。データはテスト用の小さな集合(`services/tests/api_support.py`)。
   VM の測定(`2026-12-14-vm-gpt-6.1-sol.md`)よりツールの結果が小さいので、時間は短く出る。比べるのは、モデルどうしの差。
 - 問いは2つ: 加入者の請求の説明(`care07`)、インシデントの原因・影響(`analyst1`)。1回ずつ(ばらつきは測っていない)。
 

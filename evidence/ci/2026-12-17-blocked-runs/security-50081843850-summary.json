@@ -1,0 +1,77 @@
+{
+  "run_id": "20261217T145700Z-a85a62dc-security",
+  "commit": "a85a62dcd40754ab2e44160b9da195e38616eab5",
+  "dirty": false,
+  "started_at": "2026-12-17T14:57:00+00:00",
+  "results": [
+    {
+      "gate": "security",
+      "name": "static analysis (python)",
+      "status": "passed",
+      "seconds": 2.6,
+      "log": "security--static-analysis--python-.log",
+      "minimum": "static analysis"
+    },
+    {
+      "gate": "security",
+      "name": "dependency scan (python services)",
+      "status": "passed",
+      "seconds": 1.9,
+      "log": "security--dependency-scan--python-services-.log",
+      "minimum": "dependency scan"
+    },
+    {
+      "gate": "security",
+      "name": "dependency scan (console)",
+      "status": "passed",
+      "seconds": 0.4,
+      "log": "security--dependency-scan--console-.log",
+      "minimum": "dependency scan"
+    },
+    {
+      "gate": "security",
+      "name": "secrets scan",
+      "status": "failed",
+      "seconds": 0.7,
+      "log": "security--secrets-scan.log",
+      "minimum": "secrets scan"
+    },
+    {
+      "gate": "security",
+      "name": "leakage: masking and three sinks (prompts, index, logs)",
+      "status": "passed",
+      "seconds": 13.4,
+      "log": "security--leakage--masking-and-three-sinks--prompts--index--logs-.log",
+      "minimum": "subscriber data leakage tests"
+    },
+    {
+      "gate": "security",
+      "name": "leakage: intake output",
+      "status": "passed",
+      "seconds": 37.5,
+      "log": "security--leakage--intake-output.log",
+      "minimum": "subscriber data leakage tests"
+    },
+    {
+      "gate": "security",
+      "name": "access control negative tests",
+      "status": "passed",
+      "seconds": 100.8,
+      "log": "security--access-control-negative-tests.log",
+      "minimum": "access control negative tests"
+    },
+    {
+      "gate": "security",
+      "name": "access control negative tests (copilot)",
+      "status": "passed",
+      "seconds": 10.1,
+      "log": "security--access-control-negative-tests--copilot-.log",
+      "minimum": "access control negative tests"
+    }
+  ],
+  "gates": {
+    "security": "failed"
+  },
+  "passed": false,
+  "reason": "関門が落ちた: security"
+}

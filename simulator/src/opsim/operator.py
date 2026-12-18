@@ -29,7 +29,7 @@ from .common import resolve
 
 PREFIX = "/carrier"
 
-# 場面の題と説明(docs/live-operator.md の「障害を起こす」)。画面は製品の画面(console)に合わせて英語
+# 場面の題と説明(docs/reference/live-operator.md の「障害を起こす」)。画面は製品の画面(console)に合わせて英語
 SCENARIOS_SHOWN = {
     "GT1": ("Tariff misconfiguration", "Roaming data is rated at 3x the documented price. Overcharge; complaints follow."),
     "GT2": ("Mediation drop", "A gateway drops records, sometimes whole files. Leakage."),

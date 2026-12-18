@@ -1,4 +1,4 @@
-"""API の経路。docs/contracts.md 8章。形は docs/api.md に書いてある。
+"""API の経路。docs/reference/contracts.md 8章。形は docs/reference/api.md に書いてある。
 
 どの経路も、最初に利用者を確かめ(`P`)、権限を判定してから動く。書き込みは `idempotent` を通す。
 """
@@ -942,7 +942,7 @@ def build_router(deps: Deps) -> APIRouter:
 
     @r.get("/live/stream")
     def live_stream(p: P, after: int | None = Query(None, ge=0)) -> StreamingResponse:
-        """ライブの画面の出来事(1行1 JSON。racopilot.api.live、docs/contracts.md)。`after`: つなぎ直したときの続きの番号。"""
+        """ライブの画面の出来事(1行1 JSON。racopilot.api.live、docs/reference/contracts.md)。`after`: つなぎ直したときの続きの番号。"""
         enforce(p, "ops.metrics")
         if deps.live is None:
             raise ApiError(503, "live_unavailable", "ライブの出来事を読めない")

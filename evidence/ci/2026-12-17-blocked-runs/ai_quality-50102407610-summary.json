@@ -1,0 +1,37 @@
+{
+  "run_id": "20261217T172555Z-6009b290-ai_quality",
+  "commit": "6009b290f19845c8b8bd241d2af7677711a5c5e8",
+  "dirty": false,
+  "started_at": "2026-12-17T17:25:55+00:00",
+  "results": [
+    {
+      "gate": "ai_quality",
+      "name": "detection matches the labelled set (no LLM)",
+      "status": "passed",
+      "seconds": 0.3,
+      "log": "ai_quality--detection-matches-the-labelled-set--no-LLM-.log",
+      "minimum": "5 labelled incidents"
+    },
+    {
+      "gate": "ai_quality",
+      "name": "labelled set: root cause, impact error, bill explanation",
+      "status": "failed",
+      "seconds": 178.8,
+      "log": "ai_quality--labelled-set--root-cause--impact-error--bill-explanation.log",
+      "minimum": "AI quality thresholds"
+    },
+    {
+      "gate": "ai_quality",
+      "name": "leakage sweep after evaluation (prompts, index, logs)",
+      "status": "passed",
+      "seconds": 7.0,
+      "log": "ai_quality--leakage-sweep-after-evaluation--prompts--index--logs-.log",
+      "minimum": "subscriber data leakage tests"
+    }
+  ],
+  "gates": {
+    "ai_quality": "failed"
+  },
+  "passed": false,
+  "reason": "関門が落ちた: ai_quality"
+}

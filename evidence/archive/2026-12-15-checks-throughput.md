@@ -2,6 +2,8 @@
 
 _Japanese version below: [日本語](#japanese)_
 
+> **Superseded** by [`evidence/load/2026-12-15-checks-vm-20k.md`](../load/2026-12-15-checks-vm-20k.md) and [`evidence/load/2026-12-16-checks-rocksdb.md`](../load/2026-12-16-checks-rocksdb.md); kept as a dated record, not relied on.
+
 A dated record. It stays as the facts at that time and is not rewritten later. The previous record is `2026-12-15-checks-bottleneck.md`.
 `develop` at the time of measurement was `848ec8f` (the ADR 0011 design and the fixes in chapter 3 of this record).
 
@@ -88,6 +90,8 @@ With this method we cannot tell whether this is due to warming up (new subscribe
 <a id="japanese"></a>
 
 # 検査(checks)の状態を window で頭打ちにした後の throughput(2026-12-15 午後)
+
+> **置き換わった記録。** 今は [`evidence/load/2026-12-15-checks-vm-20k.md`](../load/2026-12-15-checks-vm-20k.md)、[`evidence/load/2026-12-16-checks-rocksdb.md`](../load/2026-12-16-checks-rocksdb.md) を見る。日付つきの記録として残すだけで、根拠にしない。
 
 日付つきの記録。その時点の事実として残し、後から書き換えない。前の記録は `2026-12-15-checks-bottleneck.md`。
 測った時の `develop` は `848ec8f`(ADR 0011 の作りと、この記録の 3 章の直し)。

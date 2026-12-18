@@ -8,14 +8,14 @@ one-off generation and the OCS stub are the Python package `opsim`.
 - Sender (`opsim-engine`): usage records, charges, balances, element files, recharges, logs, settlement, faults. It builds the past 14 days on a fake clock
   (`history`) and keeps building the continuation at wall-clock "now" (`live`), so the past and "now" are one stream with the same mechanism and the same volume.
   Usage records and settlement are placed in the receiving side's inbox (SFTP or a local directory) as files; recharges and logs are streamed to Kafka
-  (`docs/contracts.md` 4.0). `docs/live-operator.md`
+  (`docs/reference/contracts.md` 4.0). `docs/reference/live-operator.md`
 - Build the dataset (`opsim.generate`): writes the world (subscriber types, cells, elements, partners, tariffs) and the incident plan to `world.json`,
   has the sender build the past, and from its copy builds complaints, the ground-truth tables and the OCS initial state
 - Stand in for the online charging system (OCS) (`opsim.ocs`)
 - Cause faults during the demo (`opsim.inject`)
 
 This is a place that handles clear data. Output goes to `data/generated/` and `data/landing/` (neither is in git).
-Formats follow chapter 4 of `docs/contracts.md`.
+Formats follow chapter 4 of `docs/reference/contracts.md`.
 
 ## How to run
 
@@ -24,7 +24,8 @@ Run inside `simulator/`. Relative paths are resolved from the repository root, s
 ```
 (cd engine && cargo build --release)                                                 # sender (a few minutes the first time)
 uv sync
-uv run python -m opsim.generate --seed 7 --out data/generated                       # full volume (50 per second at peak)
+uv run python -m opsim.generate --seed 7 --out data/generated                       # large variant (50 per second at peak, ~35M usage records)
+uv run python -m opsim.generate --seed 7 --peak-rate 0.1 --out data/generated     # test volume (~100k records; used by ci/stack_up.sh, all evaluations and screenshots)
 uv run python -m opsim.generate --seed 7 --out <dir> --scale 0.2 --peak-rate 0.3    # reduced (for tests, a few seconds)
 uv run python -m opsim.generate --subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000 \
     --inbox <inbox> --kafka <Kafka> --max-backlog 2000                              # production volume. Delivered straight to the receiving side, nothing kept locally
@@ -79,12 +80,12 @@ uv run python -m opsim.inject --state /tmp/s stop all
 uv run python -m opsim.inject report --bootstrap 127.0.0.1:29092                 # how many minutes until found
 ```
 
-Contents, delivery, fault kinds, what is written to `eval.label`, how to run it connected to Azure (Container Apps) and to local compose, and how to change volume are in `docs/live-operator.md`.
+Contents, delivery, fault kinds, what is written to `eval.label`, how to run it connected to Azure (Container Apps) and to local compose, and how to change volume are in `docs/reference/live-operator.md`.
 
 ## What it produces
 
 The period is the 14 days from 2026-11-30 to 2026-12-13 (UTC). The first 10 days (to 12-09) are "normal". Incidents are in the last 4 days.
-It is built the same way as the sender (`docs/live-operator.md`): volume follows the daily wave, each element closes its files, charges are computed from the version history
+It is built the same way as the sender (`docs/reference/live-operator.md`): volume follows the daily wave, each element closes its files, charges are computed from the version history
 of the rating configuration (`tariff_config` in `ocs_seed.json`), and balances move in the same time flow as usage. Incidents are sender faults that occur
 at fixed times (`incidents.plan`). Only 1 is not a fault but a bad version in the version history.
 
@@ -115,7 +116,7 @@ Counts are for seed 7 at 50 per second at peak (13.5 minutes locally, 0.7GB memo
 ### Charges and balances
 
 - The charge is `ceil(quantity / unit_size) * price_per_unit`. 0 if in `zero_rated_groups`. All amounts are integers internally (paise).
-- Balances are tracked per subscriber in time order. Recharges increase them and charges decrease them. When the balance is short, half of people recharge their usual amount before using, and the rest use only up to the balance (no record if not even one unit can be bought) and then stop using for a while (`docs/live-operator.md`, "normal behaviour"). Separately there are habitual recharges (0.05 per person per day).
+- Balances are tracked per subscriber in time order. Recharges increase them and charges decrease them. When the balance is short, half of people recharge their usual amount before using, and the rest use only up to the balance (no record if not even one unit can be bought) and then stop using for a while (`docs/reference/live-operator.md`, "normal behaviour"). Separately there are habitual recharges (0.05 per person per day).
 - Records doubled by incident 3 deduct twice at the time of use (because the re-read range is decided in advance). So the running balance matches by time of use.
 - For every recharge, `balance_before + amount == balance_after`. Between two consecutive recharges, `previous balance_after − sum of rated_amount in between == next balance_before`. This holds across the whole dataset, including incident records (over-charges and double charges are actually deducted from the balance; missing records and unrated records are not). However, order usage times by time with the element clock drift (`clock_skew_s` in the manifest) removed. Usage that cannot be read because of corrupt lines does not match.
 - Usage by the same subscriber is spaced at least 1 second apart (so the order of charging is fixed). If it lands on someone who just used, it switches to another person in the same cluster and of the same kind.
@@ -188,7 +189,7 @@ complaints{by_incident{INC-GT-1|3|4: [complaint_id]}, prompt_injection[], double
 | Generated files | `ocs_seed.json` `manifest.json` `tariffs.json` `seeded_sensitive.json` `ground_truth.json` `live_state.json` |
 | `ground_truth.json` | `peak_rate`, and incident 4's `detail.missing_by_day` (number of missing records per day; matched against the settlement difference) |
 | OCS | `POST /tariff-config/{id}/release` `GET /credits/{id}` `GET /settlement-holds` `GET /faults` `DELETE /faults` `GET /health` |
-| `gt_incident_id` | `INJ-0001` etc. on records of faults the sender caused (`docs/live-operator.md`) |
+| `gt_incident_id` | `INJ-0001` etc. on records of faults the sender caused (`docs/reference/live-operator.md`) |
 
 ## Tests
 
@@ -215,14 +216,14 @@ Only written files are read back; the generator's internal state is not used.
 - 送り手(`opsim-engine`): 利用記録、課金、残高、装置のファイル、チャージ、ログ、精算、障害。過去の14日を偽の時計で作り
   (`history`)、その続きを壁時計の「いま」で作り続ける(`live`)ので、過去と「いま」が同じ仕組み・同じ量の1本の流れになる。
   利用記録と精算はファイルで受け取る側の inbox(SFTP か手元のディレクトリ)に置き、チャージとログは Kafka に流す
-  (`docs/contracts.md` 4.0)。`docs/live-operator.md`
+  (`docs/reference/contracts.md` 4.0)。`docs/reference/live-operator.md`
 - データセットを作る(`opsim.generate`): 世界(加入者の型、セル、装置、相手先、タリフ)とインシデントの段取りを `world.json` に
   書き、送り手に過去を作らせ、その控えから苦情、正解の表、OCS の初期状態を作る
 - 課金システム(OCS)の代わりをする(`opsim.ocs`)
 - デモ中に障害を起こす(`opsim.inject`)
 
 ここは平文を扱う場所。作ったものは `data/generated/` と `data/landing/` に置く(どちらも git には入れない)。
-書式は `docs/contracts.md` の 4 章に従う。
+書式は `docs/reference/contracts.md` の 4 章に従う。
 
 ## 動かし方
 
@@ -231,7 +232,8 @@ Only written files are read back; the generator's internal state is not used.
 ```
 (cd engine && cargo build --release)                                                 # 送り手(初回は数分)
 uv sync
-uv run python -m opsim.generate --seed 7 --out data/generated                       # 全量(山で毎秒 50 件)
+uv run python -m opsim.generate --seed 7 --out data/generated                       # 大きい版(山で毎秒 50 件、利用記録 約3,500万件)
+uv run python -m opsim.generate --seed 7 --peak-rate 0.1 --out data/generated     # 試験の量(約10万件。ci/stack_up.sh、すべての評価とスクリーンショットが使う)
 uv run python -m opsim.generate --seed 7 --out <dir> --scale 0.2 --peak-rate 0.3    # 縮小版(テスト用、数秒)
 uv run python -m opsim.generate --subscribers 50000000 --replicas 4 --file-records 5000 --peak-rate 20000 \
     --inbox <受け口> --kafka <Kafka> --max-backlog 2000                              # 本番の量。手元に残さず受け取る側に直接届ける
@@ -286,12 +288,12 @@ uv run python -m opsim.inject --state /tmp/s stop all
 uv run python -m opsim.inject report --bootstrap 127.0.0.1:29092                 # 何分で見つかったか
 ```
 
-中身、届け方、障害の種類、`eval.label` に書くもの、Azure(Container Apps)と手元の compose につないだときの動かし方、量の変え方は `docs/live-operator.md`。
+中身、届け方、障害の種類、`eval.label` に書くもの、Azure(Container Apps)と手元の compose につないだときの動かし方、量の変え方は `docs/reference/live-operator.md`。
 
 ## 何ができるか
 
 期間は 2026-11-30 から 2026-12-13 までの14日(UTC)。先頭10日(〜12-09)は「ふだん」。インシデントは最後の4日。
-作り方は送り手と同じ(`docs/live-operator.md`): 量は1日の波に合わせ、装置ごとにファイルを閉じ、料金は料金設定の版の履歴
+作り方は送り手と同じ(`docs/reference/live-operator.md`): 量は1日の波に合わせ、装置ごとにファイルを閉じ、料金は料金設定の版の履歴
 (`ocs_seed.json` の `tariff_config`)で計算し、残高は利用と同じ時刻の流れの中で動かす。インシデントは決まった時刻に起きる
 送り手の障害(`incidents.plan`)。1 だけは障害ではなく、版の履歴にある悪い版。
 
@@ -322,7 +324,7 @@ uv run python -m opsim.inject report --bootstrap 127.0.0.1:29092                
 ### 料金と残高
 
 - 料金は `ceil(quantity / unit_size) * price_per_unit`。`zero_rated_groups` にあれば 0。金額は内部ではすべて整数(パイサ)。
-- 残高は加入者ごとに、時刻の順に追う。チャージで増え、課金で減る。残高が足りないとき、半分の人は使う前にふだんの額面でチャージし、残りの人は残高の分だけ使えて(1単位も買えなければ記録は無い)しばらく使わない(`docs/live-operator.md` の「ふだんの姿」)。それとは別に習慣のチャージ(1人1日 0.05 回)がある。
+- 残高は加入者ごとに、時刻の順に追う。チャージで増え、課金で減る。残高が足りないとき、半分の人は使う前にふだんの額面でチャージし、残りの人は残高の分だけ使えて(1単位も買えなければ記録は無い)しばらく使わない(`docs/reference/live-operator.md` の「ふだんの姿」)。それとは別に習慣のチャージ(1人1日 0.05 回)がある。
 - インシデント3で二重になる記録は、使った時点で2回分を引く(読み直しの範囲は前もって決まっているため)。だから残高の通し計算は使った時刻で合う。
 - どのチャージでも `balance_before + amount == balance_after`。続く2つのチャージの間では `前の balance_after − その間の rated_amount の合計 == 次の balance_before`。これはインシデントの記録を含めて、データ全体で成り立つ(取りすぎも二重課金も、実際に残高から引かれている。届かなかった記録と未課金の記録は引かれていない)。ただし利用の時刻は装置の時計のずれ(manifest の `clock_skew_s`)を除いた時刻で並べること。壊れた行で読めない利用の分は合わない。
 - 同じ加入者の利用は1秒以上ずらす(課金の順番が決まるように)。使ったばかりの人に当たったら、同じクラスタ・同じ種類の別の人に替える。
@@ -395,7 +397,7 @@ complaints{by_incident{INC-GT-1|3|4: [complaint_id]}, prompt_injection[], double
 | 生成物 | `ocs_seed.json` `manifest.json` `tariffs.json` `seeded_sensitive.json` `ground_truth.json` `live_state.json` |
 | `ground_truth.json` | `peak_rate`、インシデント4の `detail.missing_by_day`(届かなかった記録の日ごとの数。精算の差と突き合わせる) |
 | OCS | `POST /tariff-config/{id}/release` `GET /credits/{id}` `GET /settlement-holds` `GET /faults` `DELETE /faults` `GET /health` |
-| `gt_incident_id` | 送り手が起こした障害の記録に `INJ-0001` など(`docs/live-operator.md`) |
+| `gt_incident_id` | 送り手が起こした障害の記録に `INJ-0001` など(`docs/reference/live-operator.md`) |
 
 ## テスト
 

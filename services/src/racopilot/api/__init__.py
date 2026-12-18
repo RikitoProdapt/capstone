@@ -1,1 +1,1 @@
-"""画面と copilot の API。docs/contracts.md 8章、詳しい形は docs/api.md。"""
+"""画面と copilot の API。docs/reference/contracts.md 8章、詳しい形は docs/reference/api.md。"""

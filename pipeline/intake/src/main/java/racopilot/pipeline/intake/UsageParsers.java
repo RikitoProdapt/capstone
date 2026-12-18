@@ -6,7 +6,7 @@ import racopilot.pipeline.intake.Parsed.UsageHeader;
 import racopilot.pipeline.intake.Parsed.UsageLine;
 
 /**
- * 利用ファイルの行の解析。CSV と固定長。docs/contracts.md 4.1 の桁と並びのとおり。
+ * 利用ファイルの行の解析。CSV と固定長。docs/reference/contracts.md 4.1 の桁と並びのとおり。
  * Flink に依存しない。
  */
 public final class UsageParsers {

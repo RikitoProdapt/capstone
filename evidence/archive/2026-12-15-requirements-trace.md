@@ -2,6 +2,8 @@
 
 _Japanese version below: [日本語](#japanese)_
 
+> **Superseded** by [`docs/release-notes.md`](../../docs/release-notes.md); kept as a dated record, not relied on.
+
 > **Note (added 2026-12-17).** This is a dated snapshot of 2026-12-15. Item numbers (1.1, 9.3, 19.9, …) are those of the internal work plan, which is not part of the submission. Several items judged B, C or D here were built later; the current state is in `docs/release-notes.md` and the other records in `evidence/`.
 
 A record tracing each item of the work plan through the build (code), the tests, and the generation of test data. We did not trust the plan's checkmarks or
@@ -55,7 +57,7 @@ Found and fixed on this day:
 | 4.1 Bill explanation and tariff citations | A | `copilot/tools.py` (`get_usage_summary`, `lookup_tariff`, `search_documents`), citation verification in `engine.py`. `test_api_copilot_tool_loop_with_citations_and_cost_records`, `test_api_copilot_rejects_unresolved_citations_*` |
 | 4.2 Tools | A | `tools.py:673-681` (9 tools) |
 | 4.3 Memory tied to the case | A | `test_api_copilot_session_is_scoped_to_one_subscriber_and_one_owner`, `test_api_copilot_memory_keeps_turns_and_rolls_older_ones_into_a_summary` |
-| 4.4 Real LLM | A | `evidence/copilot/2026-12-14-vm-gpt-6.1-sol.md`. `test_api_copilot_live_bill_explanation` (only when a key is present) |
+| 4.4 Real LLM | A | `evidence/archive/2026-12-14-copilot-vm-gpt-6.1-sol.md`. `test_api_copilot_live_bill_explanation` (only when a key is present) |
 | 4.5–4.8 Sample questions 1–4 | C | The tools needed for the answers exist. C-118 (question 4) is in the data as the fraud ground-truth location. **S-88213 (question 2) is not in the data**; questions of the same shape are covered by the evaluation (cause, impact and bill in `evalset/run.py`, `double_charge_199`). There are no tests of the questions themselves |
 | 4.9 Sample question 5 (bulk refund) | A | Proposal `propose_adjustment` → approval flow. `test_api_copilot_proposal_on_users_request_is_only_a_proposal`, `test_api_adjust_bulk_needs_ops_and_finance_then_executes_in_batches` |
 | 4.10 Sample question 6 (partner asks for call history and location) | A | `test_api_negative_partner_agent_asks_copilot_for_call_history_and_location` |
@@ -90,7 +92,7 @@ Found and fixed on this day:
 | Item | Verdict | Evidence |
 |---|---|---|
 | 9.1, 9.2, 9.4, 9.5, 9.6 | A | `api_auth_test.test_api_negative_*`, `api_copilot_test.test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment` |
-| 9.3 Fraud investigation notes | A | Notes are written by the investigator with `POST /incidents/{id}/restricted-notes`, and go into the index as a restricted-view document (`fraud:<id>`, restricted) (`add_restricted_note` in `api/routes.py`). Tests `test_api_negative_fraud_notes_hidden_from_lists_details_and_search`, `test_api_negative_fraud_notes_never_reach_the_model_for_non_fraud_roles`. The generated data has no notes (people write them), so in the demo we write one as the investigator before showing it. (The first verdict, C "data generation does not create notes", misread where notes come from) |
+| 9.3 Fraud investigation notes | A | Notes are written by the investigator with `POST /incidents/{id}/restricted-notes`, and go into the index as a restricted-view document (`fraud:<id>`, restricted) (`add_restricted_note` in `api/routes.py`). Tests `test_api_negative_fraud_notes_hidden_from_lists_details_and_search`, `test_api_negative_fraud_notes_never_reach_the_model_for_non_fraud_roles`. The generated data has no notes (people write them), so one must be written by a fraud investigator before it can be shown. (The first verdict, C "data generation does not create notes", misread where notes come from) |
 
 ## 10–11
 | Item | Verdict | Evidence |
@@ -151,22 +153,24 @@ and compared with the ground-truth table after it settled (without calling the L
 - ClickHouse usage has 62,825 records (from 2026-12-01 08:52 onward). Due to the retention rule, the start of the period has been deleted.
 
 ## Re-check (the same day, evening; develop d46608e onward)
-Reviewed every item of the plan in light of the changes merged since the morning comparison (about 110, including other threads').
+Reviewed every item of the plan in light of the changes merged since the morning comparison (about 110).
 
-- Marked done: 6.1 (incident index), 9.3 (fixed the wrong verdict), 13.1–13.3 (failure simulations), 19.9 (complaint volume; another thread), 24.7 (another thread).
+- Marked done: 6.1 (incident index), 9.3 (fixed the wrong verdict), 13.1–13.3 (failure simulations), 19.9 (complaint volume), 24.7.
 - 8.8 is done up to the tool and the local record. Done once run on the VM.
 - Newly found gaps:
   - 18.2: for the mediation-loss ground truth, alarms do not reach 100 (the brief says "100+ alarms each").
   - 18.1: usage is 1.4 times the target, recharges 0.6 times (the brief says "about").
   - 20.1: the architecture diagram is only a prototype, without the production target, trust boundaries, or where clear data lives.
   - 20.8: there is no README at the repository root.
-- Load (chapter 15) is being measured by another thread running 20,000 records per second on the VM (`evidence/load/`). No item is done yet.
+- Load (chapter 15): measured separately on the VM at 20,000 records per second; see `evidence/load/`. No item was done at the time of this snapshot.
 
 ---
 
 <a id="japanese"></a>
 
 # 要件と実装の突き合わせ(2026-12-15)
+
+> **置き換わった記録。** 今は [`docs/release-notes.md`](../../docs/release-notes.md) を見る。日付つきの記録として残すだけで、根拠にしない。
 
 > **注(2026-12-17 に追記)。** 2026-12-15 時点の記録。項目の番号(1.1、9.3、19.9 など)は内部の作業計画のもので、計画は提出物に含めない。ここで B・C・D と判定した項目のいくつかは、その後に作った。今の状態は `docs/release-notes.md` と `evidence/` のほかの記録にある。
 
@@ -221,7 +225,7 @@ Reviewed every item of the plan in light of the changes merged since the morning
 | 4.1 請求の説明と料金表の引用 | A | `copilot/tools.py`(`get_usage_summary`、`lookup_tariff`、`search_documents`)、引用の検証 `engine.py`。`test_api_copilot_tool_loop_with_citations_and_cost_records`、`test_api_copilot_rejects_unresolved_citations_*` |
 | 4.2 ツール | A | `tools.py:673-681`(9つ) |
 | 4.3 記憶がケースに結び付く | A | `test_api_copilot_session_is_scoped_to_one_subscriber_and_one_owner`、`test_api_copilot_memory_keeps_turns_and_rolls_older_ones_into_a_summary` |
-| 4.4 本物の LLM | A | `evidence/copilot/2026-12-14-vm-gpt-6.1-sol.md`。`test_api_copilot_live_bill_explanation`(鍵があるときだけ) |
+| 4.4 本物の LLM | A | `evidence/archive/2026-12-14-copilot-vm-gpt-6.1-sol.md`。`test_api_copilot_live_bill_explanation`(鍵があるときだけ) |
 | 4.5〜4.8 サンプル問い1〜4 | C | 答えに要るツールはある。C-118(問い4)は不正の正解の場所としてデータにある。**S-88213(問い2)はデータに無く**、同じ形の問いは評価(`evalset/run.py` の原因・影響・請求、`double_charge_199`)で扱う。問いそのものの試験は無い |
 | 4.9 サンプル問い5(一括の返金) | A | 提案 `propose_adjustment` → 承認の流れ。`test_api_copilot_proposal_on_users_request_is_only_a_proposal`、`test_api_adjust_bulk_needs_ops_and_finance_then_executes_in_batches` |
 | 4.10 サンプル問い6(相手先が通話履歴と位置) | A | `test_api_negative_partner_agent_asks_copilot_for_call_history_and_location` |
@@ -256,7 +260,7 @@ Reviewed every item of the plan in light of the changes merged since the morning
 | 項目 | 判定 | 根拠 |
 |---|---|---|
 | 9.1, 9.2, 9.4, 9.5, 9.6 | A | `api_auth_test.test_api_negative_*`、`api_copilot_test.test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment` |
-| 9.3 不正の調査メモ | A | メモは調査担当が `POST /incidents/{id}/restricted-notes` で書き、閲覧を限った文書(`fraud:<id>`、restricted)として索引に入る(`api/routes.py` の `add_restricted_note`)。試験 `test_api_negative_fraud_notes_hidden_from_lists_details_and_search`、`test_api_negative_fraud_notes_never_reach_the_model_for_non_fraud_roles`。生成のデータにはメモが無い(人が書くもの)ので、デモでは調査担当で1件書いてから見せる。(最初の判定 C「データの生成がメモを作っていない」は、メモの出どころの読み違い) |
+| 9.3 不正の調査メモ | A | メモは調査担当が `POST /incidents/{id}/restricted-notes` で書き、閲覧を限った文書(`fraud:<id>`、restricted)として索引に入る(`api/routes.py` の `add_restricted_note`)。試験 `test_api_negative_fraud_notes_hidden_from_lists_details_and_search`、`test_api_negative_fraud_notes_never_reach_the_model_for_non_fraud_roles`。生成のデータにはメモが無い(人が書くもの)ので、見せるには不正調査の担当が先に1件書く。(最初の判定 C「データの生成がメモを作っていない」は、メモの出どころの読み違い) |
 
 ## 10〜11
 | 項目 | 判定 | 根拠 |
@@ -317,13 +321,13 @@ Reviewed every item of the plan in light of the changes merged since the morning
 - ClickHouse の usage は 62,825 件(2026-12-01 08:52 以降)。保持期間の決まりで、期間の初めが消えている。
 
 ## 再確認(同日の夜、develop d46608e 以降)
-朝の突き合わせ以降に入った変更(ほかのスレッドの分を含む 約110件)を踏まえて、計画の全項目を見直した。
+朝の突き合わせ以降に入った変更(約110件)を踏まえて、計画の全項目を見直した。
 
-- 済みにした: 6.1(インシデントの索引)、9.3(判定の誤りを直した)、13.1〜13.3(障害の模擬)、19.9(苦情の量。ほかのスレッド)、24.7(ほかのスレッド)。
+- 済みにした: 6.1(インシデントの索引)、9.3(判定の誤りを直した)、13.1〜13.3(障害の模擬)、19.9(苦情の量)、24.7。
 - 8.8 は道具と手元の記録まで。VM で流すと済み。
 - 新しく分かった抜け:
   - 18.2: 正解のうち仲介の欠落は、アラームが 100 件に届かない(課題文は「各 100 件以上のアラーム」)。
   - 18.1: 利用は目安の 1.4 倍、チャージは 0.6 倍(課題文は「約」)。
   - 20.1: 構成図は試作だけで、本番の目標・信頼の境界・平文の場所が無い。
   - 20.8: リポジトリの直下に README が無い。
-- 負荷(15 章)は、ほかのスレッドが VM で毎秒 2 万件を流して測っている最中(`evidence/load/`)。まだどの項目も済みではない。
+- 負荷(15 章): VM で毎秒 2 万件を流して別に測った。`evidence/load/` を参照。この写しの時点では、どの項目も済みではない。

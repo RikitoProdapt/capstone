@@ -1,6 +1,6 @@
 package racopilot.pipeline.common;
 
-/** トピック名。docs/contracts.md 4.1 と 5 章。 */
+/** トピック名。docs/reference/contracts.md 4.1 と 5 章。 */
 public final class Topics {
     private Topics() {}
 

@@ -189,7 +189,7 @@ Opening a merged incident shows a link to the incident it was merged into in the
 
 ### Deviations (deviation table)
 
-Who: RA analyst, fraud investigator, the watcher agent (its interval and permissions are to be agreed with the operator; `docs/contracts.md` 5.2)
+Who: RA analyst, fraud investigator, the watcher agent (its interval and permissions are to be agreed with the operator; `docs/reference/contracts.md` 5.2)
 
 | ID | Decision | Who | Used to decide | Action after deciding | Status |
 |---|---|---|---|---|---|
@@ -464,7 +464,7 @@ flowchart LR
 
 ### Deviations(程度側の表)
 
-誰: 分析担当、不正調査、見張りのエージェント(間隔と権限は事業者と決める。`docs/contracts.md` 5.2)
+誰: 分析担当、不正調査、見張りのエージェント(間隔と権限は事業者と決める。`docs/reference/contracts.md` 5.2)
 
 | ID | 判断 | 誰 | 判断に使うもの | 決めた後の操作 | 状態 |
 |---|---|---|---|---|---|

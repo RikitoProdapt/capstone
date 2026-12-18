@@ -182,7 +182,7 @@ def test_bundling_is_retried_after_a_failure_without_waiting_for_new_alarms(anal
 
 
 def test_detector_runs_and_failures_show_in_the_ops_metrics(analytics, pg_dsn):
-    """検知が落ちたら運用の指標に出て、次に成功したら「落ちたまま」ではなくなる(_scratch/plan.md 24.7)。"""
+    """検知が落ちたら運用の指標に出て、次に成功したら「落ちたまま」ではなくなる。"""
     from racopilot.api import metrics
 
     def detector_row():

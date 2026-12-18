@@ -284,7 +284,7 @@ public final class SmallChecks {
         /**
          * 額の許容幅: 相手先の額の 0.5%(端数の 1 銭は常に許す)。ローミングの精算は相手先の通貨(SDR)で計算して換算するので、
          * 為替と端数で額が日ごとにずれる(事業者の代わりでは ±0.4%)。件数が合っていて額の差がこの中なら、取り漏れではない。
-         * 0.5% は仮の値。本番では相手先との取り決め(精算の契約の許容幅)で決める(_scratch/to-confirm.md)。
+         * 0.5% は仮の値。本番では相手先との取り決め(精算の契約の許容幅)で決める(docs/adr/0019-working-assumptions.md)。
          */
         static final BigDecimal AMOUNT_TOLERANCE = new BigDecimal("0.005");
 

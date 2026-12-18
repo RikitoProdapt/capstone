@@ -2,33 +2,29 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-Status: Accepted. Written down on 2026-12-17; the decision has been in place since the first copilot implementation.
+Status: Accepted. Written down on 2026-12-17; in place since the first copilot implementation.
 
 ## Context
-The copilot agents (ADR 0013) answer by calling tools in several rounds and must give answers that cite retrieved evidence. Around each LLM call the operator needs controls that cannot be skipped: no clear identifier may go to or come back from the external LLM (ADR 0016), every tool call must be checked against the caller's role and audited, every citation must resolve to evidence actually retrieved, and when the LLM is unavailable the answer must fall back to one built from the records. Cost and latency must be recorded per call, and the LLM provider may change (ADR 0010).
+The copilot agents ([ADR 0013](0013-two-agents.md)) answer through several tool rounds and must cite retrieved evidence. Around every LLM call, controls must run without fail: the leakage guard ([ADR 0016](0016-llm-guard-and-injection.md)), role checks and audit on every tool call, citation checks, and fall-back when the LLM is down. Cost and latency are recorded per call, and the provider may change ([ADR 0010](0010-llm-openai.md)).
 
 ## Options
-1. An agent framework such as LangGraph or LangChain agents.
-2. A provider's agent SDK, such as the OpenAI Agents SDK.
-3. Our own loop on the OpenAI Responses API, behind a small provider-neutral interface.
+1. An agent framework (LangGraph, LangChain agents).
+2. A provider's agent SDK (OpenAI Agents SDK).
+3. Our own loop on the Responses API behind a small provider-neutral interface.
 
 ## Decision
-We adopt option 3.
-- `copilot/llm.py` defines the interface (`create(system, messages, tools)` returning text, tool calls and reasoning blocks, a stop reason and usage). `OpenAILLM` implements it on the Responses API with `store=False`, returning the encrypted reasoning trace with the next request, `parallel_tool_calls=True`, a 30-second timeout per call (`COPILOT_TIMEOUT_S`) and one SDK retry. All provider errors become `LLMUnavailable`.
-- `copilot/engine.py` runs the loop. Before the first call the server runs the opening tools for the case (incident status, or usage summary and recharge history) and puts their results in the conversation. Each round: scan the whole message list with the outbound guard, call the LLM, scan the reply, run the requested tools under the caller's permissions (a tool not given to that agent is refused), and continue. Limits: 8 tool rounds, 32 tool calls, 90 seconds per turn.
-- When the model gives a final answer, the server checks its citations. On the first failure the model is told what is wrong and asked once to rewrite; on a second failure the billing inquiry agent answers again from the start with the stronger model; otherwise the server returns a degraded answer built from the records (`copilot/degraded.py`).
-- Each LLM call is traced and written to `llm_call` (tokens, cost, latency, outcome). Older turns are folded into a summary once a conversation exceeds 12 messages.
+Option 3.
+- `copilot/llm.py` defines `create(system, messages, tools)`; `OpenAILLM` implements it (`store=False`, encrypted reasoning passed back, parallel tool calls, 30 s timeout `COPILOT_TIMEOUT_S`, one retry). Provider errors become `LLMUnavailable`.
+- `copilot/engine.py` runs the opening tools for the case, then each round: guard the whole message list, call the LLM, guard the reply, run tools under the caller's permissions (tools not given to the agent are refused). Limits: 8 rounds, 32 tool calls, 90 s per turn.
+- Citation failure: one rewrite; then billing inquiry re-answers with the stronger model; otherwise a degraded answer from the records (`copilot/degraded.py`).
+- Every call is written to `llm_call` (tokens, cost, latency, outcome). Conversations over 12 messages fold older turns into a summary.
 
-## Rationale
-- The controls above must run at fixed points in every round. In our own loop they are plain code in one place and are covered by tests with a scripted fake LLM. With a framework they would be callbacks or hooks whose order and coverage depend on the framework's internals and version.
-- The loop is small (`engine.py` is about 520 lines including persistence and auditing). The features a framework adds (graph state, hand-offs between agents, memory stores) are not needed: the agent is chosen by the screen's entry point, not by another agent (ADR 0013).
-- The provider-neutral message format means only `llm.py` changes when the LLM changes; the first implementation used a different provider and was switched in this way (ADR 0010).
-- Fewer dependencies in the process that holds the caller's session reduces what has to be reviewed and patched.
+Why: the controls run at fixed points as plain code, tested with a scripted fake LLM; in a framework they would be hooks whose order depends on its internals and version. The loop is small (`engine.py` about 520 lines with persistence and audit), and framework features (graph state, hand-offs, memory) are unneeded since the entry point picks the agent. Switching providers touches only `llm.py`. Fewer dependencies in the session-holding process means less to review and patch.
 
 ## Trade-offs
-- We maintain the loop, the retry and fall-back logic and the provider adapter ourselves. New provider features (for example new tool types) need code here.
-- There is no ready-made tracing UI or evaluation harness from a framework; tracing uses the project's own spans and the evaluation set is our own (`racopilot.evalset`).
-- If multi-agent hand-offs are needed later, they would have to be built or a framework adopted then.
+- We maintain the loop, retry, fall-back and provider adapter; new provider features need code here.
+- No ready-made tracing UI or evaluation harness; we use our own spans and evaluation set (`racopilot.evalset`).
+- Multi-agent hand-offs, if needed later, must be built or a framework adopted.
 
 ---
 
@@ -36,30 +32,26 @@ We adopt option 3.
 
 # ADR 0015: copilot のツールの往復は、エージェントのフレームワークを使わず自前のコードで回す
 
-状態: 採用。書き起こしたのは 2026-12-17 で、決定は copilot の最初の実装からのもの。
+状態: 採用。書き起こしたのは 2026-12-17 で、copilot の最初の実装からの決定。
 
 ## 背景
-copilot のエージェント(ADR 0013)は、ツールを何往復か呼んで答え、取った根拠を引用した答えを返す必要がある。事業者は、LLM の呼び出しのまわりに、飛ばせない決まりを求める。外の LLM へ平文の識別子を出さない・受け取らない(ADR 0016)、ツールの呼び出しはすべて呼んだ人の役割で確かめて監査に残す、引用はすべて実際に取った根拠に解決できる、LLM が使えない時は記録から組み立てた答えに切り替える、である。呼び出しごとに費用と時間を記録し、LLM の事業者は替わりうる(ADR 0010)。
+copilot のエージェント([ADR 0013](0013-two-agents.md))は、ツールを何回か呼んで答え、取ってきた根拠を引かなければならない。LLM を呼ぶたびに、必ず通す決まりがある。漏れの検査([ADR 0016](0016-llm-guard-and-injection.md))、ツールを呼ぶたびの役割の確かめと監査、引用の確かめ、LLM が止まった時の代わりの答えである。費用と時間は呼び出しごとに記録し、LLM の提供元は替わりうる([ADR 0010](0010-llm-openai.md))。
 
 ## 選択肢
-1. LangGraph や LangChain のエージェントのようなフレームワーク。
-2. 事業者のエージェント SDK(OpenAI Agents SDK など)。
-3. OpenAI の Responses API の上に、自前の往復を書く。間に、事業者に依らない小さなインターフェースを置く。
+1. エージェントのフレームワーク(LangGraph、LangChain のエージェント)。
+2. 提供元のエージェント SDK(OpenAI Agents SDK)。
+3. 提供元に依らない小さな境目の後ろで、Responses API の上に自前の往復を書く。
 
 ## 決定
 3 を採る。
-- `copilot/llm.py` がインターフェースを決める(`create(system, messages, tools)` が、文・ツールの呼び出し・考えの跡の塊、止まった理由、使った量を返す)。`OpenAILLM` がそれを Responses API で実装する。`store=False` で、暗号化された考えの跡を次の要求で返す。`parallel_tool_calls=True`、1回の呼び出しの時間切れは 30 秒(`COPILOT_TIMEOUT_S`)で、SDK が1回だけやり直す。事業者側の失敗はすべて `LLMUnavailable` にまとめる。
-- `copilot/engine.py` が往復を回す。最初の呼び出しの前に、サーバが案件の開始のツール(インシデントの状況、または利用の集計とチャージの履歴)を動かし、結果を会話に置く。1往復ごとに、送る会話全体を出口の検査で見て、LLM を呼び、返りを検査し、頼まれたツールを呼んだ人の権限で動かし(そのエージェントに渡していないツールは断る)、続ける。上限は、ツールの往復 8 回、ツールの呼び出し 32 回、1回の発言で 90 秒。
-- モデルが答えを出したら、サーバが引用を確かめる。1回目に落ちたら、何が悪いかを伝えて1回だけ書き直させる。2回目に落ちたら、請求の問い合わせのエージェントは強いモデルで最初から答え直す。それ以外は、記録から組み立てた縮退の答え(`copilot/degraded.py`)を返す。
-- LLM の呼び出しは1回ごとに追跡に残し、`llm_call` に書く(トークン、費用、時間、結果)。会話が 12 発言を超えたら、古い発言を要約に畳む。
+- `copilot/llm.py` が `create(system, messages, tools)` を決め、`OpenAILLM` が実装する(`store=False`、暗号化された推論を送り返す、ツールの並行呼び出し、タイムアウト 30 秒 `COPILOT_TIMEOUT_S`、再試行1回)。提供元のエラーは `LLMUnavailable` にする。
+- `copilot/engine.py` は案件の最初のツールを先に動かし、各回で、会話全体を検査し、LLM を呼び、返りを検査し、呼んだ人の権限でツールを動かす(そのエージェントに渡していないツールは断る)。上限は 8 回、ツール 32 回、1ターン 90 秒。
+- 引用が落ちたら、1回書き直させる。次は請求の問い合わせが強いモデルで答え直す。それ以外は記録から作る質の落ちた答え(`copilot/degraded.py`)にする。
+- 呼び出しはすべて `llm_call` に書く(トークン、費用、時間、結果)。12 通を超えた会話は、古い分を要約に畳む。
 
-## 理由
-- 上の決まりは、毎往復の決まった場所で動く必要がある。自前の往復なら、1か所の普通のコードで、台本どおりに返すフェイクの LLM を使った試験で確かめられる。フレームワークでは、コールバックやフックになり、順番と抜けの無さがフレームワークの中身と版に左右される。
-- 往復は小さい(`engine.py` は保存と監査を含めて約 520 行)。フレームワークが足すもの(グラフの状態、エージェント間の引き継ぎ、記憶の保管)は要らない。エージェントは画面の入り口で決まり、別のエージェントが選ぶのではない(ADR 0013)。
-- 事業者に依らない会話の形にしてあるので、LLM を替える時に直すのは `llm.py` だけである。最初の実装は別の事業者の LLM で、この形で切り替えた(ADR 0010)。
-- 呼んだ人のセッションを持つプロセスの依存が少ないほど、見直しと修正の対象が減る。
+理由:決まりは決まった場所で動くふつうのコードになり、台本どおりに答える偽の LLM で試験できる。フレームワークでは、順番が中身や版に依るフックになる。往復は小さく(`engine.py` は保存と監査を含めて約 520 行)、フレームワークの機能(グラフの状態、受け渡し、記憶)は要らない。エージェントは入り口で決まるからである。提供元を替える時は `llm.py` だけ直せばよい。セッションを持つプロセスの依存が少ないほど、見直しと修正が減る。
 
 ## 引き換え
-- 往復、やり直しと縮退の切り替え、事業者向けの変換を自分で保守する。事業者の新しい機能(新しい種類のツールなど)は、ここにコードが要る。
-- フレームワークが持つ出来合いの追跡の画面や評価の仕組みは無い。追跡は自前の span で、評価の問いも自前(`racopilot.evalset`)である。
-- 後でエージェント間の引き継ぎが要るなら、その時に作るか、フレームワークを入れることになる。
+- 往復、再試行、代わりの答え、提供元の差し込みは自分で保守する。提供元の新しい機能にはここでコードが要る。
+- 出来合いの追跡画面や評価の仕組みは無い。自前の span と評価の問い(`racopilot.evalset`)を使う。
+- 後でエージェント同士の受け渡しが要れば、作るか、その時にフレームワークを入れる。

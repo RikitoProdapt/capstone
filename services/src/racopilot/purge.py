@@ -1,4 +1,4 @@
-"""漏れの後片付け: 識別子を漏らした copilot のリリースから戻したあと、その間に残った平文を伏せる(計画 14.4)。
+"""漏れの後片付け: 識別子を漏らした copilot のリリースから戻したあと、その間に残った平文を伏せる。
 
     python -m racopilot.purge --since 2026-12-16T09:00:00Z [--until …] [--values values.txt]           # 見るだけ
     python -m racopilot.purge --since 2026-12-16T09:00:00Z [--until …] [--values values.txt] --apply   # 伏せる

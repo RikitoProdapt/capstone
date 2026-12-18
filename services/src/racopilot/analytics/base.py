@@ -1,6 +1,6 @@
 """分析用のストアのインターフェース。ClickHouse の実装(clickhouse_store.py)がこれを満たす。
 
-表と列は docs/contracts.md 5章の記録と同じ。挿入は ID で重複を除く。
+表と列は docs/reference/contracts.md 5章の記録と同じ。挿入は ID で重複を除く。
 """
 from __future__ import annotations
 

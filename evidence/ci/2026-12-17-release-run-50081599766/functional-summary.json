@@ -1,0 +1,53 @@
+{
+  "run_id": "20261217T145543Z-b404a22a-functional",
+  "commit": "b404a22ad0567879ad8298cd3fe2a231fe2e0301",
+  "dirty": false,
+  "started_at": "2026-12-17T14:55:43+00:00",
+  "results": [
+    {
+      "gate": "functional",
+      "name": "pipeline (rating reconciliation, controls, intake)",
+      "status": "passed",
+      "seconds": 211.5,
+      "log": "functional--pipeline--rating-reconciliation--controls--intake-.log",
+      "minimum": "rating reconciliation"
+    },
+    {
+      "gate": "functional",
+      "name": "services (detector, loader, analytics, degree, search, docintake, adjustment, copilot, API, evalset)",
+      "status": "passed",
+      "seconds": 409.8,
+      "log": "functional--services--detector--loader--analytics--degree--search--docin.log",
+      "minimum": "alarm correlation, impact calculation, adjustment workflow"
+    },
+    {
+      "gate": "functional",
+      "name": "operator stand-ins",
+      "status": "passed",
+      "seconds": 123.9,
+      "log": "functional--operator-stand-ins.log",
+      "minimum": ""
+    },
+    {
+      "gate": "functional",
+      "name": "console (types and unit tests)",
+      "status": "passed",
+      "seconds": 0.9,
+      "log": "functional--console--types-and-unit-tests-.log",
+      "minimum": ""
+    },
+    {
+      "gate": "functional",
+      "name": "console tests",
+      "status": "passed",
+      "seconds": 3.0,
+      "log": "functional--console-tests.log",
+      "minimum": ""
+    }
+  ],
+  "gates": {
+    "functional": "passed"
+  },
+  "passed": true,
+  "reason": "通った"
+}

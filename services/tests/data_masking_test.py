@@ -1,4 +1,4 @@
-"""マスクの試験。docs/contracts.md 3章の表の値と、自由文の掃除。"""
+"""マスクの試験。docs/reference/contracts.md 3章の表の値と、自由文の掃除。"""
 from __future__ import annotations
 
 import pytest

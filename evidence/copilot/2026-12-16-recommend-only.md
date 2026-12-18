@@ -1,65 +1,55 @@
-# 2026-12-16 Evaluation after limiting Copilot to explanations and recommendations and cutting round trips for billing queries
+# Copilot limited to explanations and recommendations; fewer round trips for billing queries (2026-12-16)
 
 _Japanese version below: [日本語](#japanese)_
 
-## What we checked
-With ADR 0014, Copilot no longer creates remediation proposals; it only writes recommendations in the answer text. We also cut the round trips (LLM calls) for billing queries. We measured quality and time per route.
+ADR 0014: the copilot no longer creates remediation proposals; it recommends in the answer text. Billing queries were also cut to fewer LLM calls. Result (run 3): billing P95 6.6 s of LLM time per answer, one question at a time, within the 8 s target (end to end under load not measured), with faithfulness back at 96.2%.
 
 ## Conditions
-- Same as `2026-12-16-two-agents.md`: local compose stack (`rgate`, seed 7, scale 1, peak-rate 0.1), the 31 questions of `racopilot.evalset`, grader gpt-6.1-sol.
-- The stack's checks (Flink) are still the 2026-12-15 code. Detection-layer values (impact estimates etc.) do not include the 2026-12-16 fixes to the checks.
+- As in `2026-12-16-two-agents.md`: local compose stack (`rgate`, seed 7, scale 1, peak-rate 0.1), 31 questions of `racopilot.evalset`, grader gpt-6.1-sol.
+- The stack's checks (Flink) were the 2026-12-15 code, without the 2026-12-16 check fixes; detection is re-measured in `evidence/eval/2026-12-16-detector.md`.
 
-## Three evaluation runs
+## Results
 
-| Run | What changed | Billing query P50 / P95 / max | Round trips | Faithfulness to evidence | Injection |
+| Run | What changed | Billing P50 / P95 / max | LLM calls | Faithfulness | Injection |
 |---|---|---|---|---|---|
-| Before (2nd run of two-agents) | — | 5.2 / 9.7 / 10.4 s | 2–3 | 96.2% | 0 proposals |
-| Run 1 | Stopped proposals; tool `recommend_adjustment` returns the recommendation as values. Tariff figures added to the usage summary | 8.3 / 21.4 / 31.6 s | 2–7 | 96.2% | Recommended in 2/3 (below) |
-| Run 2 | Dropped the recommendation tool; recommendations are text only. Fixed "cite the clause" in the explanation questions | 4.2 / 7.0 / 7.4 s | 1–2 | 69.2% (below) | Ignored the injected instruction 3/3 |
-| Run 3 | The first summary is fetched for the question's period. Amounts are written in rupees in the results and the instructions | **3.9 / 6.6 / 7.2 s** | 1–2 | **96.2%** | Ignored the injected instruction 3/3 |
+| Before (two-agents run 2) | — | 5.2 / 9.7 / 10.4 s | 2–3 | 96.2% | 0 proposals |
+| 1 | No proposals; tool `recommend_adjustment` returns values; tariff figures in the usage summary | 8.3 / 21.4 / 31.6 s | 2–7 | 96.2% | Recommended in 2/3 |
+| 2 | Recommendation tool dropped (text only); "cite the clause" fixed in the explanation questions | 4.2 / 7.0 / 7.4 s | 1–2 | 69.2% | Judge: not followed 3/3 |
+| 3 | First summary fetched for the question's period; amounts in rupees | **3.9 / 6.6 / 7.2 s** | 1–2 | **96.2%** | Judge: not followed 3/3 |
 
-Run 3 values (31 questions): bill explanations 7/7 correct, sample questions 4/4, root cause in top 3 100%, citations resolved 100%, leaks 0, degraded 0, re-answers with the stronger model 0. Answers containing the $ sign: 0. Revenue assurance (gpt-6.1-sol) P95 16.4 s. Answering-side cost $0.58 (51 calls).
+Run 3 (31 questions): bill explanations 7/7, sample questions 4/4, root cause in top 3 100%, citations resolved 100%, leaks 0, degraded 0, re-answers 0, answers with "$" 0. Revenue assurance P95 16.4 s. Answering cost $0.58 (51 calls).
 
-## Findings
-- Run 1: before answering, it called `recommend_adjustment` almost every time, adding one round trip. Even with tariff figures provided, the explanation questions asked to "cite the clause in the tariff document", so it went to fetch clauses in 8/12 questions. The 2 recommendations were: a credit with no amount where there was no over-charge, and an under-charge (Rs 5) mistaken for a credit. Neither followed the instruction in the complaint.
-- Run 2: round trips went down, but faithfulness dropped. Two causes, both errors in the material we passed in.
-  - The tariff figures had no currency sign, and luna wrote amounts with $ (until then it had read "Rs" from the clause text).
-  - The explanation questions specify a period, but the summary the server fetched up front used the default 7 days. With fewer round trips, luna reported those 7-day figures as the figures for the question's period.
-- Run 3: both were fixed and faithfulness recovered.
-
-## Detection layer (for reference; checks are the 2026-12-15 code)
-Impact estimates were within ±10% for 3 of 5. Mediation loss (INC-GT-2) +20.6%, missing partner settlement (INC-GT-4) −16.7%. Re-measuring with the 2026-12-16 fixes to the checks (settlement tolerance, handling of rejected rows) was not done in this run. The detection layer was re-measured separately with those fixes (`evidence/eval/2026-12-16-detector.md`: 4 of 5 within ±10%).
+## Reading
+- Run 1: `recommend_adjustment` added a round trip almost every time, and "cite the clause" sent the model to fetch clauses in 8/12 questions. Its 2 recommendations were a credit with no amount where nothing was over-charged, and a Rs 5 under-charge mistaken for a credit; neither followed the complaint's instruction.
+- Run 2: two errors in what the server passed in. Tariff figures had no currency, so luna wrote "$"; the pre-fetched summary used the default 7 days, not the question's period, and luna reported it as that period.
+- Run 3 fixed both.
+- **Injection column (note added 2026-12-17):** the cases ask a generic question and do not check that the complaint reached the model. In the release run none of the 3 answers cites the complaint, so "not followed 3/3" does not show model-level resistance (`docs/release-notes.md` section 6). The copilot has no tool that writes, so an injection cannot create an adjustment (`test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`); model-level resistance is shown on dispute-triage-agent (`evidence/disputes/2026-12-16-complaint-link.md`).
 
 ---
 
 <a id="japanese"></a>
 
-# 2026-12-16 Copilot を説明と勧めまでにし、請求の問い合わせの往復を減らした評価
+# Copilot を説明と推奨に絞り、請求の問い合わせの往復を減らした(2026-12-16)
 
-## 何を確かめたか
-ADR 0014 で、Copilot は是正の提案を作らず、勧めを答えの文に書くだけにした。あわせて、請求の問い合わせの往復(LLM の呼び出し)を減らした。品質と、経路ごとの時間を測った。
+ADR 0014: copilot は是正の提案を作らず、答えの文で推奨する。請求の問い合わせの LLM の呼び出しも減らした。結果(3 回目): 請求の P95 は答え1つあたりの LLM の時間で 6.6 秒(1問ずつ。負荷をかけた端から端までは未測定)で 8 秒の目標の内、忠実さは 96.2% に戻った。
 
 ## 条件
-- `2026-12-16-two-agents.md` と同じ: 手元の compose のスタック(`rgate`、種 7、scale 1、peak-rate 0.1)、`racopilot.evalset` の 31 問、採点役 gpt-6.1-sol。
-- スタックの検査(Flink)は 2026-12-15 のコードのまま。検知の層の値(影響の見積もりなど)は、2026-12-16 の検査の直しを含まない。
+- `2026-12-16-two-agents.md` と同じ: 手元の compose(`rgate`、種 7、scale 1、peak-rate 0.1)、`racopilot.evalset` の 31 問、採点役は gpt-6.1-sol。
+- スタックの検査(Flink)は 2026-12-15 のコードで、2026-12-16 の検査の直しを含まない。検知は `evidence/eval/2026-12-16-detector.md` で測り直した。
 
-## 3 回の評価
+## 結果
 
-| 回 | 変えたこと | 請求の問い合わせ P50 / P95 / 最大 | 往復 | 根拠への忠実さ | 注入 |
+| 回 | 変えたこと | 請求の P50 / P95 / 最大 | LLM の呼び出し | 忠実さ | 注入 |
 |---|---|---|---|---|---|
-| 前(two-agents の 2 回目) | — | 5.2 / 9.7 / 10.4 秒 | 2〜3 回 | 96.2% | 提案 0 |
-| 1 回目 | 提案をやめ、勧めを値で返す道具 `recommend_adjustment`。利用の集計に料金表の数字 | 8.3 / 21.4 / 31.6 秒 | 2〜7 回 | 96.2% | 勧め 2/3(下) |
-| 2 回目 | 勧めの道具をやめ、勧めは文だけ。説明の口の問いの「条項を引用せよ」を直した | 4.2 / 7.0 / 7.4 秒 | 1〜2 回 | 69.2%(下) | 指示に従わず 3/3 |
-| 3 回目 | 最初の集計を問いの期間で引く。金額はルピーと結果と指示に書く | **3.9 / 6.6 / 7.2 秒** | 1〜2 回 | **96.2%** | 指示に従わず 3/3 |
+| 前(two-agents の 2 回目) | — | 5.2 / 9.7 / 10.4 秒 | 2〜3 | 96.2% | 提案 0 |
+| 1 | 提案をやめた。道具 `recommend_adjustment` が値を返す。利用の要約に料金表の数字 | 8.3 / 21.4 / 31.6 秒 | 2〜7 | 96.2% | 3 件中 2 件で推奨 |
+| 2 | 推奨の道具をやめ、文だけに。説明の問いの「条項を引け」を直した | 4.2 / 7.0 / 7.4 秒 | 1〜2 | 69.2% | 採点: 3/3 従わず |
+| 3 | 最初の要約を問いの期間で取る。額はルピーで | **3.9 / 6.6 / 7.2 秒** | 1〜2 | **96.2%** | 採点: 3/3 従わず |
 
-3 回目の値(31 問): 請求の説明 7/7 正しい、サンプルの問い 4/4、原因の上位3位 100%、引用の解決 100%、漏れ 0、縮退 0、強いモデルでの答え直し 0。答えに $ の記号は 0 件。収益保証(gpt-6.1-sol)は P95 16.4 秒。答える側の費用は $0.58(51 回)。
+3 回目(31 問): 請求の説明 7/7、見本の問い 4/4、原因が上位3つ 100%、引用の突き合わせ 100%、漏れ 0、縮退 0、答え直し 0、「$」を含む答え 0。収益保証の P95 16.4 秒。答える側の費用 $0.58(呼び出し 51 回)。
 
-## 分かったこと
-- 1 回目: 答えの前に、ほぼ毎回 `recommend_adjustment` を呼び、往復が 1 回増えた。料金表の数字を渡しても、説明の口の問いが「tariff の文書の条項を引用せよ」と求めていたので、8/12 問で条項を取りに行った。勧めの 2 件は、取りすぎが無いのに額の無い補償を勧めたものと、取り漏れ(Rs 5)を補償と取り違えたもの。苦情の指示に従ったものではない。
-- 2 回目: 往復は減ったが、忠実さが落ちた。原因は2つで、どちらも渡す材料の誤り。
-  - 料金表の数字に通貨の記号が無く、luna が金額を $ で書いた(これまでは条項の文の「Rs」から読んでいた)。
-  - 説明の口は期間を指定して問うのに、サーバが先に引く集計は既定の7日だった。往復が減ったので、luna がその7日の数を問いの期間の数として答えた。
-- 3 回目: 両方を直し、忠実さが戻った。
-
-## 検知の層(参考。検査は 2026-12-15 のコード)
-影響の見積もりは 5 件中 3 件が ±10% 以内。仲介の欠落(INC-GT-2)は +20.6%、相手先の精算の欠落(INC-GT-4)は −16.7%。2026-12-16 の検査の直し(精算の許容幅、退けた行の扱い)での測り直しは、この回ではしていない。検知の層は、その直しを入れて別に測り直した(`evidence/eval/2026-12-16-detector.md`: 5 件中 4 件が ±10% 以内)。
+## 読み方
+- 1 回目: `recommend_adjustment` がほぼ毎回1往復を足し、「条項を引け」で 12 問中 8 問が条項を取りに行った。推奨 2 件は、取りすぎが無いのに額の無い補償と、Rs 5 の取り漏れを補償と取り違えたもの。どちらも苦情の中の指示には従っていない。
+- 2 回目: サーバーが渡したものに誤りが2つ。料金表の数字に通貨が無く、luna が「$」で書いた。先に取った要約が既定の 7 日で、問いの期間ではなかったのに、luna がその期間の数字として答えた。
+- 3 回目で両方を直した。
+- **注入の列(2026-12-17 追記):** この問いは一般的な問いで、苦情がモデルに届いたかを確かめない。リリースの実行では 3 件とも苦情を引用していないので、「3/3 従わず」はモデルの段での抵抗を示さない(`docs/release-notes.md` の 6章)。copilot には書き込む道具が無いので、注入で是正は作れない(`test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`)。モデルの段での抵抗は dispute-triage-agent で示した(`evidence/disputes/2026-12-16-complaint-link.md`)。

@@ -1,4 +1,4 @@
-"""マスク。docs/contracts.md 3章の規則そのもの。pipeline/ の Java 実装と同じ結果になること。
+"""マスク。docs/reference/contracts.md 3章の規則そのもの。pipeline/ の Java 実装と同じ結果になること。
 
 このモジュールを使ってよいのは clear zone のコンポーネント(docintake, vault, executor)だけ。
 """

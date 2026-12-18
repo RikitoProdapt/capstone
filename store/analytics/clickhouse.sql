@@ -1,4 +1,4 @@
--- 分析用のストア(本体: ClickHouse)。列は docs/contracts.md 5章の記録と同じ。
+-- 分析用のストア(本体: ClickHouse)。列は docs/reference/contracts.md 5章の記録と同じ。
 -- ReplacingMergeTree。並び(ORDER BY)のキーが同じ行は、後で1件に畳まれる。読む側は FINAL を付ける。
 -- 起きた時刻を持つ記録(usage、recharge、log_event)は「起きた時刻, ID」で並べる。程度側の表も調査も、時刻の範囲で
 -- 引くので、ID で並べると毎回全体を読む。同じ ID は同じ記録の再送で、起きた時刻も同じなので、畳まれ方は ID だけの

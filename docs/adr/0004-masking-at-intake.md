@@ -5,27 +5,25 @@ _Japanese version below: [日本語](#japanese)_
 Status: Accepted (2026-12-15)
 
 ## Context
-Phone numbers, IMSI, IMEI, cell location and KYC must not appear as clear data in the LLM, search indexes, or logs. At the same time, we want to keep per-circle analysis. Approved credits need to be applied to the actual numbers.
+Phone numbers, IMSI, IMEI, cell location and KYC must not reach the LLM, search indexes or logs in plaintext. Per-circle analysis must still work, and approved credits must be applied to the real numbers.
 
 ## Options
 1. Each component masks just before sending data out.
-2. Mask only once at intake, and from then on pass only masked values.
-3. Use format-preserving encryption (FPE) so that values can be reversed anywhere with the key.
+2. Mask once at intake; pass only masked values after that.
+3. Format-preserving encryption (FPE), reversible anywhere with the key.
 
 ## Decision
-We adopt option 2.
-- Tokens are generated with a keyed hash (HMAC-SHA256). The same number always yields the same token. The format is `98XX-CIRCLE07-SUB_…`, retaining the prefix of the operator's number range and the circle.
-- The table that maps tokens back to plaintext is stored encrypted in a separate database (the vault).
-- Clear data exists only in the clear zone (`docs/architecture.md`): the landing zone (`file-inbox`, SFTP), `file-collector`, `raw-queue`, `parse-and-mask`, `tariff-complaint-ingest`, `pii-vault` and `remediation-executor`. Of these, only `parse-and-mask` and `tariff-complaint-ingest` pass data to the masked zone, and only masked values.
+Option 2.
+- Tokens are a keyed hash (HMAC-SHA256): same number, same token. Format `98XX-CIRCLE07-SUB_…` keeps the number-range prefix and the circle.
+- The token-to-plaintext table is stored encrypted in a separate database (the vault).
+- Plaintext exists only in the clear zone ([architecture](../architecture.md)): `file-inbox` (SFTP), `file-collector`, `raw-queue`, `parse-and-mask`, `tariff-complaint-ingest`, `pii-vault`, `remediation-executor`. Only `parse-and-mask` and `tariff-complaint-ingest` pass data to the masked zone, and only masked values.
 
-## Rationale
-- With 1, a single component that forgets to mask causes a leak. 2 narrows the very scope that clear data reaches.
-- With 3, any component holding the key can reverse values anywhere. A hash cannot be reversed even with the key. The only way to reverse is to ask the vault, where permissions can be checked and access recorded.
+Why: with option 1, one component that forgets leaks; option 2 shrinks where plaintext goes. With option 3, any key holder can reverse; a hash cannot be reversed, so reversal goes through the vault, where permission is checked and access recorded.
 
 ## Trade-offs
-- Rotating the key breaks the link to past tokens. Key version management exists only as a design and is not built in the prototype.
+- Rotating the key breaks links to past tokens. Key versioning is designed but not built.
 - If intake stops, everything downstream stops.
-- Names written in free text (complaint bodies) cannot be found by pattern matching. The complaining subscriber's name, address and account number are looked up in the KYC held in the vault and removed, and runs of two or more capitalised words that appear in names in the register are replaced with `[NAME]` (`scrub_name_runs` in `docintake/complaints.py`). Names that do not appear in the register may remain.
+- Names in free text (complaint bodies) evade pattern matching. The complainant's name, address and account number are removed using vault KYC, and runs of two or more capitalised words matching register names become `[NAME]` (`scrub_name_runs` in `docintake/complaints.py`). Names not in the register may remain.
 
 ---
 
@@ -36,7 +34,7 @@ We adopt option 2.
 状態: 採用(2026-12-15)
 
 ## 背景
-電話番号、IMSI、IMEI、セルの位置、KYC は、LLM、検索の索引、ログに平文で出してはならない。一方で、circle ごとの分析は続けたい。承認された補償は、実際の番号に対して行う必要がある。
+電話番号、IMSI、IMEI、セルの位置、KYC は、LLM、検索の索引、ログに平文で出してはならない。circle ごとの分析は続け、承認された補償は実際の番号に対して行う必要がある。
 
 ## 選択肢
 1. 各コンポーネントが、外に出す直前にマスクする。
@@ -45,15 +43,13 @@ We adopt option 2.
 
 ## 決定
 2 を採る。
-- トークンは鍵つきハッシュ(HMAC-SHA256)で作る。同じ番号は必ず同じトークンになる。形は `98XX-CIRCLE07-SUB_…` で、事業者の番号帯の先頭と circle を残す。
+- トークンは鍵つきハッシュ(HMAC-SHA256)で、同じ番号は同じトークンになる。形 `98XX-CIRCLE07-SUB_…` は番号帯の先頭と circle を残す。
 - トークンから平文へ戻す表は、別のデータベース(保管庫)に暗号化して置く。
-- 平文があるのは clear zone(`docs/architecture.md`)だけである。受け口(`file-inbox`、SFTP)、`file-collector`、`raw-queue`、`parse-and-mask`、`tariff-complaint-ingest`、`pii-vault`、`remediation-executor`。このうち masked zone に渡すのは `parse-and-mask` と `tariff-complaint-ingest` だけで、渡すのはマスク済みの値だけである。
+- 平文があるのは clear zone([architecture](../architecture.md))だけ:`file-inbox`(SFTP)、`file-collector`、`raw-queue`、`parse-and-mask`、`tariff-complaint-ingest`、`pii-vault`、`remediation-executor`。masked zone に渡すのは `parse-and-mask` と `tariff-complaint-ingest` だけで、渡すのはマスク済みの値だけである。
 
-## 理由
-- 1 は、マスクを忘れたコンポーネントが1つあれば漏れる。2 は、平文が届く範囲そのものを狭くする。
-- 3 は、鍵を持つコンポーネントがどこでも戻せてしまう。ハッシュは鍵があっても戻せない。戻すには保管庫に聞くしかなく、そこで権限の確認と記録ができる。
+理由:1 は、マスクを忘れたコンポーネントが1つあれば漏れる。2 は平文が届く範囲を狭める。3 は鍵を持つものがどこでも戻せる。ハッシュは戻せないので、戻すには保管庫を通るしかなく、そこで権限を確かめ、記録できる。
 
 ## 引き換え
-- 鍵を替えると、過去のトークンとつながらなくなる。鍵の世代管理は設計だけで、試作では作っていない。
+- 鍵を替えると、過去のトークンとつながらなくなる。鍵の世代管理は設計だけで、作っていない。
 - 取り込みが止まると、後ろの全部が止まる。
-- 自由文(苦情の本文)に書かれた氏名は、型では見つけられない。申告した加入者の氏名・住所・口座番号は保管庫の KYC から引いて消し、台帳の氏名に出てくる語が大文字始まりで2つ以上続く箇所は `[NAME]` にする(`docintake/complaints.py` の `scrub_name_runs`)。台帳に無い氏名は残りうる。
+- 自由文(苦情の本文)の氏名は型では見つけられない。申告者の氏名・住所・口座番号は保管庫の KYC で消し、台帳の氏名と合う大文字始まりの語が2つ以上続く箇所は `[NAME]` にする(`docintake/complaints.py` の `scrub_name_runs`)。台帳に無い氏名は残りうる。

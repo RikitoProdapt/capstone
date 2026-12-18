@@ -103,7 +103,7 @@ deploy/azure/ui-env.sh stop | start        # 使わない間は止める
 
 - 作り方: このセッションのコンテナ(`dev/up.sh` の Docker)で、計測の VM と同じ構成の一式を起こし、
   `opsim.generate --seed 7` のデータ(加入者 7,043 人、2026-11-30〜12-13、山で毎秒 50 件。利用記録 約 3,500 万件)を
-  取り込みの一式に一度だけ通した(`docs/live-operator.md` の「手元で動かす」の 1〜5)。流し終えて止めたあとの DB の volume を、
+  取り込みの一式に一度だけ通した(`docs/reference/live-operator.md` の「手元で動かす」の 1〜5)。流し終えて止めたあとの DB の volume を、
   `ui-env.sh snapshot <名前>` で `ui-fixture/fixture/<名前>.tar`(約 2.3 GB)に置いた。`ui-fixture/fixture/CURRENT` が、
   `reset` が使うものを指す。中の `MANIFEST.md` に、作ったコミットと開いているインシデントの一覧がある。
 - 中には、このデータを読むのに要る鍵(PostgreSQL のパスワード 2 つと、保管庫の鍵)と、OCS の代役の初期状態も入る。

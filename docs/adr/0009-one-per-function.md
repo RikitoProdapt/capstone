@@ -5,24 +5,21 @@ _Japanese version below: [日本語](#japanese)_
 Status: Accepted (2026-12-15)
 
 ## Context
-In production, each component runs on multiple machines, because the system must keep running when one machine goes down and must be able to scale with the volume of records. For this stage, the agreed scope is to show every function working on one machine (Docker Compose locally, and the same compose file on one Azure VM).
+In production each component runs on several machines, to survive a machine failure and scale with volume. The agreed scope for this stage is every function working on one machine (Docker Compose locally, the same compose file on one Azure VM).
 
 ## Options
-1. Build the same multi-machine configuration as production on a small machine (Kubernetes).
-2. Run one container per function.
-3. Combine everything into a single program.
+1. The production multi-machine layout on a small machine (Kubernetes).
+2. One container per function.
+3. Everything in a single program.
 
 ## Decision
-We adopt option 2. The way components are divided and connected, and the partitioning around where plaintext is handled, are the same as in production. Only replication and load distribution are omitted.
+Option 2. Component boundaries, connections and the plaintext partitioning match production; only replication and load distribution are omitted.
 
-## Rationale
-- 1 takes significant effort to assemble and to troubleshoot.
-- 3 erases the boundaries between components, so the production shape cannot be verified.
-- 2 lets us verify that "when processing is stopped and brought back, it resumes where it left off and does not double count."
+Why: option 1 is costly to assemble and debug; option 3 erases the boundaries we need to verify. Option 2 still lets us show that a stopped stage resumes where it left off without double counting.
 
 ## Trade-offs
-- We cannot verify that "detection continues while one machine is down." This is stated explicitly as unverified.
-- Replication lag and defects that appear only across machines do not show up in the prototype.
+- "Detection continues while one machine is down" is not verified.
+- Replication lag and cross-machine defects do not appear in the prototype.
 
 ---
 
@@ -33,21 +30,18 @@ We adopt option 2. The way components are divided and connected, and the partiti
 状態: 採用(2026-12-15)
 
 ## 背景
-本番は、コンポーネントごとに複数台で動かす。1台が落ちても止まらないことと、記録の量に合わせて増やせることが要るからである。この段階で合意した範囲は、すべての機能を1台の機械の上で動かして見せることである(手元の Docker Compose と、同じ compose の定義を Azure の VM 1台で)。
+本番では、機械が1台止まっても動き続け、量に合わせて広げられるよう、各コンポーネントを複数の機械で動かす。この段階で合意した範囲は、すべての機能が1台で動くのを見せること(手元は Docker Compose、Azure の VM 1台でも同じ compose ファイル)である。
 
 ## 選択肢
-1. 本番と同じ台数構成を、小さな機械で組む(Kubernetes)。
-2. 機能ごとに1つずつ、コンテナで動かす。
+1. 本番と同じ複数台の構成を小さな機械で組む(Kubernetes)。
+2. 機能ごとにコンテナを1つ動かす。
 3. 全部を1つのプログラムにまとめる。
 
 ## 決定
-2 を採る。コンポーネントの分け方、つなぎ方、平文を扱う場所の仕切りは本番と同じにする。複製と振り分けだけを省く。
+2 を採る。コンポーネントの分け方とつなぎ方、平文を扱う場所の区切りは本番と同じで、複製と負荷の分散だけを省く。
 
-## 理由
-- 1 は組み立てと切り分けの手間が大きい。
-- 3 はコンポーネントの境目が消え、本番の形を確かめられない。
-- 2 は「処理を止めて戻すと続きから再開し、二重に数えない」を確かめられる。
+理由:1 は組み立てと問題の切り分けに手間がかかる。3 は確かめたい境目を消してしまう。2 でも、止めた段が戻った時に続きから再開し、二重に数えないことは見せられる。
 
 ## 引き換え
-- 「1台が落ちている間も検知が続く」ことは確かめられない。未検証として明記する。
-- 複製の遅れや、台をまたぐ時だけ出る不具合は、試作では出ない。
+- 「1台が止まっても検知が続く」は確かめていない。
+- 複製の遅れや、複数台にまたがる時だけ出る不具合は、試作には現れない。
