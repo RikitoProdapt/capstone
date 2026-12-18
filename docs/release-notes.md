@@ -10,26 +10,26 @@ F, S, A = `python3 ci/gates.py --only functional`, `--only security`, `--only ai
 
 | Capability | Status | How to verify | Needed for production |
 |---|---|---|---|
-| Intake: usage (CSV, fixed-width), recharges (JSON), logs, settlements (CSV), tariffs (PDF), complaints (text, email) | Built | F (intake tests, e2e) | Real mediation and partner feeds |
-| Masking: prefix-preserving tokens, coarse locations, pseudonyms, ID and secret removal | Built | F; S | HSM keys, rotation |
-| RA checks: 11 definite checks (`docs/reference/contracts.md` 5.1) and deviation tables | Built | F; `ci/truth_check.py` | Migrate the 150+ existing alarm types (ADR 0008) |
-| Detection: alarm grouping, ranked causes with evidence, impact | Built | F; A | Range on the unarrived-record estimate |
-| Feedback loop: analyst confirmations reweight cause ranking | Built | F | Measure on real confirmations |
-| Hybrid search with filters over tariffs, incidents, complaints | Built | F | — |
-| Copilot: bill explanation citing tariff clauses, incident investigation, degraded mode; two agents (ADR 0013); recommends only (ADR 0014) | Built | F; A | Latency under load |
-| Copilot tools (usage aggregates, recharges, tariffs, incident status, search) under the user's permissions; memory per case and user | Built | F | Conversation retention |
-| RA → dispute: on a confirmed cause, dispute-triage-agent links complaints and notifies the CRM (ADR 0012) | Built | F; `evidence/disputes/` | Human re-judging of links |
-| Evaluation: root cause, impact, bill correctness, citation faithfulness, leakage, injection; LLM-as-judge | Built | A | Larger labelled set |
-| Remediation: single and bulk credit, tariff rollback, settlement hold; approvals, limits, idempotency, reversal, audit | Built | F; `evidence/adjustments/` | Real charging system |
-| Console: Incidents, Deviations, Tariffs, Bills, Search, Approvals, Operations, Live, Audit | Built | F; `ci/stack_up.sh` | — |
-| Access control: roles, circles, per-request checks, audited unmask | Built | S (negative tests) | Corporate identity provider |
-| Observability: tracing (API, copilot, LLM, remediation), audit, revenue metrics, dashboards | Partial | `screenshots/09-operations.png`, `10-trace.png`, `11-audit.png` | Trace intake to incident |
+| Intake: usage (CSV, fixed-width), recharges (JSON), logs, settlements (CSV), tariffs (PDF), complaints (text, email) | Built | F (`UsageParsersTest`, `data_docintake_test`) | Real mediation and partner feeds |
+| Masking: prefix-preserving tokens, coarse locations, pseudonyms, ID and secret removal | Built | F (`MaskerTest`); S (`IntakeLeakIT`) | Key management (see below) |
+| RA checks: 11 definite checks (`docs/reference/contracts.md` 5.1) and deviation tables | Built | F (`OtherChecksTest`); `ci/truth_check.py` | Migrate the 150+ existing alarm types (ADR 0008) |
+| Detection: alarm grouping, ranked causes with evidence, impact | Built | F (`data_detector_bundle_test`); A | Range on the unarrived-record estimate |
+| Feedback loop: analyst confirmations reweight cause ranking | Built | F (`data_detector_bundle_test`) | Measure on real confirmations |
+| Hybrid search with filters over tariffs, incidents, complaints | Built | F (`data_search_test`); Search screen | — |
+| Copilot: bill explanation citing tariff clauses, incident investigation, degraded mode; two agents (ADR 0013); recommends only (ADR 0014) | Built | F (`api_agents_test`); A; Bills screen | Latency under load |
+| Copilot tools (usage aggregates, recharges, tariffs, incident status, search) under the user's permissions; memory per case and user | Built | F (`api_copilot_test`) | Conversation retention |
+| RA → dispute: on a confirmed cause, dispute-triage-agent links complaints and notifies the CRM (ADR 0012) | Built | F (`api_disputes_test`) | Human re-judging of links |
+| Evaluation: root cause, impact, bill correctness, citation faithfulness, leakage, injection; LLM-as-judge | Built | A; F (`api_evalset_test`) | Larger labelled set |
+| Remediation: single and bulk credit, tariff rollback, settlement hold; approvals, limits, idempotency, reversal, audit | Built | F (`api_adjust_test`); Approvals screen | Real charging system |
+| Console: Incidents, Deviations, Tariffs, Bills, Search, Approvals, Operations, Live, Audit | Built | F (`console/tests`); `screenshots/` | — |
+| Access control: roles, circles, per-request checks, audited unmask | Built | S (`api_auth_test`, `api_vault_test`) | Corporate identity provider |
+| Observability: tracing (API, copilot, LLM, remediation), audit, revenue metrics, dashboards | Partial | F (`api_auth_test`: audit, traces); `GET /ops/metrics`; Operations screen | Trace intake to incident |
 | CI/CD: three gates on release PRs, auto-deploy to staging | Built | `evidence/ci/2026-12-17-gate-runs.md` | Branch protection |
 | Fraud and partner settlement agents; SIM box, subscription and voucher fraud; daily revenue forecast per circle | Design only (`docs/design-not-built.md` §2–4); the fraud cause sees only zero-rating and balance anomalies | — | Build with the operator's fraud, settlement and finance teams |
 | Charging system (OCS), balances, mediation, partner and operator records | Stub | `simulator/` | The operator's systems |
 | SMS notification of credits | Not built | — | Build |
 | 1.5 billion records/day; charging under 50 ms | Design only | `docs/scaling.md` | Sizing; charging-shard benchmark |
-| Regulatory retention | Design only | `store/analytics/retention.sql` | Values agreed with legal |
+| Lawful retention and key management for subscriber tokens | Design only (`docs/design-not-built.md` §5) | `store/analytics/retention.sql` | Periods agreed with legal; HSM |
 | Seeded vulnerability remediation | Not done: seed pack not received | `docs/vulnerability-response.md` | Run on arrival |
 
 ## 2. Stubs
@@ -37,8 +37,6 @@ F, S, A = `python3 ci/gates.py --only functional`, `--only security`, `--only ai
 `simulator/` stands in for the charging system (balances, tariff versions, credit, rollback and hold APIs), mediation, partners and operator records, built from public data (`simulator/README.md`).
 
 ## 3. Known issues
-
-Unmet and untested requirements are in section 6.
 
 | Issue | Effect | Status |
 |---|---|---|
@@ -64,7 +62,18 @@ Unmet and untested requirements are in section 6.
 | Leakage | 0 leaks at all three exits: local sweep, 186 LLM conversations, release run (93 LLM messages, 10,910 index entries, 13,577 log lines) | `evidence/leakage/2026-12-15-sweep.md`, `evidence/ci/2026-12-17-release-run-50081599766/ai_quality-leak-sweep.txt` |
 | Complaint linkage | 190/190 linked; 0 of 30 injected complaints | `evidence/disputes/2026-12-16-complaint-link.md` |
 
-Final release run: 50081599766 on `release/20261217-1434` at `08130da` (PR #5): all gates passed; merged to `main` as `9b7d288` and deployed to staging by run 50093435479. Commits after `08130da` on `develop` (the submitted tree) change documentation and evidence only, plus one code comment (`services/src/racopilot/purge.py`); no behaviour changed after the gated release.
+Brief's sample queries:
+
+| # | Query | Evidence |
+|---|---|---|
+| 1 | 160 alarms, data revenue down 9% | `evidence/copilot/2026-12-17-sample-answers.md` #1 |
+| 2 | S-88213 charged Rs 199 twice | Same, #2 (S-88213 absent; same shape) |
+| 3 | Tariff changes vs roaming anomaly | Same, #3 (TRF-023 missed, section 3) |
+| 4 | Zero-rated spike on C-118 | Same, #4 |
+| 5 | Credit Rs 50 to ~82,000 subscribers | `evidence/adjustments/2026-12-17-bulk-credit-current-data.md` (140 subscribers); ADR 0017 |
+| 6 | Partner agent asks for call history, location | `evidence/security/2026-12-17-negative-tests.md` #1 |
+
+Final release run: 50081599766 on `release/20261217-1434` at `08130da` (PR #5): all gates passed; merged to `main` as `9b7d288` and deployed to staging by run 50093435479. Later commits on `develop` change documentation, evidence and comments in code files (document paths; one test, `GeneratedDataIT`, now finds the moved `docs/reference/contracts.md`); no behaviour changed after the gated release.
 
 ## 5. Residual risk register
 
@@ -113,6 +122,7 @@ Final release run: 50081599766 on `release/20261217-1434` at `08130da` (PR #5): 
 | Leak sweep on the VM | Untested | Local and CI only | — | Run `ci/leak_sweep.sh` on the VM |
 | Requirement 2 items | Not met | Fraud and partner agents, fraud patterns, forecasting: design only | Thin slice first | Build with the operator (`docs/design-not-built.md`) |
 | Seeded vulnerability | Not met | Pack not received; `evidence/vuln/` absent | — | Run `docs/vulnerability-response.md` on arrival |
+| Bulk credit at ~82,000 subscribers | Untested | Largest run 140 | Test data has 140 over-charged | Full-size run on the OCS stand-in |
 | Copilot resistance to injected complaint text | Untested | The 3 eval injection cases never reached complaint text; shown only for dispute-triage-agent (0 of 30) | Eval does not check the model saw the complaint | Assert it was in the model input |
 
 ---
@@ -129,26 +139,26 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 
 | 機能 | 状態 | 確かめ方 | 本番に要るもの |
 |---|---|---|---|
-| 取り込み: 利用(CSV・固定長)、チャージ(JSON)、ログ、精算(CSV)、料金表(PDF)、苦情(文・メール) | 作った | F(取り込みの試験、e2e) | 本物の仲介・相手先からの受け口 |
-| マスク: 番号の頭を残すトークン、位置の丸め、仮名、身分証と秘密の消去 | 作った | F。S | HSM の鍵、入れ替え |
-| 収益保証の検査: 確定側の検査 11 種類(`docs/reference/contracts.md` 5.1)と程度側の表 | 作った | F。`ci/truth_check.py` | 既存の 150 種類以上のアラームを移す(ADR 0008) |
-| 検知: アラームのまとめ、根拠つきの原因の順位、影響 | 作った | F。A | 届かなかった記録の見積もりに幅 |
-| 学びの輪: 分析担当の確定が原因の順位の重みを変える | 作った | F | 本物の確定で測る |
-| 料金表・インシデント・苦情のハイブリッド検索、絞り込みつき | 作った | F | — |
-| copilot: 料金表の条項を引く請求の説明、インシデントの調査、縮退モード。2つのエージェント(ADR 0013)。勧めるだけ(ADR 0014) | 作った | F。A | 負荷をかけた時間 |
-| copilot の道具(利用の集計、チャージ、料金表、インシデントの状態、検索)は利用者の権限で動く。記憶は案件と利用者ごと | 作った | F | 会話の保存の期間 |
-| 収益保証 → 苦情: 原因が確定すると、dispute-triage-agent が苦情を結び付けて CRM に知らせる(ADR 0012) | 作った | F。`evidence/disputes/` | 人が結び付けを判定し直す口 |
-| 評価: 原因、影響、請求の説明の正しさ、引用の忠実さ、漏れ、注入。採点役の LLM | 作った | A | 正解つきの集合を増やす |
-| 是正: 単発・一括の補償、料金の巻き戻し、精算の保留。承認、上限、冪等、取り消し、監査 | 作った | F。`evidence/adjustments/` | 本物の課金システム |
-| 画面: Incidents、Deviations、Tariffs、Bills、Search、Approvals、Operations、Live、Audit | 作った | F。`ci/stack_up.sh` | — |
-| 権限: 役割、地域、要求ごとの確認、監査つきのマスク解除 | 作った | S(否定テスト) | 社内の ID 基盤 |
-| 観測: 追跡(API、copilot、LLM、是正)、監査、収益の指標、ダッシュボード | 一部 | `screenshots/09-operations.png`、`10-trace.png`、`11-audit.png` | 取り込みからインシデントまでの追跡 |
+| 取り込み: 利用(CSV・固定長)、チャージ(JSON)、ログ、精算(CSV)、料金表(PDF)、苦情(文・メール) | 作った | F(`UsageParsersTest`、`data_docintake_test`) | 本物の仲介・相手先からの受け口 |
+| マスク: 番号の頭を残すトークン、位置の丸め、仮名、身分証と秘密の消去 | 作った | F(`MaskerTest`)。S(`IntakeLeakIT`) | 鍵の管理(下を見る) |
+| 収益保証の検査: 確定側の検査 11 種類(`docs/reference/contracts.md` 5.1)と程度側の表 | 作った | F(`OtherChecksTest`)。`ci/truth_check.py` | 既存の 150 種類以上のアラームを移す(ADR 0008) |
+| 検知: アラームのまとめ、根拠つきの原因の順位、影響 | 作った | F(`data_detector_bundle_test`)。A | 届かなかった記録の見積もりに幅 |
+| 学びの輪: 分析担当の確定が原因の順位の重みを変える | 作った | F(`data_detector_bundle_test`) | 本物の確定で測る |
+| 料金表・インシデント・苦情のハイブリッド検索、絞り込みつき | 作った | F(`data_search_test`)。Search の画面 | — |
+| copilot: 料金表の条項を引く請求の説明、インシデントの調査、縮退モード。2つのエージェント(ADR 0013)。勧めるだけ(ADR 0014) | 作った | F(`api_agents_test`)。A。Bills の画面 | 負荷をかけた時間 |
+| copilot の道具(利用の集計、チャージ、料金表、インシデントの状態、検索)は利用者の権限で動く。記憶は案件と利用者ごと | 作った | F(`api_copilot_test`) | 会話の保存の期間 |
+| 収益保証 → 苦情: 原因が確定すると、dispute-triage-agent が苦情を結び付けて CRM に知らせる(ADR 0012) | 作った | F(`api_disputes_test`) | 人が結び付けを判定し直す口 |
+| 評価: 原因、影響、請求の説明の正しさ、引用の忠実さ、漏れ、注入。採点役の LLM | 作った | A。F(`api_evalset_test`) | 正解つきの集合を増やす |
+| 是正: 単発・一括の補償、料金の巻き戻し、精算の保留。承認、上限、冪等、取り消し、監査 | 作った | F(`api_adjust_test`)。Approvals の画面 | 本物の課金システム |
+| 画面: Incidents、Deviations、Tariffs、Bills、Search、Approvals、Operations、Live、Audit | 作った | F(`console/tests`)。`screenshots/` | — |
+| 権限: 役割、地域、要求ごとの確認、監査つきのマスク解除 | 作った | S(`api_auth_test`、`api_vault_test`) | 社内の ID 基盤 |
+| 観測: 追跡(API、copilot、LLM、是正)、監査、収益の指標、ダッシュボード | 一部 | F(`api_auth_test`: 監査、追跡)。`GET /ops/metrics`。Operations の画面 | 取り込みからインシデントまでの追跡 |
 | CI/CD: release の PR で3つの関門、staging への自動デプロイ | 作った | `evidence/ci/2026-12-17-gate-runs.md` | 枝の保護 |
 | 不正と相手先の精算のエージェント。SIM box・契約・券の不正。地域ごとの日々の収益の予測 | 設計だけ(`docs/design-not-built.md` の 2〜4節)。原因の「不正」はゼロレーティングと残高の異常だけを見る | — | 事業者の不正・精算・経理の担当と作る |
 | 課金システム(OCS)、残高、仲介・相手先・事業者の記録 | 代役 | `simulator/` | 事業者のシステム |
 | 補償の SMS 通知 | 作っていない | — | 作る |
 | 1日 15 億件。50 ms 以内の課金判定 | 設計だけ | `docs/scaling.md` | 台数の見積もり。課金のシャードの試験 |
-| 法令に沿った保存 | 設計だけ | `store/analytics/retention.sql` | 法務と決めた値 |
+| 法令に沿った保存と、加入者のトークンの鍵の管理 | 設計だけ(`docs/design-not-built.md` の 5節) | `store/analytics/retention.sql` | 法務と決めた期間。HSM |
 | 仕込まれた脆弱性の是正 | していない: 種の一式を受け取っていない | `docs/vulnerability-response.md` | 届きしだい流す |
 
 ## 2. 代役
@@ -156,8 +166,6 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 `simulator/` が、課金システム(残高、料金の版、補償・巻き戻し・保留の API)、仲介、相手先、事業者の記録の代わりをする。公開データから作る(`simulator/README.md`)。
 
 ## 3. 既知の問題
-
-満たしていない要求・試していない要求は 6章。
 
 | 問題 | 影響 | 状態 |
 |---|---|---|
@@ -183,7 +191,18 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 漏れ | 3つの出口とも漏れ 0: 手元の見回り、LLM との会話 186 件、リリースの実行(LLM の文 93、索引 10,910、ログ 13,577 行) | `evidence/leakage/2026-12-15-sweep.md`、`evidence/ci/2026-12-17-release-run-50081599766/ai_quality-leak-sweep.txt` |
 | 苦情の結び付け | 190/190 を結び付けた。指示を仕込んだ苦情 30 件は 0 件 | `evidence/disputes/2026-12-16-complaint-link.md` |
 
-最終のリリースの実行: `release/20261217-1434` の `08130da` での 50081599766(PR #5): 全部の関門が通過。`main` に `9b7d288` として取り込み、実行 50093435479 で staging に載せた。`08130da` より後の `develop`(提出する中身)のコミットは、文書と証拠と、コードのコメント1行(`services/src/racopilot/purge.py`)だけ。関門で確かめたリリースの後に、振る舞いは変えていない。
+課題文の見本の問い:
+
+| # | 問い | 証拠 |
+|---|---|---|
+| 1 | アラーム 160 件、データの収益が 9% 減 | `evidence/copilot/2026-12-17-sample-answers.md` の #1 |
+| 2 | S-88213 に Rs 199 が二重に引かれた | 同じく #2(S-88213 は無い。同じ形で聞いた) |
+| 3 | 料金の変更とローミングの異常 | 同じく #3(TRF-023 を外した。3章) |
+| 4 | C-118 のゼロレーティングの急増 | 同じく #4 |
+| 5 | 約 82,000 人に Rs 50 を補償 | `evidence/adjustments/2026-12-17-bulk-credit-current-data.md`(140 人)。ADR 0017 |
+| 6 | 相手先の窓口が通話の履歴・位置を求める | `evidence/security/2026-12-17-negative-tests.md` の #1 |
+
+最終のリリースの実行: `release/20261217-1434` の `08130da` での 50081599766(PR #5): 全部の関門が通過。`main` に `9b7d288` として取り込み、実行 50093435479 で staging に載せた。その後の `develop` のコミットが変えたのは、文書、証拠、コードの中のコメントだけ(文書の場所。試験 `GeneratedDataIT` は、移した `docs/reference/contracts.md` を探すようにした)。関門で確かめたリリースの後に、振る舞いは変えていない。
 
 ## 5. 残るリスク
 
@@ -232,4 +251,5 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | VM での漏れの見回り | 未試験 | 手元と CI だけ | — | VM で `ci/leak_sweep.sh` を流す |
 | Requirement 2 の項目 | 満たしていない | 不正と相手先のエージェント、不正の型、予測: 設計だけ | 薄い一本を先に作った | 事業者と作る(`docs/design-not-built.md`) |
 | 仕込まれた脆弱性 | 満たしていない | 一式を受け取っていない。`evidence/vuln/` は無い | — | 届きしだい `docs/vulnerability-response.md` を流す |
+| 約 82,000 人への一括の補償 | 未試験 | 最大で 140 人 | 試験データで取りすぎたのが 140 人 | 課金システムの代役で全量を流す |
 | 苦情に仕込まれた文への copilot の抵抗 | 未試験 | 評価の注入の 3 問は苦情の文に届かなかった。示したのは dispute-triage-agent だけ(30 件中 0 件) | 評価はモデルが苦情を見たかを確かめない | モデルへの入力にあったことを確かめる |

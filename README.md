@@ -19,13 +19,13 @@ A prototype for a prepaid mobile operator's revenue assurance team: it masks sub
 |---|---|
 | [`docs/release-notes.md`](docs/release-notes.md) | Scope, verification, known issues, evidence, risks, exceptions |
 | [`docs/architecture.md`](docs/architecture.md) | Architecture, trust boundaries |
-| [`docs/adr/`](docs/adr/) | 19 architecture decisions |
+| [`docs/adr/README.md`](docs/adr/README.md) | 19 architecture decisions |
 | [`docs/nfr.md`](docs/nfr.md) | Result per non-functional requirement |
-| [`docs/design-not-built.md`](docs/design-not-built.md) | Design of the Requirement 2 items not built |
+| [`docs/design-not-built.md`](docs/design-not-built.md) | Design of items not built: Requirement 2, retention, token keys |
 | [`docs/scaling.md`](docs/scaling.md) | 20,000 events/s; charging under 50 ms |
 | [`docs/capacity-cost.md`](docs/capacity-cost.md) | Capacity and cost |
 | [`docs/business-case.md`](docs/business-case.md) | Goals and KPIs |
-| [`docs/qa.md`](docs/qa.md) | Where AI is used and why |
+| [`docs/ai-use.md`](docs/ai-use.md) | Where AI is used and why |
 | [`docs/vulnerability-response.md`](docs/vulnerability-response.md) | Seeded vulnerability procedure |
 | [`evidence/`](evidence/) | Dated records: `ci/`, `security/`, `eval/`, `copilot/`, `detection/`, `load/`, `failures/`, `drills/`, `leakage/`, `adjustments/`, `disputes/` |
 | [`screenshots/`](screenshots/), [`presentation/`](presentation/) | Screens; the 2026-12-17 deck (its 28k/s is a backlog-drain peak) |
@@ -77,6 +77,7 @@ Formats: `docs/reference/contracts.md`.
 ## Also in the repository
 
 - `_scratch/`: working notes, not part of the submission; `docs/` is authoritative.
+- `evidence/archive/`: superseded records, not relied on.
 - `references/`: the brief.
 - `CLAUDE.md`, `AGENTS.md` (a copy): instructions for the AI coding assistants; no effect on the system.
 
@@ -103,13 +104,13 @@ Formats: `docs/reference/contracts.md`.
 |---|---|
 | [`docs/release-notes.md`](docs/release-notes.md) | 範囲、確かめ方、既知の問題、証拠、リスク、例外 |
 | [`docs/architecture.md`](docs/architecture.md) | 構成、信頼の境界 |
-| [`docs/adr/`](docs/adr/) | 設計の判断 19 本 |
+| [`docs/adr/README.md`](docs/adr/README.md) | 設計の判断 19 本 |
 | [`docs/nfr.md`](docs/nfr.md) | 非機能要件ごとの結果 |
-| [`docs/design-not-built.md`](docs/design-not-built.md) | 作っていない Requirement 2 の項目の設計 |
+| [`docs/design-not-built.md`](docs/design-not-built.md) | 作っていないものの設計: Requirement 2、保存の期間、トークンの鍵 |
 | [`docs/scaling.md`](docs/scaling.md) | 毎秒 2 万件。50 ms 以内の課金判定 |
 | [`docs/capacity-cost.md`](docs/capacity-cost.md) | 台数と費用 |
 | [`docs/business-case.md`](docs/business-case.md) | 目標と KPI |
-| [`docs/qa.md`](docs/qa.md) | AI を使う所と、その理由 |
+| [`docs/ai-use.md`](docs/ai-use.md) | AI を使う所と、その理由 |
 | [`docs/vulnerability-response.md`](docs/vulnerability-response.md) | 仕込まれた脆弱性の手順 |
 | [`evidence/`](evidence/) | 日付つきの記録: `ci/`、`security/`、`eval/`、`copilot/`、`detection/`、`load/`、`failures/`、`drills/`、`leakage/`、`adjustments/`、`disputes/` |
 | [`screenshots/`](screenshots/)、[`presentation/`](presentation/) | 画面の写し。2026-12-17 の発表資料(資料の 28k/s は溜まりのはき出しのあいだの最大) |
@@ -161,5 +162,6 @@ cd simulator && uv run python -m opsim.generate --seed 7 --peak-rate 0.1
 ## このリポジトリにあるほかのもの
 
 - `_scratch/`: 作業のメモ。提出物ではない。`docs/` を正とする。
+- `evidence/archive/`: 置き換わった古い記録。根拠にしない。
 - `references/`: 課題文。
 - `CLAUDE.md`、`AGENTS.md`(写し): AI のコーディング支援への指示。システムの動きには関わらない。

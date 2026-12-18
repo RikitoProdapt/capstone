@@ -2,6 +2,8 @@
 
 _Japanese version below: [日本語](#japanese)_
 
+> **Superseded** by [`docs/release-notes.md`](../../docs/release-notes.md); kept as a dated record, not relied on.
+
 > **Note (added 2026-12-17).** This is a dated snapshot of 2026-12-15. Item numbers (1.1, 9.3, 19.9, …) are those of the internal work plan, which is not part of the submission. Several items judged B, C or D here were built later; the current state is in `docs/release-notes.md` and the other records in `evidence/`.
 
 A record tracing each item of the work plan through the build (code), the tests, and the generation of test data. We did not trust the plan's checkmarks or
@@ -167,6 +169,8 @@ Reviewed every item of the plan in light of the changes merged since the morning
 <a id="japanese"></a>
 
 # 要件と実装の突き合わせ(2026-12-15)
+
+> **置き換わった記録。** 今は [`docs/release-notes.md`](../../docs/release-notes.md) を見る。日付つきの記録として残すだけで、根拠にしない。
 
 > **注(2026-12-17 に追記)。** 2026-12-15 時点の記録。項目の番号(1.1、9.3、19.9 など)は内部の作業計画のもので、計画は提出物に含めない。ここで B・C・D と判定した項目のいくつかは、その後に作った。今の状態は `docs/release-notes.md` と `evidence/` のほかの記録にある。
 

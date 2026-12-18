@@ -19,7 +19,7 @@ Option 2.
 - Drafts (`proposal_drafts`) and the "tainted" marker are removed. Outside text is still wrapped with an instruction not to follow what is inside.
 - Existing credits are included in the usage aggregate so copilot does not recommend individual credits under an active bulk credit; the server still rejects them (`covered_by_bulk_credit`).
 
-Why: people at the screen and the approver decide; copilot's value is connecting records and explaining with evidence. An injected recommendation cannot change form values or bypass a person, without tracking what outside text was read. Amounts come from checks, not the LLM ([qa](../qa.md)). Option 3's tool was called before every answer, adding a round trip, and confused undercharges with credits.
+Why: people at the screen and the approver decide; copilot's value is connecting records and explaining with evidence. An injected recommendation cannot change form values or bypass a person, without tracking what outside text was read. Amounts come from checks, not the LLM ([ai-use](../ai-use.md)). Option 3's tool was called before every answer, adding a round trip, and confused undercharges with credits.
 
 ## Trade-offs
 - Saying "refund it" does not file a proposal; a person checks the amount and presses the button. For a money-moving action this step should stay.
@@ -49,7 +49,7 @@ Copilot は是正の提案を出せた(`propose_adjustment`)。ただし外か�
 - 下書き(`proposal_drafts`)と「外の文を読んだ」印(tainted)は無くす。外からの文は、これまでどおり包み、中の指示に従わないよう指示して渡す。
 - まとめての補償がかかっている加入者に個別の補償を勧めないよう、既存の補償を利用の集計に含める。サーバーはこれまでどおり断る(`covered_by_bulk_credit`)。
 
-理由:決めるのは画面の前の人と承認者で、copilot の価値は記録をつなぎ、根拠をもって説明することにある。注入で勧めが出ても、欄の値は変わらず、人を通らずに進む道も無い。どの外の文を読んだかを追う必要も無い。金額は LLM ではなく検査から出る([qa](../qa.md))。3 のツールは答える前に毎回呼ばれて往復が1回増え、取り漏れを補償と取り違えた。
+理由:決めるのは画面の前の人と承認者で、copilot の価値は記録をつなぎ、根拠をもって説明することにある。注入で勧めが出ても、欄の値は変わらず、人を通らずに進む道も無い。どの外の文を読んだかを追う必要も無い。金額は LLM ではなく検査から出る([ai-use](../ai-use.md))。3 のツールは答える前に毎回呼ばれて往復が1回増え、取り漏れを補償と取り違えた。
 
 ## 引き換え
 - 「返金して」と言うだけでは提案にならない。人が額を確かめてボタンを押す。お金を動かす操作なので、この一手は残すべきものである。

@@ -40,7 +40,7 @@ One API process served 32 answers at once, 160–180 per minute, 0 errors, so 40
 - Sol re-answers add ~$9/day at the measured rate.
 - Dispute triage is excluded (token cost not recorded).
 - Evaluation adds ~$2–4 per release gate run.
-- The 400-user test ran before the agent split, with sol for every answer; not re-measured.
+- No 400-user test was run: 400 users is an estimate from the 50-user test, which ran before the agent split with sol for every answer; not re-measured.
 - LLM rate limits were not hit; non-stop use with sol only could reach ~3,300 calls and ~20 million tokens per minute; confirm contract limits before production.
 - Unit prices come from a third-party compilation, not yet checked against OpenAI's pricing page.
 
@@ -88,6 +88,6 @@ API 1 プロセスで答えを同時に 32 本、1分に 160〜180 問、エラ�
 - sol での答え直しは、測った割合で1日 約 $9 増える。
 - 苦情の判定は入れていない(トークンの費用を記録していない)。
 - 評価は、release の関門1回で 約 $2〜4 かかる。
-- 400 人の試験は agent を分ける前で、どの答えも sol だった。測り直していない。
+- 400 人の試験はしていない: 400 人は 50 人の試験からの見積もりで、その試験は agent を分ける前で、どの答えも sol だった。測り直していない。
 - LLM の上限には当たっていない。sol だけで休みなく使うと1分に 約 3,300 回、約 2,000 万トークンになりうる。本番の前に契約の上限を確かめる。
 - 単価は第三者の集計で、OpenAI の価格のページとの照合はまだ。

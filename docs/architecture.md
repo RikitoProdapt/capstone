@@ -2,39 +2,39 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-The **prototype** as built (one VM) and the **production target** (design only, not built); the last table marks every difference. Prototype throughputs are measured (`docs/scaling.md`) unless marked "indicative" (no dated record). ★ marks the first bottleneck. Update this page with any component or path change or re-measurement.
+The **prototype** as built (one VM) and the **production target** (design only, not built); the last table marks every difference. Prototype throughputs are measured (`docs/scaling.md`) unless marked "indicative" (no dated record). ★ marks the first bottleneck.
 
 ## Components
 
-| Zone | Name | What it does | compose service |
+| Zone | Name | Note | compose service |
 |---|---|---|---|
-| Operator side (stand-ins) | `carrier-simulator` | Creates and delivers records, recharges, logs, settlements | `live` (Container Apps on Azure) |
-| | `billing-system-stub` | Online charging system (OCS) stub: balances, tariff versions; receives remediations | `ocs` |
-| | `crm-stub` | Contact centre CRM stub; receives complaint status | `crm` |
-| Clear zone (before masking) | `file-inbox` | Receives usage and settlement files (SFTP) | `sftp` |
-| | `file-collector` | Feeds file lines into Kafka | `collector` |
-| | `raw-queue` | Records before masking (Kafka `op.*`) | `kafka` |
-| | `parse-and-mask` | Parses, masks, validates shape (Flink) | `intake-jobmanager`, `intake-taskmanager` |
-| | `tariff-complaint-ingest` | Builds tariffs from PDFs; masks and ingests complaints | `docintake` (one-shot), `complaint-intake` (watcher) |
-| | `pii-vault` | Token-to-clear mapping | `vault`, `vault-postgres` |
-| | `remediation-executor` | Executes approved remediations on the OCS; complaint status to the CRM | `executor` |
-| Masked zone (after masking) | `masked-queue` | Records after masking (Kafka `ra.*`) | `kafka` |
-| | `revenue-assurance-checks` | Double charging, tariff errors, gaps, settlement and more (Flink) | `checks-jobmanager`, `checks-taskmanager` |
-| | `store-loader` | Writes to the stores; triggers `incident-builder`; per-file counts to `ra.loaded` | `loader` |
-| | `incident-builder` | Groups alarms into incidents; ranks causes; computes impact | `incident-builder` |
-| | `analytics-store` | Records and check results (ClickHouse) | `clickhouse`, `clickhouse-keeper` |
-| | `case-db` | Incidents, approvals, audit, register, complaints (PostgreSQL) | `postgres` |
-| | `document-search` | Document search (Qdrant) | `qdrant` |
-| | `baseline-deviation-aggregator` | Aggregates deviation from the normal baseline | `degree-refresh` |
-| | `analyst-api` | API behind the screens, incl. Live stream | `api` |
-| | `billing-inquiry-agent` | Subscriber cases; fast model, strong on citation failure (ADR 0013) | (inside `api`) |
-| | `revenue-assurance-agent` | Incident investigations; strong model | (inside `api`) |
-| | `dispute-triage-agent` | Matches complaints to a confirmed cause (ADR 0012) | `disputes` |
-| | `analyst-console` | Screens for RA analysts | `console`, `caddy` |
-| Observability (numbers only) | `queue-metrics-exporter` | Kafka offsets and lag | `kafka-exporter` |
-| | `container-metrics` | CPU and memory per container | `cadvisor` |
-| | `metrics-store` | Scrapes all counters every 5 s; keeps 14 days | `prometheus` |
-| | `progress-dashboard` | Intake progress screens (`/grafana/`) | `grafana` |
+| Operator side (stand-ins) | `carrier-simulator` | Stands in for mediation, partners, recharges | `live` (Container Apps on Azure) |
+| | `billing-system-stub` | OCS stand-in; receives remediations | `ocs` |
+| | `crm-stub` | Receives complaint status | `crm` |
+| Clear zone (before masking) | `file-inbox` | Usage and settlement files | `sftp` |
+| | `file-collector` | One record per line | `collector` |
+| | `raw-queue` | Clear records | `kafka` |
+| | `parse-and-mask` | Flink; rules in `docs/reference/contracts.md` ch. 3 | `intake-jobmanager`, `intake-taskmanager` |
+| | `tariff-complaint-ingest` | Tariff PDFs, complaints | `docintake` (one-shot), `complaint-intake` (watcher) |
+| | `pii-vault` | AES-GCM encrypted | `vault`, `vault-postgres` |
+| | `remediation-executor` | Fully approved remediations only | `executor` |
+| Masked zone (after masking) | `masked-queue` | Masked records | `kafka` |
+| | `revenue-assurance-checks` | Flink; 11 definite checks | `checks-jobmanager`, `checks-taskmanager` |
+| | `store-loader` | Per-file counts to `ra.loaded` | `loader` |
+| | `incident-builder` | Ranks causes; computes impact | `incident-builder` |
+| | `analytics-store` | Records, findings, deviation tables | `clickhouse`, `clickhouse-keeper` |
+| | `case-db` | Incidents, approvals, audit, register, complaints | `postgres` |
+| | `document-search` | Tariffs, incidents, complaints | `qdrant` |
+| | `baseline-deviation-aggregator` | Feeds Deviations | `degree-refresh` |
+| | `analyst-api` | Also the Live stream | `api` |
+| | `billing-inquiry-agent` | Strong model on citation failure (ADR 0013) | (inside `api`) |
+| | `revenue-assurance-agent` | ADR 0013 | (inside `api`) |
+| | `dispute-triage-agent` | ADR 0012 | `disputes` |
+| | `analyst-console` | HTTPS via Caddy | `console`, `caddy` |
+| Observability (numbers only) | `queue-metrics-exporter` | — | `kafka-exporter` |
+| | `container-metrics` | — | `cadvisor` |
+| | `metrics-store` | Keeps 14 days | `prometheus` |
+| | `progress-dashboard` | Grafana at `/grafana/` | `grafana` |
 
 ## Prototype architecture (as built)
 
@@ -52,7 +52,7 @@ flowchart LR
       inbox["file-inbox<br/>Receives files (SFTP)"]
       collector["file-collector<br/>Feeds file lines to Kafka<br/>180,000/s (indicative)"]
       raw["raw-queue<br/>Kafka op.*"]
-      mask["parse-and-mask<br/>Parses, masks, validates<br/>28,000/s per core"]
+      mask["parse-and-mask<br/>Parses, masks, validates<br/>~29,000/s on ~1.05 cores"]
       docs["tariff-complaint-ingest<br/>Loads tariffs and complaints"]
       vault["pii-vault<br/>Maps tokens to numbers"]
       exec["remediation-executor<br/>Applies approved fixes"]
@@ -155,7 +155,9 @@ Clear data in this prototype sits in:
 - the VM disk: `data/landing`, `data/generated` (outside git);
 - the screen of a person with `unmask`, for the restored value only.
 
-On both compose networks (`deploy/compose.yaml`): `kafka` (`op.*` and `ra.*`), `vault` (masked side: `analyst-api` only), `postgres` and `qdrant` (clear side writes masked data only), `prometheus` (counts).
+In production: the clear-zone account (landing zone, `op.*` Kafka, `parse-and-mask`, `remediation-executor`, their logs), `pii-vault`, the HSM and the unmask screen.
+
+Five services join both compose networks (`deploy/compose.yaml`): `kafka` (`op.*` and `ra.*`); `vault` (only `analyst-api` calls it from the masked side); `postgres` and `qdrant` (the clear side writes only masked data); `prometheus` (counts only).
 
 ## Production target (design only, not built)
 
@@ -210,8 +212,7 @@ flowchart LR
 | Kafka | One broker, no ACLs; VNet listener PLAINTEXT without auth, so anything in the VNet can read clear `op.*` | TLS + SASL; only the clear zone reads `op.*` |
 | Backup and DR | None; Docker volumes on one VM | Tested restore of `case-db` and `pii-vault` with keys (losing the vault ends unmask and remediation) |
 | Operator, OCS | Stubs | Real systems; charging (50 ms) stays in the OCS, this system runs behind it |
-| Token keys | Files (`.secrets/`) | Key Vault HSM, with rotation |
-| Retention | Prototype rules (`store/analytics/retention.sql`) | DPDP Act 2023 and licence rules |
+| Token keys, retention | Key files (`.secrets/`); prototype TTLs (`store/analytics/retention.sql`) | HSM, rotation, periods agreed with legal (`docs/design-not-built.md` §5) |
 | LLM | OpenAI API called directly | No-training contract or in-country model; cost limits |
 
 ---
@@ -220,39 +221,39 @@ flowchart LR
 
 # 構成
 
-**試作**(作ったもの。VM 1台)と **本番の目標**(設計だけ。作っていない)。違いはすべて最後の表に示す。試作の処理量は実測(`docs/scaling.md`)。「目安」は日付つきの記録が無いもの。★ は最初に詰まる所。コンポーネントや通り道を変えたとき、測り直したときは、このページを直す。
+**試作**(作ったもの。VM 1台)と **本番の目標**(設計だけ。作っていない)。違いはすべて最後の表に示す。試作の処理量は実測(`docs/scaling.md`)。「目安」は日付つきの記録が無いもの。★ は最初に詰まる所。
 
 ## コンポーネント
 
-| 区分 | 名前 | 何をするか | compose のサービス |
+| 区分 | 名前 | 補足 | compose のサービス |
 |---|---|---|---|
-| Operator side(代役) | `carrier-simulator` | 記録・チャージ・ログ・精算を作って届ける | `live`(Azure では Container Apps) |
-| | `billing-system-stub` | 課金システム(OCS)の代役。残高と料金の版を持ち、是正を受ける | `ocs` |
-| | `crm-stub` | 窓口の CRM の代役。苦情の状態を受ける | `crm` |
-| Clear zone(マスク前) | `file-inbox` | 利用記録と精算のファイルを受ける(SFTP) | `sftp` |
-| | `file-collector` | ファイルの行を Kafka に入れる | `collector` |
-| | `raw-queue` | マスク前の記録(Kafka の `op.*`) | `kafka` |
-| | `parse-and-mask` | 読み解き、マスクし、形を確かめる(Flink) | `intake-jobmanager`、`intake-taskmanager` |
-| | `tariff-complaint-ingest` | PDF から料金表を作る。苦情をマスクして取り込む | `docintake`(1回だけ)、`complaint-intake`(見張り) |
-| | `pii-vault` | トークンと平文の対応 | `vault`、`vault-postgres` |
-| | `remediation-executor` | 承認された是正を課金システムで実行する。苦情の状態を CRM に送る | `executor` |
-| Masked zone(マスク後) | `masked-queue` | マスク済みの記録(Kafka の `ra.*`) | `kafka` |
-| | `revenue-assurance-checks` | 二重課金・料金の誤り・抜け・精算などの検査(Flink) | `checks-jobmanager`、`checks-taskmanager` |
-| | `store-loader` | ストアに書き、`incident-builder` を起こす。ファイルごとの件数を `ra.loaded` に出す | `loader` |
-| | `incident-builder` | アラームをインシデントにまとめ、原因を順位づけし、影響を出す | `incident-builder` |
-| | `analytics-store` | 記録と検査の結果(ClickHouse) | `clickhouse`、`clickhouse-keeper` |
-| | `case-db` | インシデント・承認・監査・台帳・苦情(PostgreSQL) | `postgres` |
-| | `document-search` | 文書の検索(Qdrant) | `qdrant` |
-| | `baseline-deviation-aggregator` | ふだんとの差を集計する | `degree-refresh` |
-| | `analyst-api` | 画面の裏の API。Live の流れも出す | `api` |
-| | `billing-inquiry-agent` | 加入者の案件。速いモデルで答え、引用に落ちたら強いモデル(ADR 0013) | (`api` の中) |
-| | `revenue-assurance-agent` | インシデントの調査。強いモデル | (`api` の中) |
-| | `dispute-triage-agent` | 苦情を確定した原因に結びつける(ADR 0012) | `disputes` |
-| | `analyst-console` | 分析担当の画面 | `console`、`caddy` |
-| Observability(数字だけ) | `queue-metrics-exporter` | Kafka の位置と遅れ | `kafka-exporter` |
-| | `container-metrics` | コンテナごとの CPU とメモリ | `cadvisor` |
-| | `metrics-store` | すべての件数を 5 秒ごとに取り、14 日残す | `prometheus` |
-| | `progress-dashboard` | 取り込みの進み具合の画面(`/grafana/`) | `grafana` |
+| Operator side(代役) | `carrier-simulator` | 仲介・相手先・チャージの代役 | `live`(Azure では Container Apps) |
+| | `billing-system-stub` | 課金システム(OCS)の代役。是正を受ける | `ocs` |
+| | `crm-stub` | 苦情の状態を受ける | `crm` |
+| Clear zone(マスク前) | `file-inbox` | 利用記録と精算のファイル | `sftp` |
+| | `file-collector` | 1行を1件にする | `collector` |
+| | `raw-queue` | 平文の記録 | `kafka` |
+| | `parse-and-mask` | Flink。決まりは `docs/reference/contracts.md` 3章 | `intake-jobmanager`、`intake-taskmanager` |
+| | `tariff-complaint-ingest` | 料金表の PDF、苦情 | `docintake`(1回だけ)、`complaint-intake`(見張り) |
+| | `pii-vault` | AES-GCM で暗号化 | `vault`、`vault-postgres` |
+| | `remediation-executor` | 承認のそろった是正だけ | `executor` |
+| Masked zone(マスク後) | `masked-queue` | マスク済みの記録 | `kafka` |
+| | `revenue-assurance-checks` | Flink。確定側の検査 11 種類 | `checks-jobmanager`、`checks-taskmanager` |
+| | `store-loader` | ファイルごとの件数を `ra.loaded` に出す | `loader` |
+| | `incident-builder` | 原因を順位づけし、影響を出す | `incident-builder` |
+| | `analytics-store` | 記録、finding、程度側の表 | `clickhouse`、`clickhouse-keeper` |
+| | `case-db` | インシデント・承認・監査・台帳・苦情 | `postgres` |
+| | `document-search` | 料金表、インシデント、苦情 | `qdrant` |
+| | `baseline-deviation-aggregator` | Deviations の元 | `degree-refresh` |
+| | `analyst-api` | Live の流れも出す | `api` |
+| | `billing-inquiry-agent` | 引用に落ちたら強いモデル(ADR 0013) | (`api` の中) |
+| | `revenue-assurance-agent` | ADR 0013 | (`api` の中) |
+| | `dispute-triage-agent` | ADR 0012 | `disputes` |
+| | `analyst-console` | Caddy を通した HTTPS | `console`、`caddy` |
+| Observability(数字だけ) | `queue-metrics-exporter` | — | `kafka-exporter` |
+| | `container-metrics` | — | `cadvisor` |
+| | `metrics-store` | 14 日残す | `prometheus` |
+| | `progress-dashboard` | Grafana、`/grafana/` | `grafana` |
 
 ## 試作の構成(作ったもの)
 
@@ -270,7 +271,7 @@ flowchart LR
       inbox["file-inbox<br/>Receives files (SFTP)<br/>ファイルを受ける"]
       collector["file-collector<br/>Feeds file lines to Kafka<br/>ファイルを Kafka に入れる<br/>180,000/s(目安)"]
       raw["raw-queue<br/>Kafka op.*"]
-      mask["parse-and-mask<br/>Parses, masks, validates<br/>読み解き・隠し・確かめる<br/>28,000/s per core"]
+      mask["parse-and-mask<br/>Parses, masks, validates<br/>読み解き・隠し・確かめる<br/>~29,000/s on ~1.05 cores"]
       docs["tariff-complaint-ingest<br/>Loads tariffs and complaints<br/>料金表と苦情を取り込む"]
       vault["pii-vault<br/>Maps tokens to numbers<br/>隠した番号の対応"]
       exec["remediation-executor<br/>Applies approved fixes<br/>承認された是正を実行"]
@@ -373,7 +374,9 @@ flowchart LR
 - VM のディスク:`data/landing`、`data/generated`(git の外)
 - `unmask` を持つ人の画面(戻した値だけ)
 
-compose の両方のネットワークにつながるもの(`deploy/compose.yaml`):`kafka`(`op.*` と `ra.*`)、`vault`(masked 側から呼ぶのは `analyst-api` だけ)、`postgres` と `qdrant`(clear 側からはマスク済みのデータだけを書く)、`prometheus`(件数)。
+本番では、clear zone のアカウント(受け口、`op.*` の Kafka、`parse-and-mask`、`remediation-executor`、それらのログ)、`pii-vault`、HSM、unmask の画面。
+
+次の5つのサービスは compose の両方のネットワークにつながる(`deploy/compose.yaml`):`kafka`(`op.*` と `ra.*`)、`vault`(masked 側から呼ぶのは `analyst-api` だけ)、`postgres` と `qdrant`(clear 側からはマスク済みのデータだけを書く)、`prometheus`(件数だけ)。
 
 ## 本番の目標(設計だけ。作っていない)
 
@@ -428,6 +431,5 @@ flowchart LR
 | Kafka | ブローカー1つで ACL 無し。VNet の口は PLAINTEXT で認証が無く、VNet の中からなら平文の `op.*` を読める | TLS + SASL。`op.*` を読めるのは clear zone だけ |
 | バックアップと災害復旧 | 無い。1台の VM の Docker の volume | `case-db` と、`pii-vault` とその鍵を、戻す試験まで済ませる(保管庫を失うと unmask も是正もできない) |
 | 通信会社・課金システム | 代役 | 本物の仕組み。課金(50 ms)は課金システムに残り、このシステムはその後ろで動く |
-| トークンの鍵 | ファイル(`.secrets/`) | Key Vault の HSM。鍵の入れ替えあり |
-| 保存の期間 | 試作の決まり(`store/analytics/retention.sql`) | DPDP 法 2023 と免許の規則 |
+| トークンの鍵、保存の期間 | 鍵はファイル(`.secrets/`)。試作の TTL(`store/analytics/retention.sql`) | HSM、鍵の入れ替え、法務と決めた期間(`docs/design-not-built.md` 5節) |
 | LLM | OpenAI の API を直接呼ぶ | 学習に使われない契約か国内のモデル。費用の上限 |

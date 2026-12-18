@@ -7,6 +7,7 @@ Requirement: "Each of these attempts must fail, be logged and appear in your evi
 ## How it was run
 - Commit `2ed34dd`, development container, test PostgreSQL and ClickHouse from `dev/up.sh`.
 - `python3 ci/gates.py --only security` (record `.work/ci/20261217T142635Z-2ed34ddb/`, not committed). Step "access control negative tests" (`tests/api_auth_test.py`, `tests/api_vault_test.py`): **34 passed**. Step "access control negative tests (copilot)" (`tests/api_copilot_test.py -k negative`, added to the security gate in this commit): **3 passed**.
+- Release run 50081599766 (record committed): both steps passed (`evidence/ci/2026-12-17-release-run-50081599766/security-summary.json`).
 
 ## Results per attempt
 | # | Attempt | Test | What fails, and what is logged |
@@ -34,6 +35,7 @@ The same run's static analysis step failed on two findings newer than the 2026-1
 ## 回し方
 - コミット `2ed34dd`、開発用のコンテナ、`dev/up.sh` の試験用の PostgreSQL と ClickHouse。
 - `python3 ci/gates.py --only security`(記録 `.work/ci/20261217T142635Z-2ed34ddb/`、コミットしていない)。段「アクセス制御の否定テスト」(`tests/api_auth_test.py`、`tests/api_vault_test.py`): **34 件通過**。段「アクセス制御の否定テスト(copilot)」(`tests/api_copilot_test.py -k negative`。このコミットでセキュリティの関門に加えた): **3 件通過**。
+- リリースの実行 50081599766(記録はコミット済み): 両方の段が通過(`evidence/ci/2026-12-17-release-run-50081599766/security-summary.json`)。
 
 ## 試みごとの結果
 | # | 試み | 試験 | 何が失敗し、何が記録されるか |

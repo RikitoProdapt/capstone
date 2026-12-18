@@ -2,6 +2,8 @@
 
 _Japanese version below: [日本語](#japanese)_
 
+> **Superseded** by [`evidence/detection/2026-12-17-vm-alarm-to-incident.md`](../detection/2026-12-17-vm-alarm-to-incident.md); kept as a dated record, not relied on.
+
 Requirement: an incident "within 5 minutes of the first alarm". Result on a local stack at 20 records/s: every alarm joined an incident within 0.1 s of being written, and injected faults became incidents 11–61 s after injection.
 
 > **See also (added 2026-12-17).** This ran locally, before `incident-builder` became a separate process. The VM measurement on current code is `evidence/detection/2026-12-17-vm-alarm-to-incident.md` (median 108 s, P95 211 s, 1.5% of alarms over 5 minutes).
@@ -32,6 +34,8 @@ Arrival to alarm took 6–10 s. Arrival depends on the device's file boundaries 
 <a id="japanese"></a>
 
 # 流し続ける送り手での、アラームからインシデントまで(手元、2026-12-16)
+
+> **置き換わった記録。** 今は [`evidence/detection/2026-12-17-vm-alarm-to-incident.md`](../detection/2026-12-17-vm-alarm-to-incident.md) を見る。日付つきの記録として残すだけで、根拠にしない。
 
 要求:「最初のアラームから 5 分以内」にインシデント。結果: 手元で毎秒 20 件のとき、どのアラームも書かれて 0.1 秒以内にインシデントに入り、仕込んだ障害は仕込んで 11〜61 秒でインシデントになった。
 

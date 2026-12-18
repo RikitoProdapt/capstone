@@ -2,6 +2,8 @@
 
 _Japanese version below: [日本語](#japanese)_
 
+> **Superseded** by [`evidence/copilot/2026-12-16-model-comparison.md`](../copilot/2026-12-16-model-comparison.md); kept as a dated record, not relied on.
+
 A dated measurement record. Not rewritten afterwards. Commit `bd37970`.
 
 - Where: a development machine. Data is the small test set (`services/tests/api_support.py`).
@@ -53,6 +55,8 @@ def test_bench(make_env, model, effort):
 <a id="japanese"></a>
 
 # copilot の時間を、モデルと推論の深さで比べた測定(2026-12-14、開発用の機械)
+
+> **置き換わった記録。** 今は [`evidence/copilot/2026-12-16-model-comparison.md`](../copilot/2026-12-16-model-comparison.md) を見る。日付つきの記録として残すだけで、根拠にしない。
 
 日付つきの測定の記録。後から書き換えない。コミット `bd37970`。
 

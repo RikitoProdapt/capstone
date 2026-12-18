@@ -2,6 +2,8 @@
 
 _Japanese version below: [日本語](#japanese)_
 
+> **Superseded** by [`evidence/copilot/2026-12-16-model-comparison.md`](../copilot/2026-12-16-model-comparison.md) and [`evidence/copilot/2026-12-16-two-agents.md`](../copilot/2026-12-16-two-agents.md); kept as a dated record, not relied on.
+
 A dated measurement record. Kept as the facts at that time and not rewritten afterwards. The VM's commit at measurement time was `a28fba5` (main when this record was written: `d3442e8`).
 
 ## Conditions: `gpt-6.1-sol`, reasoning effort `low`
@@ -50,6 +52,8 @@ Usage assumptions (working values; to be agreed with the operator):
 <a id="japanese"></a>
 
 # copilot の時間・トークン・費用の測定(2026-12-14、Azure の VM)
+
+> **置き換わった記録。** 今は [`evidence/copilot/2026-12-16-model-comparison.md`](../copilot/2026-12-16-model-comparison.md)、[`evidence/copilot/2026-12-16-two-agents.md`](../copilot/2026-12-16-two-agents.md) を見る。日付つきの記録として残すだけで、根拠にしない。
 
 日付つきの測定の記録。その時点の事実として残し、後から書き換えない。測った時の VM のコミットは `a28fba5`(この記録を書いた時の main は `d3442e8`)。
 

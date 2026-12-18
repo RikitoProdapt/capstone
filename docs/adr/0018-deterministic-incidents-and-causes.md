@@ -18,7 +18,7 @@ Option 3 (`services/src/racopilot/detector/`); no LLM in this package.
 - Causes (`causes.py`): four kinds (tariff, mediation, partner, fraud), each scored as the mean of fixed signs measured as proportions; every non-zero sign is shown with its counts. Analyst-confirmed causes (`cause_feedback`) raise that kind for similar places.
 - Impact (`impact.py`): recounted from ClickHouse as the sum of finding deltas (over-charging positive); amounts for records that never arrived are marked `estimated: true`.
 
-Why: it keeps working when the LLM is down, and remediation amounts must come from records ([qa](../qa.md)). Results are repeatable and explainable by counts. Fixed rules need per-check windows and thresholds, and a broad value like `service=data` would join unrelated alarms.
+Why: it keeps working when the LLM is down, and remediation amounts must come from records ([ai-use](../ai-use.md)). Results are repeatable and explainable by counts. Fixed rules need per-check windows and thresholds, and a broad value like `service=data` would join unrelated alarms.
 
 ## Trade-offs
 - On seed 7: 5 of 5 incidents found, true cause first in 5, impact within ±10% in 4 (the miss is mediation loss, which can only be estimated). Development data, not an independent test ([evidence](../../evidence/eval/2026-12-16-detector.md)).
@@ -48,7 +48,7 @@ Why: it keeps working when the LLM is down, and remediation amounts must come fr
 - 原因(`causes.py`):4 種類(料金、中継、相手事業者、不正)。それぞれ割合で測る決まった兆候の平均で点をつけ、0 でない兆候はすべて数とともに見せる。分析担当が確定した原因(`cause_feedback`)は、似た場所でその種類を上げる。
 - 影響(`impact.py`):ClickHouse から検出の差額の合計として数え直す(取りすぎが正)。届かなかった記録の分は `estimated: true` の印をつける。
 
-理由:LLM が止まっても動き、是正の金額は記録から出す必要がある([qa](../qa.md))。結果は毎回同じで、数で説明できる。決まりで分けると、検査ごとに時間幅としきい値が要り、`service=data` のような広い値で関係の無いアラームがつながる。
+理由:LLM が止まっても動き、是正の金額は記録から出す必要がある([ai-use](../ai-use.md))。結果は毎回同じで、数で説明できる。決まりで分けると、検査ごとに時間幅としきい値が要り、`service=data` のような広い値で関係の無いアラームがつながる。
 
 ## 引き換え
 - seed 7 で:インシデント 5 件中 5 件を見つけ、5 件とも本当の原因が1位、影響額は 4 件で ±10% 以内(外れは中継の欠落で、推定しかできない)。開発に使ったデータで、独立した試験ではない([証跡](../../evidence/eval/2026-12-16-detector.md))。

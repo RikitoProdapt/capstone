@@ -22,7 +22,7 @@ Result per NFR in the brief, as of 2026-12-17. Design: `docs/architecture.md`, `
 | Compliance | DPDP Act, licence retention, audit trail | Audit chain built; retention values not set | Not met |
 | Reliability | No lost or double-counted usage | Kafka stopped 120 s: same counts per check ([outages](../evidence/failures/2026-12-15-outages.md)) | Met |
 | Reliability | Idempotent bulk adjustments | Tested (`api_adjust_test`) | Met |
-| Accuracy | Root cause in top 3 for ≥70% of incidents | 5/5, ranked first 5/5 of 4 candidates, on development data ([detector](../evidence/eval/2026-12-16-detector.md)) | Met |
+| Accuracy | Root cause in top 3 for ≥70% of incidents | Top 3: 5/5; ranked first 5/5 (only 4 candidate causes); development data ([detector](../evidence/eval/2026-12-16-detector.md)) | Met |
 | Accuracy | Impact within 10% of ground truth | 4/4 on arrived records; mediation loss −57% on the total ([impact](../evidence/eval/2026-12-17-impact-arrived/)) | Exception |
 | Recoverability | Tariff or release rollback within 15 min, verified | Tariff rollback 5.2 s plus approvals ([drill](../evidence/drills/2026-12-15-tariff-release.md)); release rollback not drilled | Partial |
 | Observability | Traces, audit events, revenue metrics, dashboards | Audit, metrics and dashboards built; no trace from intake to incident | Partial |
@@ -53,7 +53,7 @@ Result per NFR in the brief, as of 2026-12-17. Design: `docs/architecture.md`, `
 | 法令 | DPDP 法、免許による保存、監査の記録 | 監査の鎖は作った。保存の期間の値は未確定 | 満たしていない |
 | 信頼性 | 利用を落とさず二重に数えない | Kafka を 120 秒止めても検査ごとの件数は同じ([障害](../evidence/failures/2026-12-15-outages.md)) | 満たした |
 | 信頼性 | 一括の是正は冪等 | 試験した(`api_adjust_test`) | 満たした |
-| 正確さ | インシデントの 70% 以上で原因が上位3位 | 5/5。候補 4 つのうち 5/5 で1位。開発に使ったデータで([検知](../evidence/eval/2026-12-16-detector.md)) | 満たした |
+| 正確さ | インシデントの 70% 以上で原因が上位3位 | 上位3位: 5/5。1位: 5/5(原因の候補は 4 つだけ)。開発に使ったデータ([検知](../evidence/eval/2026-12-16-detector.md)) | 満たした |
 | 正確さ | 影響が正解の 10% 以内 | 届いた記録で 4/4。仲介の欠落は合計で −57%([影響](../evidence/eval/2026-12-17-impact-arrived/)) | 例外 |
 | 復旧 | 料金かリリースの巻き戻しを 15 分以内に、確かめつきで | 料金の巻き戻しは 5.2 秒と承認の時間([訓練](../evidence/drills/2026-12-15-tariff-release.md))。リリースの巻き戻しは訓練していない | 一部 |
 | 観測 | 追跡、監査の出来事、収益の指標、ダッシュボード | 監査・指標・ダッシュボードは作った。取り込みからインシデントまでの追跡が無い | 一部 |

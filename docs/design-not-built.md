@@ -1,11 +1,10 @@
-# Design for the Requirement 2 items not built
+# Design for items not built
 
 _Japanese version below: [日本語](#japanese)_
 
-> **DESIGN, NOT BUILT.** Nothing on this page is implemented, run or tested. No result here is measured; every threshold is a proposal to agree with the operator.
-> What is built for Requirement 2 is in [`release-notes.md`](release-notes.md) section 1.
+> **DESIGN, NOT BUILT.** Nothing here is implemented, run or tested; every threshold and period is a proposal to agree with the operator.
 
-This page covers the items marked "Design only" there. Names follow [`reference/contracts.md`](reference/contracts.md) and [`architecture.md`](architecture.md). As of 2026-12-17.
+It covers the items marked "Design only" in [`release-notes.md`](release-notes.md) section 1; names follow [`reference/contracts.md`](reference/contracts.md) and [`architecture.md`](architecture.md). As of 2026-12-17.
 
 ## 1. Rules every item keeps
 
@@ -13,7 +12,7 @@ This page covers the items marked "Design only" there. Names follow [`reference/
 - **The LLM does not detect.** Code rules and aggregations detect; results are findings, alarms or deviation rows (ADR 0003, 0018).
 - **Agents recommend; people act.** No agent tool files, approves or executes. A person files a remediation; it runs after approval in Approvals (ADR 0014, 0017).
 - **Same guard.** `RA_AGENT_MODEL`, per-request role checks in every tool, outside text wrapped as data, `OutboundGuard` on every LLM input and output (ADR 0013, 0016).
-- **Hand-off through `case-db` events only.** A person confirms the cause with `PUT /incidents/{id}/confirm`; existing flows such as complaint notification follow (ADR 0012).
+- **Hand-off through `case-db` events only.** A person confirms the cause with `PUT /incidents/{id}/confirm`; existing flows follow (ADR 0012).
 - **A new agent needs a new case type** (ADR 0013); section 3 adds two.
 
 ## 2. Usage fraud patterns
@@ -28,8 +27,8 @@ This page covers the items marked "Design only" there. Names follow [`reference/
 | Proposed bar | Recall ≥ 80% on injected cases, precision ≥ 60% in the daily top 50 | Same as SIM box | Definite checks: 100% recall, 0 false findings |
 
 - **Permissions.** Incident totals: `ra_analyst`. Per-subscriber suspects: `fraud_investigator` only (new `fraud.read`).
-- **Action on a suspect.** The operator's fraud management system bars; wrongly credited balances are recovered by existing remediation through Approvals.
-- **Evaluation.** New `simulator/` injectors (SIM-rotating device, burst-then-churn activations, double-redeemed voucher) beside the existing `fraud` injector (INC-GT-5), plus the operator's confirmed cases. Also measured: false suspects per million subscribers per day, time to detect.
+- **Action on a suspect.** The operator's fraud system bars; existing remediation through Approvals recovers wrongly credited balances.
+- **Evaluation.** New `simulator/` injectors (SIM-rotating device, burst-then-churn activations, double-redeemed voucher) beside the existing `fraud` injector (INC-GT-5), plus the operator's confirmed cases. Also: false suspects per million subscribers per day, time to detect.
 - **Open questions.** Feed or replace the existing fraud system's queue; can mediation add the new fields; is a per-document SIM count lawful; suspects per investigator per day.
 
 ## 3. Fraud agent and partner settlement agent
@@ -55,20 +54,37 @@ This page covers the items marked "Design only" there. Names follow [`reference/
 | Inputs | History in `analytics-store`; active subscribers; tariff changes (`ra.tariff`); holiday calendar per circle (from the operator) |
 | Where it runs | New job `revenue-forecaster`: daily fit, writes `revenue_forecast` with a prediction interval; hourly compares arrivals with it |
 | Model | Weekly and yearly seasonality, holidays, trend. Must beat the deviation tables' same-weekday median |
-| Output | `revenue` watch on Deviations and a tile on Operations; no automatic alarm (ADR 0003). Proposed exception: alert below the 99% lower bound for 3 hours, needing its own ADR |
+| Output | `revenue` watch on Deviations, tile on Operations; no automatic alarm (ADR 0003); alerting below the 99% lower bound for 3 hours would need its own ADR |
 | Evaluation | Rolling-origin backtest on ≥ 1 year: MAPE, 95% interval coverage. Injected 2/5/9% drops: hours to detect, false departures per circle per month. Needs operator history (generated data covers days) |
 | Open questions | Which revenue finance reconciles to; calendar source; acceptable false departures per month |
+
+## 5. Lawful retention and token key management (design)
+
+Prototype: key files (`.secrets/`); only `store/analytics/retention.sql` expires data.
+
+- **Keys.** Token and vault keys (HMAC-SHA256 in `Masker`; AES-256-GCM in `services/src/racopilot/vault/store.py`) move to Key Vault Managed HSM, for clear-zone components only.
+- **Rotation.** Tokens have no key-version field, so rotation re-tokenises: `pii-vault` computes new tokens from its clear values into an old → new table, masked stores are rewritten through it, then the old key is destroyed.
+- **Erasure.** Delete the subscriber's `pii-vault` rows; the token left in masked records can no longer be unmasked or credited.
+
+Periods are to agree with legal (DPDP Act 2023, telecom licence); the operator's billing keeps the licence-mandated CDRs.
+
+| Class | Now | Proposal |
+|---|---|---|
+| Clear-zone raw files, Kafka `op.*` | No time limit | 7 days (168 h late-file window, ADR 0019) |
+| Masked records (findings, settlement lines) | 14 days (1 year), `retention.sql` | Same |
+| Audit log (no clear values) | No limit | As long as the remediations it covers |
+| Copilot conversations | No limit | 90 days after case close |
+| LLM provider | `store=False` (ADR 0010) | Zero-retention, no-training contract |
 
 ---
 
 <a id="japanese"></a>
 
-# 作っていない Requirement 2 の項目の設計
+# 作っていない項目の設計
 
-> **設計だけ。作っていない。** このページのものは、どれも実装・実行・試験していない。測った結果は無く、しきい値はどれも事業者と決めるための案。
-> Requirement 2 で作ったものは [`release-notes.md`](release-notes.md) の 1章。
+> **設計だけ。作っていない。** ここのものは、どれも実装・実行・試験していない。しきい値と期間はどれも事業者と決めるための案。
 
-そこで「設計だけ」とした項目を扱う。名前は [`reference/contracts.md`](reference/contracts.md) と [`architecture.md`](architecture.md) に合わせる。2026-12-17 時点。
+[`release-notes.md`](release-notes.md) の 1章で「設計だけ」とした項目を扱う。名前は [`reference/contracts.md`](reference/contracts.md) と [`architecture.md`](architecture.md) に合わせる。2026-12-17 時点。
 
 ## 1. どの項目も守る決まり
 
@@ -76,7 +92,7 @@ This page covers the items marked "Design only" there. Names follow [`reference/
 - **LLM は検知しない。** 検知はコードの決まりと集計。結果は finding、アラーム、程度側の表の行(ADR 0003、0018)。
 - **エージェントは勧めるだけで、動かすのは人。** 提案・承認・実行の道具をエージェントは持たない。是正は人が出し、Approvals で承認されてから動く(ADR 0014、0017)。
 - **同じ見張り。** `RA_AGENT_MODEL`、どの道具も要求ごとに役割を確かめる、外から来た文はデータとして包む、LLM への入出力はすべて `OutboundGuard` を通す(ADR 0013、0016)。
-- **受け渡しは `case-db` の出来事だけ。** 人が `PUT /incidents/{id}/confirm` で原因を確定し、苦情への連絡などいまの流れが続く(ADR 0012)。
+- **受け渡しは `case-db` の出来事だけ。** 人が `PUT /incidents/{id}/confirm` で原因を確定し、いまの流れが続く(ADR 0012)。
 - **エージェントを増やすには、新しい案件の種類が要る**(ADR 0013)。3節で2つ足す。
 
 ## 2. 利用の不正の型
@@ -91,8 +107,8 @@ This page covers the items marked "Design only" there. Names follow [`reference/
 | 基準の案 | 仕込んだ案件の 80% 以上を見つけ、1日の上位 50 の 60% 以上が当たり | SIM box と同じ | 確定側の検査: 見つけた割合 100%、誤り 0 |
 
 - **権限。** インシデントの合計: `ra_analyst`。加入者ごとの疑い: `fraud_investigator` だけ(新しい `fraud.read`)。
-- **疑いの加入者への手当て。** 止めるのは事業者の不正の管理のシステム。誤って付いた残高は、いまある是正で Approvals を通して取り戻す。
-- **評価。** `simulator/` に新しい仕込み(SIM を差し替える装置、開通してすぐ大量に使って解約、二重に使われた券)を、いまの `fraud` の仕込み(INC-GT-5)の横に足す。事業者が確定した案件も使う。ほかに測るもの: 加入者 100 万人あたり1日の誤った疑いの数、見つけるまでの時間。
+- **疑いの加入者への手当て。** 止めるのは事業者の不正のシステム。誤って付いた残高は、いまある是正が Approvals を通して取り戻す。
+- **評価。** `simulator/` に新しい仕込み(SIM を差し替える装置、開通してすぐ大量に使って解約、二重に使われた券)を、いまの `fraud` の仕込み(INC-GT-5)の横に足す。事業者が確定した案件も使う。ほかに: 加入者 100 万人あたり1日の誤った疑いの数、見つけるまでの時間。
 - **事業者に聞くこと。** いまの不正のシステムの一覧へ渡すか、代わるか。仲介で新しい項目を足せるか。身分証ごとの SIM の数は法に照らして持てるか。調査の担当1人が1日に扱える疑いの数。
 
 ## 3. 不正のエージェントと相手先の精算のエージェント
@@ -118,6 +134,24 @@ This page covers the items marked "Design only" there. Names follow [`reference/
 | 入れるもの | `analytics-store` の過去。使っている加入者の数。料金の変更(`ra.tariff`)。地域ごとの休みの暦(事業者から) |
 | どこで動くか | 新しい定時の処理 `revenue-forecaster`: 毎日当てはめ、予測の幅つきで `revenue_forecast` に書く。1時間ごとに、届いた分と比べる |
 | モデル | 週と年の季節、休み、傾き。程度側の表の同じ曜日の中央値に勝つこと |
-| 出すもの | Deviations の見張り `revenue` と、Operations の地域ごとの表示。自動のアラームは作らない(ADR 0003)。例外の案: 99% の下の端を3時間下回ったら知らせる。別の ADR が要る |
+| 出すもの | Deviations の見張り `revenue` と、Operations の地域ごとの表示。自動のアラームは作らない(ADR 0003)。99% の下の端を3時間下回ったら知らせるには、別の ADR が要る |
 | 評価 | 1年以上の過去で、起点をずらす後ろ向きの試験: MAPE、95% の幅の当たり。2/5/9% の減りを仕込み、見つけるまでの時間と、地域ごと1か月の誤った外れの回数を測る。事業者の過去が要る(生成データは数日分) |
 | 事業者に聞くこと | 経理が突き合わせるのはどちらの収益か。暦の出どころ。1か月に許せる誤った外れの回数 |
+
+## 5. 法令に沿った保存と、トークンの鍵の管理(設計)
+
+試作: 鍵はファイル(`.secrets/`)。データを消すのは `store/analytics/retention.sql` だけ。
+
+- **鍵。** トークンと保管庫の鍵(`Masker` の HMAC-SHA256、`services/src/racopilot/vault/store.py` の AES-256-GCM)を Key Vault の Managed HSM に移し、clear zone のコンポーネントだけが使う。
+- **入れ替え。** トークンには鍵の版を入れる所が無いので、トークンを作り直す: `pii-vault` が持つ平文から新しいトークンを計算して旧 → 新の表に書き、マスク済みのストアをその表で書き換えてから、古い鍵を捨てる。
+- **消去。** その加入者の `pii-vault` の行を消す。マスク済みの記録にトークンは残るが、もう unmask も補償もできない。
+
+期間は法務と決める(DPDP 法 2023、通信の免許)。免許で求められる CDR は、事業者の課金のシステムが持つ。
+
+| 種類 | いま | 案 |
+|---|---|---|
+| clear zone の生のファイル、Kafka の `op.*` | 期限なし | 7 日(遅れたファイルを待つ 168 時間、ADR 0019) |
+| マスク済みの記録(finding、精算の行) | 14 日(1 年)、`retention.sql` | 同じ |
+| 監査の記録(平文は入れない) | 期限なし | 対象の是正の記録と同じ期間 |
+| copilot の会話 | 期限なし | 案件を閉じてから 90 日 |
+| LLM の提供元 | `store=False`(ADR 0010) | 残さない・学習に使わない契約 |
