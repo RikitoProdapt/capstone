@@ -15,14 +15,14 @@ F, S, A = `python3 ci/gates.py --only functional`, `--only security`, `--only ai
 | RA checks: 11 definite checks (`docs/reference/contracts.md` 5.1) and deviation tables | Built | F (`OtherChecksTest`); `ci/truth_check.py` | Migrate the 150+ existing alarm types (ADR 0008) |
 | Detection: alarm grouping, ranked causes with evidence, impact | Built | F (`data_detector_bundle_test`); A | Range on the unarrived-record estimate |
 | Feedback loop: analyst confirmations reweight cause ranking | Built | F (`data_detector_bundle_test`) | Measure on real confirmations |
-| Hybrid search with filters over tariffs, incidents, complaints | Built | F (`data_search_test`); Search screen | — |
+| Hybrid search with filters over tariffs, incidents, complaints | Built | F (`data_search_test`); Search screen | Re-index and replicas on the production stores |
 | Copilot: bill explanation citing tariff clauses, incident investigation, degraded mode; two agents (ADR 0013); recommends only (ADR 0014) | Built | F (`api_agents_test`); A; Bills screen | Latency under load |
-| Token optimisation: usage aggregated before inference; raw records never sent, only up to 10 masked records behind findings | Built | F (`test_api_copilot_tool_loop_with_citations_and_cost_records`) | — |
+| Token optimisation: usage aggregated before inference; raw records never sent, only up to 10 masked records behind findings | Built | F (`test_api_copilot_tool_loop_with_citations_and_cost_records`) | Nothing beyond the platform items |
 | Copilot tools (usage aggregates, recharges, tariffs, incident status, search) under the user's permissions; memory per case and user | Built | F (`api_copilot_test`) | Conversation retention |
 | RA → dispute: on a confirmed cause, dispute-triage-agent links complaints and notifies the CRM (ADR 0012) | Built | F (`api_disputes_test`) | Human re-judging of links |
 | Evaluation: root cause, impact, bill correctness, citation faithfulness, leakage, injection; LLM-as-judge | Built | A; F (`api_evalset_test`) | Larger labelled set |
 | Remediation: single and bulk credit, tariff rollback, settlement hold; approvals, limits, idempotency, reversal, audit | Built | F (`api_adjust_test`); Approvals screen | Real charging system |
-| Console: Incidents, Deviations, Tariffs, Bills, Search, Approvals, Operations, Live, Audit | Built | F (`console/tests`); `screenshots/` | — |
+| Console: Incidents, Deviations, Tariffs, Bills, Search, Approvals, Operations, Live, Audit | Built | F (`console/tests`); `screenshots/` | Corporate SSO with MFA |
 | Access control: roles, circles, per-request checks, audited unmask | Built | S (`api_auth_test`, `api_vault_test`) | Corporate identity provider |
 | Observability: tracing (API, copilot, LLM, remediation), audit, revenue metrics, dashboards | Partial | F (`api_auth_test`: audit, traces); `GET /ops/metrics`; Operations screen | Trace intake to incident |
 | CI/CD: three gates on release PRs, auto-deploy to staging | Built | `evidence/ci/2026-12-17-gate-runs.md` | Branch protection |
@@ -77,6 +77,8 @@ Brief's sample queries:
 Final release run: 50081599766 on `release/20261217-1434` at `08130da` (PR #5): all gates passed; merged to `main` as `9b7d288` and deployed to staging by run 50093435479. Later commits on `develop` change documentation, evidence and comments in code files (document paths; one test, `GeneratedDataIT`, now finds the moved `docs/reference/contracts.md`); no behaviour changed after the gated release.
 
 ## 5. Residual risk register
+
+Owners: detection, copilot and remediation owners are the delivery team until handover, then the operator's RA team; security and platform owners are the operator's IT security and platform teams; legal is the operator's legal team.
 
 | Risk | Likelihood | Impact | Current mitigation | Proposed mitigation | Owner |
 |---|---|---|---|---|---|
@@ -145,14 +147,14 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 収益保証の検査: 確定側の検査 11 種類(`docs/reference/contracts.md` 5.1)と程度側の表 | 作った | F(`OtherChecksTest`)。`ci/truth_check.py` | 既存の 150 種類以上のアラームを移す(ADR 0008) |
 | 検知: アラームのまとめ、根拠つきの原因の順位、影響 | 作った | F(`data_detector_bundle_test`)。A | 届かなかった記録の見積もりに幅 |
 | 学びの輪: 分析担当の確定が原因の順位の重みを変える | 作った | F(`data_detector_bundle_test`) | 本物の確定で測る |
-| 料金表・インシデント・苦情のハイブリッド検索、絞り込みつき | 作った | F(`data_search_test`)。Search の画面 | — |
+| 料金表・インシデント・苦情のハイブリッド検索、絞り込みつき | 作った | F(`data_search_test`)。Search の画面 | 本番のストアでの索引の作り直しと複製 |
 | copilot: 料金表の条項を引く請求の説明、インシデントの調査、縮退モード。2つのエージェント(ADR 0013)。勧めるだけ(ADR 0014) | 作った | F(`api_agents_test`)。A。Bills の画面 | 負荷をかけた時間 |
-| token の節約: 利用は推論の前に集計する。生の記録は送らず、送るのは finding の元のマスク済みの記録を最大 10 件だけ | 作った | F(`test_api_copilot_tool_loop_with_citations_and_cost_records`) | — |
+| token の節約: 利用は推論の前に集計する。生の記録は送らず、送るのは finding の元のマスク済みの記録を最大 10 件だけ | 作った | F(`test_api_copilot_tool_loop_with_citations_and_cost_records`) | 基盤の項目のほかに要るものは無い |
 | copilot の道具(利用の集計、チャージ、料金表、インシデントの状態、検索)は利用者の権限で動く。記憶は案件と利用者ごと | 作った | F(`api_copilot_test`) | 会話の保存の期間 |
 | 収益保証 → 苦情: 原因が確定すると、dispute-triage-agent が苦情を結び付けて CRM に知らせる(ADR 0012) | 作った | F(`api_disputes_test`) | 人が結び付けを判定し直す口 |
 | 評価: 原因、影響、請求の説明の正しさ、引用の忠実さ、漏れ、注入。採点役の LLM | 作った | A。F(`api_evalset_test`) | 正解つきの集合を増やす |
 | 是正: 単発・一括の補償、料金の巻き戻し、精算の保留。承認、上限、冪等、取り消し、監査 | 作った | F(`api_adjust_test`)。Approvals の画面 | 本物の課金システム |
-| 画面: Incidents、Deviations、Tariffs、Bills、Search、Approvals、Operations、Live、Audit | 作った | F(`console/tests`)。`screenshots/` | — |
+| 画面: Incidents、Deviations、Tariffs、Bills、Search、Approvals、Operations、Live、Audit | 作った | F(`console/tests`)。`screenshots/` | 社内の SSO と多要素認証 |
 | 権限: 役割、地域、要求ごとの確認、監査つきのマスク解除 | 作った | S(`api_auth_test`、`api_vault_test`) | 社内の ID 基盤 |
 | 観測: 追跡(API、copilot、LLM、是正)、監査、収益の指標、ダッシュボード | 一部 | F(`api_auth_test`: 監査、追跡)。`GET /ops/metrics`。Operations の画面 | 取り込みからインシデントまでの追跡 |
 | CI/CD: release の PR で3つの関門、staging への自動デプロイ | 作った | `evidence/ci/2026-12-17-gate-runs.md` | 枝の保護 |
@@ -207,6 +209,8 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 最終のリリースの実行: `release/20261217-1434` の `08130da` での 50081599766(PR #5): 全部の関門が通過。`main` に `9b7d288` として取り込み、実行 50093435479 で staging に載せた。その後の `develop` のコミットが変えたのは、文書、証拠、コードの中のコメントだけ(文書の場所。試験 `GeneratedDataIT` は、移した `docs/reference/contracts.md` を探すようにした)。関門で確かめたリリースの後に、振る舞いは変えていない。
 
 ## 5. 残るリスク
+
+持ち主: 検知・copilot・是正の持ち主は、引き渡しまでは開発チーム、その後は事業者の収益保証チーム。セキュリティと基盤の持ち主は事業者の IT セキュリティと基盤のチーム。法務は事業者の法務。
 
 | リスク | 起こりやすさ | 影響 | いまの対策 | 提案する対策 | 持ち主 |
 |---|---|---|---|---|---|

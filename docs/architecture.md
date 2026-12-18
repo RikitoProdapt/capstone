@@ -206,7 +206,7 @@ flowchart LR
 
 | | Prototype (now) | Production target (design only) |
 |---|---|---|
-| Volume | Generated, about 100,000 records (seed 7, `--peak-rate 0.1`); offered 20,000/s on the VM; checks sustained 11,000–16,000/s with all stages running ([record](../evidence/load/2026-12-16-night-20k.md)) | 1.5 billion a day, 20,000/s peak (`docs/scaling.md`) |
+| Volume | Generated, about 100,000 records (seed 7, `--peak-rate 0.1`); offered 20,000/s on the VM; checks ran at 11,000–16,000/s with all stages running (no sustained 20,000/s run) ([record](../evidence/load/2026-12-16-night-20k.md)) | 1.5 billion a day, 20,000/s peak (`docs/scaling.md`) |
 | Deployment | One 8-core VM; losing it stops everything | Multi-node, zone-redundant; zones on separate networks and accounts |
 | Authentication | Local users; public HTTPS screens behind the app login; Grafana one `admin` login, password generated on the VM (`.secrets/grafana.password`) | Operator SSO + MFA; roles from operator groups |
 | Kafka | One broker, no ACLs; VNet listener PLAINTEXT without auth, so anything in the VNet can read clear `op.*` | TLS + SASL; only the clear zone reads `op.*` |
@@ -425,7 +425,7 @@ flowchart LR
 
 | | 試作(いま) | 本番の目標(設計だけ) |
 |---|---|---|
-| 量 | 作ったデータ 約 10 万件(種 7、`--peak-rate 0.1`)。VM に毎秒 2 万件を流し、全段を動かしたまま検査は毎秒 1.1〜1.6 万件を保った([記録](../evidence/load/2026-12-16-night-20k.md)) | 1日 15 億件、山で毎秒 2 万件(`docs/scaling.md`) |
+| 量 | 作ったデータ 約 10 万件(種 7、`--peak-rate 0.1`)。VM に毎秒 2 万件を流し、全段を動かすと検査は毎秒 1.1〜1.6 万件だった(毎秒 2 万件を保ち続けた試験は無い)([記録](../evidence/load/2026-12-16-night-20k.md)) | 1日 15 億件、山で毎秒 2 万件(`docs/scaling.md`) |
 | 置き方 | 8 コアの VM 1台。VM を失うと全部止まる | 複数台で、ゾーンをまたいで冗長にする。2つのゾーンを別のネットワークとアカウントに分ける |
 | 認証 | ローカルの利用者。公開の HTTPS の画面で、門はアプリのログイン。Grafana は `admin` 1つ。パスワードは VM の上で作る(`.secrets/grafana.password`) | 事業者の SSO と MFA。役割は事業者のグループから |
 | Kafka | ブローカー1つで ACL 無し。VNet の口は PLAINTEXT で認証が無く、VNet の中からなら平文の `op.*` を読める | TLS + SASL。`op.*` を読めるのは clear zone だけ |

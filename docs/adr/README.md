@@ -24,7 +24,7 @@ Status details are at the top of each record.
 | [0016](0016-llm-guard-and-injection.md) | Guard LLM input and output with deterministic checks, and contain prompt injection rather than detect it | Accepted |
 | [0017](0017-remediation-approval-and-execution.md) | Remediation needs separate approvers within role limits, and is executed idempotently in batches with reconciliation | Accepted |
 | [0018](0018-deterministic-incidents-and-causes.md) | Group alarms into incidents and rank causes with deterministic rules, not the LLM | Accepted |
-| [0019](0019-working-assumptions.md) | How data arrives, and the working assumptions to confirm with the operator | Working assumptions |
+| [0019](0019-working-assumptions.md) | How data arrives, and the working assumptions to confirm with the operator | Accepted as working assumptions |
 
 ---
 
@@ -54,4 +54,4 @@ Status details are at the top of each record.
 | [0016](0016-llm-guard-and-injection.md) | LLM の入出力は決まった検査で守り、指示の注入は見つけるのではなく閉じ込める | 採用 |
 | [0017](0017-remediation-approval-and-execution.md) | 是正は役割ごとの上限の中で別の人が承認し、実行は二重にならない形でバッチに分けて行い、突き合わせる | 採用 |
 | [0018](0018-deterministic-incidents-and-causes.md) | アラームのまとめと原因の順位は、LLM ではなく決まった規則で出す | 採用 |
-| [0019](0019-working-assumptions.md) | データの届き方と、事業者に確かめる仮の前提 | 仮の前提 |
+| [0019](0019-working-assumptions.md) | データの届き方と、事業者に確かめる仮の前提 | 仮の前提として採用 |

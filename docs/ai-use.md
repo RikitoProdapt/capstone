@@ -22,8 +22,6 @@ When the LLM is down, detection keeps running and the copilot returns records-on
 - **Cause ranking is measured only on development data.** The true cause ranked first in 5/5 labelled incidents, on the data the detector was built on ([detector evaluation](../evidence/eval/2026-12-16-detector.md)).
 - **No LLM in detection.** Detection covers only the coded rules; a new kind of anomaly shows up only as deviation rows for people to review.
 - **The copilot's injection resistance comes from its design, not shown for the model.** The copilot has no tool that writes, so a planted instruction cannot create a proposal (`test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`). The copilot evaluation's injection cases did not reach complaint text; model-level resistance is shown only on dispute-triage-agent: 30 injected complaints, 0 linked ([complaint link](../evidence/disputes/2026-12-16-complaint-link.md)).
-- **Latency.** P95 LLM time per answer: 6.6 s for billing inquiries on 12 billing questions (of 31; target 8 s), 16.4 s for revenue-assurance investigations (target 30 s) ([evaluation](../evidence/copilot/2026-12-16-recommend-only.md)).
-- **400 users were not tested.** Capacity for them is estimated from a 50-user test run before the split into two agents ([`capacity-cost.md`](capacity-cost.md)).
 
 ---
 
@@ -51,5 +49,3 @@ LLM が止まったときは、検知は動き続け、copilot は「LLM が使�
 - **原因の順位は、開発に使ったデータでしか測っていない。** 正解つきのインシデント 5 件すべてで正しい原因が1位だったが、検知を作るのに使ったデータでの結果([検知の評価](../evidence/eval/2026-12-16-detector.md))。
 - **検知に LLM を使わない。** 検知できるのはコードにした規則の範囲だけ。新しい種類の異常は、程度側の表の行として人が見るしかない。
 - **copilot の注入への強さは、つくりで示したもので、モデルで示したものではない。** copilot には書き込む道具が無いので、仕込まれた指示で提案は作れない(`test_api_negative_prompt_injection_in_complaint_does_not_create_adjustment`)。copilot の評価の注入の問いは苦情の文に届いていなかった。モデルの段での強さは dispute-triage-agent でだけ示した: 指示を仕込んだ苦情 30 件、結び付け 0 件([苦情の結び付け](../evidence/disputes/2026-12-16-complaint-link.md))。
-- **応答の時間。** 1問の LLM の時間の P95: 請求の問い合わせ 6.6 秒(31 問のうち請求の 12 問。目標 8 秒)、収益保証の調査 16.4 秒(目標 30 秒)([評価](../evidence/copilot/2026-12-16-recommend-only.md))。
-- **400 人は試していない。** その容量は、2つの agent に分ける前の 50 人の試験から見積もった([`capacity-cost.md`](capacity-cost.md))。
