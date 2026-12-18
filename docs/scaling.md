@@ -16,8 +16,6 @@ _Japanese version below: [日本語](#japanese)_
 
 | Component | Result | Conditions | Record |
 |---|---|---|---|
-| `file-collector` | ~180,000 lines/s, 1 process | Local, indicative | No dated record |
-| Kafka | 0.2–0.8 cores at 25,000–30,000/s in and out; one broker | Indicative | No dated record |
 | `parse-and-mask` | ~29,000/s on ~1.05 cores | Local 4 cores, all stages running | `evidence/load/2026-12-15-checks-bottleneck.md` |
 | `revenue-assurance-checks` | ~28,000/s for 3 min (3.6–4.5 cores, ~7,000/core) | VM, window 6 h, backlog, before state plateau | `evidence/load/2026-12-15-checks-vm-20k.md` |
 | `revenue-assurance-checks` | 11,000–16,000/s on ~2 cores (6,000–7,500/core); no slowdown in 30 min after the window filled | VM, window 1 h, all stages catching up (ClickHouse took 3+ cores) | `evidence/load/2026-12-16-night-20k.md` |
@@ -131,8 +129,6 @@ Benchmark one shard at the design rate; drill leader, zone and region failover; 
 
 | コンポーネント | 結果 | 条件 | 記録 |
 |---|---|---|---|
-| `file-collector` | 1 プロセスで毎秒 約 18 万行 | 手元、目安 | 日付つきの記録なし |
-| Kafka | 毎秒 2.5〜3 万件の出し入れで 0.2〜0.8 コア。ブローカー1台 | 目安 | 日付つきの記録なし |
 | `parse-and-mask` | 約 1.05 コアで毎秒 約 2.9 万件 | 手元 4 コア、全段が動いている | `evidence/load/2026-12-15-checks-bottleneck.md` |
 | `revenue-assurance-checks` | 3 分間 毎秒 約 2.8 万件(3.6〜4.5 コア、1 コア 約 7,000) | VM、window 6 時間、溜まりの取り戻し、状態が頭打ちになる前 | `evidence/load/2026-12-15-checks-vm-20k.md` |
 | `revenue-assurance-checks` | 約 2 コアで毎秒 1.1〜1.6 万件(1 コア 6,000〜7,500)。window が埋まった後の 30 分で落ちない | VM、window 1 時間、全段で取り戻す(ClickHouse が 3 コア以上を取った) | `evidence/load/2026-12-16-night-20k.md` |

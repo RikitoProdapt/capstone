@@ -71,7 +71,8 @@ Periods are to agree with legal (DPDP Act 2023, telecom licence); the operator's
 | Class | Now | Proposal |
 |---|---|---|
 | Clear-zone raw files, Kafka `op.*` | No time limit | 7 days (168 h late-file window, ADR 0019) |
-| Masked records (findings, settlement lines) | 14 days (1 year), `retention.sql` | Same |
+| Masked usage, recharges, logs | 14 days, `store/analytics/retention.sql` | Same |
+| Findings, settlement lines | 365 days, `store/analytics/retention.sql` | Same |
 | Audit log (no clear values) | No limit | As long as the remediations it covers |
 | Copilot conversations | No limit | 90 days after case close |
 | LLM provider | `store=False` (ADR 0010) | Zero-retention, no-training contract |
@@ -151,7 +152,8 @@ Periods are to agree with legal (DPDP Act 2023, telecom licence); the operator's
 | 種類 | いま | 案 |
 |---|---|---|
 | clear zone の生のファイル、Kafka の `op.*` | 期限なし | 7 日(遅れたファイルを待つ 168 時間、ADR 0019) |
-| マスク済みの記録(finding、精算の行) | 14 日(1 年)、`retention.sql` | 同じ |
+| マスク済みの利用・チャージ・ログ | 14 日、`store/analytics/retention.sql` | 同じ |
+| finding、精算の行 | 365 日、`store/analytics/retention.sql` | 同じ |
 | 監査の記録(平文は入れない) | 期限なし | 対象の是正の記録と同じ期間 |
 | copilot の会話 | 期限なし | 案件を閉じてから 90 日 |
 | LLM の提供元 | `store=False`(ADR 0010) | 残さない・学習に使わない契約 |

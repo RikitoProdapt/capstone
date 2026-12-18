@@ -16,7 +16,7 @@
 #   clear   平文を扱う。事業者側の代役、collector、intake(マスクする)、文書の取り込み、保管庫、是正の実行
 #   masked  マスク済みだけを扱う。検査、ストア、検知、API、画面
 # Kafka は両方のゾーンから届く。平文の op.* とマスク済みの ra.* をトピックの権限で分けるのは、
-# この構成ではしていない(_scratch/to-confirm.md「全体の作り」)。
+# この構成ではしていない(本番の設計は docs/architecture.md)。
 
 name: racopilot
 
@@ -95,7 +95,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-      # 時間では消さない。量の上限はトピックごとに kafka-topics が付ける(合計 約50GB。仮、_scratch/to-confirm.md)
+      # 時間では消さない。量の上限はトピックごとに kafka-topics が付ける(合計 約50GB。仮)
       KAFKA_LOG_RETENTION_MS: -1
       KAFKA_LOG_DIRS: /var/lib/kafka/data
     ports: ["${VNET_IP:-127.0.0.1}:29092:29092"]

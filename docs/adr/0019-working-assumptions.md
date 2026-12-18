@@ -28,8 +28,8 @@ Option 2. Each value is configuration or a table row, so confirming it needs no 
 | Complaints system of record | Operator's CRM; we hold copies | `crm-stub` ([ADR 0012](0012-complaint-link.md)) | Already exists | Intake and update paths change |
 | Existing alarms | 150+ types migrated one by one | [ADR 0008](0008-existing-alarms.md) | Breakdown unknown | Migration plan changes |
 | Incident answer time | P95 30 s (billing inquiry stays 8 s) | [ADR 0013](0013-two-agents.md) | No customer waiting | RA agent's model or tools change |
-| ARPU for the business case | Rs 220/month | [business case](../business-case.md) | Public Q2 FY27: Airtel 271, Jio 218.8, Vi 180 | Business-case figures scale |
-| Time to stop today; RA effort | 3 days; 2 person-days per case today, 0.5 with this system | [business case](../business-case.md) | "For days" in the brief; effort estimated | Savings change |
+
+Business-case assumptions (ARPU, time to stop, RA effort) are in [business case](../business-case.md).
 
 ## Trade-offs
 - Evidence was measured under these values (e.g. the 1-hour window); a large change means re-measuring.
@@ -67,8 +67,8 @@ Option 2. Each value is configuration or a table row, so confirming it needs no 
 | 苦情の原本 | 事業者の CRM。こちらは写しを持つ | `crm-stub`([ADR 0012](0012-complaint-link.md)) | すでにある | 取り込みと更新の道が変わる |
 | 既存のアラーム | 150 種類以上を1つずつ移す | [ADR 0008](0008-existing-alarms.md) | 内訳が分からない | 移す計画が変わる |
 | インシデントの答えの時間 | P95 30 秒(請求の問い合わせは 8 秒のまま) | [ADR 0013](0013-two-agents.md) | 客を待たせていない | 収益保証のエージェントのモデルかツールを変える |
-| 事業計画の ARPU | 月 Rs 220 | [business case](../business-case.md) | 公開の Q2 FY27:Airtel 271、Jio 218.8、Vi 180 | 事業計画の数字が比例して変わる |
-| 今止めるまでの時間、分析の手間 | 3 日。1件あたり今 2 人日、このシステムで 0.5 | [business case](../business-case.md) | 課題文の「数日」。手間は見積もり | 節約の数字が変わる |
+
+事業計画の前提(ARPU、止めるまでの時間、分析の手間)は [business case](../business-case.md) にある。
 
 ## 引き換え
 - 証跡はこれらの値で測った(たとえば窓 1 時間)。値を大きく変えたら測り直す。

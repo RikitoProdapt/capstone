@@ -7,7 +7,7 @@ A prototype for a prepaid mobile operator's revenue assurance team: it masks sub
 ## Summary
 
 - **Release gates**: all three gates passed in release run 50081599766 (`08130da`), deployed to staging. Each gate blocked an intentional break: functional 50085424765, security 50081843850, AI quality 50102407610 ([gate runs](evidence/ci/2026-12-17-gate-runs.md)). Blocking is by rule (no branch protection on this plan).
-- **Detection**: true cause ranked first, 5/5 (4 candidate causes). Impact within ±10% on arrived records, 4/4; unarrived records are shown as an estimate (−57% on the total for mediation loss) ([detector](evidence/eval/2026-12-16-detector.md)).
+- **Detection**: true cause ranked first, 5/5 (4 candidate causes) ([detector](evidence/eval/2026-12-16-detector.md)). Impact within ±10% on arrived records, 4/4; unarrived records are shown as an estimate ([impact](evidence/eval/2026-12-17-impact-arrived/README.md)). On the total, 4/5: mediation loss −57% ([detector](evidence/eval/2026-12-16-detector.md)).
 - **Copilot** (31 questions, release run): bill explanations 7/7, root cause in top 3 10/10, citations faithful 26/26; 0 seeded clear values in LLM messages, index and logs ([report](evidence/ci/2026-12-17-release-run-50081599766/)).
 - **Latency**: billing inquiries P95 6.6 s of LLM time, one user at a time (not measured end to end under load); incident investigation P95 16.4 s (proposed target 30 s). Alarm to incident on the VM: median 108 s, 98.5% within 5 minutes ([record](evidence/detection/2026-12-17-vm-alarm-to-incident.md)).
 - **Throughput**: checks ran at 11,000–16,000 records/s with all stages on one 8-core VM; 20,000/s sustained is not met. 50 concurrent copilot users: 0 errors, P95 16.8 s ([load](evidence/load/)).
@@ -92,7 +92,7 @@ Formats: `docs/reference/contracts.md`.
 ## まとめ
 
 - **リリースの関門**: リリースの実行 50081599766(`08130da`)で3つの関門がすべて通り、staging に載せた。どの関門も、わざと壊したものを止めた: 機能 50085424765、セキュリティ 50081843850、AI 品質 50102407610([関門の実行](evidence/ci/2026-12-17-gate-runs.md))。止めるのは決まりによる(このプランには枝の保護が無い)。
-- **検知**: 正しい原因が1位、5/5(原因の候補は 4 つ)。影響は、届いた記録の分で 4件とも ±10% 以内。届かなかった記録の分は見積もりと示す(仲介の欠落は合計で −57%)([検知](evidence/eval/2026-12-16-detector.md))。
+- **検知**: 正しい原因が1位、5/5(原因の候補は 4 つ)([検知](evidence/eval/2026-12-16-detector.md))。影響は、届いた記録の分で 4件とも ±10% 以内。届かなかった記録の分は見積もりと示す([影響](evidence/eval/2026-12-17-impact-arrived/README.md))。合計で見ると 4/5 で、仲介の欠落は −57%([検知](evidence/eval/2026-12-16-detector.md))。
 - **copilot**(31 問、リリースの実行): 請求の説明 7/7、原因が上位3つ 10/10、引用の忠実さ 26/26。LLM の文、索引、ログに、仕込んだ平文は 0 件([報告](evidence/ci/2026-12-17-release-run-50081599766/))。
 - **時間**: 請求の問い合わせは、1人ずつで LLM の時間の P95 6.6 秒(負荷をかけた端から端までは未測定)。インシデントの調査は P95 16.4 秒(提案した目標は 30 秒)。VM でのアラーム → インシデント: 中央値 108 秒、98.5% が 5 分以内([記録](evidence/detection/2026-12-17-vm-alarm-to-incident.md))。
 - **処理量**: 8 コアの VM 1台で全部の段を動かすと、検査は毎秒 1.1〜1.6 万件。毎秒 2 万件を保ち続けることは満たしていない。copilot に 50 人が同時: エラー 0、P95 16.8 秒([負荷](evidence/load/))。

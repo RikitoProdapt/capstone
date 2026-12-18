@@ -17,6 +17,7 @@ F, S, A = `python3 ci/gates.py --only functional`, `--only security`, `--only ai
 | Feedback loop: analyst confirmations reweight cause ranking | Built | F (`data_detector_bundle_test`) | Measure on real confirmations |
 | Hybrid search with filters over tariffs, incidents, complaints | Built | F (`data_search_test`); Search screen | — |
 | Copilot: bill explanation citing tariff clauses, incident investigation, degraded mode; two agents (ADR 0013); recommends only (ADR 0014) | Built | F (`api_agents_test`); A; Bills screen | Latency under load |
+| Token optimisation: usage aggregated before inference; raw records never sent, only up to 10 masked records behind findings | Built | F (`test_api_copilot_tool_loop_with_citations_and_cost_records`) | — |
 | Copilot tools (usage aggregates, recharges, tariffs, incident status, search) under the user's permissions; memory per case and user | Built | F (`api_copilot_test`) | Conversation retention |
 | RA → dispute: on a confirmed cause, dispute-triage-agent links complaints and notifies the CRM (ADR 0012) | Built | F (`api_disputes_test`) | Human re-judging of links |
 | Evaluation: root cause, impact, bill correctness, citation faithfulness, leakage, injection; LLM-as-judge | Built | A; F (`api_evalset_test`) | Larger labelled set |
@@ -146,6 +147,7 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 学びの輪: 分析担当の確定が原因の順位の重みを変える | 作った | F(`data_detector_bundle_test`) | 本物の確定で測る |
 | 料金表・インシデント・苦情のハイブリッド検索、絞り込みつき | 作った | F(`data_search_test`)。Search の画面 | — |
 | copilot: 料金表の条項を引く請求の説明、インシデントの調査、縮退モード。2つのエージェント(ADR 0013)。勧めるだけ(ADR 0014) | 作った | F(`api_agents_test`)。A。Bills の画面 | 負荷をかけた時間 |
+| token の節約: 利用は推論の前に集計する。生の記録は送らず、送るのは finding の元のマスク済みの記録を最大 10 件だけ | 作った | F(`test_api_copilot_tool_loop_with_citations_and_cost_records`) | — |
 | copilot の道具(利用の集計、チャージ、料金表、インシデントの状態、検索)は利用者の権限で動く。記憶は案件と利用者ごと | 作った | F(`api_copilot_test`) | 会話の保存の期間 |
 | 収益保証 → 苦情: 原因が確定すると、dispute-triage-agent が苦情を結び付けて CRM に知らせる(ADR 0012) | 作った | F(`api_disputes_test`) | 人が結び付けを判定し直す口 |
 | 評価: 原因、影響、請求の説明の正しさ、引用の忠実さ、漏れ、注入。採点役の LLM | 作った | A。F(`api_evalset_test`) | 正解つきの集合を増やす |

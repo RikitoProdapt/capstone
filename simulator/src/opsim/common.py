@@ -35,7 +35,7 @@ def repo_root() -> Path:
     """`docs/reference/contracts.md` がある階層を探す。見つからなければ今の場所。"""
     here = Path(__file__).resolve()
     for p in here.parents:
-        if (p / "docs" / "contracts.md").exists():
+        if (p / "docs" / "reference" / "contracts.md").exists():
             return p
     return Path.cwd()
 

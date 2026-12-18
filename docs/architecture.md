@@ -2,7 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-The **prototype** as built (one VM) and the **production target** (design only, not built); the last table marks every difference. Prototype throughputs are measured (`docs/scaling.md`) unless marked "indicative" (no dated record). ★ marks the first bottleneck.
+The **prototype** as built (one VM) and the **production target** (design only, not built); the last table marks every difference. Prototype throughputs are measured (`docs/scaling.md`). ★ marks the first bottleneck.
 
 ## Components
 
@@ -41,7 +41,7 @@ The **prototype** as built (one VM) and the **production target** (design only, 
 ```mermaid
 flowchart LR
   subgraph op["Operator side / stand-ins for the operator"]
-    sim["carrier-simulator<br/>Generates and sends records<br/>1,240,000/s max (indicative)"]
+    sim["carrier-simulator<br/>Generates and sends records"]
     ocs["billing-system-stub<br/>Holds balances and tariffs"]
     crm["crm-stub<br/>Holds complaints"]
   end
@@ -50,7 +50,7 @@ flowchart LR
     direction LR
     subgraph clear["Clear zone / before masking"]
       inbox["file-inbox<br/>Receives files (SFTP)"]
-      collector["file-collector<br/>Feeds file lines to Kafka<br/>180,000/s (indicative)"]
+      collector["file-collector<br/>Feeds file lines to Kafka"]
       raw["raw-queue<br/>Kafka op.*"]
       mask["parse-and-mask<br/>Parses, masks, validates<br/>~29,000/s on ~1.05 cores"]
       docs["tariff-complaint-ingest<br/>Loads tariffs and complaints"]
@@ -83,7 +83,7 @@ flowchart LR
   end
 
   llm["LLM (OpenAI)"]
-  kafka["Kafka: 30,000/s at 0.5 core (indicative)"]
+  kafka["Kafka"]
 
   sim -- files --> inbox --> collector --> raw
   sim -- recharges, logs --> raw
@@ -206,9 +206,9 @@ flowchart LR
 
 | | Prototype (now) | Production target (design only) |
 |---|---|---|
-| Volume | Generated, about 100,000 records (seed 7, `--peak-rate 0.1`); VM load tests at 20,000/s | 1.5 billion a day, 20,000/s peak (`docs/scaling.md`) |
+| Volume | Generated, about 100,000 records (seed 7, `--peak-rate 0.1`); offered 20,000/s on the VM; checks sustained 11,000–16,000/s with all stages running ([record](../evidence/load/2026-12-16-night-20k.md)) | 1.5 billion a day, 20,000/s peak (`docs/scaling.md`) |
 | Deployment | One 8-core VM; losing it stops everything | Multi-node, zone-redundant; zones on separate networks and accounts |
-| Authentication | Local users; public HTTPS screens behind the app login; Grafana one `admin` login (`deploy/azure/README.md`) | Operator SSO + MFA; roles from operator groups |
+| Authentication | Local users; public HTTPS screens behind the app login; Grafana one `admin` login, password generated on the VM (`.secrets/grafana.password`) | Operator SSO + MFA; roles from operator groups |
 | Kafka | One broker, no ACLs; VNet listener PLAINTEXT without auth, so anything in the VNet can read clear `op.*` | TLS + SASL; only the clear zone reads `op.*` |
 | Backup and DR | None; Docker volumes on one VM | Tested restore of `case-db` and `pii-vault` with keys (losing the vault ends unmask and remediation) |
 | Operator, OCS | Stubs | Real systems; charging (50 ms) stays in the OCS, this system runs behind it |
@@ -221,7 +221,7 @@ flowchart LR
 
 # 構成
 
-**試作**(作ったもの。VM 1台)と **本番の目標**(設計だけ。作っていない)。違いはすべて最後の表に示す。試作の処理量は実測(`docs/scaling.md`)。「目安」は日付つきの記録が無いもの。★ は最初に詰まる所。
+**試作**(作ったもの。VM 1台)と **本番の目標**(設計だけ。作っていない)。違いはすべて最後の表に示す。試作の処理量は実測(`docs/scaling.md`)。★ は最初に詰まる所。
 
 ## コンポーネント
 
@@ -260,7 +260,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   subgraph op["Operator side / 通信会社の代わり"]
-    sim["carrier-simulator<br/>Generates and sends records<br/>記録を作って届ける<br/>1,240,000/s max(目安)"]
+    sim["carrier-simulator<br/>Generates and sends records<br/>記録を作って届ける"]
     ocs["billing-system-stub<br/>Holds balances and tariffs<br/>残高と料金設定を持つ"]
     crm["crm-stub<br/>Holds complaints<br/>苦情の正本を持つ"]
   end
@@ -269,7 +269,7 @@ flowchart LR
     direction LR
     subgraph clear["Clear zone / 番号を隠す前"]
       inbox["file-inbox<br/>Receives files (SFTP)<br/>ファイルを受ける"]
-      collector["file-collector<br/>Feeds file lines to Kafka<br/>ファイルを Kafka に入れる<br/>180,000/s(目安)"]
+      collector["file-collector<br/>Feeds file lines to Kafka<br/>ファイルを Kafka に入れる"]
       raw["raw-queue<br/>Kafka op.*"]
       mask["parse-and-mask<br/>Parses, masks, validates<br/>読み解き・隠し・確かめる<br/>~29,000/s on ~1.05 cores"]
       docs["tariff-complaint-ingest<br/>Loads tariffs and complaints<br/>料金表と苦情を取り込む"]
@@ -302,7 +302,7 @@ flowchart LR
   end
 
   llm["LLM (OpenAI)"]
-  kafka["Kafka: 30,000/s at 0.5 core(目安)"]
+  kafka["Kafka"]
 
   sim -- files --> inbox --> collector --> raw
   sim -- recharges, logs --> raw
@@ -425,9 +425,9 @@ flowchart LR
 
 | | 試作(いま) | 本番の目標(設計だけ) |
 |---|---|---|
-| 量 | 作ったデータ 約 10 万件(種 7、`--peak-rate 0.1`)。VM で毎秒 2 万件の負荷の試験 | 1日 15 億件、山で毎秒 2 万件(`docs/scaling.md`) |
+| 量 | 作ったデータ 約 10 万件(種 7、`--peak-rate 0.1`)。VM に毎秒 2 万件を流し、全段を動かしたまま検査は毎秒 1.1〜1.6 万件を保った([記録](../evidence/load/2026-12-16-night-20k.md)) | 1日 15 億件、山で毎秒 2 万件(`docs/scaling.md`) |
 | 置き方 | 8 コアの VM 1台。VM を失うと全部止まる | 複数台で、ゾーンをまたいで冗長にする。2つのゾーンを別のネットワークとアカウントに分ける |
-| 認証 | ローカルの利用者。公開の HTTPS の画面で、門はアプリのログイン。Grafana は `admin` 1つ(`deploy/azure/README.md`) | 事業者の SSO と MFA。役割は事業者のグループから |
+| 認証 | ローカルの利用者。公開の HTTPS の画面で、門はアプリのログイン。Grafana は `admin` 1つ。パスワードは VM の上で作る(`.secrets/grafana.password`) | 事業者の SSO と MFA。役割は事業者のグループから |
 | Kafka | ブローカー1つで ACL 無し。VNet の口は PLAINTEXT で認証が無く、VNet の中からなら平文の `op.*` を読める | TLS + SASL。`op.*` を読めるのは clear zone だけ |
 | バックアップと災害復旧 | 無い。1台の VM の Docker の volume | `case-db` と、`pii-vault` とその鍵を、戻す試験まで済ませる(保管庫を失うと unmask も是正もできない) |
 | 通信会社・課金システム | 代役 | 本物の仕組み。課金(50 ms)は課金システムに残り、このシステムはその後ろで動く |

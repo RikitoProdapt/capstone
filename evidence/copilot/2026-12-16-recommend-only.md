@@ -2,7 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-ADR 0014: the copilot no longer creates remediation proposals; it recommends in the answer text. Billing queries were also cut to fewer LLM calls. Result (run 3): billing P95 6.6 s, within the 8 s target, with faithfulness back at 96.2%.
+ADR 0014: the copilot no longer creates remediation proposals; it recommends in the answer text. Billing queries were also cut to fewer LLM calls. Result (run 3): billing P95 6.6 s of LLM time per answer, one question at a time, within the 8 s target (end to end under load not measured), with faithfulness back at 96.2%.
 
 ## Conditions
 - As in `2026-12-16-two-agents.md`: local compose stack (`rgate`, seed 7, scale 1, peak-rate 0.1), 31 questions of `racopilot.evalset`, grader gpt-6.1-sol.
@@ -31,7 +31,7 @@ Run 3 (31 questions): bill explanations 7/7, sample questions 4/4, root cause in
 
 # Copilot を説明と推奨に絞り、請求の問い合わせの往復を減らした(2026-12-16)
 
-ADR 0014: copilot は是正の提案を作らず、答えの文で推奨する。請求の問い合わせの LLM の呼び出しも減らした。結果(3 回目): 請求の P95 は 6.6 秒で 8 秒の目標の内、忠実さは 96.2% に戻った。
+ADR 0014: copilot は是正の提案を作らず、答えの文で推奨する。請求の問い合わせの LLM の呼び出しも減らした。結果(3 回目): 請求の P95 は答え1つあたりの LLM の時間で 6.6 秒(1問ずつ。負荷をかけた端から端までは未測定)で 8 秒の目標の内、忠実さは 96.2% に戻った。
 
 ## 条件
 - `2026-12-16-two-agents.md` と同じ: 手元の compose(`rgate`、種 7、scale 1、peak-rate 0.1)、`racopilot.evalset` の 31 問、採点役は gpt-6.1-sol。
