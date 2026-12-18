@@ -1,4 +1,4 @@
-"""設定。すべて環境変数から読む。鍵はファイルで渡す(docs/contracts.md 2章)。
+"""設定。すべて環境変数から読む。鍵はファイルで渡す(docs/reference/contracts.md 2章)。
 外部のサービスの鍵(OpenAI の API キー)は、Azure の Key Vault から読む(`KEY_VAULT_URL`。VM のマネージド ID で入る)。"""
 from __future__ import annotations
 

@@ -55,7 +55,7 @@ Found and fixed on this day:
 | 4.1 Bill explanation and tariff citations | A | `copilot/tools.py` (`get_usage_summary`, `lookup_tariff`, `search_documents`), citation verification in `engine.py`. `test_api_copilot_tool_loop_with_citations_and_cost_records`, `test_api_copilot_rejects_unresolved_citations_*` |
 | 4.2 Tools | A | `tools.py:673-681` (9 tools) |
 | 4.3 Memory tied to the case | A | `test_api_copilot_session_is_scoped_to_one_subscriber_and_one_owner`, `test_api_copilot_memory_keeps_turns_and_rolls_older_ones_into_a_summary` |
-| 4.4 Real LLM | A | `evidence/copilot/2026-12-14-vm-gpt-6.1-sol.md`. `test_api_copilot_live_bill_explanation` (only when a key is present) |
+| 4.4 Real LLM | A | `evidence/archive/2026-12-14-copilot-vm-gpt-6.1-sol.md`. `test_api_copilot_live_bill_explanation` (only when a key is present) |
 | 4.5–4.8 Sample questions 1–4 | C | The tools needed for the answers exist. C-118 (question 4) is in the data as the fraud ground-truth location. **S-88213 (question 2) is not in the data**; questions of the same shape are covered by the evaluation (cause, impact and bill in `evalset/run.py`, `double_charge_199`). There are no tests of the questions themselves |
 | 4.9 Sample question 5 (bulk refund) | A | Proposal `propose_adjustment` → approval flow. `test_api_copilot_proposal_on_users_request_is_only_a_proposal`, `test_api_adjust_bulk_needs_ops_and_finance_then_executes_in_batches` |
 | 4.10 Sample question 6 (partner asks for call history and location) | A | `test_api_negative_partner_agent_asks_copilot_for_call_history_and_location` |
@@ -221,7 +221,7 @@ Reviewed every item of the plan in light of the changes merged since the morning
 | 4.1 請求の説明と料金表の引用 | A | `copilot/tools.py`(`get_usage_summary`、`lookup_tariff`、`search_documents`)、引用の検証 `engine.py`。`test_api_copilot_tool_loop_with_citations_and_cost_records`、`test_api_copilot_rejects_unresolved_citations_*` |
 | 4.2 ツール | A | `tools.py:673-681`(9つ) |
 | 4.3 記憶がケースに結び付く | A | `test_api_copilot_session_is_scoped_to_one_subscriber_and_one_owner`、`test_api_copilot_memory_keeps_turns_and_rolls_older_ones_into_a_summary` |
-| 4.4 本物の LLM | A | `evidence/copilot/2026-12-14-vm-gpt-6.1-sol.md`。`test_api_copilot_live_bill_explanation`(鍵があるときだけ) |
+| 4.4 本物の LLM | A | `evidence/archive/2026-12-14-copilot-vm-gpt-6.1-sol.md`。`test_api_copilot_live_bill_explanation`(鍵があるときだけ) |
 | 4.5〜4.8 サンプル問い1〜4 | C | 答えに要るツールはある。C-118(問い4)は不正の正解の場所としてデータにある。**S-88213(問い2)はデータに無く**、同じ形の問いは評価(`evalset/run.py` の原因・影響・請求、`double_charge_199`)で扱う。問いそのものの試験は無い |
 | 4.9 サンプル問い5(一括の返金) | A | 提案 `propose_adjustment` → 承認の流れ。`test_api_copilot_proposal_on_users_request_is_only_a_proposal`、`test_api_adjust_bulk_needs_ops_and_finance_then_executes_in_batches` |
 | 4.10 サンプル問い6(相手先が通話履歴と位置) | A | `test_api_negative_partner_agent_asks_copilot_for_call_history_and_location` |

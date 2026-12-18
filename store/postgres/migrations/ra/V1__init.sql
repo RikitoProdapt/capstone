@@ -79,7 +79,7 @@ CREATE TABLE document (
 CREATE INDEX document_tsv_idx ON document USING gin (tsv);
 CREATE INDEX document_filter_idx ON document (kind, plan, circle, doc_date);
 
--- 精度側のアラーム(程度側のアラームは作らない。docs/contracts.md 5.2)
+-- 精度側のアラーム(程度側のアラームは作らない。docs/reference/contracts.md 5.2)
 CREATE TABLE alarm (
     alarm_id           text PRIMARY KEY,
     control            text NOT NULL,

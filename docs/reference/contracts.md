@@ -2,7 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-This document defines what is passed across component boundaries: masking, the records the operator side sends, the masked records, the checks, and the stubs of the operator's systems. When a boundary changes, this document is changed in the same change. The full API reference is `docs/api.md` (chapter 8 here is a summary). Component names are those of `docs/architecture.md`.
+This document defines what is passed across component boundaries: masking, the records the operator side sends, the masked records, the checks, and the stubs of the operator's systems. When a boundary changes, this document is changed in the same change. The full API reference is `docs/reference/api.md` (chapter 8 here is a summary). Component names are those of `docs/architecture.md`.
 
 ## 1. Overview
 
@@ -110,7 +110,7 @@ This follows how a real telecom operator usually delivers data. It is an assumpt
   been sent are deleted (the content is in Kafka). Files with unknown names are not sent; they are moved to `data/runtime/rejected/` and kept.
 - **Recharges and logs stream in one by one.** The recharge system and each network element write directly to `op.recharge` `op.log`.
 - The operator-side stub is the sender `opsim-engine` (Azure Container Apps). It generates the past 14 days on a fake clock and delivers them, then
-  keeps generating the continuation in "now" (`docs/live-operator.md`). Both are delivered in the way above (files are placed in the receiving side's SFTP drop).
+  keeps generating the continuation in "now" (`docs/reference/live-operator.md`). Both are delivered in the way above (files are placed in the receiving side's SFTP drop).
 
 ### 4.1 Kafka `op.*`
 
@@ -228,7 +228,7 @@ Device, IMSI and cell fields are not read. For a line whose field count (length,
 **`eval.label`** Read only by evaluation. The detection side does not read it. There are two kinds of writer.
 - Intake (key `record_id`): `record_id, gt_incident_id`. One per labelled record.
 - The operator stand-in `opsim-engine live` (key is the fault ID or file name): `injection_id, event("start"|"stop"|"file"), …`.
-  Faults started, faults stopped, and the files each fault hit (`docs/live-operator.md`).
+  Faults started, faults stopped, and the files each fault hit (`docs/reference/live-operator.md`).
 
 **`ra.tariff`** (key `tariff_id`, produced by docintake. Compacted topic)
 ```
@@ -366,7 +366,7 @@ and how to add complaints to what is watched.
 ## 8. API (`racopilot.api`)
 
 All under `/api/v1`. JSON. Writes require an `Idempotency-Key` header. Input is validated for type and range.
-This is a summary by area. Every endpoint, with its parameters, permissions and errors, is in `docs/api.md` (checked against `services/src/racopilot/api/routes.py`).
+This is a summary by area. Every endpoint, with its parameters, permissions and errors, is in `docs/reference/api.md` (checked against `services/src/racopilot/api/routes.py`).
 
 | Area | Endpoints |
 |---|---|
@@ -426,7 +426,7 @@ Intake commits results every checkpoint (10 seconds) and the checks every 60 sec
 
 # コンポーネントどうしの取り決め
 
-この文書は、コンポーネントの境目で受け渡すもの(マスク、事業者側が出す記録、マスク済みの記録、検査、事業者の仕組みの代役)を決める。境目を変えるときは、同じ変更の中でこの文書も直す。API の全部は `docs/api.md` にある(ここの 8 章は要約)。コンポーネントの名前は `docs/architecture.md` のもの。
+この文書は、コンポーネントの境目で受け渡すもの(マスク、事業者側が出す記録、マスク済みの記録、検査、事業者の仕組みの代役)を決める。境目を変えるときは、同じ変更の中でこの文書も直す。API の全部は `docs/reference/api.md` にある(ここの 8 章は要約)。コンポーネントの名前は `docs/architecture.md` のもの。
 
 ## 1. 全体
 
@@ -534,7 +534,7 @@ h(domain, value) = BASE32( HMAC_SHA256(key, domain + 0x1F + value) ) の先頭12
   ファイルは消す(中身は Kafka にある)。名前の分からないファイルは送らず、`data/runtime/rejected/` に移して残す。
 - **チャージとログは1件ずつ流れてくる。** チャージの仕組みと各装置が、`op.recharge` `op.log` に直接流す。
 - 事業者側の代役は送り手 `opsim-engine`(Azure Container Apps)。過去の14日を偽の時計で作って届け、その続きを「いま」で
-  作り続ける(`docs/live-operator.md`)。どちらも上の届き方で届ける(ファイルは受ける側の SFTP の受け口に置く)。
+  作り続ける(`docs/reference/live-operator.md`)。どちらも上の届き方で届ける(ファイルは受ける側の SFTP の受け口に置く)。
 
 ### 4.1 Kafka `op.*`
 
@@ -652,7 +652,7 @@ partner_id, usage_date, service, rating_group, rated_amount`。事業者の課�
 **`eval.label`** 評価だけが読む。検知の側は読まない。2種類の書き手がいる。
 - 取り込み(キー `record_id`): `record_id, gt_incident_id`。ラベルの付いた記録1件ごと。
 - 通信会社の代わり `opsim-engine live`(キーは障害の ID かファイル名): `injection_id, event("start"|"stop"|"file"), …`。
-  起こした障害、止めた障害、その障害が当たったファイル(`docs/live-operator.md`)。
+  起こした障害、止めた障害、その障害が当たったファイル(`docs/reference/live-operator.md`)。
 
 **`ra.tariff`**(キー `tariff_id`、docintake が出す。圧縮トピック)
 ```
@@ -790,7 +790,7 @@ source_file, count(このバッチでストアに入れた、そのファイル�
 ## 8. API(`racopilot.api`)
 
 すべて `/api/v1`。JSON。書き込みは `Idempotency-Key` ヘッダが必須。入力は型と範囲を検証する。
-ここは分野ごとの要約。すべてのエンドポイントの引数・権限・エラーは `docs/api.md` にある(`services/src/racopilot/api/routes.py` と照合済み)。
+ここは分野ごとの要約。すべてのエンドポイントの引数・権限・エラーは `docs/reference/api.md` にある(`services/src/racopilot/api/routes.py` と照合済み)。
 
 | 分野 | エンドポイント |
 |---|---|

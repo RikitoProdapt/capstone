@@ -14,7 +14,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** docs/contracts.md 3章のテストベクタ。Python 側と同じ値になること。 */
+/** docs/reference/contracts.md 3章のテストベクタ。Python 側と同じ値になること。 */
 class MaskerTest {
     static final byte[] KEY = "test-key-not-for-production".getBytes(StandardCharsets.UTF_8);
 

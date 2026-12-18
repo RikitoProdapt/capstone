@@ -81,7 +81,7 @@ class GeneratedDataIT {
 
     static Path repoRoot() {
         Path p = Paths.get("").toAbsolutePath();
-        while (p != null && !Files.exists(p.resolve("docs/contracts.md"))) {
+        while (p != null && !Files.exists(p.resolve("docs/reference/contracts.md"))) {
             p = p.getParent();
         }
         return p;

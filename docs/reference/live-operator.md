@@ -16,7 +16,7 @@ with "the same time on the previous day or the previous week". The sender starts
 (2026-12-14 00:00 UTC) up to "now", and then advances on the wall clock. The arrival times of the filled-in part are each set to their own proper time
 (file times, Kafka record times). Any period while it was stopped is filled in the same way when it is restarted.
 
-Delivery follows a real operator (`docs/contracts.md` 4.0: the "file hypothesis", an assumption to be confirmed with the operator).
+Delivery follows a real operator (`docs/reference/contracts.md` 4.0: the "file hypothesis", an assumption to be confirmed with the operator).
 The operator side (the sender) runs on Azure Container Apps, and the receiving side on the VM. All data goes through the receiving side's entry points.
 
 | Item | How it arrives |
@@ -289,7 +289,7 @@ load them when restarting the sender.
 (2026-12-14 00:00 UTC)から「いま」までを待たずに埋めてから、壁時計で進む。埋めた分の届いた時刻は、それぞれの本来の時刻
 にする(ファイルの時刻、Kafka の記録の時刻)。止めていた間も、起こし直すと同じように埋める。
 
-届け方は本物の通信会社に合わせる(`docs/contracts.md` 4.0 の「ファイルの仮説」。事業者と確かめる前提)。
+届け方は本物の通信会社に合わせる(`docs/reference/contracts.md` 4.0 の「ファイルの仮説」。事業者と確かめる前提)。
 事業者側(送り手)は Azure Container Apps、受ける側は VM。データはどれも受ける側の入り口を通る。
 
 | もの | 届き方 |

@@ -5,34 +5,22 @@ _Japanese version below: [日本語](#japanese)_
 Status: Accepted (2026-12-15)
 
 ## Context
-The copilot agents call tools and answer with citations to the evidence (ADR 0013; originally a single agent, ADR 0006). What the LLM needs is tool calling,
-writing citations as instructed, and responses within 8 seconds (P95). Only masked text is passed to the LLM, and it is checked on the server side before being sent.
-It is called from the staging Azure VM (the region), from CI (the ai-quality gate) and from development environments.
+The copilot agents ([ADR 0013](0013-two-agents.md)) call tools and cite evidence; the LLM needs tool calling, instructed citation and answers within 8 s (P95). Only masked text, checked server-side, is sent. It is called from the staging Azure VM (the region), CI (the ai-quality gate) and development.
 
 ## Options
-1. Call Claude through Anthropic's API (the initial implementation).
-2. Call GPT through Azure OpenAI. The VM can call it with a managed identity, so no key needs to be stored. Processing can be confined within India's Data Zone.
-3. Call GPT through OpenAI's API directly with an API key.
+1. Claude via Anthropic's API (the initial implementation).
+2. GPT via Azure OpenAI: managed identity, no stored key, processing within India's Data Zone.
+3. GPT via OpenAI's API with an API key.
 
 ## Decision
-We adopt option 3. The calls use the Responses API. The candidate models are `gpt-6.1-sol` (default), `gpt-6.1-terra`, and `gpt-6-luna`,
-and the choice is made by comparing them in the AI quality evaluation (correctness, citation faithfulness, time, cost). The model can be changed in configuration (per agent since 2026-12-16; ADR 0013).
+Option 3, using the Responses API. Candidate models `gpt-6.1-sol` (default), `gpt-6.1-terra`, `gpt-6-luna` are chosen by the AI quality evaluation (correctness, citation faithfulness, time, cost); the model is configurable per agent.
 
-## Rationale
-- With 2, as of 2026-12-14 this subscription's GPT-6 family quota was 0 in every region, so we would have had to wait for a quota request to be approved.
-  the region has no GPT-6 family deployments at all. 3 lets us use the candidate models right away, with no request.
-- With Chat Completions, this model cannot be given tools and reasoning depth at the same time. The Responses API supports both.
-- No conversation is stored on the OpenAI side (`store=False`). To continue reasoning across tool calls, we receive the encrypted reasoning trace and send it back in the next request.
-  The conversation format between the copilot core and the LLM interface does not depend on any particular LLM (`copilot/llm.py`). When switching LLMs,
-  only the conversion inside this interface needs to change.
+Why: on 2026-12-14 this subscription's GPT-6 quota was 0 in every region and the region had no GPT-6 deployments, so option 2 meant waiting on a quota request. Chat Completions cannot combine tools and reasoning depth for this model; Responses can. Nothing is stored at OpenAI (`store=False`); the encrypted reasoning trace is passed back each turn. The conversation format is LLM-neutral (`copilot/llm.py`), so switching changes only that interface.
 
 ## Trade-offs
-- Processing cannot be confined to India. Because only masked text is passed to the LLM, plaintext subscriber data does not leave,
-  but the text does leave the operator's Azure. In production, we will move to 2 (Data Zone deployment).
-- There is one more secret: the API key. The key is stored in Azure Key Vault, and `api` on the VM reads it at startup using the VM's managed identity
-  (`deploy/azure/README.md`). It is not stored on disk or in the repository. Rotation is done by an administrator in the portal, after which `api` is recreated.
-  In production, the LLM will be called directly with the managed identity of option 2, eliminating the key itself.
-- Prices were entered from a third-party compilation (2026-11). They have not yet been checked against OpenAI's pricing page.
+- Processing is not confined to India: masked text leaves the operator's Azure (no plaintext subscriber data). Production moves to option 2.
+- One more secret. The key is in Azure Key Vault, read at startup by `api` via the VM's managed identity ([deploy/azure/README.md](../../deploy/azure/README.md)); never on disk or in the repo. Rotation: an administrator updates it in the portal, then `api` is recreated. Option 2 removes the key.
+- Prices come from a third-party compilation (2026-11), not yet checked against OpenAI's pricing page.
 
 ---
 
@@ -43,31 +31,19 @@ and the choice is made by comparing them in the AI quality evaluation (correctne
 状態: 採用(2026-12-15)
 
 ## 背景
-copilot のエージェントは、ツールを呼び、根拠の引用を付けて答える(ADR 0013。初めは1つのエージェントだった。ADR 0006)。LLM に要るのは、ツールの呼び出し、
-指示に従った引用の書き方、8 秒以内(P95)の応答である。LLM に渡すのはマスク済みの文だけで、送る前にサーバ側で検査する。
-staging の Azure の VM(the region)、CI(ai-quality の関門)、開発の環境から呼ぶ。
+copilot のエージェント([ADR 0013](0013-two-agents.md))はツールを呼び、根拠を引いて答える。LLM に要るのは、ツールの呼び出し、指示どおりの引用、8 秒以内(P95)の応答である。送るのはサーバー側で確かめたマスク済みの文だけである。呼び出し元は検証用の Azure の VM(the region)、CI(ai-quality の関門)、開発環境である。
 
 ## 選択肢
-1. Claude を Anthropic の API で呼ぶ(最初の実装)。
-2. GPT を Azure OpenAI で呼ぶ。VM はマネージド ID で呼べ、鍵を置かずに済む。インドのデータ圏(Data Zone)の中で処理を限れる。
-3. GPT を OpenAI の API で、API キーで直接呼ぶ。
+1. Anthropic の API で Claude を呼ぶ(最初の実装)。
+2. Azure OpenAI で GPT を呼ぶ。managed identity で鍵を置かずに済み、処理をインドの Data Zone に収められる。
+3. OpenAI の API で GPT を API キーで直接呼ぶ。
 
 ## 決定
-3 を採る。呼び方は Responses API。モデルは `gpt-6.1-sol`(既定)、`gpt-6.1-terra`、`gpt-6-luna` を候補とし、
-AI 品質の評価(正しさ、引用の忠実さ、時間、費用)で比べて決める。モデルは設定で替えられる(2026-12-16 からエージェントごと。ADR 0013)。
+3 を採り、Responses API を使う。候補のモデル `gpt-6.1-sol`(既定)、`gpt-6.1-terra`、`gpt-6-luna` は AI の品質評価(正しさ、引用の忠実さ、時間、費用)で選ぶ。モデルはエージェントごとに設定で替えられる。
 
-## 理由
-- 2 は、2026-12-14 時点でこのサブスクリプションの GPT-6 系の枠がどの地域も 0 で、枠の申請の承認を待つ必要があった。
-  the region には GPT-6 系の配置自体が無い。3 は申請なしで、候補のモデルをすぐ使える。
-- Chat Completions では、このモデルにツールと考える深さを同時に渡せない。Responses API はどちらも使える。
-- OpenAI の側に会話を残さない(`store=False`)。ツールを挟んで考えを続けるため、暗号化された考えの跡を受け取って次の要求で返す。
-  copilot の本体と LLM のインターフェースのあいだの会話の形は、どの LLM にも依らない形にしてある(`copilot/llm.py`)。LLM を替える時に
-  直すのは、このインターフェースの中の変換だけである。
+理由:2026-12-14 の時点で、このサブスクリプションの GPT-6 の枠はどの地域でも 0 で、the region には GPT-6 の配置そのものが無く、2 は枠の申請を待つことになった。このモデルは Chat Completions ではツールと推論の深さを同時に使えず、Responses なら使える。OpenAI 側には会話を残さず(`store=False`)、暗号化された推論の跡を毎回送り返す。会話の形は LLM に依らない(`copilot/llm.py`)ので、替える時はその境目だけ直せばよい。
 
 ## 引き換え
-- 処理する場所をインドの中に限れない。LLM に渡すのはマスク済みの文だけなので、平文の加入者データは出ないが、
-  事業者の Azure の外に出る。本番では 2(Data Zone の配置)に移す。
-- API キーという鍵が1つ増える。鍵は Azure の Key Vault に置き、VM の上の `api` が起動時に VM のマネージド ID で読む
-  (`deploy/azure/README.md`)。ディスクやリポジトリには置かない。入れ替えは管理者がポータルで行い、`api` を作り直す。
-  本番では 2 のマネージド ID で LLM を直接呼び、鍵そのものを無くす。
-- 価格は第三者の集計(2026-11)から入れた。OpenAI の価格のページとの照合はまだ。
+- 処理をインドの中に収められない。マスク済みの文は事業者の Azure の外に出る(加入者の平文は出ない)。本番では 2 に移る。
+- 秘密が1つ増える。キーは Azure Key Vault に置き、VM の managed identity で `api` が起動時に読む([deploy/azure/README.md](../../deploy/azure/README.md))。ディスクにもリポジトリにも置かない。替える時は管理者がポータルで更新し、`api` を作り直す。2 に移ればキーは無くなる。
+- 価格は第三者のまとめ(2026-11)から入れた。OpenAI の価格のページとはまだ照合していない。

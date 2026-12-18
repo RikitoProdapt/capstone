@@ -13,7 +13,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * マスク。docs/contracts.md 3章の規則そのもの。
+ * マスク。docs/reference/contracts.md 3章の規則そのもの。
  * services/src/racopilot/masking.py と同じ結果になること(テストベクタで確かめる)。
  * このクラスを使ってよいのは clear zone(intake)だけ。
  */

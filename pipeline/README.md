@@ -2,7 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-Two Flink 2.3 jobs (DataStream API, Java 17). `docs/contracts.md` is the source of truth for the agreements.
+Two Flink 2.3 jobs (DataStream API, Java 17). `docs/reference/contracts.md` is the source of truth for the agreements.
 
 | Job | Where it runs | Input | Output |
 |---|---|---|---|
@@ -195,7 +195,7 @@ There are no detection thresholds (values a person tunes). The remaining constan
 
 ## Addendum: log attributes and checks on generated data
 
-- Log attributes with fixed-kind keys (`msisdn` / `*_msisdn`, `imsi`, `imei`, `cell` / `cell_id`, `account`-type) are tokenised first by key name. `cell` gets `attrs.cell_cluster` added. If the same value is written in the body or other attributes, it is replaced with the same token, and the value is also included in the final per-line check (if clear data remains, the line is rejected). `file` and `record` pass as is. The contract is `docs/contracts.md` chapter 5 `ra.log`.
+- Log attributes with fixed-kind keys (`msisdn` / `*_msisdn`, `imsi`, `imei`, `cell` / `cell_id`, `account`-type) are tokenised first by key name. `cell` gets `attrs.cell_cluster` added. If the same value is written in the body or other attributes, it is replaced with the same token, and the value is also included in the final per-line check (if clear data remains, the line is rejected). `file` and `record` pass as is. The contract is `docs/reference/contracts.md` chapter 5 `ra.log`.
 - `e2e/src/test/.../GeneratedDataIT` runs `data/generated` (simulator output, all 14 days) through intake and checks on a MiniCluster, and checks that there are no rejected lines, that the clear values in `seeded_sensitive.json` do not appear in the output, and that counts per control match `ground_truth.json` and `eval.label`. Counts are written to `e2e/target/generated-data-report.txt`. Skipped if `data/generated` does not exist.
 
 ---
@@ -204,7 +204,7 @@ There are no detection thresholds (values a person tunes). The remaining constan
 
 # pipeline
 
-Flink 2.3(DataStream API、Java 17)のジョブ2つ。取り決めは `docs/contracts.md` が正。
+Flink 2.3(DataStream API、Java 17)のジョブ2つ。取り決めは `docs/reference/contracts.md` が正。
 
 | ジョブ | 動かす場所 | 入力 | 出力 |
 |---|---|---|---|
@@ -397,5 +397,5 @@ mvn -q package    # jar を作る
 
 ## 追記: ログの属性と、生成データでの確認
 
-- ログの属性は、種類の決まったキー(`msisdn` / `*_msisdn`、`imsi`、`imei`、`cell` / `cell_id`、`account` 系)を最初にキーの名前でトークンにする。`cell` には `attrs.cell_cluster` を足す。同じ値が本文やほかの属性に書かれていれば同じトークンに置き換え、行ごとの最後の確認(平文が残っていれば行を退ける)にもその値を含める。`file` と `record` はそのまま。取り決めは `docs/contracts.md` 5章 `ra.log`。
+- ログの属性は、種類の決まったキー(`msisdn` / `*_msisdn`、`imsi`、`imei`、`cell` / `cell_id`、`account` 系)を最初にキーの名前でトークンにする。`cell` には `attrs.cell_cluster` を足す。同じ値が本文やほかの属性に書かれていれば同じトークンに置き換え、行ごとの最後の確認(平文が残っていれば行を退ける)にもその値を含める。`file` と `record` はそのまま。取り決めは `docs/reference/contracts.md` 5章 `ra.log`。
 - `e2e/src/test/.../GeneratedDataIT` は、`data/generated`(simulator の出力、全14日)を intake と checks に MiniCluster で通し、退けた行が無いこと、`seeded_sensitive.json` の平文が出力に無いこと、control ごとの件数が `ground_truth.json` と `eval.label` に合うことを確かめる。件数は `e2e/target/generated-data-report.txt` に出る。`data/generated` が無ければ飛ばす。

@@ -2,7 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-The implementation of chapter 8 of `docs/contracts.md`. The console (`console/`) can be built from this document alone.
+The implementation of chapter 8 of `docs/reference/contracts.md`. The console (`console/`) can be built from this document alone.
 The implementation is in `services/src/racopilot/api/`. Start it from `services/` with `uv run python -m racopilot.api` (port 8080). The loader and the detector run in a separate process (`python -m racopilot.loader`).
 
 ## 1. Common rules
@@ -875,7 +875,7 @@ If `OPENAI_API_KEY` is missing and cannot be read from the Key Vault at `KEY_VAU
 
 # API(`/api/v1`)
 
-`docs/contracts.md` 8章の実装の形。コンソール(`console/`)はこの文書だけを見て作れる。
+`docs/reference/contracts.md` 8章の実装の形。コンソール(`console/`)はこの文書だけを見て作れる。
 実装は `services/src/racopilot/api/`。起動は `services/` で `uv run python -m racopilot.api`(ポート 8080)。loader と detector は別のプロセス(`python -m racopilot.loader`)で動かす。
 
 ## 1. 共通の決まり

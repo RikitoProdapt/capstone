@@ -485,7 +485,7 @@ public final class IntakeProcessor {
 
     /**
      * hint: 退けた利用の行から拾った欄(無ければ null)。検査が、退けた行の課金を残高と精算の突き合わせに入れるために使う
-     * (docs/contracts.md の ra.reject)。番号はトークンにして出す。
+     * (docs/reference/contracts.md の ra.reject)。番号はトークンにして出す。
      */
     private OutRecord reject(String source, String sourceFile, Long lineNo, String reason, String arrivedAt,
             UsageParsers.RejectHint hint, String neToken) {

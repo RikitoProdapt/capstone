@@ -1,4 +1,4 @@
-"""権限の表と、判定の関数。docs/contracts.md 7章。
+"""権限の表と、判定の関数。docs/reference/contracts.md 7章。
 
 権限の名前 -> その権限を持つ役割。表はデータで、判定は `enforce` だけが行う。
 """

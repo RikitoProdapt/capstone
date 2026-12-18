@@ -24,7 +24,7 @@
 #
 # 順番は create → build → connect → upload(/data に world.json、live_state.json、live_state.bin。引き継ぐなら /state)→ up。
 #
-# 届け方は本物と同じ(docs/contracts.md 4章)。どれも受ける側の VM のプライベート IP(VNet の中だけ)に届ける:
+# 届け方は本物と同じ(docs/reference/contracts.md 4章)。どれも受ける側の VM のプライベート IP(VNet の中だけ)に届ける:
 # - 利用記録と精算のファイルは、受ける側の SFTP の受け口(compose の sftp、2222)に置く。collector が拾う。
 # - チャージとログは、受ける側の Kafka の VNET の口(29092)に流す。
 # - 料金の版は、受ける側の OCS の代役(8090)を読む。

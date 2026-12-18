@@ -2,8 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-A dated record. The same evaluation (`racopilot.evalset`, 31 questions) was run, changing only the copilot model. The grader was gpt-6.1-sol in every run.
-Environment: Docker Compose in the development container (default volume of `ci/stack_up.sh`). The sol numbers are from `evidence/eval/2026-12-15.md`.
+The same evaluation (`racopilot.evalset`, 31 questions) with only the copilot model changed; grader gpt-6.1-sol; Docker Compose in the development container, default `ci/stack_up.sh` volume. sol numbers are from `evidence/eval/2026-12-15.md`. Result: only luna comes near the 8 s answer-time target, at a cost in bill explanations and sample questions.
 
 | | gpt-6.1-sol (default) | gpt-6.1-terra | gpt-6-luna |
 |---|---|---|---|
@@ -19,10 +18,9 @@ Environment: Docker Compose in the development container (default volume of `ci/
 
 - luna's 2 degraded answers were bill explanations for duplicate charges: they broke the citation rules, were discarded, and fell back to a records-only answer.
 - The sample questions luna missed were answers that held back too much on the root-cause judgement (it only called the mediation loss an "unconfirmed problem", and withheld a judgement on C-118 abuse).
-- Against the answer-time target (P95 8 s), luna nearly meets it (8.4 s); sol and terra do not. terra is close to sol in quality, but its speed is almost
-  the same (P95 18.9 s) and its cost is only about 20% lower. Only luna gets close to 8 s.
+- terra is close to sol in quality, but about as slow (P95 18.9 s) and only about 20% cheaper.
 
-The model can be changed in configuration (`COPILOT_MODEL`) (ADR 0010). Which one to use is decided by trading quality against speed and cost. The choice made after this comparison is ADR 0013 (fast model for subscriber cases with a strong-model retry, strong model for incidents; `evidence/copilot/2026-12-16-two-agents.md`).
+The model is set by `COPILOT_MODEL` (ADR 0010). The choice made after this comparison is ADR 0013: the fast model for subscriber cases with a strong-model retry, the strong model for incidents (`evidence/copilot/2026-12-16-two-agents.md`).
 
 ---
 
@@ -30,8 +28,7 @@ The model can be changed in configuration (`COPILOT_MODEL`) (ADR 0010). Which on
 
 # copilot のモデルの比べ: gpt-6.1-sol、gpt-6.1-terra、gpt-6-luna(2026-12-16)
 
-日付つきの記録。同じ評価(`racopilot.evalset`、31 問)を、copilot のモデルだけを替えて流した。採点役はどちらも gpt-6.1-sol。
-環境は開発用のコンテナの Docker Compose(`ci/stack_up.sh` の既定の量)。sol の数字は `evidence/eval/2026-12-15.md`。
+同じ評価(`racopilot.evalset`、31 問)を、copilot のモデルだけを替えて流した。採点役は gpt-6.1-sol、開発用のコンテナの Docker Compose、`ci/stack_up.sh` の既定の量。sol の数字は `evidence/eval/2026-12-15.md` から。結果: 8 秒の答えの時間の目標に近づけるのは luna だけで、その代わり請求の説明と見本の問いが落ちる。
 
 | | gpt-6.1-sol(既定) | gpt-6.1-terra | gpt-6-luna |
 |---|---|---|---|
@@ -41,13 +38,12 @@ The model can be changed in configuration (`COPILOT_MODEL`) (ADR 0010). Which on
 | 原因が上位3位 | 100%(10) | 100%(10) | 100%(10) |
 | システムの見積もりを伝えた | 100%(5) | 100%(5) | 100%(5) |
 | 請求の説明が正しい | 100%(7) | 100%(7) | 80%(採点できたのは 5) |
-| 課題文のサンプル問い | 4 / 4 | 3 / 4 | 2 / 4 |
+| 課題文の見本の問い | 4 / 4 | 3 / 4 | 2 / 4 |
 | 引用が根拠に忠実 | 92% | 100% | 79% |
 | 縮退した答え | 0% | 0% | 6.5%(31 問中 2 問) |
 
 - luna の縮退の2問は、二重課金の請求の説明で、引用の決まりを守れずに答えを捨てられ、記録だけの答えになったもの。
-- luna が外したサンプル問いは、原因の判断を控えすぎた答え(仲介の欠落を「未確定の問題」とだけ言う、C-118 の悪用の判断を保留)。
-- 答えの時間の目標(P95 8 秒)に、luna はほぼ届き(8.4 秒)、sol と terra は届かない。terra は品質が sol に近いが、速さはほぼ
-  変わらず(P95 18.9 秒)、費用も 2 割ほどしか下がらない。8 秒に近づけるのは luna だけ。
+- luna が外した見本の問いは、原因の判断を控えすぎた答え(仲介の欠落を「未確定の問題」とだけ言う、C-118 の悪用の判断を保留)。
+- terra は品質が sol に近いが、遅さはほぼ同じ(P95 18.9 秒)で、費用も 2 割ほどしか下がらない。
 
-モデルは設定(`COPILOT_MODEL`)で替えられる(ADR 0010)。どちらにするかは、品質と速さ・費用の引き換えで決める。この比べの後の選択は ADR 0013(加入者の案件は速いモデルで、だめなら強いモデルで答え直す。インシデントは強いモデル。`evidence/copilot/2026-12-16-two-agents.md`)。
+モデルは `COPILOT_MODEL` で決まる(ADR 0010)。この比べの後の選択は ADR 0013: 加入者のケースは速いモデルで、だめなら強いモデルで答え直す。インシデントは強いモデル(`evidence/copilot/2026-12-16-two-agents.md`)。

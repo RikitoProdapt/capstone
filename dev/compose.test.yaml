@@ -1,5 +1,5 @@
 # 開発用のコンテナで deploy/compose.yaml を起こすときの上書き。テスト用の postgres と clickhouse(dev/up.sh)にも、
-# 受ける側を全部起こすとき(docs/live-operator.md の「手元で動かす」)にも使う。postgres と clickhouse は
+# 受ける側を全部起こすとき(docs/reference/live-operator.md の「手元で動かす」)にも使う。postgres と clickhouse は
 # このコンテナの 127.0.0.1 にだけポートを開ける。
 # VM と違うのは clickhouse の nofile だけ: クラウドのコンテナは開けるファイル数の上限が低く(20000)、root でも上げられないので、
 # VM の 262144 では起こせない。dev/up.sh がこのコンテナの上限(ulimit -Hn)を DEV_NOFILE で渡す。

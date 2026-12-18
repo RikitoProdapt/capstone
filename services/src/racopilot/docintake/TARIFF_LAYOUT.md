@@ -54,7 +54,7 @@ roaming  roam-data  KB    10    0.05
 版の扱い: `tariff.doc_version` と `ra.tariff` の `doc_version` は、文書に書いてあるとおりの文字列(`3`、`4.3`)。
 版の新旧は `effective_from` で決める(版の文字列の大小では決めない)。
 
-- `ra.tariff`(Kafka。キーは tariff_id)と、業務のストアの `tariff`:docs/contracts.md 5章の形。
+- `ra.tariff`(Kafka。キーは tariff_id)と、業務のストアの `tariff`:docs/reference/contracts.md 5章の形。
   `clauses[].clause_id` は `<tariff_id>-v<書いてあるとおりの版>-<番号>`。
 - `tariff_change`:`kind='document'`、`version=<書いてあるとおりの版>`、`changed_at=effective_from`、`source=<ファイル名>`。
 - `document`:条項ごとに1行(`kind='tariff_clause'`、`plan=tariff_id`、`source_ref='<ファイル名> p.<ページ> §<番号>'`)。
