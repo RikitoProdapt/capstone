@@ -1,0 +1,28 @@
+見た文の数: {'llm': 93, 'index': 10920, 'logs': 12613}
+漏れ(仕込んだ平文がそのまま出ている): なし
+要確認(出口の検査と同じ形の検出。加入者と関係ない値もある):
+  llm    copilot_message                  long_digits                       1
+  logs   audit_log                        long_digits                       1
+  logs   log: api-1                       ipv4                              1
+  logs   log: checks-jobmanager-1         email                             4
+  logs   log: checks-jobmanager-1         ipv4                             81
+  logs   log: checks-jobmanager-1         long_digits                     107
+  logs   log: checks-jobmanager-1         secret                           12
+  logs   log: checks-taskmanager-1        ipv4                            230
+  logs   log: checks-taskmanager-1        long_digits                     200
+  logs   log: checks-taskmanager-1        secret                           80
+  logs   log: collector-1                 long_digits                       1
+  logs   log: intake-jobmanager-1         email                             4
+  logs   log: intake-jobmanager-1         ipv4                             27
+  logs   log: intake-jobmanager-1         long_digits                     153
+  logs   log: intake-jobmanager-1         secret                            4
+  logs   log: intake-taskmanager-1        ipv4                            482
+  logs   log: intake-taskmanager-1        long_digits                      54
+  logs   log: intake-taskmanager-1        secret                           24
+  logs   log: kafka-1                     ipv4                              8
+  logs   log: kafka-1                     long_digits                     109
+  logs   log: kafka-1                     secret                           20
+  logs   log: postgres-1                  ipv4                              1
+  logs   log: qdrant-1                    ipv4                            127
+  logs   log: vault-1                     ipv4                              1
+  logs   log: vault-postgres-1            ipv4                              1

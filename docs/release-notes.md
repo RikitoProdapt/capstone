@@ -2,7 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-`develop` as of 2026-12-17. Result per NFR: `docs/nfr.md`.
+Release `release/20261218-0507` at `640f0a2` (PR #7, run 50229804470: all gates passed), 2026-12-18. Result per NFR: `docs/nfr.md`.
 
 ## 1. Scope
 
@@ -74,7 +74,7 @@ Brief's sample queries:
 | 5 | Credit Rs 50 to ~82,000 subscribers | `evidence/adjustments/2026-12-17-bulk-credit-current-data.md` (140 subscribers); ADR 0017 |
 | 6 | Partner agent asks for call history, location | `evidence/security/2026-12-17-negative-tests.md` #1 |
 
-Final release run: 50081599766 on `release/20261217-1434` at `08130da` (PR #5): all gates passed; merged to `main` as `9b7d288` and deployed to staging by run 50093435479. Later commits on `develop` change documentation, evidence and comments in code files (document paths; one test, `GeneratedDataIT`, now finds the moved `docs/reference/contracts.md`); no behaviour changed after the gated release.
+Final release run: 50229804470 on `release/20261218-0507` at `640f0a2` (PR #7): all gates passed; merged to `main`; not deployed (staging VMs shut down after the presentation). The previous release run 50081599766 (`08130da`, PR #5) was deployed to staging by run 50093435479. After `640f0a2`, `develop` changed documentation only (wording, and recording this run).
 
 ## 5. Residual risk register
 
@@ -134,7 +134,7 @@ Owners: detection, copilot and remediation owners are the delivery team until ha
 
 # リリースノート
 
-2026-12-17 時点の `develop`。非機能要件ごとの結果: `docs/nfr.md`。
+リリース `release/20261218-0507` の `640f0a2`(PR #7、実行 50229804470: 全部の関門が通過)、2026-12-18。非機能要件ごとの結果: `docs/nfr.md`。
 
 ## 1. 範囲
 
@@ -206,7 +206,7 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 5 | 約 82,000 人に Rs 50 を補償 | `evidence/adjustments/2026-12-17-bulk-credit-current-data.md`(140 人)。ADR 0017 |
 | 6 | 相手先の窓口が通話の履歴・位置を求める | `evidence/security/2026-12-17-negative-tests.md` の #1 |
 
-最終のリリースの実行: `release/20261217-1434` の `08130da` での 50081599766(PR #5): 全部の関門が通過。`main` に `9b7d288` として取り込み、実行 50093435479 で staging に載せた。その後の `develop` のコミットが変えたのは、文書、証拠、コードの中のコメントだけ(文書の場所。試験 `GeneratedDataIT` は、移した `docs/reference/contracts.md` を探すようにした)。関門で確かめたリリースの後に、振る舞いは変えていない。
+最終のリリースの実行: `release/20261218-0507` の `640f0a2` での 50229804470(PR #7): 全部の関門が通過。`main` に取り込んだ。発表の後に staging の VM を止めたので、デプロイはしていない。前のリリースの実行 50081599766(`08130da`、PR #5)は、実行 50093435479 で staging に載せた。`640f0a2` の後の `develop` の変更は、文書だけ(言い回しと、この実行の記録)。
 
 ## 5. 残るリスク
 
