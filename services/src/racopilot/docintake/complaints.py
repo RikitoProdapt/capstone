@@ -18,7 +18,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from ..copilot.guard import letter_digest, passes
+from ..copilot.guard import DEFAULT_GUARD, letter_digest, passes
 from ..masking import NAME, REMOVED, Masker
 from ..vault import Vault
 
@@ -94,6 +94,11 @@ def read_complaint(path: Path, masker: Masker) -> tuple[dict[str, str], str, str
     return headers, body, masker.msisdn(headers.get("msisdn", ""))
 
 
+def safe_name(path: Path) -> str:
+    """ログに書くファイル名。番号などに見える名前は、ハッシュに置き換える。"""
+    return path.name if passes(path.name) else "F-" + letter_digest(path.name, 12)
+
+
 def mask_complaint(path: Path, masker: Masker, vault: Vault | None, vocabulary: set[str], *,
                    parsed: tuple[dict[str, str], str, str | None] | None = None,
                    kyc: dict[str, Any] | None = None) -> Complaint:
@@ -107,7 +112,8 @@ def mask_complaint(path: Path, masker: Masker, vault: Vault | None, vocabulary: 
         text = _exact(text, kyc.get("address"), REMOVED)
         text = _exact(text, kyc.get("account_no"), REMOVED)
         text = masker.scrub_text(text, [kyc["name"]] if kyc.get("name") else [])
-        return scrub_name_runs(text, vocabulary)
+        # 最後に、外に出す文の検査で残りを伏せる(マスクの規則の取りこぼしを、索引と embedding に入れない)
+        return DEFAULT_GUARD.redact(scrub_name_runs(text, vocabulary))
 
     complaint_id = headers.get("complaint_id", "")
     if not (_ID.fullmatch(complaint_id) and passes(complaint_id)):
@@ -127,5 +133,6 @@ def mask_complaint(path: Path, masker: Masker, vault: Vault | None, vocabulary: 
     title = f"Complaint {complaint_id} ({channel})" + (f": {subject}" if subject else "")
     return Complaint(
         doc_id=f"complaint:{complaint_id}", title=title, body=clean(body).strip(),
-        plan=plan if _ID.fullmatch(plan) else None, circle=circle if _ID.fullmatch(circle) else None,
+        plan=plan if _ID.fullmatch(plan) and passes(plan) else None,
+        circle=circle if _ID.fullmatch(circle) and passes(circle) else None,
         doc_date=received, sub_token=sub_token, source_ref=f"complaint {complaint_id}")

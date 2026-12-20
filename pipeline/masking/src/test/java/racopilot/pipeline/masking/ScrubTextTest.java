@@ -57,6 +57,16 @@ class ScrubTextTest {
     }
 
     @Test
+    void coordinatesIdDocumentsAndBareKeysAreRemoved() {
+        assertEquals("near [REMOVED] ok", m.scrubText("near 19.07601, 72.87765 ok"));
+        assertEquals("lat=[REMOVED] lon=[REMOVED]", m.scrubText("lat=19.07601 lon=72.87765"));
+        assertEquals("my voter ID is [REMOVED].", m.scrubText("my voter ID is ABC1234567."));
+        assertEquals("passport [REMOVED], DL no: [REMOVED]", m.scrubText("passport K1234567, DL no: MH0220110012345"));
+        assertEquals("key [REMOVED] x", m.scrubText("key sk-proj-abcdefghijklmnop1234 x"));
+        assertEquals("the epic plan PP199 v3.2 on 2026-12-11", m.scrubText("the epic plan PP199 v3.2 on 2026-12-11"));
+    }
+
+    @Test
     void opaqueIdsMustNotLookLikeIdentifiers() {
         for (String ok : new String[] {"R1261211000003536", "G1261130000000001", "RCH2611300000001", "R-0001",
                 "USG_med-gw-01_20261211_000123.csv", "STL_AREX1_20261211.csv", "f1.csv"}) {

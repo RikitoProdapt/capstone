@@ -17,6 +17,13 @@ REMOVED = "[REMOVED]"
 NAME = "[NAME]"
 
 
+
+def _ascii_digits(text: str) -> str:
+    """ASCII でない十進の数字(デーヴァナーガリーなど)を ASCII に直す。番号の規則がそれらを見逃さないように。"""
+    if text.isascii():
+        return text
+    return "".join(str(unicodedata.decimal(c)) if not c.isascii() and c.isdecimal() else c for c in text)
+
 class Masker:
     def __init__(self, key: bytes, number_series: dict[str, str] | None = None,
                  cells: dict[str, tuple[str, str]] | None = None):
@@ -95,13 +102,21 @@ class Masker:
     # トークンの中の数字や語がもう一度マスクされることはない。並びは優先順。
     _SCRUB = re.compile(
         r"""
-        (?P<bearer>(?i:authorization)\s*[:=]\s*(?i:bearer)\s+)[^\s"',;]+
-      | (?P<secret>(?<![A-Za-z0-9])["']?(?i:api[_-]?key|password|passwd|pwd|secret|token)["']?\s*[=:]\s*)
+        (?P<bearer>(?i:authorization)\s*[:=]\s*(?:(?i:basic|bearer|digest|negotiate)\s+)?
+            |(?<![A-Za-z])(?i:bearer|basic)\s+(?=[A-Za-z0-9._~+/=-]{16,}))[^\s"',;]+
+      | (?P<skkey>(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,})
+      | (?P<secret>(?<![A-Za-z0-9_.-])["']?[A-Za-z0-9_.-]*(?i:api[_-]?key|password|passwd|pwd|secret|token|credential)
+            [A-Za-z0-9_.-]*["']?\s*[=:]\s*)
             (?P<secretval>"[^"]*"|'[^']*'|[^\s,;&]+)
       | (?P<email>[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)
       | (?P<host>(?<![A-Za-z0-9.-])[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9-]+)*\.opnet\.example(?![A-Za-z0-9-]))
       | (?P<stamp>(?<![0-9])(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])
             (?:[T\ ][0-2][0-9]:[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,6})?)?Z?)?(?![0-9]))
+      | (?P<coords>(?<![0-9.])-?[0-9]{1,2}\.[0-9]{4,}\s*,\s*-?[0-9]{1,3}\.[0-9]{4,}(?![0-9]))
+      | (?P<coordkey>(?<![A-Za-z])(?i:lat|latitude|lon|lng|longitude)\s*[=:]\s*)(?P<coordval>-?[0-9]{1,3}\.[0-9]{3,})
+      | (?P<cell>(?<![A-Za-z0-9-])[A-Z]{2}-[A-Z]{3}-[0-9]{4,6}(?![A-Za-z0-9]))
+      | (?P<iddoc>(?<![A-Za-z])(?i:voter\s*id|epic|passport|driving\s*licen[cs]e|licen[cs]e|dl)\s*
+            (?:(?i:no|number|card)\.?\s*)?(?:(?i:is)\s+)?[:#\-]?\s*)(?P<iddocval>[A-Za-z]{1,3}[0-9A-Za-z\-]{5,18}[0-9])
       | (?P<ipv4>(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9]|\.[0-9]))
       | (?P<pan>(?<![A-Za-z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z0-9]))
       | (?P<digits>\+?[0-9](?:[\ \-]{0,3}[0-9]){9,})
@@ -122,7 +137,7 @@ class Masker:
         - `known_names`(苦情を出した加入者の氏名)は、氏名全体と、3文字以上の各語を `[NAME]`。
         - 日付と時刻(`2026-12-11T10:20:30Z` など)は数字の並びとして扱わず、そのまま残す。
         """
-        text = unicodedata.normalize("NFKC", text or "")
+        text = _ascii_digits(unicodedata.normalize("NFKC", text or ""))
         names = known_names or []
         # 氏名は、置き換えなかった部分にだけ当てる(メールアドレスの中の氏名は、アドレスごと消える。
         # 作ったトークンの中の文字は氏名として扱わない)。
@@ -144,8 +159,14 @@ class Masker:
             if self._OWN_TOKEN.fullmatch(m.group("secretval")):
                 return m.group(0)
             return m.group("secret") + REMOVED
-        if kind in ("email", "pan"):
+        if kind in ("email", "pan", "coords", "skkey"):
             return REMOVED
+        if kind == "coordval":
+            return m.group("coordkey") + REMOVED
+        if kind == "iddocval":                 # 身分証の番号(voter ID、passport、運転免許)。語は残し、番号を消す
+            return m.group("iddoc") + REMOVED
+        if kind == "cell":
+            return self.cell(m.group(0))
         if kind == "host":
             return self.host(m.group(0))
         if kind == "stamp":

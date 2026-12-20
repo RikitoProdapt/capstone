@@ -173,6 +173,17 @@ public final class Masker {
     private static final Pattern HOST_LIKE =
             Pattern.compile("(?<![A-Za-z0-9_.-])[A-Za-z0-9][A-Za-z0-9-]*(?:\\.[A-Za-z0-9-]+)+", U);
     private static final Pattern PAN = Pattern.compile("(?<![A-Za-z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z0-9])", U);
+    /** OpenAI 形式の API キー(前に名前が付いていなくても)。 */
+    private static final Pattern SK_KEY = Pattern.compile("\\bsk-[A-Za-z0-9_-]{16,}", U);
+    /** 緯度経度の組(19.07601, 72.87765)と、語の付いた緯度・経度(lat=19.07601)。位置は自由文に残さない。 */
+    private static final Pattern COORDS =
+            Pattern.compile("(?<![\\d.])-?\\d{1,2}\\.\\d{4,}\\s*,\\s*-?\\d{1,3}\\.\\d{4,}(?![\\d])", U);
+    private static final Pattern COORD_KEY =
+            Pattern.compile("((?<![A-Za-z])(?:lat|latitude|lon|lng|longitude)\\s*[=:]\\s*)-?\\d{1,3}\\.\\d{3,}", UI);
+    /** 身分証の番号(voter ID、passport、運転免許)。語は残し、番号を消す。 */
+    private static final Pattern ID_DOC = Pattern.compile(
+            "((?<![A-Za-z])(?:voter\\s*id|epic|passport|driving\\s*licen[cs]e|licen[cs]e|dl)\\s*"
+                    + "(?:(?:no|number|card)\\.?\\s*)?(?:is\\s+)?[:#\\-]?\\s*)[A-Za-z]{1,3}[0-9A-Za-z\\-]{5,18}[0-9]", UI);
     /** このクラスが作るトークン。数字の並びを探すときに、トークンの中身を数字と見なさないために使う。 */
     private static final String TOKEN = "(?<![A-Za-z0-9])(?:SUB|IMSI|IMEI|ACC|CELL|NE)_[A-Z2-7]{12}(?![A-Za-z0-9])"
             + "|(?<![A-Za-z0-9])NET_[A-Z2-7]{8}\\.[A-Z2-7]{4}(?![A-Za-z0-9])";
@@ -183,7 +194,7 @@ public final class Masker {
 
     /**
      * 自由文から平文を消す。ログの本文、属性の値と名前に使う。
-     * 秘密とメールは [REMOVED]、ホスト名・IPv4・セル ID はトークン、
+     * 秘密とメール、身分証の番号、緯度経度は [REMOVED]、ホスト名・IPv4・セル ID はトークン、
      * PAN 形式と12桁(Aadhaar)は [REMOVED]、10桁以上の数字の並びはトークンか [REMOVED]。
      * 結果にもう一度かけても変わらない(出力の確認にも同じ関数を使う)。
      */
@@ -194,7 +205,11 @@ public final class Masker {
         String out = replace(AUTH, text, m -> m.group(1) + REMOVED);
         out = replace(BARE_AUTH, out, m -> m.group(1) + " " + REMOVED);
         out = replace(SECRET, out, m -> m.group(1) + "=" + REMOVED);
+        out = replace(SK_KEY, out, m -> REMOVED);
         out = replace(EMAIL, out, m -> REMOVED);
+        out = replace(ID_DOC, out, m -> m.group(1) + REMOVED);
+        out = replace(COORDS, out, m -> REMOVED);
+        out = replace(COORD_KEY, out, m -> m.group(1) + REMOVED);
         out = replace(HOST_LIKE, out, m -> isHostName(m.group()) ? host(m.group()) : m.group());
         out = replace(IPV4, out, m -> ipv4(m.group()));
         out = replace(ref.cellShape(), out, m -> cell(m.group()));

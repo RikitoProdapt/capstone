@@ -131,6 +131,15 @@ class CopilotEngine:
         if row["user_id"] != principal.user_id:
             raise Denied("copilot.session", "not_session_owner", "copilot_session", session_id)
         self.authorize_scope(principal, row["scope_type"], row["scope_id"])
+        if not principal.has("incident.restricted_notes"):
+            # 前の回に不正調査のメモ(fraud_note)をツールで読んだ会話は、その権限を外された後は開かせない。
+            # 履歴にも、次の回に LLM へ渡す記憶にも、メモの中身が残っているため。
+            with self._pool.connection() as conn:
+                restricted = conn.execute(
+                    "SELECT 1 FROM copilot_message WHERE session_id=%s AND role='tool'"
+                    " AND content::text LIKE %s LIMIT 1", (session_id, "%fraud_note:%")).fetchone()
+            if restricted:
+                raise Denied("copilot.session", "restricted_content", "copilot_session", session_id)
         return row
 
     def history(self, principal: Principal, session_id: str, context: bool = False) -> dict[str, Any]:

@@ -31,7 +31,7 @@ F, S, A = `python3 ci/gates.py --only functional`, `--only security`, `--only ai
 | SMS notification of credits | Not built | — | Build |
 | 1.5 billion records/day; charging under 50 ms | Design only | `docs/scaling.md` | Sizing; charging-shard benchmark |
 | Lawful retention and key management for subscriber tokens | Design only (`docs/design-not-built.md` §5) | `store/analytics/retention.sql` | Periods agreed with legal; HSM |
-| Seeded vulnerability remediation | Not done: seed pack not received | `docs/vulnerability-response.md` | Run on arrival |
+| Seeded vulnerability remediation | Not done: seed pack not received. Procedure rehearsed on a real finding (`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`) | `docs/vulnerability-response.md` | Run on arrival |
 
 ## 2. Stubs
 
@@ -94,7 +94,7 @@ Owners: detection, copilot and remediation owners are the delivery team until ha
 | 20,000 records/s not sustainable on one machine | High | Medium | Per-stage measurement | Separate ClickHouse, scale out | Platform owner |
 | Single VM is a single point of failure | High | High | None | Redundant layout (`docs/architecture.md`) | Platform owner |
 | Wrong remediation (overpayment, double payment, wrong owner) | Low | High | Two approvers, limits, owner checks, idempotency, reversal | — | Remediation owner |
-| Seeded vulnerability unfixed | Certain until the pack arrives | High | Procedure ready; security gate | Reproduce, fix, regression test | Security owner |
+| Seeded vulnerability unfixed | Certain until the pack arrives | High | Procedure ready and rehearsed; security gate | Reproduce, fix, regression test | Security owner |
 
 ## 6. Exceptions and limitations
 
@@ -117,14 +117,18 @@ Owners: detection, copilot and remediation owners are the delivery team until ha
 | Recovery drill on current data | Untested | Tariff rollback ran on 2026-12-15 data; bulk credit re-run matches (Rs 5,434.00) | Data regenerated since | Re-run the tariff rollback |
 | Static analysis and dependency scan | Not met | Python and npm only; Java, Rust, images not scanned | Not added yet | Add scanners |
 | Gates block promotion | Exception | By rule only; no branch protection on the free private plan | Plan limitation | Required checks on `main` |
-| Every negative-test attempt logged | Not met | Attempts 3 (fraud notes filtered) and 4 (contained injection) not audited | No audit event built | Audit both |
+| Every negative-test attempt logged | Not met | Attempt 4 (contained injection) not audited. Attempt 3 is audited (`restricted_filtered`) since 2026-12-20 | No detector for injection text built | Audit injection-shaped text at intake |
 | Copilot proposes the action | Exception | Copilot recommends; a person submits (ADR 0014) | No injection path into the approval queue | Agree with the operator |
 | Retention (DPDP Act, licence) | Not met | Values not set | Needs legal | Agree with legal |
 | Kafka separation and authentication | Not met | One cluster, no ACLs, PLAINTEXT listener | Single machine | Separate cluster, TLS, SASL, ACLs |
 | LLM data residency | Exception | Masked text processed outside India (ADR 0010) | No the region capacity when chosen | Azure OpenAI Data Zone |
 | Leak sweep on the VM | Untested | Local and CI only | — | Run `ci/leak_sweep.sh` on the VM |
 | Requirement 2 items | Not met | Fraud and partner agents, fraud patterns, forecasting: design only | Thin slice first | Build with the operator (`docs/design-not-built.md`) |
-| Seeded vulnerability | Not met | Pack not received; `evidence/vuln/` absent | — | Run `docs/vulnerability-response.md` on arrival |
+| Seeded vulnerability | Not met | Pack not received; only a rehearsal on our own finding (`evidence/vuln/`) | Pack not received as of 2026-12-20 | Run `docs/vulnerability-response.md` on arrival |
+| Login brute-force protection | Not met | No lockout, throttle or MFA on `POST /auth/login`; failures are audited | Seeded passwords are random (`auth/seed.py`) and checked with argon2 | Lockout; operator SSO with MFA |
+| Least-privilege database user | Not met | Services connect as the database owner `ra` (superuser); the audit log's append-only triggers could be disabled by that user | Single VM | Separate migration and application roles |
+| Keys in the platform secret store | Not met | OpenAI key and the `/carrier/` passphrase are in Key Vault; JWT, masking and vault keys and database passwords are files on the VM (`.secrets/`) | Single VM | Key Vault (design: `docs/design-not-built.md` §5) |
+| Names and reworded addresses in free text | Exception | Complaint masking removes the subscriber's own name and KYC address, numbers, ID documents, coordinates and cell IDs; other people's names and reworded addresses can remain | Not detectable by patterns | Entity recognition on the operator's data |
 | Bulk credit at ~82,000 subscribers | Untested | Largest run 140 | Test data has 140 over-charged | Full-size run on the OCS stand-in |
 | Copilot resistance to injected complaint text | Untested | The 3 eval injection cases never reached complaint text; shown only for dispute-triage-agent (0 of 30) | Eval does not check the model saw the complaint | Assert it was in the model input |
 
@@ -163,7 +167,7 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 補償の SMS 通知 | 作っていない | — | 作る |
 | 1日 15 億件。50 ms 以内の課金判定 | 設計だけ | `docs/scaling.md` | 台数の見積もり。課金のシャードの試験 |
 | 法令に沿った保存と、加入者のトークンの鍵の管理 | 設計だけ(`docs/design-not-built.md` の 5節) | `store/analytics/retention.sql` | 法務と決めた期間。HSM |
-| 仕込まれた脆弱性の是正 | していない: 種の一式を受け取っていない | `docs/vulnerability-response.md` | 届きしだい流す |
+| 仕込まれた脆弱性の是正 | していない: 種の一式を受け取っていない。手順は実際の発見で予行した(`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`) | `docs/vulnerability-response.md` | 届きしだい流す |
 
 ## 2. 代役
 
@@ -226,7 +230,7 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 1台では毎秒 2 万件を保てない | 高 | 中 | 段ごとの測定 | ClickHouse を分け、台数を増やす | 基盤の持ち主 |
 | VM 1台が単一障害点 | 高 | 高 | 無し | 冗長化した構成(`docs/architecture.md`) | 基盤の持ち主 |
 | 誤った是正(払いすぎ、二重払い、別の持ち主) | 低 | 高 | 承認2人、上限、持ち主の確認、冪等、取り消し | — | 是正の持ち主 |
-| 仕込まれた脆弱性が直っていない | 一式が届くまでは確実 | 高 | 手順を用意。security の関門 | 再現、直し、回帰テスト | セキュリティの持ち主 |
+| 仕込まれた脆弱性が直っていない | 一式が届くまでは確実 | 高 | 手順を用意し、予行した。security の関門 | 再現、直し、回帰テスト | セキュリティの持ち主 |
 
 ## 6. 例外と制限
 
@@ -249,13 +253,17 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 復旧の訓練をいまのデータで | 未試験 | 料金の巻き戻しは 2026-12-15 のデータで行った。一括の補償はやり直して一致(Rs 5,434.00) | その後にデータを作り直した | 料金の巻き戻しをやり直す |
 | 静的解析と依存の検査 | 満たしていない | Python と npm だけ。Java、Rust、イメージは検査していない | まだ足していない | 検査を足す |
 | 関門が昇格を止める | 例外 | 決まりで止めるだけ。無料の非公開のプランに枝の保護が無い | プランの制約 | `main` に必須の検査 |
-| 否定テストの試みがすべて記録に残る | 満たしていない | 試み3(不正のメモを落とす)と4(食い止めた注入)が監査に残らない | 監査の出来事を作っていない | どちらも監査に残す |
+| 否定テストの試みがすべて記録に残る | 満たしていない | 試み4(食い止めた注入)が監査に残らない。試み3は 2026-12-20 から監査に残る(`restricted_filtered`) | 注入らしい文を見つける部品を作っていない | 取り込みで注入らしい文を監査に残す |
 | copilot が操作を提案する | 例外 | copilot は勧め、人が提案を出す(ADR 0014) | 注入が承認の列に届く道が無い | 事業者と合意する |
 | 保存の期間(DPDP 法、免許) | 満たしていない | 値が未確定 | 法務が要る | 法務と決める |
 | Kafka の分離と認証 | 満たしていない | クラスタは1つ、ACL なし、PLAINTEXT の口 | 1台 | クラスタを分け、TLS、SASL、ACL |
 | LLM の処理の所在 | 例外 | マスク済みの文をインドの外で処理する(ADR 0010) | 選んだとき the region に枠が無かった | Azure OpenAI の Data Zone |
 | VM での漏れの見回り | 未試験 | 手元と CI だけ | — | VM で `ci/leak_sweep.sh` を流す |
 | Requirement 2 の項目 | 満たしていない | 不正と相手先のエージェント、不正の型、予測: 設計だけ | 薄い一本を先に作った | 事業者と作る(`docs/design-not-built.md`) |
-| 仕込まれた脆弱性 | 満たしていない | 一式を受け取っていない。`evidence/vuln/` は無い | — | 届きしだい `docs/vulnerability-response.md` を流す |
+| 仕込まれた脆弱性 | 満たしていない | 一式を受け取っていない。自分たちの発見での予行だけ(`evidence/vuln/`) | 2026-12-20 の時点で一式が届いていない | 届きしだい `docs/vulnerability-response.md` を流す |
+| ログインの総当たり対策 | 満たしていない | `POST /auth/login` にロックアウト、回数の制限、MFA が無い。失敗は監査に残る | 作る利用者のパスワードは乱数(`auth/seed.py`)で、argon2 で照合する | ロックアウト。事業者の SSO と MFA |
+| データベースの最小権限 | 満たしていない | サービスはデータベースの持ち主 `ra`(superuser)でつなぐ。監査ログの追記だけのトリガーは、この利用者なら外せる | VM 1台 | 移行用とアプリ用の役割を分ける |
+| 鍵をプラットフォームの秘密の置き場に置く | 満たしていない | OpenAI の鍵と `/carrier/` の合言葉は Key Vault。JWT・マスク・保管庫の鍵とデータベースのパスワードは VM のファイル(`.secrets/`) | VM 1台 | Key Vault(設計: `docs/design-not-built.md` の5節) |
+| 自由文の中の氏名と、書き換えた住所 | 例外 | 苦情のマスクは、本人の氏名と KYC の住所、番号、身分証、座標、セル ID を消す。他人の氏名や言い換えた住所は残りうる | 規則の形では見つけられない | 事業者のデータで固有表現の認識を入れる |
 | 約 82,000 人への一括の補償 | 未試験 | 最大で 140 人 | 試験データで取りすぎたのが 140 人 | 課金システムの代役で全量を流す |
 | 苦情に仕込まれた文への copilot の抵抗 | 未試験 | 評価の注入の 3 問は苦情の文に届かなかった。示したのは dispute-triage-agent だけ(30 件中 0 件) | 評価はモデルが苦情を見たかを確かめない | モデルへの入力にあったことを確かめる |

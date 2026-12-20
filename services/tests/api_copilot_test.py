@@ -8,13 +8,18 @@ from __future__ import annotations
 import json
 import os
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
 
 from api_support import (FRAUD_SECRET, INCIDENT, INJECTION, MSISDN_7A, S3A, S7A, S7B, SEEDED_CLEAR, SEEDED_NAME,
-                         FakeLLM, env, make_env, reply, text_block, tool_block, tool_results)  # noqa: F401
+                         T0, FakeLLM, env, make_env, reply, text_block, tool_block, tool_results)  # noqa: F401
 from racopilot.copilot.llm import LLMUnavailable, OpenAILLM, usage_of
+
+
+# 「直近 N 日」は今の時計からも数える。試験データ(T0)が古くなっても届く幅
+DAYS_SINCE_T0 = min(90, (datetime.now(timezone.utc) - T0).days + 2)
 
 
 def _session(e, user, scope_type, scope_id) -> str:
@@ -277,6 +282,25 @@ def test_api_ids_made_from_hashes_never_look_like_numbers():
         assert len(key) == 10 and key.isalpha() and not guard.scan(f"[cite:traffic:{key}] F-{letter_digest(str(i), 12)}")
 
 
+@pytest.mark.parametrize("text", [
+    "Aadhaar 2345 6789 0123", "IMEI 35-209900-176148-1", "call 982 001 2345", "lat=19.07601 lon=72.87765",
+    "my voter ID is ABC1234567", "passport no: K1234567",
+])
+def test_api_guard_finds_grouped_numbers_labelled_coordinates_and_id_documents(text):
+    from racopilot.copilot.guard import OutboundGuard
+    assert OutboundGuard().scan(text), text
+    assert "[REMOVED]" in OutboundGuard().redact(text)
+
+
+@pytest.mark.parametrize("text", [
+    "on 2026-12-17 12:00 PP199 v3, 140 subs Rs 5,434", "INC-2026-1217-0001 in C-118", "total 1 234 567 records",
+    "between 2026-12-01 and 2026-12-17", "The epic story continues", S7A,
+])
+def test_api_guard_leaves_dates_ids_and_small_grouped_numbers(text):
+    from racopilot.copilot.guard import OutboundGuard
+    assert OutboundGuard().scan(text) == [], text
+
+
 def test_api_guard_does_not_flag_tokens_ids_and_amounts():
     from racopilot.copilot.guard import OutboundGuard
     guard = OutboundGuard()
@@ -420,6 +444,28 @@ def test_api_negative_fraud_notes_never_reach_the_model_for_non_fraud_roles(make
     e.app.state.deps.engine.set_llm(fraud_llm)
     out = _ask(e, "fraud1", _session(e, "fraud1", "incident", INCIDENT), "Any notes?")
     assert FRAUD_SECRET in fraud_llm.sent_text() and "doc:fraud:INC-0001" in [c["id"] for c in out["citations"]]
+
+
+def test_api_negative_revoked_fraud_role_cannot_reopen_a_session_that_read_fraud_notes(make_env):
+    """不正調査の役割を外された後は、メモを読んだ会話の履歴も、続きの発言(記憶として LLM に渡る)も拒否する。"""
+    llm = FakeLLM([reply(tool_block("get_incident_status", {"incident_id": INCIDENT})),
+                   reply(text_block(f"See the note [cite:incident:{INCIDENT}]")),
+                   reply(text_block(f"ok [cite:incident:{INCIDENT}]"))])
+    e = make_env(llm)
+    e.sql("INSERT INTO user_role (user_id, role) VALUES ('fraud1','ra_analyst') ON CONFLICT DO NOTHING")
+    sid = _session(e, "fraud1", "incident", INCIDENT)
+    _ask(e, "fraud1", sid, "Any notes?")
+    assert FRAUD_SECRET in llm.sent_text()
+    r = e.client.delete(f"/api/v1/admin/users/fraud1/roles/fraud_investigator", headers=e.write("secadmin"))
+    assert r.status_code == 200
+    sent_before = len(llm.requests)
+    h = e.get("fraud1", f"/copilot/sessions/{sid}", context="true")
+    assert h.status_code == 403 and FRAUD_SECRET not in h.text
+    r = e.post("fraud1", f"/copilot/sessions/{sid}/messages", {"message": "again"})
+    assert r.status_code == 403 and len(llm.requests) == sent_before
+    assert [x for x in e.audit(None, "denied", "fraud1") if x["detail"].get("reason") == "restricted_content"]
+    # 新しい会話は開ける(メモは渡らない)
+    assert e.post("fraud1", "/copilot/sessions", {"scope_type": "incident", "scope_id": INCIDENT}).status_code == 201
 
 
 # --- 縮退モード ---
@@ -646,7 +692,7 @@ def test_api_copilot_keeps_what_the_model_saw_for_each_answer_except_blocked_one
     """答えごとに、その回に LLM へ渡したツールの結果を会話の記録に残し、本人が ?context=true で読める
     (何を見てその答えを書いたかを後から確かめる。評価の忠実さもこれと比べる)。止めた回は残さない。"""
     e = make_env(FakeLLM([
-        reply(tool_block("get_tariff_changes", {"days": 7})),
+        reply(tool_block("get_tariff_changes", {"days": DAYS_SINCE_T0})),
         reply(text_block(f"PP199 changed to version 3 [cite:incident:{INCIDENT}].")),
         reply(text_block(f"Her number is:\n{MSISDN_7A}\n[cite:incident:{INCIDENT}]")),
     ]))
@@ -662,7 +708,7 @@ def test_api_copilot_keeps_what_the_model_saw_for_each_answer_except_blocked_one
     # 会話の前提(範囲、呼んだ人、データの時点)と、最初に動かすものも入る
     assert [c["tool"] for c in seen] == ["session_context", "get_incident_status", "get_tariff_changes"]
     assert seen[0]["output"]["session_scope"] == {"type": "incident", "id": INCIDENT} and seen[0]["output"]["data_as_of"]
-    assert seen[1]["output"]["incident_id"] == INCIDENT and seen[2]["input"] == {"days": 7}
+    assert seen[1]["output"]["incident_id"] == INCIDENT and seen[2]["input"] == {"days": DAYS_SINCE_T0}
     assert any(ch["tariff_id"] == "PP199" for ch in seen[2]["output"]["changes"])
     assert answers[1]["context"] == []                                                      # 止めた回
     assert MSISDN_7A not in json.dumps(e.sql("SELECT content FROM copilot_message"), default=str)

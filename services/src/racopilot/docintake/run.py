@@ -17,7 +17,8 @@ from psycopg.types.json import Jsonb
 
 from ..masking import Masker
 from ..vault import Vault
-from .complaints import Complaint, mask_complaint, read_complaint
+from ..copilot.guard import DEFAULT_GUARD
+from .complaints import Complaint, mask_complaint, read_complaint, safe_name
 from .publisher import Publisher
 from .subscribers import load_subscribers, name_vocabulary
 from .tariffs import TariffDoc, TariffRejected, parse_tariff_pdf, rates_as_text
@@ -93,11 +94,11 @@ def load_tariffs(folder: Path, masker: Masker, pg_dsn: str, publisher: Publisher
             doc = parse_tariff_pdf(path)
         except TariffRejected as rejected:
             report.rejected.append((path.name, rejected.reason))
-            log.warning("tariff document rejected: file=%s reason=%s", path.name, rejected.reason)
+            log.warning("tariff document rejected: file=%s reason=%s", safe_name(path), rejected.reason)
             continue
         # タリフ文書は事業者の公開文書だが、検索と LLM に渡るので、条項の文も同じ規則で掃除しておく
         for clause in doc.clauses:
-            clause["text"] = masker.scrub_text(clause["text"])
+            clause["text"] = DEFAULT_GUARD.redact(masker.scrub_text(clause["text"]))
         docs.append(doc)
     # 同じタリフは、効力の始まりが古い版から順に出す(圧縮トピックに残るのが最新の版になるように)
     docs.sort(key=lambda d: (d.tariff_id, d.effective_from, d.doc_version))
@@ -133,7 +134,7 @@ def load_complaints(folder: Path, masker: Masker, vault: Vault, pg_dsn: str, voc
                 parsed.append((path, read_complaint(path, masker)))
             except OSError:
                 report.rejected.append((path.name, "unreadable"))
-                log.warning("complaint rejected: file=%s reason=unreadable", path.name)
+                log.warning("complaint rejected: file=%s reason=unreadable", safe_name(path))
         kyc = vault.get_kyc_many([p[2] for _, p in parsed if p[2]])
         batch = [mask_complaint(path, masker, vault, vocabulary, parsed=p, kyc=kyc.get(p[2] or "", {}))
                  for path, p in parsed]

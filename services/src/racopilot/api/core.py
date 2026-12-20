@@ -195,25 +195,29 @@ def idempotent(deps: Deps, request: Request, principal: Principal, body: Any,
     key = idempotency_key(request)
     route = f"{request.method} {request.url.path}"
     digest = body_hash(request.method, body)
+    roles = sorted(set(principal.roles))
     with deps.pool.connection() as conn:
         inserted = conn.execute(
-            """INSERT INTO idempotency_key (key, user_id, route, request_hash) VALUES (%s,%s,%s,%s)
-               ON CONFLICT DO NOTHING RETURNING key""", (key, principal.user_id, route, digest)).fetchone()
+            """INSERT INTO idempotency_key (key, user_id, route, request_hash, roles) VALUES (%s,%s,%s,%s,%s)
+               ON CONFLICT DO NOTHING RETURNING key""", (key, principal.user_id, route, digest, roles)).fetchone()
         if not inserted:
             row = conn.execute(
-                """SELECT request_hash, status_code, response, now() - created_at AS age FROM idempotency_key
+                """SELECT request_hash, status_code, response, roles, now() - created_at AS age FROM idempotency_key
                    WHERE key=%s AND user_id=%s AND route=%s FOR UPDATE""", (key, principal.user_id, route)).fetchone()
             if row is None:        # ちょうど消されたところ。もう一度送ってもらう
                 raise ApiError(409, "idempotency_in_progress", "同じキーのリクエストを処理している")
             if row["request_hash"] != digest:
                 raise ApiError(409, "idempotency_key_reused", "同じ Idempotency-Key が、別の内容で使われている")
             if row["status_code"] is not None and store_response:
+                if sorted(row["roles"] or []) != roles:
+                    # 前の応答は、そのときの役割で作ったもの。役割が変わったら返さない(外された役割の中身を含みうる)
+                    raise Denied("idempotency.replay", "roles_changed", "idempotency_key", key)
                 return JSONResponse(row["response"], status_code=row["status_code"],
                                     headers={"Idempotency-Replayed": "true"})
             if row["status_code"] is None and row["age"].total_seconds() < STALE_RESERVATION_S and store_response:
                 raise ApiError(409, "idempotency_in_progress", "同じキーのリクエストを処理している")
-            conn.execute("UPDATE idempotency_key SET created_at = now() WHERE key=%s AND user_id=%s AND route=%s",
-                         (key, principal.user_id, route))
+            conn.execute("UPDATE idempotency_key SET created_at = now(), roles = %s"
+                         " WHERE key=%s AND user_id=%s AND route=%s", (roles, key, principal.user_id, route))
     try:
         status, payload = fn()
     except BaseException:

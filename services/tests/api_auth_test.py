@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 import pytest
@@ -113,6 +113,8 @@ def test_api_negative_fraud_notes_hidden_from_lists_details_and_search(env):
         assert r.status_code == 200
         assert FRAUD_SECRET not in r.text and all(x["kind"] != "fraud_note" for x in r.json()["results"])
     assert env.get("care07", "/search", q="dealer SIM farm suspicion").text.count("fraud") == 0
+    # 種類で不正調査のメモを指定した試みは、拒否として監査記録に残る(結果は空のまま返す)
+    assert _denied(env, "analyst1", reason="restricted_filtered")
 
     # 権限のある人には見える
     assert FRAUD_SECRET in env.get("fraud1", f"/incidents/{INCIDENT}").json()["restricted_notes"]
@@ -133,6 +135,7 @@ def test_api_search_drops_restricted_results_even_if_the_index_returns_them(env)
     pool = env.app.state.deps.pool
     out = search_for(Principal("analyst1", roles=frozenset({"ra_analyst"})), StaleIndex(), pool, "anything")
     assert [r["doc_id"] for r in out["results"]] == ["tariff:PP199:v2:c3"]
+    assert _denied(env, "analyst1", reason="restricted_filtered")[-1]["detail"]["dropped"] == 1
     out = search_for(Principal("care07", roles=frozenset({"care_agent"}), circle="CIRCLE07"), StaleIndex(), pool, "x")
     assert [r["doc_id"] for r in out["results"]] == ["tariff:PP199:v2:c3"]
 
@@ -189,6 +192,35 @@ def test_api_negative_unmask_needs_entitlement_and_is_audited(env):
 
     unknown = MASKER.msisdn("9820099999")
     assert env.post("fraud1", "/unmask", {"token": unknown, "reason": "fraud case review"}).status_code == 404
+
+
+def test_api_negative_clear_number_typed_by_a_user_is_denied_and_not_stored_in_clear(env):
+    """利用者が平文の番号を打っても(unmask、経路の ID、ログインの ID、確定する原因)、拒否は記録し、平文は残さない。"""
+    r = env.post("partner1", "/unmask", {"token": MSISDN_7A, "reason": "customer callback for dispute"})
+    assert r.status_code == 403
+    denied = env.audit("unmask", "denied", "partner1")
+    assert denied and denied[-1]["object_id"] == "[REMOVED]"
+    assert env.get("partner1", f"/incidents/{MSISDN_7A}").status_code == 403
+    assert env.client.post(f"{V1}/auth/login", json={"user_id": MSISDN_7A, "password": "wrong"}).status_code == 401
+    r = env.client.put(f"{V1}/incidents/{INCIDENT}/confirm", headers=env.write("analyst1"),
+                       json={"cause": f"tariff_config, subscriber {MSISDN_7A} called"})
+    assert r.status_code == 200
+    assert MSISDN_7A not in env.everything_stored()
+    with psycopg.connect(env.pg_dsn, row_factory=psycopg.rows.dict_row) as conn:
+        assert audit.verify_chain(conn)["ok"] is True          # 伏せたのは書く前(ハッシュの鎖は保たれる)
+
+
+def test_api_negative_cached_replay_is_refused_after_a_role_change(env):
+    """役割の一部を外した後、同じキーで送り直しても、前の役割で作った応答(不正調査のメモ入り)は返さない。"""
+    env.sql("INSERT INTO user_role (user_id, role) VALUES ('fraud1','ra_analyst') ON CONFLICT DO NOTHING")
+    h = env.write("fraud1", "key-replay-roles-0001")
+    first = env.client.put(f"{V1}/incidents/{INCIDENT}/assignee", headers=h, json={"user_id": "fraud1"})
+    assert first.status_code == 200 and FRAUD_SECRET in first.text
+    r = env.client.delete(f"{V1}/admin/users/fraud1/roles/fraud_investigator", headers=env.write("secadmin"))
+    assert r.status_code == 200
+    replay = env.client.put(f"{V1}/incidents/{INCIDENT}/assignee", headers=h, json={"user_id": "fraud1"})
+    assert replay.status_code == 403 and FRAUD_SECRET not in replay.text
+    assert _denied(env, "fraud1", reason="roles_changed")
 
 
 # --- 入力の検証、エラーの形 ---
@@ -404,7 +436,9 @@ def test_api_incident_ranking_impact_bill_and_tariff_changes(env):
     assert "cell_token" not in json.dumps(bill) and "imsi" not in json.dumps(bill).lower()
     assert env.get("care07", f"/subscribers/{S7B}/bill").json()["totals"]["findings"] == 0
 
-    changes = env.get("analyst1", "/tariffs/changes", days=7).json()["changes"]
+    # 「直近 N 日」は、データの最新時刻と今の時計の遅いほうから数える。試験データ(T0)が古くなっても届く幅で聞く
+    days = min(90, (datetime.now(timezone.utc) - T0).days + 2)
+    changes = env.get("analyst1", "/tariffs/changes", days=days).json()["changes"]
     assert [c["kind"] for c in changes] == ["config_release"] and changes[0]["tariff_name"] == "Smart Pack 199"
     assert len(env.get("analyst1", "/tariffs/changes", days=60).json()["changes"]) == 2
 

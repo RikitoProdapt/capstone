@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Protocol
 
+from racopilot import audit
 from racopilot.auth.policy import CIRCLE_BOUND_ROLES, Principal, enforce
 
 
@@ -52,15 +53,24 @@ def search_for(principal: Principal, port: SearchPort, pool, query: str, *, kind
             facts = {r["doc_id"]: r for r in conn.execute(
                 "SELECT doc_id, kind, restricted, circle FROM document WHERE doc_id = ANY(%s)", (ids,))}
     kept = []
+    dropped_restricted = 0
     for r in results:
         fact = facts.get(r.get("doc_id"))
         if fact is None:
             continue                                     # ストアに無い文書は出さない
         if not may_see_restricted and (fact["restricted"] or fact["kind"] == "fraud_note"):
+            dropped_restricted += 1
             continue
         if bound and (fact["kind"] not in ("tariff_clause", "complaint")
                       or (fact["kind"] == "complaint" and fact["circle"] != principal.circle)):
             continue
         r.pop("restricted", None)
         kept.append(r)
+    asked_restricted = not may_see_restricted and "fraud_note" in (kinds or [])
+    if asked_restricted or dropped_restricted:
+        # 不正調査のメモを、権限なしに検索で取ろうとした(種類で指定した、または結果から落とした)。拒否として残す
+        audit.write_now(pool, actor=principal.user_id, roles=principal.roles, event="access_denied", outcome="denied",
+                        object_type="document", detail={"permission": "search.restricted",
+                                                        "reason": "restricted_filtered",
+                                                        "asked_kind": asked_restricted, "dropped": dropped_restricted})
     return {"mode": out.get("mode", "keyword"), "results": kept}

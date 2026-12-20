@@ -25,11 +25,29 @@ _PATTERNS: dict[str, re.Pattern[str]] = {
     "cell_id": re.compile(r"\b[A-Z]{2}-[A-Z]{3}-\d{4,6}\b"),
     # 緯度経度の組
     "coordinates": re.compile(r"(?<![\w.])-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}(?![\w.])"),
+    # 区切りで分けた番号(Aadhaar 2345 6789 0123、IMEI 35-209900-176148-1、982 001 2345)。合わせて10桁以上のものだけ
+    # (_MIN_DIGITS)。3桁以上の組でつなぐので、日付(2026-12-17)や時刻には当たらない
+    "digits_grouped": re.compile(r"(?<![\w.:/-])\+?\d{2,}(?:[ -]\d{3,})+(?!\w)"),
+    # 語の付いた緯度・経度(lat=19.07601)
+    "coordinates_labeled": re.compile(r"(?i)(?<![a-z])(?:lat|latitude|lon|lng|longitude)\s*[=:]\s*-?\d{1,3}\.\d{3,}"),
+    # 身分証の番号(voter ID、passport、運転免許)。語と番号の組で見る
+    "id_document": re.compile(r"(?i)(?<![a-z])(?:voter\s*id|epic|passport|driving\s*licen[cs]e|dl)\s*"
+                              r"(?:(?:no|number|card)\.?\s*)?(?:is\s+)?[:#-]?\s*[a-z]{1,3}[0-9a-z-]{5,18}[0-9]"),
     "pan": re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b"),
     "secret": re.compile(r"(?i)\b(?:api[_-]?key|password|passwd|secret)\s*[=:]\s*(?!\[REMOVED\])[^\s\"',}]+"),
     "bearer": re.compile(r"(?i)\bbearer\s+(?!\[REMOVED\])[A-Za-z0-9._~+/-]{8,}"),
     "api_key": re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
 }
+
+
+# 当たりと数えるのに要る数字の数(その種類の正規表現だけでは数えられないもの)
+_MIN_DIGITS = {"digits_grouped": 10}
+
+
+def _matches(kind: str, pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
+    found = list(pattern.finditer(text))
+    need = _MIN_DIGITS.get(kind)
+    return [m for m in found if sum(c.isdigit() for c in m.group(0)) >= need] if need else found
 
 
 # UUID(是正や会話の ID)は検査の対象から外す。末尾の12桁が数字だけになることがあり、番号と見分けがつかないため。
@@ -69,7 +87,7 @@ class OutboundGuard:
         hits: list[GuardHit] = []
         text = _UUID.sub("<uuid>", text)
         for kind, pattern in _PATTERNS.items():
-            n = sum(1 for _ in pattern.finditer(text))
+            n = len(_matches(kind, pattern, text))
             if n:
                 hits.append(GuardHit(kind, n))
         if self._extra:
@@ -97,8 +115,9 @@ class OutboundGuard:
         parts = re.split(f"({_UUID.pattern})", text)
         for i in range(0, len(parts), 2):      # 奇数番目は UUID。そのまま残す
             out = parts[i]
-            for pattern in _PATTERNS.values():
-                out = pattern.sub("[REMOVED]", out)
+            for kind, pattern in _PATTERNS.items():
+                for m in reversed(_matches(kind, pattern, out)):
+                    out = out[:m.start()] + "[REMOVED]" + out[m.end():]
             for v in self._extra:
                 out = re.sub(re.escape(v), "[REMOVED]", out, flags=re.I)
             parts[i] = out

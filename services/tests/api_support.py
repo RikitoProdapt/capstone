@@ -179,7 +179,8 @@ class Env:
         """業務のストアに残った文を全部つないだもの(平文が残っていないかを見るため)。"""
         parts = []
         for table in ("audit_log", "trace_span", "idempotency_key", "copilot_message", "copilot_session",
-                      "llm_call", "adjustment", "adjustment_item"):
+                      "llm_call", "adjustment", "adjustment_item", "incident", "cause_feedback", "document",
+                      "complaint_link", "crm_outbox"):
             parts.append(json.dumps(self.sql(f"SELECT * FROM {table}"), default=str, ensure_ascii=False))  # noqa: S608
         return "\n".join(parts)
 

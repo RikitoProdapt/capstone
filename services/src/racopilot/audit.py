@@ -64,6 +64,9 @@ def write(conn, *, actor: str, event: str, outcome: str, roles: Iterable[str] = 
         from racopilot import tracing
         trace_id = tracing.current_trace_id()
     clean = DEFAULT_GUARD.redact_obj(_jsonable(detail or {}))
+    # 利用者が打った値(ログインの ID、unmask や経路に渡した ID)もここに入る。平文の番号なら伏せてから書く
+    actor = DEFAULT_GUARD.redact(actor)
+    object_id = DEFAULT_GUARD.redact(object_id) if object_id is not None else None
     role_list = sorted(set(roles))
     at = datetime.now(timezone.utc)
     conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK_KEY,))

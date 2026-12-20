@@ -68,6 +68,16 @@ SUB = "98XX-CIRCLE07-SUB_I4LO4P5GFFQE"
     ("on 2026-12-11 10:20:30 and 2026-12-11T10:20:30Z I paid 199.00 for 2 GB", "on 2026-12-11 10:20:30 and 2026-12-11T10:20:30Z I paid 199.00 for 2 GB"),
     ("2026-12-11 9820012345", f"2026-12-11 {SUB}"),
     ("file USG_medgw01_20261211_000123.csv seq 123", "file USG_medgw01_20261211_000123.csv seq 123"),
+    # 位置(座標と平文のセル ID)、身分証の番号、名前の付いた秘密、デーヴァナーガリーの数字
+    ("my tower MH-MUM-04512 near 19.07601, 72.87765", "my tower CELL_7JQENLK6T53B near [REMOVED]"),
+    ("lat=19.07601 lon=72.87765", "lat=[REMOVED] lon=[REMOVED]"),
+    ("My voter ID is ABC1234567. passport K1234567, DL no: MH0220110012345",
+     "My voter ID is [REMOVED]. passport [REMOVED], DL no: [REMOVED]"),
+    ("client_secret=abc123 db_password: x credential: y", "client_secret=[REMOVED] db_password: [REMOVED] credential: [REMOVED]"),
+    ("Authorization: Basic dXNlcjpwYXNz and Bearer eyJhbGciOiJIUzI1NiJ9abc", "Authorization: Basic [REMOVED] and Bearer [REMOVED]"),
+    ("key sk-proj-abcdefghijklmnop1234", "key [REMOVED]"),
+    ("call ९८२००१२३४५ please", f"call {SUB} please"),
+    ("the epic plan PP199 v3.2, 5 tokens", "the epic plan PP199 v3.2, 5 tokens"),
 ])
 def test_scrub_text(masker: Masker, text: str, expected: str):
     assert masker.scrub_text(text) == expected
