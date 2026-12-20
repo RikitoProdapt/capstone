@@ -6,7 +6,7 @@ This is a rehearsal of `docs/vulnerability-response.md` on a real finding in our
 
 - **Source:** `develop` at `afcd92b` (the submitted state on 2026-12-18).
 - **Found:** 2026-12-20, by an internal security audit (several independent reviewers; two found it separately and reproduced it).
-- **Fixed:** commits `94963a4`, `d752e73`, `394f5c7`, `37b8436`, `6adfab6` (each later commit closes forms an independent check still got through).
+- **Fixed:** commits `94963a4`, `d752e73`, `394f5c7`, `37b8436`, `6adfab6`, `92fb1d2`, `f0a10b0` (each later commit closes forms an independent check still got through).
 - **Confirmed:** independent re-checks after each commit; final result below.
 
 ## What happens
@@ -47,12 +47,16 @@ The same happened in free text that people type (confirmed cause, reasons, comme
 | `d752e73` | blocked | blocked | leak | leak |
 | `394f5c7` | blocked | blocked | 2 forms leak | leak |
 | `37b8436` | blocked | blocked | 1 form leaks | 4 forms leak |
-| `6adfab6` | see the final result below | | | |
+| `6adfab6` | blocked | blocked | blocked | ; and dash separators, zero-width characters, spaced Indian digits leak |
+| `92fb1d2` | blocked | blocked | blocked | ` - ` and Excel thousands separators leak |
+| `f0a10b0` (final) | blocked | blocked | blocked | blocked (77 + 45 probe cases; only the accepted residuals below remain) |
 
 - Hash-chain check (`verify_chain`): ok in every round.
 - Normal IDs stayed unchanged in every round: `INC-20261217-ABCD1234`, UUIDs, subscriber tokens and user IDs.
 
-**Accepted residual.** A number split across the groups of a UUID-shaped ID is not distinguishable from a real UUID, so such a value is kept as it is. So is a number sent in pieces over several requests.
+**Accepted residual.** These forms are deliberate encodings and are kept as written: a number split across UUID groups, letters between digit groups, separators of 3 or more characters, ` / ` between digit groups (kept so that lists of amounts stay readable), a number disguised as a time or an incident date, and a number sent in pieces over several requests. Ordinary text has a few false positives, which are removed: rows pasted from a table, compact date-time stamps and long numbered references.
+
+**Gate.** The regression test is in the security gate. The final security gate passed locally at `f0a10b0`.
 
 **Clean-up (step 7).** The VM was not checked. It is deallocated, and its `audit_log` may hold rows written before the fix. Clearing them means re-issuing the hash chain, which is an operator decision.
 
@@ -66,7 +70,7 @@ The same happened in free text that people type (confirmed cause, reasons, comme
 
 - **元:** `develop` の `afcd92b`(2026-12-18 に提出した状態)
 - **見つけた日:** 2026-12-20。中の監査(独立した複数の調べ役。2人が別々に見つけて再現した)
-- **直した:** `94963a4`、`d752e73`、`394f5c7`、`37b8436`、`6adfab6`(後のものほど、独立の確認でまだ抜けた形を塞ぐ)
+- **直した:** `94963a4`、`d752e73`、`394f5c7`、`37b8436`、`6adfab6`、`92fb1d2`、`f0a10b0`(後のものほど、独立の確認でまだ抜けた形を塞ぐ)
 - **確かめた:** コミットごとに独立の確認をやり直した。最後の結果は下
 
 ## 何が起きるか
@@ -102,6 +106,8 @@ The same happened in free text that people type (confirmed cause, reasons, comme
 - ハッシュの鎖の検査(`verify_chain`): どの回でも ok。
 - ふつうの ID はどの回でもそのまま残った: `INC-20261217-ABCD1234`、UUID、加入者のトークン、利用者 ID。
 
-**許した残り。** UUID の形の組をまたいで分けた番号は、本物の UUID と見分けがつかないので、そのまま残る。何回かの要求に分けて送った番号も同じ。
+**許した残り。** 次の形は、わざと崩して書いたものとして、書かれたまま残る: UUID の組をまたいで分けた番号、数字の組の間に英字を挟んだもの、3文字以上の区切り、数字の組の間の ` / `(金額を並べた文を読めるままにするため)、時刻やインシデントの日付に見せた番号、何回かの要求に分けて送った番号。ふつうの文の誤検知もいくつかあり、消える: 表から貼った行、区切りの無い日時、長い通し番号の付いた参照。
+
+**関門。** 回帰テストは security の関門に入っている。最後の security の関門は、手元の `f0a10b0` で通った。
 
 **後始末(手順7)。** VM は確かめていない。割り当てを外してあり、その `audit_log` には直す前に書かれた行があるかもしれない。消すにはハッシュの鎖を作り直す必要があり、事業者が決めること。
