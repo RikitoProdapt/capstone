@@ -16,7 +16,7 @@ from typing import Any, Iterable
 
 from psycopg.types.json import Jsonb
 
-from racopilot.copilot.guard import DEFAULT_GUARD
+from racopilot.copilot.guard import DEFAULT_GUARD, redact_number_runs
 
 GENESIS_HASH = "0" * 64
 _LOCK_KEY = 727002
@@ -59,7 +59,7 @@ def _jsonable(value: Any) -> Any:
 _KNOWN_ID = re.compile(
     r"[0-9]{2}XX-CIRCLE[0-9]{2}-SUB_[A-Z2-7]{12}"                          # 加入者のトークン
     r"|(?:IMSI|IMEI|ACC|CELL|NE)_[A-Z2-7]{12}|NET_[A-Z2-7]{8}\.[A-Z2-7]{4}"  # ほかのトークン
-    r"|INC-20[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])-[0-9A-F]{8}")  # インシデント(日付-ハッシュの頭)
+    r"|INC-20(?:2[4-9]|3[0-9])(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])-[0-9A-F]{8}")  # インシデント(日付-ハッシュの頭)
 # 乱数で作る ID。UUID(是正、会話)は、数字が10桁以上続く組が無ければそのまま通す(組をまたいで分けた番号は、
 # 本物の UUID と見分けられないので通る。1つの組に収まる番号は伏せる)。足跡の ID(32桁の16進)は下の規則
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -84,17 +84,13 @@ def _identifier(value: str | None, chosen_by_user: bool = True) -> str | None:
     return value
 
 
-# 監査の detail のうち、利用者が書いた文の項目。語ごとに、識別子と同じ規則で番号らしい語を伏せる
-_FREE_TEXT_KEYS = frozenset({"reason", "comment", "note", "cause", "confirmed", "previous", "text", "resolution"})
-_STAMP = re.compile(r"(?:19|20)[0-9]{2}-[0-9]{2}-[0-9]{2}(?:[T ][0-9:.]+Z?)?|[0-9]{2}:[0-9]{2}(?::[0-9]{2})?")
+# 監査の detail のうち、人が書いた文の項目。区切りを問わず数字が10個以上つながる所を伏せる
+_FREE_TEXT_KEYS = frozenset({"reason", "comment", "note", "cause", "confirmed", "previous", "withdrawn", "text",
+                             "resolution"})
 
 
 def _free_text(text: str) -> str:
-    def word(m: re.Match[str]) -> str:
-        w = m.group(0)
-        bare = _STAMP.sub("", w)            # 日付と時刻は数えない
-        return w if _KNOWN_ID.fullmatch(w) or sum(c.isdigit() for c in bare) < 10 else "[REMOVED]"
-    return re.sub(r"\S+", word, text)
+    return redact_number_runs(text)
 
 
 def _clean_detail(obj: Any, key: str | None = None) -> Any:

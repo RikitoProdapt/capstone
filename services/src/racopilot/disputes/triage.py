@@ -100,7 +100,7 @@ def triage(conn: Any, llm: LLMClient, guard: OutboundGuard | None = None, limit:
                     counts["failed"] += 1
                     continue
                 # 判定の理由はモデルが書いた文。保存して画面と CRM に出るので、平文らしいものは伏せる
-                if links.record_judgement(conn, r["complaint_id"], r["incident_id"], j[0], guard.redact(j[1]),
+                if links.record_judgement(conn, r["complaint_id"], r["incident_id"], j[0], guard.redact_typed(j[1]),
                                           llm.model):
                     counts["related" if j[0] else "unrelated"] += 1
     return counts

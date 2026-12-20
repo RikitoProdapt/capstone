@@ -59,7 +59,7 @@ def test_api_copilot_tool_loop_with_citations_and_cost_records(make_env):
     e = make_env(llm)
     sid = _session(e, "care07", "subscriber", S7A)
     r = e.client.post(f"/api/v1/copilot/sessions/{sid}/messages", headers={
-        **e.write("care07"), "traceparent": f"00-{'12' * 16}-{'34' * 8}-01"}, json={"message": "Why Rs 30?"})
+        **e.write("care07"), "traceparent": f"00-{'12ab' * 8}-{'34' * 8}-01"}, json={"message": "Why Rs 30?"})
     out = r.json()
     assert r.status_code == 200 and not out["degraded"] and not out["abstained"] and not out["blocked"]
     assert [c["id"] for c in out["citations"]] == ["finding:F-7A-1", "usage:U-7A-1", out["citations"][2]["id"]]
@@ -86,11 +86,11 @@ def test_api_copilot_tool_loop_with_citations_and_cost_records(make_env):
 
     # 呼び出しごとの記録(トークン数、費用、時間)と、同じ trace id の足跡
     calls = e.sql("SELECT * FROM llm_call ORDER BY call_id")
-    assert len(calls) == 2 and all(c["trace_id"] == "12" * 16 and c["user_id"] == "care07" for c in calls)
+    assert len(calls) == 2 and all(c["trace_id"] == "12ab" * 8 and c["user_id"] == "care07" for c in calls)
     assert calls[0]["outcome"] == "tool_use" and calls[1]["outcome"] == "end_turn"
     assert calls[0]["input_tokens"] == 1500 and calls[0]["output_tokens"] == 200
     assert float(calls[0]["cost_usd"]) == pytest.approx((1000 * 2 + 500 * 0.1 + 200 * 10) / 1e6, abs=1e-5)
-    names = [s["name"] for s in e.sql("SELECT name FROM trace_span WHERE trace_id = %s ORDER BY span_id", ("12" * 16,))]
+    names = [s["name"] for s in e.sql("SELECT name FROM trace_span WHERE trace_id = %s ORDER BY span_id", ("12ab" * 8,))]
     # copilot.tool は、サーバが先に動かした2つ(利用の集計、チャージ)と、モデルが呼んだ2つ
     assert sorted(names) == sorted(["llm.call", "copilot.tool", "copilot.tool", "copilot.tool", "copilot.tool",
                                     "llm.call", "copilot.turn", "http.request"])

@@ -223,6 +223,16 @@ def test_api_negative_clear_number_typed_by_a_user_is_denied_and_not_stored_in_c
                                        "reason": f"callback x_{MSISDN_7A} and {MSISDN_7A[:2]}-{MSISDN_7A[2:6]}-{MSISDN_7A[6:]}"})
     assert r.status_code == 404
     assert MSISDN_7A not in env.everything_stored() and "callback" in env.audit("unmask", "error", "fraud1")[-1]["detail"]["reason"]
+    # 人が書く文(確定する原因)は、空白・コロン・日付に続けるなど、区切りを問わず番号を伏せて保存する
+    spaced = " ".join(MSISDN_7A[i:i + 2] for i in range(0, 10, 2))
+    for cause in (f"tariff_config {spaced}", f"tariff_config {':'.join(spaced.split())}", f"seen 2026-12-17T{MSISDN_7A}",
+                  f"tariff_config {' '.join(MSISDN_7A)}"):
+        r = env.client.put(f"{V1}/incidents/{INCIDENT}/confirm", headers=env.write("analyst1"), json={"cause": cause})
+        assert r.status_code == 200, r.text
+        stored = env.everything_stored()
+        assert MSISDN_7A not in stored.replace(" ", "").replace(":", "").replace("-", ""), cause
+    assert env.get("partner1", f"/incidents/INC-2098{MSISDN_7A[:4]}-{MSISDN_7A[4:]}AB").status_code in (403, 404, 422)
+    assert MSISDN_7A[4:] + "AB" not in env.everything_stored()
     # このシステムの ID はそのまま残る
     assert env.audit("unmask", "denied", "partner1")[0]["object_id"] == "[REMOVED]"
     assert env.get("partner1", "/incidents/INC-20261217-ABCD1234").status_code == 403
@@ -304,6 +314,10 @@ def test_api_trace_id_is_accepted_and_returned(env):
     # 拒否の監査記録にも同じ trace id が付く
     r = env.client.get(f"{V1}/audit", headers={**env.auth("analyst1"), "traceparent": f"00-{'ab' * 16}-{'cd' * 8}-01"})
     assert r.status_code == 403 and env.audit("access_denied", "denied", "analyst1")[-1]["trace_id"] == "ab" * 16
+    # 数字が10桁以上続く trace id は受け取らず、新しく作る(番号を足跡と監査記録に運び込めないように)
+    smuggled = "9876501234abcdef9876501234abcdef"
+    r = env.client.get(f"{V1}/incidents", headers={**env.auth("analyst1"), "traceparent": f"00-{smuggled}-{'cd' * 8}-01"})
+    assert r.headers["x-trace-id"] != smuggled and not env.sql("SELECT 1 FROM trace_span WHERE trace_id = %s", (smuggled,))
 
 
 def test_api_ops_trace_returns_spans_audit_and_is_role_gated(env):

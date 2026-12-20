@@ -245,7 +245,7 @@ def build_router(deps: Deps) -> APIRouter:
     def confirm(request: Request, p: P, incident_id: IncidentId, body: ConfirmIn) -> JSONResponse:
         enforce(p, "incident.confirm", object_type="incident", object_id=incident_id)
         # 原因は文書(検索と embedding)、苦情との結び付け、CRM への連絡に入る。平文の番号らしいものは伏せて保存する
-        cause = deps.guard.redact(body.cause)
+        cause = deps.guard.redact_typed(body.cause)
 
         def run() -> tuple[int, Any]:
             with deps.pool.connection() as conn:
@@ -341,7 +341,7 @@ def build_router(deps: Deps) -> APIRouter:
                 if busy:
                     raise ApiError(409, "adjustment_in_progress", "このインシデントには、終わっていない是正がある")
                 resolution = "remediated" if row["status"] == "mitigated" else "no_action"
-                note = deps.guard.redact(body.note)
+                note = deps.guard.redact_typed(body.note)
                 conn.execute(
                     """UPDATE incident SET status='closed', closed_at=now(), closed_by=%s, close_resolution=%s,
                               close_note=%s, updated_at=now() WHERE incident_id=%s""",
@@ -385,7 +385,7 @@ def build_router(deps: Deps) -> APIRouter:
                 if busy:
                     raise ApiError(409, "adjustment_in_progress", "このインシデントには、終わっていない是正がある")
                 moved = merge_incidents(conn, deps.analytics, incident_id, body.into, by=p.user_id,
-                                        reason=deps.guard.redact(body.reason))
+                                        reason=deps.guard.redact_typed(body.reason))
                 audit.write(conn, actor=p.user_id, roles=p.roles, event="incident_merged", outcome="allowed",
                             object_type="incident", object_id=incident_id,
                             detail={"into": body.into, "alarms_moved": moved, "reason": body.reason})
@@ -421,7 +421,7 @@ def build_router(deps: Deps) -> APIRouter:
                     raise ApiError(409, "adjustment_in_progress", "このインシデントには、終わっていない是正がある")
                 try:
                     new_id, moved = split_incident(conn, deps.analytics, incident_id, match, by=p.user_id,
-                                                   reason=deps.guard.redact(body.reason))
+                                                   reason=deps.guard.redact_typed(body.reason))
                 except ValueError as exc:
                     code = str(exc)
                     raise ApiError(422, code, "条件に合う開いたアラームが無い" if code == "no_matching_alarms"
@@ -449,7 +449,7 @@ def build_router(deps: Deps) -> APIRouter:
                 if row["status"] == "merged":
                     raise ApiError(409, "incident_merged", "このインシデントは別のインシデントにまとめられている")
                 now = datetime.now(timezone.utc)
-                entry = f"[{now:%Y-%m-%dT%H:%MZ} {p.user_id}] {deps.guard.redact(body.text)}"
+                entry = f"[{now:%Y-%m-%dT%H:%MZ} {p.user_id}] {deps.guard.redact_typed(body.text)}"
                 notes = f"{row['restricted_notes']}\n\n{entry}" if row["restricted_notes"] else entry
                 conn.execute("UPDATE incident SET restricted_notes=%s, updated_at=now() WHERE incident_id=%s",
                              (notes, incident_id))
@@ -697,8 +697,8 @@ def build_router(deps: Deps) -> APIRouter:
     def propose(request: Request, p: P, body: AdjustmentIn) -> JSONResponse:
         enforce(p, "adjustment.propose")
         proposal = adjust.Proposal(
-            kind=body.kind, scope=body.scope, reason=deps.guard.redact(body.reason),
-            rollback_plan=deps.guard.redact(body.rollback_plan),
+            kind=body.kind, scope=body.scope, reason=deps.guard.redact_typed(body.reason),
+            rollback_plan=deps.guard.redact_typed(body.rollback_plan),
             evidence=[e.model_dump() for e in body.evidence], sub_token=body.sub_token,
             incident_id=body.incident_id, amount=body.amount, amount_mode=body.amount_mode,
             tariff_id=body.tariff_id, to_version=body.to_version, partner_id=body.partner_id,
@@ -737,13 +737,13 @@ def build_router(deps: Deps) -> APIRouter:
         """承認がそろうと `approved` になる。実行は、ストアの通知を受けた executor がする。"""
         enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
         return idempotent(deps, request, p, body.model_dump(), lambda: _workflow(
-            lambda conn: (200, adjust.approve(conn, p, adjustment_id, deps.guard.redact(body.comment)))))
+            lambda conn: (200, adjust.approve(conn, p, adjustment_id, deps.guard.redact_typed(body.comment)))))
 
     @r.post("/adjustments/{adjustment_id}/reject")
     def reject(request: Request, p: P, adjustment_id: Uuid, body: DecisionIn) -> JSONResponse:
         enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
         return idempotent(deps, request, p, body.model_dump(), lambda: _workflow(
-            lambda conn: (200, adjust.reject(conn, p, adjustment_id, deps.guard.redact(body.comment)))))
+            lambda conn: (200, adjust.reject(conn, p, adjustment_id, deps.guard.redact_typed(body.comment)))))
 
     def _workflow_action(request: Request, p: Principal, body: Any, status: int, fn) -> JSONResponse:
         return idempotent(deps, request, p, body.model_dump(), lambda: _workflow(lambda conn: (status, fn(conn))))
@@ -754,21 +754,21 @@ def build_router(deps: Deps) -> APIRouter:
         """取り消しの依頼。これだけでは何も動かない(承認は /reverse/approve)。"""
         enforce(p, "adjustment.reverse", object_type="adjustment", object_id=adjustment_id)
         return _workflow_action(request, p, body, 202,
-                                lambda conn: adjust.request_reversal(conn, p, adjustment_id, deps.guard.redact(body.reason)))
+                                lambda conn: adjust.request_reversal(conn, p, adjustment_id, deps.guard.redact_typed(body.reason)))
 
     @r.post("/adjustments/{adjustment_id}/reverse/approve")
     def reverse_approve(request: Request, p: P, adjustment_id: Uuid,
                         body: DecisionIn) -> JSONResponse:
         enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
         return _workflow_action(request, p, body, 200,
-                                lambda conn: adjust.approve_reversal(conn, p, adjustment_id, deps.guard.redact(body.comment)))
+                                lambda conn: adjust.approve_reversal(conn, p, adjustment_id, deps.guard.redact_typed(body.comment)))
 
     @r.post("/adjustments/{adjustment_id}/reverse/reject")
     def reverse_reject(request: Request, p: P, adjustment_id: Uuid,
                        body: DecisionIn) -> JSONResponse:
         enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
         return _workflow_action(request, p, body, 200,
-                                lambda conn: adjust.reject_reversal(conn, p, adjustment_id, deps.guard.redact(body.comment)))
+                                lambda conn: adjust.reject_reversal(conn, p, adjustment_id, deps.guard.redact_typed(body.comment)))
 
     @r.post("/adjustments/{adjustment_id}/retry")
     def retry(request: Request, p: P, adjustment_id: Uuid,
@@ -776,7 +776,7 @@ def build_router(deps: Deps) -> APIRouter:
         """失敗した対象を、もう一度 executor に送らせる(承認の役割を持つ人だけ)。"""
         enforce(p, "adjustment.approve", object_type="adjustment", object_id=adjustment_id)
         return _workflow_action(request, p, body, 202,
-                                lambda conn: adjust.retry(conn, p, adjustment_id, deps.guard.redact(body.comment)))
+                                lambda conn: adjust.retry(conn, p, adjustment_id, deps.guard.redact_typed(body.comment)))
 
     # ------------------------------------------------------------------ マスクの解除
 

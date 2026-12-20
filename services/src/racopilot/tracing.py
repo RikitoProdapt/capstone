@@ -36,7 +36,8 @@ def new_span_id() -> str:
 def parse_traceparent(header: str | None) -> tuple[str, str | None]:
     """(trace_id, 親の span id)。形が違えば新しい trace id を作る。"""
     m = _TRACEPARENT.match((header or "").strip().lower())
-    if m and m.group(1) != "0" * 32:
+    # 数字が10桁以上続く trace id は受け取らない(監査記録と足跡に、番号をそのまま運び込めないように)
+    if m and m.group(1) != "0" * 32 and not re.search(r"[0-9]{10,}", m.group(1)):
         return m.group(1), m.group(2)
     return new_trace_id(), None
 

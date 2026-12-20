@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from decimal import Decimal
 from dataclasses import dataclass
 from typing import Any, Iterable
@@ -128,6 +129,11 @@ class OutboundGuard:
             parts[i] = out
         return "".join(parts)
 
+    def redact_typed(self, text: str) -> str:
+        """人が打った文(原因、理由、コメント、メモ)を保存する前に。`redact` に加えて、区切りを問わず数字が10個以上
+        つながる所(98 76 50 12 34、98:76:50:12:34、x_9876501234 など)を消す。日付と時刻は数えない。"""
+        return redact_number_runs(self.redact(text))
+
     def redact_obj(self, obj: Any) -> Any:
         if isinstance(obj, str):
             return self.redact(obj)
@@ -197,6 +203,29 @@ def to_plain(obj: Any) -> Any:
     if hasattr(obj, "__dict__"):
         return {k: to_plain(v) for k, v in vars(obj).items() if not k.startswith("_")}
     return str(obj)
+
+
+# 正しい日付と時刻(数えない)。年は 1900〜2099、時刻は 00:00〜23:59
+_DATE_TIME = re.compile(
+    r"(?<![0-9])(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])"
+    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?(?![0-9])"
+    r"|(?<![0-9:])(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?![0-9:])")
+# 数字を、空白や記号(3文字まで)でつないだ並び
+_NUMBER_RUN = re.compile(r"[0-9](?:[\s\-_.:,/()+*#|'\"]{0,3}[0-9])*")
+
+
+def redact_number_runs(text: str) -> str:
+    """数字が合わせて10個以上ある並びを `[REMOVED]` にする(日付と時刻は先に外して、並びを切る)。"""
+    if not text:
+        return text
+    stamps: list[str] = []
+
+    def hold(m: re.Match[str]) -> str:      # 日付・時刻は、数字でも区切りでもない1文字(私用領域)に置いておく
+        stamps.append(m.group(0))
+        return chr(0xF0000 + len(stamps) - 1)
+    held = _DATE_TIME.sub(hold, unicodedata.normalize("NFKC", text))
+    out = _NUMBER_RUN.sub(lambda m: "[REMOVED]" if sum(c.isdigit() for c in m.group(0)) >= 10 else m.group(0), held)
+    return "".join(stamps[ord(c) - 0xF0000] if 0xF0000 <= ord(c) < 0xF0000 + len(stamps) else c for c in out)
 
 
 DEFAULT_GUARD = OutboundGuard()
