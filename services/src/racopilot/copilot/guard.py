@@ -34,7 +34,7 @@ _PATTERNS: dict[str, re.Pattern[str]] = {
     # 語の付いた緯度・経度(lat=19.07601)
     "coordinates_labeled": re.compile(r"(?i)(?<![a-z])(?:lat|latitude|lon|lng|longitude)\s*[=:]\s*-?\d{1,3}\.\d{3,}"),
     # 身分証の番号(voter ID、passport、運転免許)。語と番号の組で見る
-    "id_document": re.compile(r"(?i)(?<![a-z])(?:voter\s*id|epic|passport|driving\s*licen[cs]e|dl)\s*"
+    "id_document": re.compile(r"(?i)(?<![a-z])(?:voter\s*id|epic|passport|driving\s*licen[cs]e|licen[cs]e)\s*"
                               r"(?:(?:no|number|card)\.?\s*)?(?:is\s+)?[:#-]?\s*[a-z]{1,3}[0-9a-z-]{5,18}[0-9]"),
     "pan": re.compile(r"(?i)\b[A-Z]{5}[0-9]{4}[A-Z]\b"),
     "secret": re.compile(r"(?i)\b(?:api[_-]?key|password|passwd|secret)\s*[=:]\s*(?!\[REMOVED\])[^\s\"',}]+"),

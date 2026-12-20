@@ -116,7 +116,7 @@ class Masker:
       | (?P<coords>(?<![0-9.])-?[0-9]{1,2}\.[0-9]{4,}\s*,\s*-?[0-9]{1,3}\.[0-9]{4,}(?![0-9]))
       | (?P<coordkey>(?<![A-Za-z])(?i:lat|latitude|lon|lng|longitude)\s*[=:]\s*)(?P<coordval>-?[0-9]{1,3}\.[0-9]{3,})
       | (?P<cell>(?<![A-Za-z0-9-])[A-Z]{2}-[A-Z]{3}-[0-9]{4,6}(?![A-Za-z0-9]))
-      | (?P<iddoc>(?<![A-Za-z])(?i:voter\s*id|epic|passport|driving\s*licen[cs]e|licen[cs]e|dl)\s*
+      | (?P<iddoc>(?<![A-Za-z])(?i:voter\s*id|epic|passport|driving\s*licen[cs]e|licen[cs]e)\s*
             (?:(?i:no|number|card)\.?\s*)?(?:(?i:is)\s+)?[:#\-]?\s*)(?P<iddocval>[A-Za-z]{1,3}[0-9A-Za-z\-]{5,18}[0-9])
       | (?P<ipv4>(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9]|\.[0-9]))
       | (?P<pan>(?<![A-Za-z0-9])(?i:[A-Z]{5}[0-9]{4}[A-Z])(?![A-Za-z0-9]))

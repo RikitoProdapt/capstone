@@ -71,8 +71,8 @@ SUB = "98XX-CIRCLE07-SUB_I4LO4P5GFFQE"
     # 位置(座標と平文のセル ID)、身分証の番号、名前の付いた秘密、デーヴァナーガリーの数字
     ("my tower MH-MUM-04512 near 19.07601, 72.87765", "my tower CELL_7JQENLK6T53B near [REMOVED]"),
     ("lat=19.07601 lon=72.87765", "lat=[REMOVED] lon=[REMOVED]"),
-    ("My voter ID is ABC1234567. passport K1234567, DL no: MH0220110012345",
-     "My voter ID is [REMOVED]. passport [REMOVED], DL no: [REMOVED]"),
+    ("My voter ID is ABC1234567. passport K1234567, licence no: MH0220110012345",
+     "My voter ID is [REMOVED]. passport [REMOVED], licence no: [REMOVED]"),
     ("client_secret=abc123 db_password: x credential: y", "client_secret=[REMOVED] db_password: [REMOVED] credential: [REMOVED]"),
     ("Authorization: Basic dXNlcjpwYXNz and Bearer eyJhbGciOiJIUzI1NiJ9abc", "Authorization: Basic [REMOVED] and Bearer [REMOVED]"),
     ("key sk-proj-abcdefghijklmnop1234", "key [REMOVED]"),
@@ -85,6 +85,11 @@ SUB = "98XX-CIRCLE07-SUB_I4LO4P5GFFQE"
 ])
 def test_scrub_text(masker: Masker, text: str, expected: str):
     assert masker.scrub_text(text) == expected
+
+
+def test_scrub_delhi_cell_is_a_cell_not_an_id_document(masker: Masker):
+    # DL はデリーの circle の略号。運転免許の番号として消さず、セル ID としてトークンにする
+    assert masker.scrub_text("tower DL-DEL-21588 down") == f"tower {masker.cell('DL-DEL-21588')} down"
 
 
 def test_scrub_bearer_keeps_scheme_out(masker: Masker):

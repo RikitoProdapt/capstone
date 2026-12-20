@@ -182,7 +182,7 @@ public final class Masker {
             Pattern.compile("((?<![A-Za-z])(?:lat|latitude|lon|lng|longitude)\\s*[=:]\\s*)-?\\d{1,3}\\.\\d{3,}", UI);
     /** 身分証の番号(voter ID、passport、運転免許)。語は残し、番号を消す。 */
     private static final Pattern ID_DOC = Pattern.compile(
-            "((?<![A-Za-z])(?:voter\\s*id|epic|passport|driving\\s*licen[cs]e|licen[cs]e|dl)\\s*"
+            "((?<![A-Za-z])(?:voter\\s*id|epic|passport|driving\\s*licen[cs]e|licen[cs]e)\\s*"
                     + "(?:(?:no|number|card)\\.?\\s*)?(?:is\\s+)?[:#\\-]?\\s*)[A-Za-z]{1,3}[0-9A-Za-z\\-]{5,18}[0-9]", UI);
     /** このクラスが作るトークン。数字の並びを探すときに、トークンの中身を数字と見なさないために使う。 */
     private static final String TOKEN = "(?<![A-Za-z0-9])(?:SUB|IMSI|IMEI|ACC|CELL|NE)_[A-Z2-7]{12}(?![A-Za-z0-9])"

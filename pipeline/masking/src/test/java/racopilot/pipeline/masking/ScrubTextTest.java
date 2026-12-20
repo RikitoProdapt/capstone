@@ -61,7 +61,9 @@ class ScrubTextTest {
         assertEquals("near [REMOVED] ok", m.scrubText("near 19.07601, 72.87765 ok"));
         assertEquals("lat=[REMOVED] lon=[REMOVED]", m.scrubText("lat=19.07601 lon=72.87765"));
         assertEquals("my voter ID is [REMOVED].", m.scrubText("my voter ID is ABC1234567."));
-        assertEquals("passport [REMOVED], DL no: [REMOVED]", m.scrubText("passport K1234567, DL no: MH0220110012345"));
+        assertEquals("passport [REMOVED], licence no: [REMOVED]", m.scrubText("passport K1234567, licence no: MH0220110012345"));
+        // DL はデリーの circle の略号。セル ID は身分証として消さず、トークンにする
+        assertEquals("tower " + m.cell("DL-DEL-21588") + " down", m.scrubText("tower DL-DEL-21588 down"));
         assertEquals("key [REMOVED] x", m.scrubText("key sk-proj-abcdefghijklmnop1234 x"));
         assertEquals("the epic plan PP199 v3.2 on 2026-12-11", m.scrubText("the epic plan PP199 v3.2 on 2026-12-11"));
     }
