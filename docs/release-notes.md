@@ -126,7 +126,9 @@ Owners: detection, copilot and remediation owners are the delivery team until ha
 | Requirement 2 items | Not met | Fraud and partner agents, fraud patterns, forecasting: design only | Thin slice first | Build with the operator (`docs/design-not-built.md`) |
 | Seeded vulnerability | Not met | Pack not received; only a rehearsal on our own finding (`evidence/vuln/`) | Pack not received as of 2026-12-20 | Run `docs/vulnerability-response.md` on arrival |
 | Login brute-force protection | Not met | No lockout, throttle or MFA on `POST /auth/login`; failures are audited | Seeded passwords are random (`auth/seed.py`) and checked with argon2 | Lockout; operator SSO with MFA |
-| Least-privilege database user | Not met | Services connect as the database owner `ra` (superuser); the audit log's append-only triggers could be disabled by that user | Single VM | Separate migration and application roles |
+| Least-privilege database user | Not met | Services connect as the database owner `ra` (superuser); that user could disable the audit log's append-only triggers, and the hash chain has no key (only the anchors written to the application log show tampering) | Single VM | Separate migration and application roles; keyed anchors |
+| Authentication on internal stores | Not met | ClickHouse and Qdrant accept any caller on the masked network; Grafana (internet-facing, behind its own login) is on that network | Single VM | Store credentials; Grafana on its own network |
+| Two people for role grants | Exception | One security admin can grant any role, including approver and unmask | Small team in the pilot | Second approver for role grants |
 | Keys in the platform secret store | Not met | OpenAI key and the `/carrier/` passphrase are in Key Vault; JWT, masking and vault keys and database passwords are files on the VM (`.secrets/`) | Single VM | Key Vault (design: `docs/design-not-built.md` §5) |
 | Names and reworded addresses in free text | Exception | Complaint masking removes the subscriber's own name and KYC address, numbers, ID documents, coordinates and cell IDs; other people's names and reworded addresses can remain | Not detectable by patterns | Entity recognition on the operator's data |
 | Bulk credit at ~82,000 subscribers | Untested | Largest run 140 | Test data has 140 over-charged | Full-size run on the OCS stand-in |
@@ -262,7 +264,9 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | Requirement 2 の項目 | 満たしていない | 不正と相手先のエージェント、不正の型、予測: 設計だけ | 薄い一本を先に作った | 事業者と作る(`docs/design-not-built.md`) |
 | 仕込まれた脆弱性 | 満たしていない | 一式を受け取っていない。自分たちの発見での予行だけ(`evidence/vuln/`) | 2026-12-20 の時点で一式が届いていない | 届きしだい `docs/vulnerability-response.md` を流す |
 | ログインの総当たり対策 | 満たしていない | `POST /auth/login` にロックアウト、回数の制限、MFA が無い。失敗は監査に残る | 作る利用者のパスワードは乱数(`auth/seed.py`)で、argon2 で照合する | ロックアウト。事業者の SSO と MFA |
-| データベースの最小権限 | 満たしていない | サービスはデータベースの持ち主 `ra`(superuser)でつなぐ。監査ログの追記だけのトリガーは、この利用者なら外せる | VM 1台 | 移行用とアプリ用の役割を分ける |
+| データベースの最小権限 | 満たしていない | サービスはデータベースの持ち主 `ra`(superuser)でつなぐ。監査ログの追記だけのトリガーは、この利用者なら外せる。ハッシュの鎖に鍵は無い(書き換えに気づけるのは、アプリのログに書いた控えと照らしたときだけ) | VM 1台 | 移行用とアプリ用の役割を分ける。鍵付きの控え |
+| 内部の置き場の認証 | 満たしていない | ClickHouse と Qdrant は、マスク済みの網の中なら誰でも呼べる。Grafana(インターネットに出ていて、自分のログインがある)がその網にいる | VM 1台 | 置き場に認証を付ける。Grafana を別の網に置く |
+| 役割の付与を2人で | 例外 | セキュリティ管理1人で、承認者や unmask を含むどの役割も付けられる | 試行の間は少人数 | 役割の付与に2人目の承認を入れる |
 | 鍵をプラットフォームの秘密の置き場に置く | 満たしていない | OpenAI の鍵と `/carrier/` の合言葉は Key Vault。JWT・マスク・保管庫の鍵とデータベースのパスワードは VM のファイル(`.secrets/`) | VM 1台 | Key Vault(設計: `docs/design-not-built.md` の5節) |
 | 自由文の中の氏名と、書き換えた住所 | 例外 | 苦情のマスクは、本人の氏名と KYC の住所、番号、身分証、座標、セル ID を消す。他人の氏名や言い換えた住所は残りうる | 規則の形では見つけられない | 事業者のデータで固有表現の認識を入れる |
 | 約 82,000 人への一括の補償 | 未試験 | 最大で 140 人 | 試験データで取りすぎたのが 140 人 | 課金システムの代役で全量を流す |

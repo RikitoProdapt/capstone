@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -54,6 +55,24 @@ def _jsonable(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str, ensure_ascii=False))
 
 
+# このシステムが作る ID の形(数字が長く続くことがあっても、番号ではない)
+_KNOWN_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"   # UUID
+                       r"|[0-9a-f]{32}"                                                                # 足跡の ID
+                       r"|(?:[0-9]{2}XX-[A-Z0-9]+-SUB|IMSI|IMEI|ACC|CELL|NE)_[A-Z2-7]{12}|NET_[A-Z2-7]{8}\.[A-Z2-7]{4}")
+
+
+def _identifier(value: str | None) -> str | None:
+    """actor と object_id に書く値。利用者が打った文字列がそのまま来るので、自由文の検査より厳しく見る。
+
+    このシステムの ID の形ならそのまま。そうでなければ、検査に当たるか、`_ . :` を除くと数字が10桁以上続くもの
+    (9876501234a、x_9876501234、987.650.1234、9876:501234 など)を、値ごと `[REMOVED]` にする。"""
+    if value is None or _KNOWN_ID.fullmatch(value):
+        return value
+    if DEFAULT_GUARD.scan(value) or re.search(r"[0-9]{10,}", re.sub(r"[_.:]", "", value)):
+        return "[REMOVED]"
+    return value
+
+
 def write(conn, *, actor: str, event: str, outcome: str, roles: Iterable[str] = (),
           object_type: str | None = None, object_id: str | None = None,
           detail: dict[str, Any] | None = None, trace_id: str | None = None) -> int:
@@ -64,9 +83,9 @@ def write(conn, *, actor: str, event: str, outcome: str, roles: Iterable[str] = 
         from racopilot import tracing
         trace_id = tracing.current_trace_id()
     clean = DEFAULT_GUARD.redact_obj(_jsonable(detail or {}))
-    # 利用者が打った値(ログインの ID、unmask や経路に渡した ID)もここに入る。平文の番号なら伏せてから書く
-    actor = DEFAULT_GUARD.redact(actor)
-    object_id = DEFAULT_GUARD.redact(object_id) if object_id is not None else None
+    # 利用者が打った値(ログインの ID、unmask や経路に渡した ID)もここに入る。番号らしければ丸ごと伏せてから書く
+    actor = _identifier(actor) or "[REMOVED]"
+    object_id = _identifier(object_id)
     role_list = sorted(set(roles))
     at = datetime.now(timezone.utc)
     conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK_KEY,))

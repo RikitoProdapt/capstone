@@ -205,7 +205,15 @@ def test_api_negative_clear_number_typed_by_a_user_is_denied_and_not_stored_in_c
     r = env.client.put(f"{V1}/incidents/{INCIDENT}/confirm", headers=env.write("analyst1"),
                        json={"cause": f"tariff_config, subscriber {MSISDN_7A} called"})
     assert r.status_code == 200
-    assert MSISDN_7A not in env.everything_stored()
+    # 区切りや文字を付けた形も、値ごと伏せる(独立の確認で、自由文の検査だけでは抜けた形)
+    variants = [f"{MSISDN_7A}a", f"x_{MSISDN_7A}", f".{MSISDN_7A}", f"{MSISDN_7A[:4]}_{MSISDN_7A[4:7]}_{MSISDN_7A[7:]}",
+                f"{MSISDN_7A[:3]}.{MSISDN_7A[3:6]}.{MSISDN_7A[6:]}", f"{MSISDN_7A[:4]}:{MSISDN_7A[4:]}"]
+    for v in variants:
+        assert env.post("partner1", "/unmask", {"token": v, "reason": "customer callback for dispute"}).status_code in (403, 422)
+        assert env.get("partner1", f"/incidents/{v}").status_code in (403, 404, 422)
+        env.client.post(f"{V1}/auth/login", json={"user_id": v, "password": "wrong"})
+    stored = env.everything_stored()
+    assert MSISDN_7A not in stored and MSISDN_7A[4:] not in stored, [v for v in variants if v in stored]
     with psycopg.connect(env.pg_dsn, row_factory=psycopg.rows.dict_row) as conn:
         assert audit.verify_chain(conn)["ok"] is True          # 伏せたのは書く前(ハッシュの鎖は保たれる)
 
