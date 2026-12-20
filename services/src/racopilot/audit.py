@@ -55,20 +55,25 @@ def _jsonable(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str, ensure_ascii=False))
 
 
-# このシステムが作る ID の形(数字が長く続くことがあっても、番号ではない)
-_KNOWN_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"   # UUID
-                       r"|[0-9a-f]{32}"                                                                # 足跡の ID
-                       r"|(?:[0-9]{2}XX-[A-Z0-9]+-SUB|IMSI|IMEI|ACC|CELL|NE)_[A-Z2-7]{12}|NET_[A-Z2-7]{8}\.[A-Z2-7]{4}")
+# このシステムが作る ID の形。形を細かく決めてある(数字を埋めて番号を運べないように)
+_KNOWN_ID = re.compile(
+    r"[0-9]{2}XX-CIRCLE[0-9]{2}-SUB_[A-Z2-7]{12}"                          # 加入者のトークン
+    r"|(?:IMSI|IMEI|ACC|CELL|NE)_[A-Z2-7]{12}|NET_[A-Z2-7]{8}\.[A-Z2-7]{4}"  # ほかのトークン
+    r"|INC-[0-9]{8}-[0-9A-F]{8}")                                          # インシデント
+# 乱数で作る ID(UUID、足跡の ID)。数字が10桁以上続く部分が無いものだけ、そのまま通す
+_RANDOM_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}")
 
 
 def _identifier(value: str | None) -> str | None:
     """actor と object_id に書く値。利用者が打った文字列がそのまま来るので、自由文の検査より厳しく見る。
 
-    このシステムの ID の形ならそのまま。そうでなければ、検査に当たるか、`_ . :` を除くと数字が10桁以上続くもの
-    (9876501234a、x_9876501234、987.650.1234、9876:501234 など)を、値ごと `[REMOVED]` にする。"""
+    このシステムの ID の形ならそのまま。それ以外は、区切りや文字を問わず数字が合わせて10個以上あるか、
+    検査に当たれば、値ごと `[REMOVED]` にする(98-76-50-12-34、x_9876501234、987.650.1234 など)。"""
     if value is None or _KNOWN_ID.fullmatch(value):
         return value
-    if DEFAULT_GUARD.scan(value) or re.search(r"[0-9]{10,}", re.sub(r"[_.:]", "", value)):
+    if _RANDOM_ID.fullmatch(value):
+        return "[REMOVED]" if re.search(r"[0-9]{10,}", value) else value
+    if DEFAULT_GUARD.scan(value) or sum(c.isdigit() for c in value) >= 10:
         return "[REMOVED]"
     return value
 

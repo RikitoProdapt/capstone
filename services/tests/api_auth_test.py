@@ -207,13 +207,20 @@ def test_api_negative_clear_number_typed_by_a_user_is_denied_and_not_stored_in_c
     assert r.status_code == 200
     # 区切りや文字を付けた形も、値ごと伏せる(独立の確認で、自由文の検査だけでは抜けた形)
     variants = [f"{MSISDN_7A}a", f"x_{MSISDN_7A}", f".{MSISDN_7A}", f"{MSISDN_7A[:4]}_{MSISDN_7A[4:7]}_{MSISDN_7A[7:]}",
-                f"{MSISDN_7A[:3]}.{MSISDN_7A[3:6]}.{MSISDN_7A[6:]}", f"{MSISDN_7A[:4]}:{MSISDN_7A[4:]}"]
+                f"{MSISDN_7A[:3]}.{MSISDN_7A[3:6]}.{MSISDN_7A[6:]}", f"{MSISDN_7A[:4]}:{MSISDN_7A[4:]}",
+                "-".join(MSISDN_7A[i:i + 2] for i in range(0, 10, 2)), f"98XX-{MSISDN_7A}-SUB_AAAAAAAAAAAA",
+                MSISDN_7A + "0" * 22, f"{MSISDN_7A[:8]}-{MSISDN_7A[8:]}00-4000-8000-{MSISDN_7A}00"]
     for v in variants:
         assert env.post("partner1", "/unmask", {"token": v, "reason": "customer callback for dispute"}).status_code in (403, 422)
         assert env.get("partner1", f"/incidents/{v}").status_code in (403, 404, 422)
         env.client.post(f"{V1}/auth/login", json={"user_id": v, "password": "wrong"})
     stored = env.everything_stored()
     assert MSISDN_7A not in stored and MSISDN_7A[4:] not in stored, [v for v in variants if v in stored]
+    assert not [v for v in variants if v in stored]
+    # このシステムの ID はそのまま残る
+    assert env.audit("unmask", "denied", "partner1")[0]["object_id"] == "[REMOVED]"
+    assert env.get("partner1", "/incidents/INC-20261217-ABCD1234").status_code == 403
+    assert env.audit("access_denied", "denied", "partner1")[-1]["object_id"] == "INC-20261217-ABCD1234"
     with psycopg.connect(env.pg_dsn, row_factory=psycopg.rows.dict_row) as conn:
         assert audit.verify_chain(conn)["ok"] is True          # 伏せたのは書く前(ハッシュの鎖は保たれる)
 
