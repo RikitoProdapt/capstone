@@ -28,10 +28,7 @@ CLAUDE.md は、本人の承認なしに書き換えない。変える前に、�
 - VM のデータ(置き場・Kafka・PostgreSQL)を空にするのは、本人の許可を得てから。
 
 ## 資料
-- `references/AI-Powered_Telecom_Prepaid_Billing_and_Revenue_Assurance_Copilot.pdf`:課題文の英語原文。
-- `references/instructor-notes.md`:2026-12-11 の講師説明。生の字幕と照合済み。
-- `data/generated` と `data/landing` は git に入れない。`cd simulator && uv run python -m opsim.generate --seed 7` で作る(同じ種からは同じバイト列ができる。元データは `data/raw` の bitext と telco-churn、ミラノは集計済みの `data/derived/milano_pattern.json`)。元データの原本は Azure のストレージ `examplestorage` の `raw` にある。
-- ユーザーの理解用に「業務の流れと画面」がある: [業務の流れと画面(プレゼン準備用)](https://example.com/private) 。業務の流れと画面を変えたら、プレゼンの理解補助のスレッドに知らせること。
+- `data/generated` と `data/landing` は git に入れない。`cd simulator && uv run python -m opsim.generate --seed 7` で作る(同じ種からは同じバイト列ができる。元データは `data/raw` の bitext と telco-churn、ミラノは集計済みの `data/derived/milano_pattern.json`)。telco-churn はこのリポジトリに含めていない。入手方法は README の「データを作り直す」にある。
 
 ## 図の見せ方
 - 図は Mermaid で書き、Mermaid Live Editor の表示専用ページのリンクを渡す。

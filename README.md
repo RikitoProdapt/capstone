@@ -55,6 +55,8 @@ python3 ci/gates.py --only ai_quality
 
 ## Regenerate the data
 
+The IBM Telco Customer Churn file is not in this repository. Before generating data or building the containers, download it from [Kaggle](https://www.kaggle.com/datasets/blastchar/telco-customer-churn) and save it as `data/raw/telco-churn/WA_Fn-UseC_-Telco-Customer-Churn.csv`.
+
 ```bash
 cd simulator && uv run python -m opsim.generate --seed 7 --peak-rate 0.1
 ```
@@ -76,9 +78,7 @@ Formats: `docs/reference/contracts.md`.
 
 ## Also in the repository
 
-- `_scratch/`: working notes, not part of the submission; `docs/` is authoritative.
 - `evidence/archive/`: superseded records, not relied on.
-- `references/`: the brief.
 - `CLAUDE.md`, `AGENTS.md` (a copy): instructions for the AI coding assistants; no effect on the system.
 
 ---
@@ -140,6 +140,8 @@ python3 ci/gates.py --only ai_quality
 
 ## データを作り直す
 
+IBM の Telco Customer Churn はこのリポジトリに含めていない。データの生成とコンテナのビルドの前に、[Kaggle](https://www.kaggle.com/datasets/blastchar/telco-customer-churn) から入手し、`data/raw/telco-churn/WA_Fn-UseC_-Telco-Customer-Churn.csv` に置く。
+
 ```bash
 cd simulator && uv run python -m opsim.generate --seed 7 --peak-rate 0.1
 ```
@@ -161,7 +163,5 @@ cd simulator && uv run python -m opsim.generate --seed 7 --peak-rate 0.1
 
 ## このリポジトリにあるほかのもの
 
-- `_scratch/`: 作業のメモ。提出物ではない。`docs/` を正とする。
 - `evidence/archive/`: 置き換わった古い記録。根拠にしない。
-- `references/`: 課題文。
 - `CLAUDE.md`、`AGENTS.md`(写し): AI のコーディング支援への指示。システムの動きには関わらない。
