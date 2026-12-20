@@ -302,6 +302,27 @@ def test_api_guard_leaves_dates_ids_and_small_grouped_numbers(text):
     assert OutboundGuard().scan(text) == [], text
 
 
+@pytest.mark.parametrize("text", [
+    "98;76;50;12;34", "98\u201376\u201350\u201312\u201334", "9876\u200b501234", "\u096f\u096e \u096d\u096c \u096b\u0966 \u0967\u0968 \u0969\u096a",
+    "98 76 50 12 34", "9 8 7 6 5 0 1 2 3 4", "98:76:50:12:34", "2026-12-17T9876501234", "x_9876501234",
+    "+91 98200 12345", "2345 6789 0123", "98765.01234",
+])
+def test_api_typed_text_loses_numbers_however_they_are_separated(text):
+    from racopilot.copilot.guard import OutboundGuard
+    out = OutboundGuard().redact_typed(f"call {text} today")
+    assert "[REMOVED]" in out and sum(c.isdigit() for c in out.replace("2026-12-17", "")) < 10, out
+
+
+@pytest.mark.parametrize("text", [
+    "Rs 1,00,00,000.00", "credits of 100, 200, 300, 400, 500 each", "period 12/12/2026-13/12/2026",
+    "Rs 12,50,000.00 for 1500 subscribers", "2026-12-17 10:30", "1234567.89 vs 1234500.00", "2048 KB, 1024 KB, 4096 KB",
+    "INC-20261217-ABCD1234 and F-7A-1", "Rs 12,345,678.50 at 10:30 on 17/12/2026", "Rs 100 / 200 / 300 / 400 tiers",
+])
+def test_api_typed_text_keeps_amounts_dates_and_ids(text):
+    from racopilot.copilot.guard import OutboundGuard
+    assert OutboundGuard().redact_typed(text) == text
+
+
 def test_api_guard_does_not_flag_tokens_ids_and_amounts():
     from racopilot.copilot.guard import OutboundGuard
     guard = OutboundGuard()

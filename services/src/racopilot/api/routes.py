@@ -699,7 +699,8 @@ def build_router(deps: Deps) -> APIRouter:
         proposal = adjust.Proposal(
             kind=body.kind, scope=body.scope, reason=deps.guard.redact_typed(body.reason),
             rollback_plan=deps.guard.redact_typed(body.rollback_plan),
-            evidence=[e.model_dump() for e in body.evidence], sub_token=body.sub_token,
+            evidence=[{**e.model_dump(), "note": deps.guard.redact_typed(e.note)} if getattr(e, "note", None) else e.model_dump()
+                      for e in body.evidence], sub_token=body.sub_token,
             incident_id=body.incident_id, amount=body.amount, amount_mode=body.amount_mode,
             tariff_id=body.tariff_id, to_version=body.to_version, partner_id=body.partner_id,
             usage_date=body.usage_date, separate=body.separate)
