@@ -59,23 +59,52 @@ def _jsonable(value: Any) -> Any:
 _KNOWN_ID = re.compile(
     r"[0-9]{2}XX-CIRCLE[0-9]{2}-SUB_[A-Z2-7]{12}"                          # 加入者のトークン
     r"|(?:IMSI|IMEI|ACC|CELL|NE)_[A-Z2-7]{12}|NET_[A-Z2-7]{8}\.[A-Z2-7]{4}"  # ほかのトークン
-    r"|INC-[0-9]{8}-[0-9A-F]{8}")                                          # インシデント
-# 乱数で作る ID(UUID、足跡の ID)。数字が10桁以上続く部分が無いものだけ、そのまま通す
-_RANDOM_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}")
+    r"|INC-20[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])-[0-9A-F]{8}")  # インシデント(日付-ハッシュの頭)
+# 乱数で作る ID。UUID(是正、会話)は、数字が10桁以上続く組が無ければそのまま通す(組をまたいで分けた番号は、
+# 本物の UUID と見分けられないので通る。1つの組に収まる番号は伏せる)。足跡の ID(32桁の16進)は下の規則
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_TRACE_ID = re.compile(r"[0-9a-f]{32}")
 
 
-def _identifier(value: str | None) -> str | None:
+def _identifier(value: str | None, chosen_by_user: bool = True) -> str | None:
     """actor と object_id に書く値。利用者が打った文字列がそのまま来るので、自由文の検査より厳しく見る。
 
-    このシステムの ID の形ならそのまま。それ以外は、区切りや文字を問わず数字が合わせて10個以上あるか、
-    検査に当たれば、値ごと `[REMOVED]` にする(98-76-50-12-34、x_9876501234、987.650.1234 など)。"""
+    形を細かく決めた ID ならそのまま。足跡の ID は、このシステムが作ったもの(`chosen_by_user=False`: 許された
+    操作の対象)ならそのまま、利用者が打ったかもしれないもの(拒否・失敗の記録)なら数字が10個以上で伏せる。
+    それ以外は、区切りや文字を問わず数字が合わせて10個以上あるか、検査に当たれば、値ごと `[REMOVED]` にする。"""
     if value is None or _KNOWN_ID.fullmatch(value):
         return value
-    if _RANDOM_ID.fullmatch(value):
+    digits = sum(c.isdigit() for c in value)
+    if _UUID.fullmatch(value):
         return "[REMOVED]" if re.search(r"[0-9]{10,}", value) else value
-    if DEFAULT_GUARD.scan(value) or sum(c.isdigit() for c in value) >= 10:
+    if _TRACE_ID.fullmatch(value):
+        return value if not chosen_by_user or digits < 10 else "[REMOVED]"
+    if DEFAULT_GUARD.scan(value) or digits >= 10:
         return "[REMOVED]"
     return value
+
+
+# 監査の detail のうち、利用者が書いた文の項目。語ごとに、識別子と同じ規則で番号らしい語を伏せる
+_FREE_TEXT_KEYS = frozenset({"reason", "comment", "note", "cause", "confirmed", "previous", "text", "resolution"})
+_STAMP = re.compile(r"(?:19|20)[0-9]{2}-[0-9]{2}-[0-9]{2}(?:[T ][0-9:.]+Z?)?|[0-9]{2}:[0-9]{2}(?::[0-9]{2})?")
+
+
+def _free_text(text: str) -> str:
+    def word(m: re.Match[str]) -> str:
+        w = m.group(0)
+        bare = _STAMP.sub("", w)            # 日付と時刻は数えない
+        return w if _KNOWN_ID.fullmatch(w) or sum(c.isdigit() for c in bare) < 10 else "[REMOVED]"
+    return re.sub(r"\S+", word, text)
+
+
+def _clean_detail(obj: Any, key: str | None = None) -> Any:
+    if isinstance(obj, str):
+        return _free_text(obj) if key in _FREE_TEXT_KEYS else obj
+    if isinstance(obj, dict):
+        return {k: _clean_detail(v, k) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_clean_detail(v, key) for v in obj]
+    return obj
 
 
 def write(conn, *, actor: str, event: str, outcome: str, roles: Iterable[str] = (),
@@ -87,10 +116,10 @@ def write(conn, *, actor: str, event: str, outcome: str, roles: Iterable[str] = 
     if trace_id is None:
         from racopilot import tracing
         trace_id = tracing.current_trace_id()
-    clean = DEFAULT_GUARD.redact_obj(_jsonable(detail or {}))
+    clean = _clean_detail(DEFAULT_GUARD.redact_obj(_jsonable(detail or {})))
     # 利用者が打った値(ログインの ID、unmask や経路に渡した ID)もここに入る。番号らしければ丸ごと伏せてから書く
     actor = _identifier(actor) or "[REMOVED]"
-    object_id = _identifier(object_id)
+    object_id = _identifier(object_id, chosen_by_user=outcome != "allowed")
     role_list = sorted(set(roles))
     at = datetime.now(timezone.utc)
     conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK_KEY,))

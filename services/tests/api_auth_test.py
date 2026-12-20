@@ -209,7 +209,8 @@ def test_api_negative_clear_number_typed_by_a_user_is_denied_and_not_stored_in_c
     variants = [f"{MSISDN_7A}a", f"x_{MSISDN_7A}", f".{MSISDN_7A}", f"{MSISDN_7A[:4]}_{MSISDN_7A[4:7]}_{MSISDN_7A[7:]}",
                 f"{MSISDN_7A[:3]}.{MSISDN_7A[3:6]}.{MSISDN_7A[6:]}", f"{MSISDN_7A[:4]}:{MSISDN_7A[4:]}",
                 "-".join(MSISDN_7A[i:i + 2] for i in range(0, 10, 2)), f"98XX-{MSISDN_7A}-SUB_AAAAAAAAAAAA",
-                MSISDN_7A + "0" * 22, f"{MSISDN_7A[:8]}-{MSISDN_7A[8:]}00-4000-8000-{MSISDN_7A}00"]
+                MSISDN_7A + "0" * 22, f"{MSISDN_7A[:8]}-{MSISDN_7A[8:]}00-4000-8000-{MSISDN_7A}00",
+                f"INC-{MSISDN_7A[:8]}-{MSISDN_7A[8:]}ABCDEF", f"{MSISDN_7A[:5]}f{MSISDN_7A[5:]}" + "a" * 21]
     for v in variants:
         assert env.post("partner1", "/unmask", {"token": v, "reason": "customer callback for dispute"}).status_code in (403, 422)
         assert env.get("partner1", f"/incidents/{v}").status_code in (403, 404, 422)
@@ -217,6 +218,11 @@ def test_api_negative_clear_number_typed_by_a_user_is_denied_and_not_stored_in_c
     stored = env.everything_stored()
     assert MSISDN_7A not in stored and MSISDN_7A[4:] not in stored, [v for v in variants if v in stored]
     assert not [v for v in variants if v in stored]
+    # 理由の文(detail)に書いた番号も、形を問わず伏せる
+    r = env.post("fraud1", "/unmask", {"token": MASKER.msisdn("9820099999"),
+                                       "reason": f"callback x_{MSISDN_7A} and {MSISDN_7A[:2]}-{MSISDN_7A[2:6]}-{MSISDN_7A[6:]}"})
+    assert r.status_code == 404
+    assert MSISDN_7A not in env.everything_stored() and "callback" in env.audit("unmask", "error", "fraud1")[-1]["detail"]["reason"]
     # このシステムの ID はそのまま残る
     assert env.audit("unmask", "denied", "partner1")[0]["object_id"] == "[REMOVED]"
     assert env.get("partner1", "/incidents/INC-20261217-ABCD1234").status_code == 403
