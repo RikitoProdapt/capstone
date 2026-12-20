@@ -54,7 +54,7 @@ The same happened in free text that people type (confirmed cause, reasons, comme
 - Hash-chain check (`verify_chain`): ok in every round.
 - Normal IDs stayed unchanged in every round: `INC-20261217-ABCD1234`, UUIDs, subscriber tokens and user IDs.
 
-**Accepted residual.** These forms are deliberate encodings and are kept as written: a number split across UUID groups, letters between digit groups, separators of 3 or more characters, ` / ` between digit groups (kept so that lists of amounts stay readable), a number disguised as a time or an incident date, and a number sent in pieces over several requests. Ordinary text has a few false positives, which are removed: rows pasted from a table, compact date-time stamps and long numbered references.
+**Accepted residual.** These forms are deliberate encodings and are kept as written: a number placed inside a UUID-shaped value (a real ID's last group often holds 10 or more digits, so UUIDs are kept as they are), letters between digit groups, separators of 3 or more characters, ` / ` between digit groups (kept so that lists of amounts stay readable), a number disguised as a time or an incident date, and a number sent in pieces over several requests. Ordinary text has a few false positives, which are removed: rows pasted from a table, compact date-time stamps and long numbered references.
 
 **Gate.** The regression test is in the security gate. The final security gate passed locally at `f0a10b0`.
 
@@ -106,7 +106,7 @@ The same happened in free text that people type (confirmed cause, reasons, comme
 - ハッシュの鎖の検査(`verify_chain`): どの回でも ok。
 - ふつうの ID はどの回でもそのまま残った: `INC-20261217-ABCD1234`、UUID、加入者のトークン、利用者 ID。
 
-**許した残り。** 次の形は、わざと崩して書いたものとして、書かれたまま残る: UUID の組をまたいで分けた番号、数字の組の間に英字を挟んだもの、3文字以上の区切り、数字の組の間の ` / `(金額を並べた文を読めるままにするため)、時刻やインシデントの日付に見せた番号、何回かの要求に分けて送った番号。ふつうの文の誤検知もいくつかあり、消える: 表から貼った行、区切りの無い日時、長い通し番号の付いた参照。
+**許した残り。** 次の形は、わざと崩して書いたものとして、書かれたまま残る: UUID の形の中に入れた番号(本物の ID の最後の組にも10桁以上の数字がよく続くので、UUID はそのまま残す)、数字の組の間に英字を挟んだもの、3文字以上の区切り、数字の組の間の ` / `(金額を並べた文を読めるままにするため)、時刻やインシデントの日付に見せた番号、何回かの要求に分けて送った番号。ふつうの文の誤検知もいくつかあり、消える: 表から貼った行、区切りの無い日時、長い通し番号の付いた参照。
 
 **関門。** 回帰テストは security の関門に入っている。最後の security の関門は、手元の `f0a10b0` で通った。
 

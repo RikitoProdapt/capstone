@@ -60,8 +60,9 @@ _KNOWN_ID = re.compile(
     r"[0-9]{2}XX-CIRCLE[0-9]{2}-SUB_[A-Z2-7]{12}"                          # 加入者のトークン
     r"|(?:IMSI|IMEI|ACC|CELL|NE)_[A-Z2-7]{12}|NET_[A-Z2-7]{8}\.[A-Z2-7]{4}"  # ほかのトークン
     r"|INC-20(?:2[4-9]|3[0-9])(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])-[0-9A-F]{8}")  # インシデント(日付-ハッシュの頭)
-# 乱数で作る ID。UUID(是正、会話)は、数字が10桁以上続く組が無ければそのまま通す(組をまたいで分けた番号は、
-# 本物の UUID と見分けられないので通る。1つの組に収まる番号は伏せる)。足跡の ID(32桁の16進)は下の規則
+# 乱数で作る ID。UUID(是正、会話)はそのまま通す。本物の UUID でも、最後の組に数字が10桁以上続くことがある
+# (数十件に1件)ので、数字で見分けると本物の是正の ID を伏せてしまう。UUID の形に番号を隠したものは見分けられない
+# (開示した残り)。足跡の ID(32桁の16進)は下の規則
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _TRACE_ID = re.compile(r"[0-9a-f]{32}")
 
@@ -76,7 +77,7 @@ def _identifier(value: str | None, chosen_by_user: bool = True) -> str | None:
         return value
     digits = sum(c.isdigit() for c in value)
     if _UUID.fullmatch(value):
-        return "[REMOVED]" if re.search(r"[0-9]{10,}", value) else value
+        return value
     if _TRACE_ID.fullmatch(value):
         return value if not chosen_by_user or digits < 10 else "[REMOVED]"
     if DEFAULT_GUARD.scan(value) or digits >= 10:

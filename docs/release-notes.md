@@ -131,7 +131,7 @@ Owners: detection, copilot and remediation owners are the delivery team until ha
 | Two people for role grants | Exception | One security admin can grant any role, including approver and unmask | Small team in the pilot | Second approver for role grants |
 | Keys in the platform secret store | Not met | OpenAI key and the `/carrier/` passphrase are in Key Vault; JWT, masking and vault keys and database passwords are files on the VM (`.secrets/`) | Single VM | Key Vault (design: `docs/design-not-built.md` §5) |
 | Names and reworded addresses in free text | Exception | Complaint masking removes the subscriber's own name and KYC address, numbers, ID documents, coordinates and cell IDs; other people's names and reworded addresses can remain | Not detectable by patterns | Entity recognition on the operator's data |
-| Numbers deliberately disguised in typed text | Exception | Typed text and audit IDs lose any number written with ordinary separators, prefixes, other scripts or invisible characters (`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`). Deliberate encodings remain: letters between digit groups, numbers as words, a number split across requests or across UUID groups | Not detectable without destroying ordinary text | Review typed text in the audit sample |
+| Numbers deliberately disguised in typed text | Exception | Typed text and audit IDs lose any number written with ordinary separators, prefixes, other scripts or invisible characters (`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`). Deliberate encodings remain: letters between digit groups, numbers as words, a number split across requests or placed inside a UUID-shaped value | Not detectable without destroying ordinary text | Review typed text in the audit sample |
 | Bulk credit at ~82,000 subscribers | Untested | Largest run 140 | Test data has 140 over-charged | Full-size run on the OCS stand-in |
 | Copilot resistance to injected complaint text | Untested | The 3 eval injection cases never reached complaint text; shown only for dispute-triage-agent (0 of 30) | Eval does not check the model saw the complaint | Assert it was in the model input |
 
@@ -270,6 +270,6 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 役割の付与を2人で | 例外 | セキュリティ管理1人で、承認者や unmask を含むどの役割も付けられる | 試行の間は少人数 | 役割の付与に2人目の承認を入れる |
 | 鍵をプラットフォームの秘密の置き場に置く | 満たしていない | OpenAI の鍵と `/carrier/` の合言葉は Key Vault。JWT・マスク・保管庫の鍵とデータベースのパスワードは VM のファイル(`.secrets/`) | VM 1台 | Key Vault(設計: `docs/design-not-built.md` の5節) |
 | 自由文の中の氏名と、書き換えた住所 | 例外 | 苦情のマスクは、本人の氏名と KYC の住所、番号、身分証、座標、セル ID を消す。他人の氏名や言い換えた住所は残りうる | 規則の形では見つけられない | 事業者のデータで固有表現の認識を入れる |
-| 打った文にわざと崩して書いた番号 | 例外 | 打った文と監査の ID は、ふつうの区切り・国番号・各国の数字・見えない文字で書いた番号を消す(`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`)。わざと崩した形は残る: 数字の組の間に英字を挟む、数を英単語で書く、何回かの要求や UUID の組に分ける | ふつうの文を壊さずには見分けられない | 監査の見本で打った文を見直す |
+| 打った文にわざと崩して書いた番号 | 例外 | 打った文と監査の ID は、ふつうの区切り・国番号・各国の数字・見えない文字で書いた番号を消す(`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`)。わざと崩した形は残る: 数字の組の間に英字を挟む、数を英単語で書く、何回かの要求に分ける、UUID の形の中に入れる | ふつうの文を壊さずには見分けられない | 監査の見本で打った文を見直す |
 | 約 82,000 人への一括の補償 | 未試験 | 最大で 140 人 | 試験データで取りすぎたのが 140 人 | 課金システムの代役で全量を流す |
 | 苦情に仕込まれた文への copilot の抵抗 | 未試験 | 評価の注入の 3 問は苦情の文に届かなかった。示したのは dispute-triage-agent だけ(30 件中 0 件) | 評価はモデルが苦情を見たかを確かめない | モデルへの入力にあったことを確かめる |

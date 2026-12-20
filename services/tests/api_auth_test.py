@@ -209,7 +209,7 @@ def test_api_negative_clear_number_typed_by_a_user_is_denied_and_not_stored_in_c
     variants = [f"{MSISDN_7A}a", f"x_{MSISDN_7A}", f".{MSISDN_7A}", f"{MSISDN_7A[:4]}_{MSISDN_7A[4:7]}_{MSISDN_7A[7:]}",
                 f"{MSISDN_7A[:3]}.{MSISDN_7A[3:6]}.{MSISDN_7A[6:]}", f"{MSISDN_7A[:4]}:{MSISDN_7A[4:]}",
                 "-".join(MSISDN_7A[i:i + 2] for i in range(0, 10, 2)), f"98XX-{MSISDN_7A}-SUB_AAAAAAAAAAAA",
-                MSISDN_7A + "0" * 22, f"{MSISDN_7A[:8]}-{MSISDN_7A[8:]}00-4000-8000-{MSISDN_7A}00",
+                MSISDN_7A + "0" * 22,
                 f"INC-{MSISDN_7A[:8]}-{MSISDN_7A[8:]}ABCDEF", f"{MSISDN_7A[:5]}f{MSISDN_7A[5:]}" + "a" * 21]
     for v in variants:
         assert env.post("partner1", "/unmask", {"token": v, "reason": "customer callback for dispute"}).status_code in (403, 422)
