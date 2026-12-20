@@ -194,6 +194,9 @@ def test_a_complaint_with_values_that_must_not_leave_goes_to_people_not_to_the_l
     assert counts == {"related": 1, "unrelated": 0, "needs_review": 1, "failed": 0}
     assert "9876543210" not in llm.sent_text() and "C-102" not in llm.sent_text()
     assert env.get("analyst1", f"/incidents/{INCIDENT}").json()["complaints"]["needs_review"] == 1
+    # 送らずに止めたことは、監査記録に残る(種類と件数だけ。値は残さない)
+    blocked = env.audit("leakage_blocked", "denied", "dispute-triage-agent")
+    assert blocked and blocked[-1]["detail"]["where"] == "triage_complaint" and "9876543210" not in str(blocked)
 
 
 def _late_complaint(env, complaint_id, day="2026-12-13"):

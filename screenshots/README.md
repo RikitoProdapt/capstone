@@ -23,7 +23,7 @@ _Japanese version below: [日本語](#japanese)_
 | `08-approvals-reconciled.png` | ops1 | Approvals, done: proposed → approved → executed → reconciled |
 | `09-operations.png` | ops1 | Operations: revenue at risk, pipeline health, API and language model metrics, complaints, security events |
 | `10-trace.png` | secadmin | Audit with one trace opened: the spans of the credit execution (`adjustment.execute`, `adjustment.batch`, `adjustment.reconcile`) and the audit records of the same trace |
-| `11-audit.png` | secadmin | Audit log with the hash chain check ("Chain intact"), including a denied access (`role_missing`) |
+| `11-audit.png` | secadmin | Audit log with the hash chain check ("Chain intact": hashes recomputed, without the external anchor). The denied access (`role_missing`) shown is the Operations screen asking for adjustments as security admin, not a negative test; that request was removed on 2026-12-20 |
 | `12-bill.png` | care03 | Bills for one subscriber in the agent's own circle: balance, complaints linked to the known issue, the credit received, the bill explanation box and usage |
 
 ---
@@ -53,5 +53,5 @@ _Japanese version below: [日本語](#japanese)_
 | `08-approvals-reconciled.png` | ops1 | Approvals の済んだもの。提案 → 承認 → 実行 → 突き合わせ |
 | `09-operations.png` | ops1 | Operations。危うい売上、取り込みの健全さ、API と言語モデルの指標、苦情、セキュリティの出来事 |
 | `10-trace.png` | secadmin | Audit で1つの trace を開いたところ。補償の実行の区間(`adjustment.execute`、`adjustment.batch`、`adjustment.reconcile`)と、同じ trace の監査の記録 |
-| `11-audit.png` | secadmin | 監査の記録と、ハッシュの鎖の検査(「Chain intact」)。拒否されたアクセス(`role_missing`)を含む |
+| `11-audit.png` | secadmin | 監査の記録と、ハッシュの鎖の検査(「Chain intact」: ハッシュを計算し直したもので、外の控えとは照らしていない)。写っている拒否(`role_missing`)は、運用の画面がセキュリティ管理の役割で是正を問い合わせたもので、否定テストではない。この問い合わせは 2026-12-20 にやめた |
 | `12-bill.png` | care03 | 自分のサークルの加入者1人の Bills。残高、既知の障害に結び付いた苦情、受けた補償、請求の説明の欄、利用 |

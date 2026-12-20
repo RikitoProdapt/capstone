@@ -274,6 +274,9 @@ def propose(conn, principal: Principal, p: Proposal, analytics) -> dict[str, Any
         enforce_subscriber(principal, "adjustment.propose", p.sub_token, stored)
         if stored is None:
             raise WorkflowError("unknown_subscriber", "この加入者の記録が無い", 404)
+        if p.incident_id:
+            # 累計の上限と重なりはインシデントごとに数える。無いインシデントの ID で分けてくぐれないよう、在ることを確かめる
+            _require_incident(conn, p.incident_id)
         items = [(p.sub_token, _money(p.amount))]
     elif p.kind == "credit" and p.scope == "bulk":
         if not p.incident_id:

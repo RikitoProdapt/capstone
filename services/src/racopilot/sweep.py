@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 TOKEN = re.compile(r"[A-Za-z0-9@+_.:/-]+")
+_NUMBERISH = re.compile(r"\+?\(?[0-9][0-9 ().-]{8,}[0-9]")
 # 単語1つでは平文と言えない値(よくある名前の1語)は、空白を含む形でだけ探す
 MULTI_ONLY = {"names", "addresses"}
 
@@ -73,6 +74,14 @@ class Seeded:
             for value, mkind in self.multi.get(m.group(0), ()):
                 if low.startswith(value, m.start()):
                     yield mkind, value
+        # 区切りや国番号・0 を付けて書いた番号(+91-98200-12345、098200 12345、98200.12345)
+        for m in _NUMBERISH.finditer(low):
+            digits = re.sub(r"[^0-9]", "", m.group(0))
+            for cand in {digits, digits[-10:] if len(digits) in (11, 12) else digits}:
+                kind = self.single.get(cand)
+                if kind is not None and cand != m.group(0):
+                    yield kind, cand
+                    break
 
 
 @dataclass
@@ -96,18 +105,26 @@ def _mask(value: str) -> str:
 
 
 def scan(report: Report, seeded: Seeded, guard: Any, sink: str, where: str, texts: Iterable[str]) -> None:
-    for text in texts:
-        if not text:
+    from .copilot.guard import strings_of
+    for row in texts:
+        if not row:
             continue
         report.scanned[sink] += 1
-        for kind, value in seeded.find(text):
-            key = (sink, where, kind)
-            report.leaks[key] += 1
-            report.samples.setdefault(key, _mask(value))
-        for hit in guard.scan(text):
-            key = (sink, where, hit.kind)
-            report.review[key] += hit.count
-            report.samples.setdefault(key, "")
+        # 行の JSON を1本の文字列のまま見ると、\n の直後の値などを見逃す。文字列の値ごとに(書き方を戻した形でも)見る。
+        # 1行の中で同じものは1回と数える
+        leaks: dict[str, str] = {}
+        review: Counter = Counter()
+        for text in dict.fromkeys(strings_of(row)):
+            for kind, value in seeded.find(text):
+                leaks.setdefault(kind, value)
+            for hit in guard.scan(text):
+                review[hit.kind] = max(review[hit.kind], hit.count)
+        for kind, value in leaks.items():
+            report.leaks[(sink, where, kind)] += 1
+            report.samples.setdefault((sink, where, kind), _mask(value))
+        for kind, n in review.items():
+            report.review[(sink, where, kind)] += n
+            report.samples.setdefault((sink, where, kind), "")
 
 
 def _rows(conn: Any, sql: str) -> Iterator[str]:
@@ -160,6 +177,11 @@ def main(argv: list[str] | None = None) -> int:
         scan(report, seeded, guard, "index", "document", _rows(conn, "SELECT title || ' ' || body FROM document"))
         scan(report, seeded, guard, "logs", "audit_log", _rows(conn, "SELECT to_jsonb(a) FROM audit_log a"))
         scan(report, seeded, guard, "logs", "trace_span", _rows(conn, "SELECT to_jsonb(t) FROM trace_span t"))
+        # dispute-triage-agent の応答(判定の理由)と、冪等キーに残した応答(copilot の答えを含む)
+        scan(report, seeded, guard, "llm", "complaint_link.related_reason",
+             _rows(conn, "SELECT related_reason FROM complaint_link WHERE related_reason IS NOT NULL"))
+        scan(report, seeded, guard, "llm", "idempotency_key.response",
+             _rows(conn, "SELECT response FROM idempotency_key WHERE response IS NOT NULL"))
     if settings.qdrant_url:
         scan(report, seeded, guard, "index", "qdrant payload", _qdrant_payloads(settings.qdrant_url))
     if a.logs:

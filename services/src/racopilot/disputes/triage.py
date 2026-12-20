@@ -18,6 +18,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
+from racopilot import audit
 from racopilot.copilot.guard import OutboundGuard
 from racopilot.copilot.llm import LLMClient, LLMUnavailable
 from racopilot.copilot.tools import wrap_untrusted
@@ -68,8 +69,10 @@ def triage(conn: Any, llm: LLMClient, guard: OutboundGuard | None = None, limit:
     by_incident: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in links.pending(conn, limit):
         body = (row["body"] or "")[:MAX_BODY]
-        if guard.scan(body) or guard.scan(row["complaint_title"] or ""):
+        hits = guard.scan(body) + guard.scan(row["complaint_title"] or "")
+        if hits:
             links.hold_for_review(conn, row["complaint_id"], row["incident_id"], "guard_blocked")
+            _leak(conn, row["incident_id"], "triage_complaint", hits)
             counts["needs_review"] += 1
             continue
         by_incident[row["incident_id"]].append({**row, "body": body})
@@ -78,7 +81,9 @@ def triage(conn: Any, llm: LLMClient, guard: OutboundGuard | None = None, limit:
         if inc is None:
             continue
         brief = _brief(inc)
-        if guard.scan(brief):        # 分析担当の書いた原因などに、外に出せない値がある
+        brief_hits = guard.scan(brief)
+        if brief_hits:               # 分析担当の書いた原因などに、外に出せない値がある
+            _leak(conn, incident_id, "triage_brief", brief_hits)
             for r in rows:
                 links.hold_for_review(conn, r["complaint_id"], incident_id, "guard_blocked")
             counts["needs_review"] += len(rows)
@@ -99,6 +104,13 @@ def triage(conn: Any, llm: LLMClient, guard: OutboundGuard | None = None, limit:
                                           llm.model):
                     counts["related" if j[0] else "unrelated"] += 1
     return counts
+
+
+def _leak(conn: Any, incident_id: str, where: str, hits: list) -> None:
+    """LLM に送る前に止めたことを監査記録に残す(種類と件数だけ)。"""
+    audit.write(conn, actor="dispute-triage-agent", event="leakage_blocked", outcome="denied",
+                object_type="incident", object_id=incident_id,
+                detail={"where": where, "kinds": {h.kind: h.count for h in hits}})
 
 
 def _ask(llm: LLMClient, brief: str, batch: list[dict[str, Any]]) -> dict[str, tuple[bool, str]] | None:

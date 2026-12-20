@@ -85,6 +85,9 @@ def test_api_adjust_limits_per_role(env):
     for user in ("partner1", "retail1", "ops1", "secadmin"):
         assert env.post(user, "/adjustments", SINGLE).status_code == 403
     assert env.sql("SELECT count(*) AS n FROM adjustment")[0]["n"] == 1
+    # 無いインシデントの ID を付けて、上限を分けてくぐることはできない
+    assert env.post("care07", "/adjustments", {**SINGLE, "amount": 400, "incident_id": "INC-NOPE-1"}).status_code == 404
+    assert env.sql("SELECT count(*) AS n FROM adjustment")[0]["n"] == 1
 
     # 承認する側の上限: ops は単発 2000 まで、finance は 5000 まで
     env.sql("UPDATE approval_limit SET max_per_subscriber = 5000, max_total = 5000"

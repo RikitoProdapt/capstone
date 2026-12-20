@@ -31,6 +31,16 @@ def test_finds_seeded_values_in_their_usual_forms(tmp_path):
     assert all("9876543210" not in r["sample"] for r in report.as_dict()["leaks"])
 
 
+def test_leak_sweep_finds_numbers_written_differently_and_inside_json(tmp_path):
+    s = seeded(tmp_path)
+    for text in ("call +91-98765-43210 now", "call 098765 43210", "call 98765.43210",
+                 '{"messages": ["line one\\n9876543210"]}', '{"a": "{\\"b\\": \\"9876543210\\"}"}'):
+        report = Report()
+        scan(report, s, OutboundGuard(), "llm", "copilot_message", [text])
+        assert not report.as_dict()["passed"], text
+        assert report.leaks[("llm", "copilot_message", "msisdns")] == 1, text
+
+
 def test_masked_tokens_and_common_words_are_not_leaks(tmp_path):
     s, report = seeded(tmp_path), Report()
     scan(report, s, OutboundGuard(), "index", "document", [

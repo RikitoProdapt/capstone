@@ -29,6 +29,8 @@ from pathlib import Path
 
 from prometheus_client import Counter, Gauge
 
+from racopilot.copilot.guard import letter_digest, passes
+
 log = logging.getLogger("racopilot.collector")
 
 # 進み具合の数字(racopilot.metrics が出す)
@@ -41,6 +43,11 @@ WAITING = Gauge("racopilot_collector_inbox_files", "inbox で拾われるのを�
 _USAGE = re.compile(r"^USG_[A-Za-z0-9-]+_\d{8}_\d{6}\.(csv|dat)$")
 _SETTLEMENT = re.compile(r"^STL_[A-Za-z0-9]+_\d{8}\.csv$")
 
+
+
+def _safe(name: str) -> str:
+    """ログに書くファイル名。番号などに見える名前(平文かもしれない)はハッシュにする。"""
+    return name if passes(name) else "F-" + letter_digest(name, 12)
 
 @dataclass
 class Landed:
@@ -130,7 +137,7 @@ def collect_once(inbox: Path, rejected: Path, out, limit: int = 1000) -> dict:
             res["rejected"] += 1
             REJECTED.inc()
             WAITING.dec()
-            log.warning("collector: %s は UTF-8 でない。はじいた置き場に移した", f.name)
+            log.warning("collector: %s は UTF-8 でない。はじいた置き場に移した", _safe(f.name))
             continue
         except FileNotFoundError:
             continue
@@ -141,13 +148,13 @@ def collect_once(inbox: Path, rejected: Path, out, limit: int = 1000) -> dict:
             res["rejected"] += 1
             REJECTED.inc()
             WAITING.dec()
-            log.warning("collector: %s は知らない名前か空。はじいた置き場に移した", f.name)
+            log.warning("collector: %s は知らない名前か空。はじいた置き場に移した", _safe(f.name))
             continue
         topic, key = r
         if not out.send_file(topic, key, lines, int(f.mtime * 1000)):
             res["failed"] += 1
             FAILED.inc()
-            log.error("collector: %s を送れなかった。次の回にもう一度送る", f.name)
+            log.error("collector: %s を送れなかった。次の回にもう一度送る", _safe(f.name))
             break  # 届いた順を守るため、後のファイルは次の回に回す
         f.path.unlink(missing_ok=True)
         res["files"] += 1
