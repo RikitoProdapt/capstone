@@ -51,7 +51,23 @@ def parse_headers(text: str) -> tuple[dict[str, str], str]:
             headers.setdefault(m.group(1).lower(), m.group(2).strip())
     if not sep and not headers:
         return {}, text
-    return headers, body
+    return headers, _decode_body(body, headers.get("content-transfer-encoding", ""))
+
+
+def _decode_body(body: str, encoding: str) -> str:
+    """メールの本文が base64 か quoted-printable なら戻す(符号化したまま保存すると、マスクの規則が中を見られない)。"""
+    import base64
+    import binascii
+    import quopri
+    enc = encoding.strip().lower()
+    try:
+        if enc == "base64":
+            return base64.b64decode("".join(body.split()), validate=False).decode("utf-8", errors="replace")
+        if enc == "quoted-printable":
+            return quopri.decodestring(body.encode("utf-8")).decode("utf-8", errors="replace")
+    except (binascii.Error, ValueError):
+        return ""            # 戻せない本文は保存しない(符号化した平文を残さない)
+    return body
 
 
 def scrub_name_runs(text: str, vocabulary: set[str]) -> str:
@@ -121,7 +137,7 @@ def mask_complaint(path: Path, masker: Masker, vault: Vault | None, vocabulary: 
         # 書くと外に出す文の検査が止める): ファイル名から作る(ファイル名も平文かもしれないのでハッシュ)
         complaint_id = "F-" + letter_digest(path.name, 12)
     channel = headers.get("channel", "")
-    channel = channel if _LABEL.fullmatch(channel) else "unknown"
+    channel = channel if _LABEL.fullmatch(channel) and passes(channel) else "unknown"
     plan = headers.get("plan", "")
     circle = headers.get("circle", "")
     received: date | None = None

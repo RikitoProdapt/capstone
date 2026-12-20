@@ -218,6 +218,22 @@ def test_complaint_ids_that_look_like_numbers_are_replaced(tmp_path):
     assert all(passes(v) for v in ids.values())
 
 
+def test_encoded_email_bodies_are_decoded_before_masking(tmp_path):
+    """base64 や quoted-printable の本文は、戻してからマスクする(符号化したままでは規則が中を見られない)。"""
+    import base64
+    from racopilot.docintake.complaints import mask_complaint
+    masker = Masker(MASK_KEY)
+    raw = "Please call me on 9820012345 about the double charge."
+    path = tmp_path / "m.eml"
+    path.write_text("complaint_id: CMP-000009\nchannel: email\nContent-Transfer-Encoding: base64\n\n"
+                    + base64.b64encode(raw.encode()).decode() + "\n", encoding="utf-8")
+    body = mask_complaint(path, masker, None, set()).body
+    assert "double charge" in body and "9820012345" not in body and base64.b64encode(raw.encode()).decode() not in body
+    path.write_text("complaint_id: CMP-000010\nchannel: email\nContent-Transfer-Encoding: quoted-printable\n\n"
+                    "call me on 98200=\n12345 please\n", encoding="utf-8")
+    assert "9820012345" not in mask_complaint(path, masker, None, set()).body
+
+
 def test_tariff_parser_rejections_carry_no_content(tmp_path):
     base = ["Tariff ID: PP1\nVersion: 1\nEffective From: 2026-01-01\nService Rating Group Unit Unit Size Price Per Unit\n"
             "voice local sec 60 0.50\n"]

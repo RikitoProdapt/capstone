@@ -503,14 +503,21 @@ public final class IntakeProcessor {
             if (hint.msisdn() != null) {
                 n.put("sub_token", masker.msisdn(hint.msisdn()));
             }
-            n.put("event_time", hint.eventTime());
-            n.put("partner_id", hint.partnerId());
-            n.put("usage_date", hint.usageDate());
-            n.put("service", hint.service());
-            n.put("rating_group", hint.ratingGroup());
-            n.put("rated_amount", hint.ratedAmount() == null ? null : hint.ratedAmount().toPlainString());
+            // 退けた行は欄がずれていることがある。番号などに見える値は出さない(欄ごと null。退けた記録そのものは出す)
+            n.put("event_time", hintValue(hint.eventTime()));
+            String partner = hintValue(hint.partnerId());
+            n.put("partner_id", partner != null && !masker.looksLikeIdentifier(partner) ? partner : null);
+            n.put("usage_date", hintValue(hint.usageDate()));
+            n.put("service", hintValue(hint.service()));
+            n.put("rating_group", hintValue(hint.ratingGroup()));
+            n.put("rated_amount", hint.ratedAmount() == null ? null : hintValue(hint.ratedAmount().toPlainString()));
         }
         return new OutRecord(Topics.RA_REJECT, source, Json.write(n));
+    }
+
+    /** 退けた行から拾った値。自由文の規則にかけても変わらなければ(平文の番号などが無ければ)そのまま、そうでなければ null。 */
+    private String hintValue(String v) {
+        return v != null && masker.isClean(v) ? v : null;
     }
 
     /**

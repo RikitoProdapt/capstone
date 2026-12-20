@@ -78,6 +78,9 @@ SUB = "98XX-CIRCLE07-SUB_I4LO4P5GFFQE"
     ("key sk-proj-abcdefghijklmnop1234", "key [REMOVED]"),
     ("call ९८२००१२३४५ please", f"call {SUB} please"),
     ("the epic plan PP199 v3.2, 5 tokens", "the epic plan PP199 v3.2, 5 tokens"),
+    ("98200.12345 or (982) 001-2345", f"{SUB} or {SUB}"),
+    ("pan abcde1234f, key sk_abcdefghijklmnopqrstuvwx", "pan [REMOVED], key [REMOVED]"),
+    ("tok eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.abcdefghijk ftp://u:p4ss@host/x", "tok [REMOVED] ftp://u:[REMOVED]@host/x"),
 ])
 def test_scrub_text(masker: Masker, text: str, expected: str):
     assert masker.scrub_text(text) == expected

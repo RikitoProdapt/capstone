@@ -284,7 +284,8 @@ def test_api_ids_made_from_hashes_never_look_like_numbers():
 
 @pytest.mark.parametrize("text", [
     "Aadhaar 2345 6789 0123", "IMEI 35-209900-176148-1", "call 982 001 2345", "lat=19.07601 lon=72.87765",
-    "my voter ID is ABC1234567", "passport no: K1234567",
+    "my voter ID is ABC1234567", "passport no: K1234567", "98200.12345", "(982) 001-2345", "imsi 404-20-0123456789",
+    "pan abcde1234f", "sk_abcdefghijklmnopqrstuvwx", "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.abcdefghijk", "ftp://u:p4ss@host/x",
 ])
 def test_api_guard_finds_grouped_numbers_labelled_coordinates_and_id_documents(text):
     from racopilot.copilot.guard import OutboundGuard

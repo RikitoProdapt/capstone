@@ -104,7 +104,8 @@ class Masker:
         r"""
         (?P<bearer>(?i:authorization)\s*[:=]\s*(?:(?i:basic|bearer|digest|negotiate)\s+)?
             |(?<![A-Za-z])(?i:bearer|basic)\s+(?=[A-Za-z0-9._~+/=-]{16,}))[^\s"',;]+
-      | (?P<skkey>(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,})
+      | (?P<skkey>(?<![A-Za-z0-9])sk[-_][A-Za-z0-9_-]{16,}|\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})
+      | (?P<userinfo>(?i:[a-z][a-z0-9+.-]*://)[^\s/@:]+:)(?P<userpass>[^\s/@]+)(?=@)
       | (?P<secret>(?<![A-Za-z0-9_.-])["']?[A-Za-z0-9_.-]*(?i:api[_-]?key|password|passwd|pwd|secret|token|credential)
             [A-Za-z0-9_.-]*["']?\s*[=:]\s*)
             (?P<secretval>"[^"]*"|'[^']*'|[^\s,;&]+)
@@ -118,8 +119,8 @@ class Masker:
       | (?P<iddoc>(?<![A-Za-z])(?i:voter\s*id|epic|passport|driving\s*licen[cs]e|licen[cs]e|dl)\s*
             (?:(?i:no|number|card)\.?\s*)?(?:(?i:is)\s+)?[:#\-]?\s*)(?P<iddocval>[A-Za-z]{1,3}[0-9A-Za-z\-]{5,18}[0-9])
       | (?P<ipv4>(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9]|\.[0-9]))
-      | (?P<pan>(?<![A-Za-z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z0-9]))
-      | (?P<digits>\+?[0-9](?:[\ \-]{0,3}[0-9]){9,})
+      | (?P<pan>(?<![A-Za-z0-9])(?i:[A-Z]{5}[0-9]{4}[A-Z])(?![A-Za-z0-9]))
+      | (?P<digits>\+?\(?[0-9](?:[\ \-.()]{0,3}[0-9]){9,})
         """,
         re.X,
     )
@@ -161,6 +162,8 @@ class Masker:
             return m.group("secret") + REMOVED
         if kind in ("email", "pan", "coords", "skkey"):
             return REMOVED
+        if kind == "userpass":
+            return m.group("userinfo") + REMOVED
         if kind == "coordval":
             return m.group("coordkey") + REMOVED
         if kind == "iddocval":                 # 身分証の番号(voter ID、passport、運転免許)。語は残し、番号を消す

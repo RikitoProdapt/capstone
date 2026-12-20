@@ -121,6 +121,22 @@ class IntakeProcessorTest {
     }
 
     @Test
+    void rejectedLineWithShiftedColumnsDoesNotCarryClearNumbers() {
+        csv(1, TestData.csvHeader(TestData.CSV_FILE, 123));
+        // 時刻の形が違って退ける行。相手先の欄に番号、課金額の欄に10桁が入っている(欄がずれた行)
+        String bad = "R-9,+919820012345,404200123456789,352099001761481,roaming,2026/12/11 10:00:00,61,"
+                + "MH-MUM-04512,T100,9820012345,roam-data,98200-12345,";
+        List<OutRecord> out = csv(2, bad);
+        assertEquals(Topics.RA_REJECT, out.get(0).topic);
+        JsonNode n = Json.parseOrNull(out.get(0).value);
+        assertFalse(out.get(0).value.contains("9820012345") || out.get(0).value.contains("98200-12345"), out.get(0).value);
+        assertTrue(n.get("partner_id").isNull());
+        assertTrue(n.get("rated_amount").isNull());
+        assertEquals("2026-12-11", n.get("usage_date").asText());     // 突き合わせに要る欄は残す
+        assertTrue(n.get("sub_token").asText().startsWith("98XX-CIRCLE07-SUB_"));
+    }
+
+    @Test
     void fixedWidthFile() {
         String host = "med-gw-02.blr.opnet.example";
         List<OutRecord> h = p.process(Topics.OP_USAGE_FW, TestData.FW_FILE, 1L,
