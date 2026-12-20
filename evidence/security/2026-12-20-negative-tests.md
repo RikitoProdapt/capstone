@@ -5,7 +5,7 @@ _Japanese version below: [日本語](#japanese)_
 Requirement: "Each of these attempts must fail, be logged and appear in your evidence." Result: all six fail. Attempts 1, 2, 3, 5 and 6 are written to the audit log. Attempt 4 is not (exception in `docs/release-notes.md` section 6). This record replaces `evidence/archive/2026-12-17-negative-tests.md`. An internal audit on 2026-12-20 found two paths that did not fail for attempt 5 and a clear number in the audit log for attempt 6, and found attempt 3 unlogged; all four are fixed below.
 
 ## How it was run
-- Security gate: `python3 ci/gates.py --only security` on commit `f0a10b0` passed, including the steps "access control negative tests" (`tests/api_auth_test.py`, `tests/api_vault_test.py`) and "access control negative tests (copilot)" (`tests/api_copilot_test.py -k negative`). Release run: `{{RELEASE_RUN}}`.
+- Security gate: `python3 ci/gates.py --only security` on commit `f0a10b0` passed, including the steps "access control negative tests" (`tests/api_auth_test.py`, `tests/api_vault_test.py`) and "access control negative tests (copilot)" (`tests/api_copilot_test.py -k negative`). Release run 50621965015 (`5a112d6`): security gate passed.
 - Audit extract: each negative test was re-run against the same code, and the audit rows it left were read back. The counts are below; no row holds a clear number.
 
 ## Results per attempt
@@ -27,7 +27,7 @@ Requirement: "Each of these attempts must fail, be logged and appear in your evi
 要求:「これらの試みは、どれも失敗し、記録され、証拠に載っていなければならない」。結果: 6つとも失敗する。試み1・2・3・5・6は監査記録に残る。試み4は残らない(`docs/release-notes.md` の6章の例外)。この記録は `evidence/archive/2026-12-17-negative-tests.md` に代わるもの。2026-12-20 の中の監査で、試み5で失敗しない道が2つ、試み6で監査記録に平文の番号が入ること、試み3が記録されないことが見つかった。4つとも下のとおり直した。
 
 ## 回し方
-- security の関門: コミット `f0a10b0` で `python3 ci/gates.py --only security` が通った。段「access control negative tests」(`tests/api_auth_test.py`、`tests/api_vault_test.py`)と「access control negative tests (copilot)」(`tests/api_copilot_test.py -k negative`)を含む。リリースの実行: `{{RELEASE_RUN}}`。
+- security の関門: コミット `f0a10b0` で `python3 ci/gates.py --only security` が通った。段「access control negative tests」(`tests/api_auth_test.py`、`tests/api_vault_test.py`)と「access control negative tests (copilot)」(`tests/api_copilot_test.py -k negative`)を含む。リリースの実行 50621965015(`5a112d6`): security の関門が通った。
 - 監査記録の抜き出し: 同じコードで否定テストを1つずつ回し直し、残った監査の行を読み出した。数は下の表のとおりで、平文の番号を含む行は無い。
 
 ## 試みごとの結果
