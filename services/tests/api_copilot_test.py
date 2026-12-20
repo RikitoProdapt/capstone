@@ -305,7 +305,8 @@ def test_api_guard_leaves_dates_ids_and_small_grouped_numbers(text):
 @pytest.mark.parametrize("text", [
     "98;76;50;12;34", "98\u201376\u201350\u201312\u201334", "9876\u200b501234", "\u096f\u096e \u096d\u096c \u096b\u0966 \u0967\u0968 \u0969\u096a",
     "98 76 50 12 34", "9 8 7 6 5 0 1 2 3 4", "98:76:50:12:34", "2026-12-17T9876501234", "x_9876501234",
-    "+91 98200 12345", "2345 6789 0123", "98765.01234",
+    "+91 98200 12345", "2345 6789 0123", "98765.01234", "98765 - 01234", "98765 \u2013 01234", "9,876,501,234",
+    "9,87,65,01,234", "234,567,890,123", "98765\u30fb01234",
 ])
 def test_api_typed_text_loses_numbers_however_they_are_separated(text):
     from racopilot.copilot.guard import OutboundGuard
@@ -317,6 +318,8 @@ def test_api_typed_text_loses_numbers_however_they_are_separated(text):
     "Rs 1,00,00,000.00", "credits of 100, 200, 300, 400, 500 each", "period 12/12/2026-13/12/2026",
     "Rs 12,50,000.00 for 1500 subscribers", "2026-12-17 10:30", "1234567.89 vs 1234500.00", "2048 KB, 1024 KB, 4096 KB",
     "INC-20261217-ABCD1234 and F-7A-1", "Rs 12,345,678.50 at 10:30 on 17/12/2026", "Rs 100 / 200 / 300 / 400 tiers",
+    "file USG_med-gw-01_20261212_000001.csv had a gap",
+    "\u20b91,00,00,000 and Rs 98,76,543", "10:00-12:00, 14:00-16:00",
 ])
 def test_api_typed_text_keeps_amounts_dates_and_ids(text):
     from racopilot.copilot.guard import OutboundGuard

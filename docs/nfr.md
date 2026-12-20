@@ -18,7 +18,7 @@ Result per NFR in the brief, as of 2026-12-17. Design: `docs/architecture.md`, `
 | Availability | Charging 99.99%, copilot 99.9% | Outage simulations only; uptime not measured ([outages](../evidence/failures/2026-12-15-outages.md)) | Untested |
 | Availability | Charging never depends on the LLM | Charging is outside this system; detection uses no LLM and ran through an LLM outage ([outages](../evidence/failures/2026-12-15-outages.md)) | Met |
 | Security | No clear identifiers or precise locations in prompts, embeddings, logs | 0 seeded values at all three exits in the final release run 50229804470 ([sweep](../evidence/ci/2026-12-18-release-run-50229804470/ai_quality-leak-sweep.txt)); not swept on the VM | Met (VM untested) |
-| Security | RBAC; approved and audited adjustments | Negative tests pass; attempts 3 and 4 are not audited ([record](../evidence/security/2026-12-17-negative-tests.md)) | Partial |
+| Security | RBAC; approved and audited adjustments | Negative tests pass; attempt 4 is not audited ([record](../evidence/security/2026-12-20-negative-tests.md)) | Partial |
 | Compliance | DPDP Act, licence retention, audit trail | Audit chain built; retention values not set | Not met |
 | Reliability | No lost or double-counted usage | Kafka stopped 120 s: same counts per check ([outages](../evidence/failures/2026-12-15-outages.md)) | Met |
 | Reliability | Idempotent bulk adjustments | Tested (`api_adjust_test`) | Met |
@@ -49,7 +49,7 @@ Result per NFR in the brief, as of 2026-12-17. Design: `docs/architecture.md`, `
 | 可用性 | 課金 99.99%、copilot 99.9% | 障害の模擬だけ。稼働率は測っていない([障害](../evidence/failures/2026-12-15-outages.md)) | 未試験 |
 | 可用性 | 課金は LLM に依存しない | 課金はこのシステムの外。検知は LLM を使わず、LLM の障害のあいだも動いた([障害](../evidence/failures/2026-12-15-outages.md)) | 満たした |
 | セキュリティ | プロンプト・埋め込み・ログに平文の識別子や正確な位置を出さない | 最終のリリースの実行 50229804470 で、3つの出口とも仕込んだ値は 0 件([見回り](../evidence/ci/2026-12-18-release-run-50229804470/ai_quality-leak-sweep.txt))。VM では見回っていない | 満たした(VM は未試験) |
-| セキュリティ | RBAC。承認と監査のある是正 | 否定テストは通る。試み3と4は監査に残らない([記録](../evidence/security/2026-12-17-negative-tests.md)) | 一部 |
+| セキュリティ | RBAC。承認と監査のある是正 | 否定テストは通る。試み4は監査に残らない([記録](../evidence/security/2026-12-20-negative-tests.md)) | 一部 |
 | 法令 | DPDP 法、免許による保存、監査の記録 | 監査の鎖は作った。保存の期間の値は未確定 | 満たしていない |
 | 信頼性 | 利用を落とさず二重に数えない | Kafka を 120 秒止めても検査ごとの件数は同じ([障害](../evidence/failures/2026-12-15-outages.md)) | 満たした |
 | 信頼性 | 一括の是正は冪等 | 試験した(`api_adjust_test`) | 満たした |

@@ -26,7 +26,7 @@ The implementation is in `services/src/racopilot/api/`. Start it from `services/
 - Only `POST /unmask` does not remember responses (so that clear data is not kept in a store). It is processed every time, even with the same key, and every call is recorded in the audit log.
 
 ### Trace
-- If the request has a W3C `traceparent`, its trace id is carried over. Otherwise a new one is created.
+- If the request has a W3C `traceparent`, its trace id is carried over, unless it holds 10 or more digits in a row (a number cannot be carried into traces and the audit log this way). Otherwise a new one is created.
 - Every response carries `traceparent` and `X-Trace-Id` (32 hex digits). Error bodies also contain `trace_id`.
 - The same trace id is attached to audit log entries, LLM call records and executor processing.
 
@@ -899,7 +899,7 @@ If `OPENAI_API_KEY` is missing and cannot be read from the Key Vault at `KEY_VAU
 - `POST /unmask` だけは応答を覚えない(平文をストアに残さないため)。同じキーでも毎回処理し、毎回監査記録に残る。
 
 ### 足跡(trace)
-- リクエストに W3C の `traceparent` があれば、その trace id を引き継ぐ。無ければ新しく作る。
+- リクエストに W3C の `traceparent` があれば、その trace id を引き継ぐ。ただし数字が10桁以上続くものは引き継がない(番号を足跡や監査記録に運び込めないように)。無ければ新しく作る。
 - 応答には必ず `traceparent` と `X-Trace-Id`(32桁の16進)が付く。エラーの本文にも `trace_id` が入る。
 - 同じ trace id が、監査記録、LLM の呼び出しの記録、executor の処理に付く。
 

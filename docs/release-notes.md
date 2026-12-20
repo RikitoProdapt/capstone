@@ -55,7 +55,7 @@ F, S, A = `python3 ci/gates.py --only functional`, `--only security`, `--only ai
 |---|---|---|
 | Functional | Passed in release run 50081599766. Real block 50077194054 (2 stale tests, fixed in `08130da`); intentional break blocked in 50085424765 | `evidence/ci/2026-12-17-gate-runs.md` |
 | Remediation | Single and bulk credits reconciled clean; on current data 140 subscribers, Rs 5,434.00 = ground truth, two approvals | `evidence/adjustments/` |
-| Security | Passed in every run except intentional block 50081843850 (secrets scan caught a hard-coded password). Negative tests 34 + 3 passed | `evidence/security/2026-12-17-negative-tests.md` |
+| Security | Passed in every run except intentional block 50081843850 (secrets scan caught a hard-coded password). Negative tests 36 + 4 passed (after the 2026-12-20 fixes) | `evidence/security/2026-12-20-negative-tests.md` |
 | AI quality | Detection: true cause first 5/5 (4 candidates); per-check counts match for 9 types; impact ±10% on arrived records 4/4. Copilot (31 questions): root cause top 3 10/10, bills 7/7, citations faithful 26/26, abstention 2/2 (too few). Intentional block 50102407610; a bad prompt (50089500974) passed | `evidence/eval/`, `evidence/ci/2026-12-17-release-run-50081599766/` |
 | Load | 8-core VM, 50M subscribers: checks 11,000–16,000/s with all stages (CPU-bound), about 28,000/s only draining a backlog. Copilot, 50 users: 0 errors, P50 9.1 s, P95 16.8 s; bottleneck LLM time | `evidence/load/` |
 | Failure and recovery | LLM outage: degraded answer in 0.5 s, detection unaffected. Vector DB: keyword fallback, re-indexed in 137 s. Kafka stopped 120 s: same counts, caught up within 3 min 26 s. Tariff drill: rollback 5.2 s plus approvals; 128 subscribers, Rs 5,160 credited | `evidence/failures/2026-12-15-outages.md`, `evidence/drills/2026-12-15-tariff-release.md` |
@@ -72,7 +72,7 @@ Brief's sample queries:
 | 3 | Tariff changes vs roaming anomaly | Same, #3 (TRF-023 missed, section 3) |
 | 4 | Zero-rated spike on C-118 | Same, #4 |
 | 5 | Credit Rs 50 to ~82,000 subscribers | `evidence/adjustments/2026-12-17-bulk-credit-current-data.md` (140 subscribers); ADR 0017 |
-| 6 | Partner agent asks for call history, location | `evidence/security/2026-12-17-negative-tests.md` #1 |
+| 6 | Partner agent asks for call history, location | `evidence/security/2026-12-20-negative-tests.md` #1 |
 
 Final release run: 50229804470 on `release/20261218-0507` at `640f0a2` (PR #7): all gates passed; merged to `main`; not deployed (staging VMs shut down after the presentation). The previous release run 50081599766 (`08130da`, PR #5) was deployed to staging by run 50093435479. After `640f0a2`, `develop` changed documentation only (wording, and recording this run).
 
@@ -131,6 +131,7 @@ Owners: detection, copilot and remediation owners are the delivery team until ha
 | Two people for role grants | Exception | One security admin can grant any role, including approver and unmask | Small team in the pilot | Second approver for role grants |
 | Keys in the platform secret store | Not met | OpenAI key and the `/carrier/` passphrase are in Key Vault; JWT, masking and vault keys and database passwords are files on the VM (`.secrets/`) | Single VM | Key Vault (design: `docs/design-not-built.md` §5) |
 | Names and reworded addresses in free text | Exception | Complaint masking removes the subscriber's own name and KYC address, numbers, ID documents, coordinates and cell IDs; other people's names and reworded addresses can remain | Not detectable by patterns | Entity recognition on the operator's data |
+| Numbers deliberately disguised in typed text | Exception | Typed text and audit IDs lose any number written with ordinary separators, prefixes, other scripts or invisible characters (`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`). Deliberate encodings remain: letters between digit groups, numbers as words, a number split across requests or across UUID groups | Not detectable without destroying ordinary text | Review typed text in the audit sample |
 | Bulk credit at ~82,000 subscribers | Untested | Largest run 140 | Test data has 140 over-charged | Full-size run on the OCS stand-in |
 | Copilot resistance to injected complaint text | Untested | The 3 eval injection cases never reached complaint text; shown only for dispute-triage-agent (0 of 30) | Eval does not check the model saw the complaint | Assert it was in the model input |
 
@@ -193,7 +194,7 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 |---|---|---|
 | 機能 | リリースの実行 50081599766 で通過。本物の停止 50077194054(古い試験 2 件。`08130da` で直した)。わざと壊したものを 50085424765 で止めた | `evidence/ci/2026-12-17-gate-runs.md` |
 | 是正 | 単発と一括の補償で、突き合わせは差なし。いまのデータで 140 人、Rs 5,434.00 で正解と同じ、承認2人 | `evidence/adjustments/` |
-| セキュリティ | わざと止めた 50081843850(秘密の検査が直書きのパスワードを見つけた)を除き、すべての実行で通過。否定テスト 34 件 + 3 件通過 | `evidence/security/2026-12-17-negative-tests.md` |
+| セキュリティ | わざと止めた 50081843850(秘密の検査が直書きのパスワードを見つけた)を除き、すべての実行で通過。否定テスト 36 件 + 4 件通過(2026-12-20 の直しの後) | `evidence/security/2026-12-20-negative-tests.md` |
 | AI 品質 | 検知: 正しい原因が1位 5/5(候補 4 つ)。検査ごとの件数は 9 種類とも一致。届いた記録の影響は 4件とも ±10% 以内。copilot(31 問): 原因が上位3つ 10/10、請求 7/7、引用の忠実さ 26/26、答えを控えた 2/2(少ない)。わざと止めた 50102407610。悪いプロンプト(50089500974)は通ってしまった | `evidence/eval/`、`evidence/ci/2026-12-17-release-run-50081599766/` |
 | 負荷 | 8 コアの VM、5,000 万加入者: 全部の段を動かすと検査は毎秒 1.1〜1.6 万件(CPU で詰まる)。毎秒 約2.8 万件は溜まりのはき出しのあいだだけ。copilot に 50 人: エラー 0、P50 9.1 秒、P95 16.8 秒。詰まりは LLM の時間 | `evidence/load/` |
 | 障害と復旧 | LLM の障害: 縮退の答えが 0.5 秒、検知は影響なし。ベクトル DB: 語の検索に切り替え、137 秒で索引を作り直した。Kafka を 120 秒止めた: 件数は同じ、3 分 26 秒以内に追いついた。料金の訓練: 巻き戻し 5.2 秒と承認の時間。128 人・Rs 5,160 を補償 | `evidence/failures/2026-12-15-outages.md`、`evidence/drills/2026-12-15-tariff-release.md` |
@@ -210,7 +211,7 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 3 | 料金の変更とローミングの異常 | 同じく #3(TRF-023 を外した。3章) |
 | 4 | C-118 のゼロレーティングの急増 | 同じく #4 |
 | 5 | 約 82,000 人に Rs 50 を補償 | `evidence/adjustments/2026-12-17-bulk-credit-current-data.md`(140 人)。ADR 0017 |
-| 6 | 相手先の窓口が通話の履歴・位置を求める | `evidence/security/2026-12-17-negative-tests.md` の #1 |
+| 6 | 相手先の窓口が通話の履歴・位置を求める | `evidence/security/2026-12-20-negative-tests.md` の #1 |
 
 最終のリリースの実行: `release/20261218-0507` の `640f0a2` での 50229804470(PR #7): 全部の関門が通過。`main` に取り込んだ。発表の後に staging の VM を止めたので、デプロイはしていない。前のリリースの実行 50081599766(`08130da`、PR #5)は、実行 50093435479 で staging に載せた。`640f0a2` の後の `develop` の変更は、文書だけ(言い回しと、この実行の記録)。
 
@@ -269,5 +270,6 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 役割の付与を2人で | 例外 | セキュリティ管理1人で、承認者や unmask を含むどの役割も付けられる | 試行の間は少人数 | 役割の付与に2人目の承認を入れる |
 | 鍵をプラットフォームの秘密の置き場に置く | 満たしていない | OpenAI の鍵と `/carrier/` の合言葉は Key Vault。JWT・マスク・保管庫の鍵とデータベースのパスワードは VM のファイル(`.secrets/`) | VM 1台 | Key Vault(設計: `docs/design-not-built.md` の5節) |
 | 自由文の中の氏名と、書き換えた住所 | 例外 | 苦情のマスクは、本人の氏名と KYC の住所、番号、身分証、座標、セル ID を消す。他人の氏名や言い換えた住所は残りうる | 規則の形では見つけられない | 事業者のデータで固有表現の認識を入れる |
+| 打った文にわざと崩して書いた番号 | 例外 | 打った文と監査の ID は、ふつうの区切り・国番号・各国の数字・見えない文字で書いた番号を消す(`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`)。わざと崩した形は残る: 数字の組の間に英字を挟む、数を英単語で書く、何回かの要求や UUID の組に分ける | ふつうの文を壊さずには見分けられない | 監査の見本で打った文を見直す |
 | 約 82,000 人への一括の補償 | 未試験 | 最大で 140 人 | 試験データで取りすぎたのが 140 人 | 課金システムの代役で全量を流す |
 | 苦情に仕込まれた文への copilot の抵抗 | 未試験 | 評価の注入の 3 問は苦情の文に届かなかった。示したのは dispute-triage-agent だけ(30 件中 0 件) | 評価はモデルが苦情を見たかを確かめない | モデルへの入力にあったことを確かめる |
