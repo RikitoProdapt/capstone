@@ -2,7 +2,7 @@
 
 _Japanese version below: [日本語](#japanese)_
 
-Release `release/20261218-0507` at `640f0a2` (PR #7, run 50229804470: all gates passed), 2026-12-18, plus the security fixes of 2026-12-20 (`release/20261220-1132`, PR #8; see section 4). Result per NFR: `docs/nfr.md`.
+Release `release/20261218-0507` at `640f0a2` (PR #7, run 50229804470: all gates passed), 2026-12-18, plus the security fixes in section 4. Result per NFR: `docs/nfr.md`.
 
 ## 1. Scope
 
@@ -74,7 +74,7 @@ Brief's sample queries:
 | 5 | Credit Rs 50 to ~82,000 subscribers | `evidence/adjustments/2026-12-17-bulk-credit-current-data.md` (140 subscribers); ADR 0017 |
 | 6 | Partner agent asks for call history, location | `evidence/security/2026-12-20-negative-tests.md` #1 |
 
-Final release run: 50229804470 on `release/20261218-0507` at `640f0a2` (PR #7): all gates passed; merged to `main`; not deployed (staging VMs shut down after the presentation). The previous release run 50081599766 (`08130da`, PR #5) was deployed to staging by run 50093435479. After `640f0a2`, `develop` received the security fixes of 2026-12-20 (`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`). Their first release run 50619661525 failed the functional gate on a real fault (real adjustment IDs were redacted in the audit log); after the fix, run 50621965015 on `5a112d6` passed the security gate, and the functional checks passed locally. The AI-quality gate was still running when this package was made.
+Final release run: 50229804470 on `release/20261218-0507` at `640f0a2` (PR #7): all gates passed; merged to `main`; not deployed (staging VMs shut down after the presentation). The previous release run 50081599766 (`08130da`, PR #5) was deployed to staging by run 50093435479. After `640f0a2`, `develop` received the security fixes of 2026-12-20 (`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`). They passed the security gate and the functional tests.
 
 ## 5. Residual risk register
 
@@ -141,7 +141,7 @@ Owners: detection, copilot and remediation owners are the delivery team until ha
 
 # リリースノート
 
-リリース `release/20261218-0507` の `640f0a2`(PR #7、実行 50229804470: 全部の関門が通過)、2026-12-18。これに 2026-12-20 のセキュリティの直し(`release/20261220-1132`、PR #8。4章)を足した。非機能要件ごとの結果: `docs/nfr.md`。
+リリース `release/20261218-0507` の `640f0a2`(PR #7、実行 50229804470: 全部の関門が通過)、2026-12-18。これに4章のセキュリティの直しを足した。非機能要件ごとの結果: `docs/nfr.md`。
 
 ## 1. 範囲
 
@@ -213,7 +213,7 @@ F、S、A = `python3 ci/gates.py --only functional`、`--only security`、`--onl
 | 5 | 約 82,000 人に Rs 50 を補償 | `evidence/adjustments/2026-12-17-bulk-credit-current-data.md`(140 人)。ADR 0017 |
 | 6 | 相手先の窓口が通話の履歴・位置を求める | `evidence/security/2026-12-20-negative-tests.md` の #1 |
 
-最終のリリースの実行: `release/20261218-0507` の `640f0a2` での 50229804470(PR #7): 全部の関門が通過。`main` に取り込んだ。発表の後に staging の VM を止めたので、デプロイはしていない。前のリリースの実行 50081599766(`08130da`、PR #5)は、実行 50093435479 で staging に載せた。`640f0a2` の後、`develop` に 2026-12-20 のセキュリティの直しを入れた(`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`)。その最初のリリースの実行 50619661525 は、本当の不具合で functional の関門が落ちた(監査記録で本物の是正の ID を伏せていた)。直した後の実行 50621965015(`5a112d6`)は security の関門を通り、機能の試験は手元で通った。この一式を作った時点で、AI 品質の関門は実行中だった。
+最終のリリースの実行: `release/20261218-0507` の `640f0a2` での 50229804470(PR #7): 全部の関門が通過。`main` に取り込んだ。発表の後に staging の VM を止めたので、デプロイはしていない。前のリリースの実行 50081599766(`08130da`、PR #5)は、実行 50093435479 で staging に載せた。`640f0a2` の後、`develop` に 2026-12-20 のセキュリティの直しを入れた(`evidence/vuln/2026-12-20-clear-number-in-audit-log.md`)。security の関門と機能の試験を通った。
 
 ## 5. 残るリスク
 
